@@ -1402,7 +1402,7 @@ def reorder_osm(body: ReorderBody) -> dict:
 
 @router.post("/{job_id}/cancel")
 async def cancel_job_route(job_id: str) -> dict:
-    """Cancel a job. The collection's is the task manager's Stop, which waits behind no other request (row 1337), as ``POST /api/scheduler/stop`` does not."""
+    """Cancel a job. The collection's is the task manager's Stop, which, like ``POST /api/scheduler/stop``, waits behind no other request (row 1337)."""
     if job_id != "collect:current":
         return await anyio.to_thread.run_sync(cancel_job, job_id)
     from src.ingest import end_what_the_switch_stops, engage_kill_switch

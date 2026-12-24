@@ -266,6 +266,31 @@ def test_a_consent_given_hours_ago_loses_to_an_airplane_press_made_since(monkeyp
     assert rr._arm_soak(run)["unattended"] == run.consent_epoch
     assert not ingest.kill_switch_active()
 
+    ingest.activate_kill_switch()
+    ingest.clear_kill_switch()  # offline, then online again by the person's own newer press: the run goes on
+    assert ingest.kill_switch_epoch() != run.consent_epoch
+    assert rr._arm_soak(run)["unattended"] == ingest.kill_switch_epoch()
+    assert not ingest.kill_switch_active()
+
+
+def test_a_press_while_the_release_run_is_going_online_is_a_refusal_not_an_error(monkeypatch, tmp_path):
+    from src.api import system
+    from src.monitoring import release_run as rr
+
+    ingest.activate_kill_switch()
+    run = rr._Run(rr.RunParams(str(tmp_path), "p"))
+    goes_online = system.set_network_mode
+
+    def pressed_right_after(payload):
+        out = goes_online(payload)
+        ingest.activate_kill_switch()
+        return out
+
+    monkeypatch.setattr(system, "set_network_mode", pressed_right_after)
+    with pytest.raises(rr._PhaseError) as refused:
+        rr._arm_soak(run)
+    assert refused.value.status == "refused" and ingest.kill_switch_active()
+
 
 def test_a_release_run_is_told_the_count_when_its_request_arrived(monkeypatch, tmp_path):
     import importlib
@@ -326,7 +351,7 @@ def test_airplane_ends_the_readers_of_fetched_documents_and_the_wipe_ends_them_a
             p.wait()
 
 
-def test_a_child_that_just_ended_does_not_save_the_ones_after_it(monkeypatch):
+def test_a_child_that_just_ended_or_may_not_be_read_does_not_save_the_ones_after_it(monkeypatch):
     import psutil
 
     from src.safety import children
@@ -334,19 +359,19 @@ def test_a_child_that_just_ended_does_not_save_the_ones_after_it(monkeypatch):
     killed: list[str] = []
 
     class Child:
-        def __init__(self, name: str | None) -> None:
+        def __init__(self, name: str | Exception) -> None:
             self._name = name
 
         def name(self) -> str:
-            if self._name is None:
-                raise psutil.NoSuchProcess(1)
+            if isinstance(self._name, Exception):
+                raise self._name
             return self._name
 
         def kill(self) -> None:
-            killed.append(self._name or "")
+            killed.append(str(self._name))
 
     monkeypatch.setattr(children, "_ENDERS", ())
-    monkeypatch.setattr(psutil.Process, "children", lambda self, recursive=False: [Child(None), Child("firefox"), Child("tesseract")])
+    monkeypatch.setattr(psutil.Process, "children", lambda self, recursive=False: [Child(psutil.NoSuchProcess(1)), Child(psutil.AccessDenied(1)), Child("firefox"), Child("tesseract")])
     children.end_every_child()
     assert killed == ["tesseract"]
 
@@ -467,7 +492,7 @@ def test_an_error_of_the_route_itself_is_not_hidden_while_the_reader_is_there():
 def test_the_page_keeps_a_connection_free_for_a_control():
     out = subprocess.run(["node", str(_ROOT / "tests" / "oo_make_room_node_test.js")], capture_output=True, text=True, encoding="utf-8", timeout=60)
     assert out.returncode == 0, out.stdout + out.stderr
-    assert "9 groups passed" in out.stdout
+    assert "12 groups passed" in out.stdout
 
 
 def test_both_pages_say_the_app_stayed_offline_after_a_wipe_that_did_not_end_clean():

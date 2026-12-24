@@ -2207,8 +2207,10 @@
     }
     async function schedulerRunNow() {
       const t9 = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
-      if (!await ensureOnline(t9("Start a collection pass (RSS, crawl, markets, watched Wikipedia pages)"))) return;
+      // The question about another job comes first: nothing may be waited for between the consent and the start, or an airplane
+      // press made meanwhile would be undone by it (row 1337).
       if (!await arbitrate(t9("Start a collection pass (RSS, crawl, markets, watched Wikipedia pages)"))) return;
+      if (!await ensureOnline(t9("Start a collection pass (RSS, crawl, markets, watched Wikipedia pages)"))) return;
       try {
         const st = await api("/api/scheduler/run-now", {method: "POST"});
         renderSchedStatus(st);

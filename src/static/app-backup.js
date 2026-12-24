@@ -6066,6 +6066,8 @@
         st.textContent = "Importing market data (official price feeds)…";
         await api("/api/markets/feeds/import-all", {method: "POST"}).catch(() => null);
         st.textContent = "Running a first news ingestion (bounded; may take a moment)…";
+        // Asked again after the seed and the import: the app may have been sent offline since (row 1337). Online still, it asks nothing.
+        if (!await ensureOnline(t9("Start a collection pass (RSS, crawl, markets, watched Wikipedia pages)"))) { st.textContent = ""; if (btn) btn.disabled = false; return; }
         await api("/api/scheduler/run-now", {method: "POST"});
         let n = 0;
         const poll = setInterval(async () => {

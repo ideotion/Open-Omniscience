@@ -173,6 +173,74 @@ const within = (p, ms) => Promise.race([p, tick(ms).then(() => { throw new Error
     await tick(5);
     assert.strictEqual((await within(tab.fetch("/api/jobs/" + id + "/cancel", { method: "POST" }), 300)).status, 200);
   }
-  console.log("oo-make-room node suite: 9 groups passed");
+  // 10. going offline from a page overtakes an earlier request to go online that still waits inside the browser, in every tab; its caller gets the server's own refusal
+  {
+    const on = JSON.stringify({ online: true });
+    for (const [p, body] of [["/api/scheduler/run-now"], ["/api/scheduler/start"], ["/api/system/unattended/start", "{}"], ["/api/system/network", on],
+      ["/api/system/egress-window", "{}"], ["/api/diagnostics/release-run", "{}"], ["/api/diagnostics/release-run/resume", "{}"]]) {
+      for (const [stop, how] of [["/api/system/network", JSON.stringify({ online: false })], ["/api/scheduler/stop"], ["/api/jobs/collect%3Acurrent/cancel"], ["/api/safety/panic", "{}"]]) {
+        for (const same of [true, false]) {
+          const b = makeBrowser();
+          const one = b.tab(), two = same ? one : b.tab();
+          await one.fetch("/api/warm", { method: "POST" }); await two.fetch("/api/warm", { method: "POST" });   // both tabs hold the token
+          b.slow["/api/write"] = 1;
+          const writes = SIX.map(() => one.fetch("/api/write", { method: "POST" }));   // writes are never dropped, so the six are full
+          await tick(5);
+          const go = one.fetch(p, { method: "POST", body });
+          await tick(5);
+          const off = two.fetch(stop, { method: "POST", body: how });
+          const res = await within(go, 300);
+          assert.strictEqual(res.status, 409, p);
+          assert.ok(/was not opened/.test((await res.json()).detail.error));
+          b.slow = {}; b.letGo();
+          assert.strictEqual((await within(off, 500)).status, 200);
+          await Promise.all(writes);
+          assert.deepStrictEqual(b.sent.filter((s) => s === "POST " + p).length, p === stop ? 1 : 0, p + " after " + stop);
+        }
+      }
+    }
+  }
+  // 11. nothing else is overtaken: a later start goes out, going online and shutting down overtake nothing, and a caller's own abort keeps its reason
+  {
+    const b = makeBrowser(); const tab = b.tab();
+    await offline(tab);
+    assert.strictEqual((await tab.fetch("/api/scheduler/start", { method: "POST" })).status, 200);
+    b.slow["/api/scheduler/start"] = 1;
+    const go = tab.fetch("/api/scheduler/start", { method: "POST" });
+    await tick(5);
+    await tab.fetch("/api/system/network", { method: "POST", body: JSON.stringify({ online: true }) });
+    await tab.fetch("/api/system/shutdown", { method: "POST", body: "{}" });
+    b.slow = {}; b.letGo();
+    assert.strictEqual((await within(go, 300)).status, 200);
+    b.slow["/api/scheduler/run-now"] = 1;
+    const mine = new AbortController();
+    const mineGo = tab.fetch("/api/scheduler/run-now", { method: "POST", signal: mine.signal });
+    await tick(5);
+    mine.abort(new Error("mine"));
+    await assert.rejects(within(mineGo, 300), /mine/);
+  }
+  // 12. "Scrape now": nothing is waited for between the consent and the start, so an airplane press made while its question waits is not undone
+  {
+    const page = fs.readFileSync(path.join(__dirname, "..", "src", "static", "app-sources.js"), "utf8");
+    const at = page.indexOf("async function schedulerRunNow(");
+    const body = page.slice(at, page.indexOf("\n    }\n", at) + 6);
+    let online = true, answer;
+    const log = [];
+    const ctx = {
+      window: {}, console, setInterval: () => 0, clearInterval: () => {}, renderSchedStatus: () => {}, toast: () => {}, _startRefusalMsg: () => "",
+      ensureOnline: async () => { log.push("consent " + online); return online; },
+      arbitrate: () => { log.push("question"); return new Promise((go) => { answer = go; }); },
+      api: async (p) => { log.push(p); online = true; return {}; },
+    };
+    vm.runInContext(body + "\nthis.run = schedulerRunNow;", vm.createContext(ctx));
+    const run = ctx.run();
+    await tick(5);
+    online = false;   // the airplane press
+    answer(true);
+    await run;
+    assert.deepStrictEqual(log, ["question", "consent false"]);
+    assert.strictEqual(online, false);
+  }
+  console.log("oo-make-room node suite: 12 groups passed");
   process.exit(0);
 })().catch((e) => { console.error(e); process.exit(1); });
