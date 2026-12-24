@@ -288,9 +288,9 @@ def _work(ctx: JobContext) -> dict[str, Any]:
         MergeRefused,
         MergeStopped,
         MergeUnfinished,
-        _busy_error,
         merge_pair,
     )
+    from src.database.write import is_locked_error
 
     joined = articles = 0
     ended = "none_due"
@@ -334,13 +334,14 @@ def _work(ctx: JobContext) -> dict[str, Any]:
             ended = "gave_way"
             break
         except MergeRefused as exc:
-            _LOG.info("library parts %d and %d were not joined (%s)", a.seg_no, b.seg_no, exc.code)
-            if exc.code in _WHOLE:
-                ended = exc.code
+            code = exc.code
+            _LOG.info("library parts %d and %d were not joined (%s)", a.seg_no, b.seg_no, code)
+            if code in _WHOLE:
+                ended = code
                 break
-            if exc.code == "changed":
+            if code == "changed":
                 _changed[both] = _changed.get(both, 0) + 1
-            lasting = exc.code in _LASTING or _changed.get(both, 0) >= _CHANGES
+            lasting = code in _LASTING or _changed.get(both, 0) >= _CHANGES
             (_skip if lasting else later).add(both)  # a delete landed, an old copy is still there: another look
             _wait_until_open(str(a.file_name), pace.stopping, copies=False)
             continue
@@ -351,7 +352,7 @@ def _work(ctx: JobContext) -> dict[str, Any]:
         except Exception as exc:  # noqa: BLE001 - this pair's own trouble (a damaged page): the other pairs are still joined
             log_failure(_LOG, "library parts: two parts could not be joined", exc, level=logging.WARNING)
             later.add(both)
-            if getattr(exc, "reason", None) != "files_busy" and not _busy_error(exc):  # else somebody else's work, not the pair's
+            if getattr(exc, "reason", None) != "files_busy" and not is_locked_error(exc):  # else somebody else's work, not the pair's
                 _failed[both] = _failed.get(both, 0) + 1
                 if _failed[both] >= _FAILURES:
                     _skip.add(both)

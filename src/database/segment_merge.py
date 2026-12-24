@@ -704,12 +704,15 @@ _SWEEP_WAIT_S = 5.0
 def _no_sweep() -> Iterator[None]:
     from src.database.segment_open import _REWRITE_SWEEP_LOCK
 
-    if not _REWRITE_SWEEP_LOCK.acquire(timeout=_SWEEP_WAIT_S):
-        raise MergeRefused("busy")
+    taken = False
     try:
+        taken = _REWRITE_SWEEP_LOCK.acquire(timeout=_SWEEP_WAIT_S)
+        if not taken:
+            raise MergeRefused("busy")
         yield
     finally:
-        _REWRITE_SWEEP_LOCK.release()
+        if taken:
+            _REWRITE_SWEEP_LOCK.release()
 
 
 @contextlib.contextmanager
@@ -741,9 +744,9 @@ def _swap_hold() -> Iterator[None]:
     from src.database.writer import WriteGateBusy, write_lock
 
     inside = announced = False
-    if files_in_use():
-        raise MergeRefused("busy")  # a sweep may take minutes; it is not waited for with the write gate held
     try:
+        if files_in_use():
+            raise MergeRefused("busy")  # a sweep may take minutes; it is not waited for with the write gate held
         with write_lock(timeout=SWAP_GATE_WAIT_S), write_section():
             if files_in_use():
                 raise MergeRefused("busy")
@@ -765,11 +768,6 @@ def _swap_hold() -> Iterator[None]:
             run_announced_start()
 
 
-def _busy_error(exc: BaseException) -> bool:
-    """SQLite's "database is locked" (either driver): somebody else is writing, nothing is wrong with the file."""
-    return type(exc).__name__ == "OperationalError" and ("locked" in str(exc) or "busy" in str(exc))
-
-
 def _settled(con: Any, rec: dict[str, Any], key: str | None) -> str:
     """:func:`_settle_locked` for the swap itself: an error there means neither finished nor undone, as far as this can say."""
     try:
@@ -784,6 +782,7 @@ def _swap(con: Any, built: _Built, key: str | None, stopping: Callable[[], bool]
     import secrets
 
     from src.database.segment_open import corpus_folder, open_segment
+    from src.database.write import is_locked_error
     from src.paths import refuse_if_erased
 
     folder = corpus_folder()
@@ -816,7 +815,7 @@ def _swap(con: Any, built: _Built, key: str | None, stopping: Callable[[], bool]
             try:
                 _write(con, begin)
             except Exception as exc:
-                if _busy_error(exc) and not getattr(con, "in_transaction", False) and read_intent(con) is None:
+                if is_locked_error(exc) and not getattr(con, "in_transaction", False) and read_intent(con) is None:
                     raise MergeRefused("busy") from None
                 raise
             try:

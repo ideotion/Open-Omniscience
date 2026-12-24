@@ -24,6 +24,7 @@ import tests.test_search_golden_one_file_vs_split_row1083 as g
 from src.database import segment_merge as sm
 from src.database import segment_open, segment_write, segments
 from src.database.segment_schema import SEGMENT_TABLES
+from tests.os_scope import scope_os
 
 _KEY = "correct horse battery staple 1105b"
 _PER_PART = 40
@@ -1092,7 +1093,7 @@ def test_descriptors_that_are_only_kept_are_let_go_after_every_file_is_written(t
         (tmp_path / name).write_bytes(b"x" * 4096)
         fds[name] = os.open(tmp_path / name, os.O_RDWR)
     order, real = [], os.close
-    monkeypatch.setattr(crypto_erase.os, "close", lambda fd: (order.append(fd), real(fd))[1])
+    scope_os(monkeypatch, crypto_erase, close=lambda fd: (order.append(fd), real(fd))[1])
     crypto_erase._rewrite_held([(fds[n], n, 4096) for n in ("park", "keep", "whole")], close=True)
     assert [f for f in order if f in fds.values()][0] == fds["whole"]
 
@@ -1137,6 +1138,7 @@ def test_an_encrypt_right_after_a_join_leaves_no_plaintext_copy_unsaid(tmp_path,
     if not known:
         at_rest_state.drop_retired(main, olds)
     seg = _parts(con)[0]
+    monkeypatch.setattr(segment_open, "_shared_is_encrypted", lambda: True)  # the shared file is encrypted first
     with segment_open.exclusive_files(reopen=False):
         part = encrypt_segments._check_one(seg, _KEY, {}, False)
         got = encrypt_segments._one(part, _KEY, main)
