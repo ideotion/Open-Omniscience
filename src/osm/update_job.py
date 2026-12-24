@@ -64,6 +64,7 @@ OUTCOME_SENTENCES = {
     "rebaseline_unrecorded": "This country was cut again from the downloaded extract, but the days between could not be recorded as not observed; the map may call that stretch a re-cut by hand.",
     "superseded": "Something else cut or updated this country meanwhile, so the file was not applied.",
     "failed": "A change file did not apply and was rolled back. The country stands at the last good file.",
+    "being-read": "This country is being read from its file. Update it when that has ended.",
     "read-unfinished": "The reading of this country did not finish. Continue the reading, then update.",
     "not-ready": "This country cannot be updated as it is: it needs a finished cut with a recorded position.",
 }
@@ -252,6 +253,11 @@ def _work() -> None:
             ended: dict[str, Any] = {"outcome": "failed", "error_class": "BaseException"}
             watch: tw.TransportWatch | None = None
             try:
+                from src.osm.read_job import is_reading
+
+                if is_reading(alpha3):  # a held update resumed meanwhile; this job already says "running", which a read waits for
+                    ended = {"outcome": "being-read"}
+                    continue
                 runner = args["run"] or update_country
                 kwargs: dict[str, Any] = {"source_for": args["source_for"], "on_progress": progress}
                 if args["kill_switch"] is not None:

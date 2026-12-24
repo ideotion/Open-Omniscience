@@ -69,6 +69,7 @@ def use_the_apps_folder() -> str:
 
 def refuse_a_wrong_passphrase() -> str | None:
     """Raise unless the passphrase of this run opens the library. Answers a line to print when there is no library to check it against."""
+    from src.api.unlock import main_db_path
     from src.database.connect import (
         StoreHeldError,
         WrongPassphraseError,
@@ -79,16 +80,27 @@ def refuse_a_wrong_passphrase() -> str | None:
     )
     from src.paths import data_dir
 
-    corpus = data_dir() / "open_omniscience.db"
+    corpus = main_db_path() or data_dir() / "open_omniscience.db"  # DATABASE_URL can place it elsewhere
     encrypted = is_encrypted_file(corpus)
+    if encrypted is None:
+        try:
+            there = corpus.stat().st_size > 0
+        except FileNotFoundError:
+            there = False
+        except OSError:
+            there = True
+        if there:
+            raise HandRunRefused("the library could not be read, so the passphrase could not be checked; nothing was written")
     if not get_passphrase():
         if plaintext_mode() or encrypted is False:
             return None
         raise HandRunRefused("the corpus is encrypted (or not created yet); set OO_DB_PASSPHRASE for this run")
     if encrypted is None:
         return None if plaintext_mode() else "no library in this folder yet: the map data will open only with this same passphrase"
+    if plaintext_mode():
+        return None  # the passphrase is not used: the map data is written unencrypted, as the library is
     if encrypted is False:
-        return None
+        raise HandRunRefused("the library is not encrypted, and the app could not open map data written with a passphrase; unset OO_DB_PASSPHRASE and set OO_DB_PLAINTEXT=1 for this run")
     try:
         connect(corpus, read_only=True).close()
     except StoreHeldError:

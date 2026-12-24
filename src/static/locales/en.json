@@ -9848,5 +9848,8 @@
   "The reading of this country did not finish. Continue the reading, then update.": "The reading of this country did not finish. Continue the reading, then update.",
   "There is not enough free disk to read this country. Free some space, then read it.": "There is not enough free disk to read this country. Free some space, then read it.",
   "The search and the map of this country are ready.": "The search and the map of this country are ready.",
-  "Preparing the search and the map of {country}": "Preparing the search and the map of {country}"
+  "Preparing the search and the map of {country}": "Preparing the search and the map of {country}",
+  "Read from the start": "Read from the start",
+  "Stopped before everything was removed. Press \"Remove what was read\" again to finish.": "Stopped before everything was removed. Press \"Remove what was read\" again to finish.",
+  "This country holds recorded changes, so it is not removed here. Read it again to finish it.": "This country holds recorded changes, so it is not removed here. Read it again to finish it."
 }

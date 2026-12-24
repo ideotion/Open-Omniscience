@@ -564,7 +564,13 @@ def test_a_re_cut_that_breaks_inside_the_cut_says_the_map_data_cannot_be_used(cu
     def breaks(*a, **kw):
         raise OSError("disk full at /secret/path")
 
-    monkeypatch.setattr(ingest_mod, "build_border", breaks)
+    snap = _snapshot()
+    with monkeypatch.context() as early:  # before the old objects went: the country stands as it did (row 1365)
+        early.setattr(ingest_mod, "build_border", breaks)
+        job = _fail_rebaseline(osm_lane_dir)
+        assert (job["outcome"], job["error_class"]) == ("rebaseline_not_started", "OSError")
+        assert _snapshot() == snap and _country().status == "complete"
+    monkeypatch.setattr(ingest_mod.T, "classify", breaks)
     job = _fail_rebaseline(osm_lane_dir)
     assert (job["outcome"], job["error_class"]) == ("rebaseline_failed", "OSError")
     assert _country().status == "failed", "the sentence is true: every reader refuses a failed cut"

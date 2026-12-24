@@ -402,7 +402,7 @@ def admin1_state(alpha3: str, *, path: Path | None = None) -> dict:
 
 def countries() -> list[dict]:
     """Every country the lane holds, with its recorded measurements. ``[]`` when the lane is absent."""
-    from src.osm.block_read import STATE_KEY, left_out, missing, percent_read, unfinished
+    from src.osm.block_read import STATE_KEY, left_out, missing, percent_read, tracked, unfinished
     from src.osm.lane_models import (
         OsmCountry,
         OsmSearchIndex,
@@ -444,6 +444,8 @@ def countries() -> list[dict]:
                     # objects that went when the country holding them was removed.
                     "unfinished": unfinished(r) is not None,
                     "percent_read": percent_read(unfinished(r)),
+                    "unfinished_bytes": (unfinished(r) or {}).get("file", {}).get("bytes"),
+                    "removable": r.status != "complete" and not tracked(s, r.alpha3),
                     "left_out": list(left_out(r)),
                     "missing": missing(r),
                     # The search or the map is not built from the objects as they stand: a stop, or a full disk, while they were built.

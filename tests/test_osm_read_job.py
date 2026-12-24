@@ -56,7 +56,7 @@ def lane(osm_lane_dir, monkeypatch):
     path.write_bytes(G.build_in_blocks(replication=SEQ))
     disk["fixture"] = path
     yield disk
-    for a in list(J._JOBS):
+    for a in ("ZZ", *(set(J._JOBS) - {"ZZZ", "YYY"})):
         J.stop(a)
     bg.get_job(J.KIND).join(20)
     J._reset_for_tests()
@@ -231,9 +231,11 @@ def test_a_cancel_of_the_job_ends_the_whole_queue(lane, held):
     there, go = held
     J.request_read("ZZ")
     assert there.wait(30)
+    J._enqueue("YY", "YYY", "read", path=lane["fixture"], leave_out=())
     bg.get_job(J.KIND).cancel()
     go.set()
     assert _wait()["outcome"] == "stopped"
+    assert next(r for r in J.jobs() if r["alpha3"] == "YYY")["outcome"] == "stopped" and J._QUEUE == []
     assert bg.get_job(J.KIND).status()["state"] == "cancelled"
 
 
@@ -265,7 +267,7 @@ def test_a_newer_file_is_a_new_starting_point_and_the_days_between_are_published
     assert [tuple(g) for g in gaps] == [("retention", "100", "105")]
 
 
-def test_an_older_file_is_refused_unless_the_choice_changed(lane):
+def test_an_older_file_is_refused_whatever_else_would_change(lane):
     J.request_read("ZZ")
     _wait()
     with store.lane_session("osm") as s:
@@ -273,8 +275,170 @@ def test_an_older_file_is_refused_unless_the_choice_changed(lane):
     with pytest.raises(J.ReadNotStarted) as e:
         J.request_read("ZZ")
     assert e.value.kind == "older"
+    # The other choice too: reading it would take the country back to the file's day, and its updates would be counted twice.
+    with pytest.raises(J.ReadNotStarted) as e:
+        J.request_read("ZZ", buildings=False)
+    assert e.value.kind == "older" and _n() == 10 and _row().diff_sequence == 107
+
+
+def test_the_other_choice_for_buildings_reads_the_same_file_again(lane):
+    J.request_read("ZZ")
+    _wait()
     J.request_read("ZZ", buildings=False)
     assert _wait()["outcome"] == "read" and _n() == 9
+
+
+def test_going_on_keeps_the_choice_the_read_began_with(lane, held):
+    there, go = held
+    J.request_read("ZZ")
+    assert there.wait(30)
+    J.stop("ZZ")
+    go.set()
+    _wait()
+    J.set_buildings("zz", False)
+    at = B.unfinished(_row())["at"]
+    assert at > 0
+    J.request_read("ZZ")
+    assert _wait()["outcome"] == "read" and _n() == 10, "another choice threw away what was read"
+
+
+def test_a_stop_pressed_as_an_import_begins_is_kept(lane, held, monkeypatch):
+    there, go = held
+    J.request_read("ZZ")
+    assert there.wait(30)
+    J.stop("ZZ")
+    assert next(iter(J.jobs()))["stopping"] is True
+    monkeypatch.setattr(bg.JobContext, "pausing_for_import", property(lambda self: True))
+    go.set()
+    assert _wait()["outcome"] == "stopped" and J._QUEUE == []
+
+
+def test_a_stop_is_heard_while_another_country_holds_the_store(lane, held):
+    from src.osm.lane_work import lane_work
+
+    there, go = held
+    J.request_read("ZZ")
+    assert there.wait(30)
+    with lane_work():
+        go.set()
+        time.sleep(0.3)
+        J.stop("ZZ")
+        assert _wait(timeout=15)["outcome"] == "stopped"
+    assert _row().status == "ingesting", "a stop while waiting was taken for a failure"
+
+
+def test_a_wish_ends_with_a_refusal_a_deleted_download_and_a_country_taken_off_the_list(lane, monkeypatch, tmp_path):
+    from src.geo import osm_downloads
+    from src.osm import picker
+
+    monkeypatch.setattr(B, "free_where_the_map_is", lambda: 5)
+    with pytest.raises(J.ReadNotStarted):
+        J.request_after_download("ZZ")
+    assert not J.waits_for_download("zz"), "it would start by itself after some later download"
+    path = lane.pop("fixture")
+    J.request_after_download("ZZ")
+    assert J.waits_for_download("zz")
+    osm_downloads._forget_what_waited("another")
+    assert J.waits_for_download("zz")
+    osm_downloads._forget_what_waited("fixture")
+    assert not J.waits_for_download("zz")
+    J.request_after_download("ZZ")
+    picker.save_selection(["at"])
+    assert not J.waits_for_download("zz")
+    lane["fixture"] = path
+
+
+def test_deleting_a_download_tells_what_waits_for_it(tmp_path):
+    from src.geo.osm_downloads import OsmDownloadManager
+
+    told = []
+    m = OsmDownloadManager(on_delete=told.append)
+    m._entries["europe"] = type("E", (), {"dest": str(tmp_path / "x"), "status": "done"})()
+    m.pause = lambda key: None
+    m._save = lambda: None
+    assert m.delete("europe") and told == ["europe"] and not m.delete("europe")
+
+
+def test_an_update_let_go_while_the_country_is_read_does_not_run(lane, held, monkeypatch):
+    """A held update resumed during a read: it ends with the reason, and the read's work files stay."""
+    ran = []
+    there, go = held
+    J.request_read("ZZ")
+    assert there.wait(30)
+    asked: list[str] = []
+
+    def reading(a):  # "no" once, as when the update was asked for before the read, and then held
+        asked.append(a)
+        return len(asked) > 1
+
+    monkeypatch.setattr(J, "is_reading", reading)
+    U.request_update("ZZ", consent=True, kill_switch=lambda: False, run=lambda *a, **k: ran.append(a))
+    assert U.wait_idle(30)
+    (job,) = U.jobs()
+    assert job["outcome"] == "being-read" and ran == [] and job["sentence"] == U.OUTCOME_SENTENCES["being-read"]
+    go.set()
+
+
+def test_a_worker_that_could_not_start_is_tried_again_by_the_next_press(lane, monkeypatch):
+    job = bg.get_job(J.KIND)
+    real = job.start
+    monkeypatch.setattr(job, "start", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("can't start new thread")))
+    monkeypatch.setattr(job, "join", lambda *a, **k: None)
+    J.request_read("ZZ")
+    assert J.jobs()[0]["state"] == "queued"
+    monkeypatch.setattr(job, "start", real)
+    assert J.request_read("ZZ")["started"] is False
+    assert _wait()["outcome"] == "read"
+
+
+def test_a_country_with_changes_on_record_is_not_removed(lane):
+    from src.osm.completeness import countries
+    from src.osm.lane_models import OsmDiffRun
+
+    J.request_read("ZZ")
+    _wait()
+    with store.lane_session("osm") as s:
+        s.execute(sa.text("UPDATE osm_countries SET status = 'failed'"))
+    assert countries()[0]["removable"] is True
+    with store.lane_session("osm") as s:
+        s.add(OsmDiffRun(alpha3="ZZZ", sequence=101, bytes_fetched=1, fetch_seconds=1, apply_seconds=1, counts_json="{}"))
+    assert countries()[0]["removable"] is False
+    with pytest.raises(J.ReadNotStarted) as e:
+        J.request_clear("ZZ")
+    assert e.value.kind == "tracked"
+    with pytest.raises(B.ReadRefused):
+        B.clear("ZZZ")
+    assert _n() == 10
+
+
+def test_a_stopped_removal_does_not_say_that_what_was_read_is_kept(lane, monkeypatch):
+    J.request_read("ZZ")
+    _wait()
+    with store.lane_session("osm") as s:
+        s.execute(sa.text("UPDATE osm_countries SET status = 'failed'"))
+
+    def stopped(*a, **k):
+        raise B.ReadStopped
+
+    monkeypatch.setattr(B, "clear", stopped)
+    J.request_clear("ZZ")
+    rec = _wait()
+    assert rec["outcome"] == "clear-stopped" and "Remove what was read" in rec["sentence"]
+
+
+def test_two_saves_at_once_both_stand(monkeypatch):
+    from src.config import app_settings as AS
+
+    for i in range(20):
+        want = 5 + i % 5
+        ts = [
+            threading.Thread(target=AS.set_osm_country, args=("osm_no_buildings", "fr", i % 2 == 0)),
+            threading.Thread(target=AS.save_settings, args=({"default_result_limit": 20 + want},)),
+        ]
+        [t.start() for t in ts]
+        [t.join() for t in ts]
+        now = AS.load_settings()
+        assert ("fr" in (now.osm_no_buildings or [])) == (i % 2 == 0) and now.default_result_limit == 20 + want
 
 
 def test_an_update_and_a_read_of_one_country_never_run_together(lane, held):

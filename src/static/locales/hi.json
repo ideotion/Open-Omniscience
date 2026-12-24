@@ -9848,5 +9848,8 @@
   "The reading of this country did not finish. Continue the reading, then update.": "इस देश को पढ़ना पूरा नहीं हुआ। पहले पढ़ना जारी रखें, फिर अपडेट करें।",
   "There is not enough free disk to read this country. Free some space, then read it.": "इस देश को पढ़ने के लिए डिस्क में पर्याप्त खाली जगह नहीं है। कुछ जगह खाली करें, फिर इसे पढ़ें।",
   "The search and the map of this country are ready.": "इस देश की खोज और इसका मानचित्र तैयार हैं।",
-  "Preparing the search and the map of {country}": "{country} की खोज और मानचित्र तैयार हो रहे हैं"
+  "Preparing the search and the map of {country}": "{country} की खोज और मानचित्र तैयार हो रहे हैं",
+  "Read from the start": "शुरू से पढ़ें",
+  "Stopped before everything was removed. Press \"Remove what was read\" again to finish.": "सब कुछ हटने से पहले रोका गया। पूरा करने के लिए फिर से \"जो पढ़ा गया उसे हटाएँ\" दबाएँ।",
+  "This country holds recorded changes, so it is not removed here. Read it again to finish it.": "इस देश के दर्ज किए गए बदलाव मौजूद हैं, इसलिए इसे यहाँ नहीं हटाया जाता। पूरा करने के लिए इसे फिर से पढ़ें।"
 }

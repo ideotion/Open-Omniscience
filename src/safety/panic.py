@@ -239,6 +239,12 @@ def _close_database_now() -> None:
     except Exception:  # noqa: BLE001 - never stops the wipe  # nosec B110
         pass
     try:
+        reading = sys.modules.get("src.osm.block_read")  # row 1365: its processes hold the extract and their work files open
+        if reading is not None:
+            reading.kill_live_readers()
+    except Exception:  # noqa: BLE001 - never stops the wipe  # nosec B110
+        pass
+    try:
         from src.database.fts_top import BUILDER
 
         BUILDER.stop()  # row 1093: refused above, and never tries again

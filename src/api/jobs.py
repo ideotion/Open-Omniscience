@@ -290,7 +290,7 @@ def _osm_read_jobs() -> list[dict]:
 
     rows = []
     for j in read_jobs():
-        ended_well = j["outcome"] in ("read", "stopped", "removed")
+        ended_well = j["outcome"] in ("read", "stopped", "clear-stopped", "removed")
         if j["state"] == "done" and ended_well:
             continue
         name = country_display_name(j["alpha2"])
@@ -1461,7 +1461,7 @@ def cancel_job(job_id: str) -> dict:
             stopped = False
         if not stopped:
             raise HTTPException(status_code=404, detail="nothing is being read for that country")
-        return {"cancelled": job_id, "detail": "stopped (what was read is kept; continue in Settings → OpenStreetMap)"}
+        return {"cancelled": job_id, "detail": "stopped (go on with it in Settings → OpenStreetMap)"}
     if job_id.startswith("llm-bulk:") or job_id == "llm-bulk-queue":
         # The server-side bulk queue: a waiting run is dropped before it starts; the paused queue's Cancel drops every run a
         # restart left waiting (the articles they already stored stay stored).

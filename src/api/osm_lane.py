@@ -259,10 +259,11 @@ def buildings_route(code: str, req: BuildingsChoice) -> dict:
 
 @router.get("/reads")
 def read_jobs() -> dict:
-    """The reads this run has queued, is running or has ended (read-only, nothing persisted)."""
+    """The reads this run has queued, is running or has ended (read-only, nothing persisted), and the countries a daily update runs on."""
     from src.osm.read_job import jobs
+    from src.osm.update_job import jobs as updates
 
-    return {"jobs": jobs()}
+    return {"jobs": jobs(), "updating": [j["alpha3"] for j in updates() if j["state"] == "running"]}
 
 
 @router.get("/change-files")

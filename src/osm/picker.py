@@ -253,7 +253,11 @@ def save_selection(codes: list[str]) -> list[str]:
             raise PickerError(f"not an ISO 3166-1 alpha-2 country code: {c!r}")
         if cc not in clean:
             clean.append(cc)
-    return list(save_settings({"osm_countries": clean}).osm_countries)
+    chosen = list(save_settings({"osm_countries": clean}).osm_countries)
+    from src.osm.read_job import drop_wishes
+
+    drop_wishes(lambda cc: cc not in chosen)
+    return chosen
 
 
 def _first(lang: str, chosen: list[str]) -> dict[str, Any] | None:

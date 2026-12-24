@@ -194,6 +194,7 @@ class OsmDownloadManager:
         fetch_segment=None,
         segment_min_bytes: int | None = None,
         on_done: Callable[[str], object] | None = None,
+        on_delete: Callable[[str], object] | None = None,
     ):
         from src.paths import data_dir
 
@@ -203,6 +204,7 @@ class OsmDownloadManager:
         self._http_get = http_get
         #: Told the region's key when a download finishes (row 1365: the countries a person asked to read after it).
         self._on_done = on_done
+        self._on_delete = on_delete
         self._http_head = http_head
         # Row 821: the clock and the timer of the automatic retry, injected so a test drives the backoff without waiting it out.
         self._clock = time.time
@@ -1048,6 +1050,8 @@ class OsmDownloadManager:
         with contextlib.suppress(OSError):
             Path(entry.dest).unlink(missing_ok=True)
         self._save()
+        if self._on_delete is not None:
+            self._on_delete(key)
         return True
 
 
@@ -1098,10 +1102,17 @@ def _read_what_waited(key: str) -> None:
     note_download_done(key)
 
 
+def _forget_what_waited(key: str) -> None:
+    from src.osm.picker import extract_for
+    from src.osm.read_job import drop_wishes
+
+    drop_wishes(lambda cc: extract_for(cc)[0] == key)
+
+
 def get_manager() -> OsmDownloadManager:
     global _manager
     # Row 783: the OSM update worker reads the downloads too, so two first callers can meet; one manager, never an orphaned second.
     with _MANAGER_LOCK:
         if _manager is None:
-            _manager = OsmDownloadManager(on_done=_read_what_waited)
+            _manager = OsmDownloadManager(on_done=_read_what_waited, on_delete=_forget_what_waited)
         return _manager

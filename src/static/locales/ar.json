@@ -9848,5 +9848,8 @@
   "The reading of this country did not finish. Continue the reading, then update.": "لم تكتمل قراءة هذا البلد. تابع القراءة أولًا، ثم حدّثه.",
   "There is not enough free disk to read this country. Free some space, then read it.": "لا توجد مساحة خالية كافية على القرص لقراءة هذا البلد. حرّر بعض المساحة، ثم اقرأه.",
   "The search and the map of this country are ready.": "البحث والخريطة لهذا البلد جاهزان.",
-  "Preparing the search and the map of {country}": "يجري تجهيز البحث والخريطة: {country}"
+  "Preparing the search and the map of {country}": "يجري تجهيز البحث والخريطة: {country}",
+  "Read from the start": "القراءة من البداية",
+  "Stopped before everything was removed. Press \"Remove what was read\" again to finish.": "توقفت الإزالة قبل اكتمالها. اضغط «إزالة ما تمت قراءته» مرة أخرى لإنهائها.",
+  "This country holds recorded changes, so it is not removed here. Read it again to finish it.": "يحتوي هذا البلد على تغييرات مسجلة، لذلك لا يُزال من هنا. اقرأه مرة أخرى لإكماله."
 }

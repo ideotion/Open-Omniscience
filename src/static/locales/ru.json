@@ -9848,5 +9848,8 @@
   "The reading of this country did not finish. Continue the reading, then update.": "Чтение этой страны не завершено. Продолжите чтение, а затем обновите её.",
   "There is not enough free disk to read this country. Free some space, then read it.": "На диске недостаточно свободного места, чтобы прочитать эту страну. Освободите место, а затем прочитайте её.",
   "The search and the map of this country are ready.": "Поиск и карта этой страны готовы.",
-  "Preparing the search and the map of {country}": "Подготовка поиска и карты: {country}"
+  "Preparing the search and the map of {country}": "Подготовка поиска и карты: {country}",
+  "Read from the start": "Прочитать с начала",
+  "Stopped before everything was removed. Press \"Remove what was read\" again to finish.": "Остановлено до того, как всё было удалено. Нажмите «Удалить прочитанное» ещё раз, чтобы закончить.",
+  "This country holds recorded changes, so it is not removed here. Read it again to finish it.": "Для этой страны есть записанные изменения, поэтому здесь она не удаляется. Прочитайте её ещё раз, чтобы закончить."
 }

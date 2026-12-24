@@ -9848,5 +9848,8 @@
   "The reading of this country did not finish. Continue the reading, then update.": "Pembacaan negara ini belum selesai. Lanjutkan membaca, lalu perbarui.",
   "There is not enough free disk to read this country. Free some space, then read it.": "Ruang disk yang kosong tidak cukup untuk membaca negara ini. Kosongkan ruang, lalu baca.",
   "The search and the map of this country are ready.": "Pencarian dan peta negara ini sudah siap.",
-  "Preparing the search and the map of {country}": "Menyiapkan pencarian dan peta {country}"
+  "Preparing the search and the map of {country}": "Menyiapkan pencarian dan peta {country}",
+  "Read from the start": "Baca dari awal",
+  "Stopped before everything was removed. Press \"Remove what was read\" again to finish.": "Dihentikan sebelum semuanya dihapus. Tekan \"Hapus yang sudah dibaca\" lagi untuk menyelesaikan.",
+  "This country holds recorded changes, so it is not removed here. Read it again to finish it.": "Negara ini memiliki perubahan yang tercatat, jadi tidak dihapus di sini. Baca lagi untuk menyelesaikannya."
 }

@@ -9848,5 +9848,8 @@
   "The reading of this country did not finish. Continue the reading, then update.": "この国の読み込みは完了していません。読み込みを続けてから更新してください。",
   "There is not enough free disk to read this country. Free some space, then read it.": "この国を読み込むにはディスクの空きが足りません。空きを作ってから読み込んでください。",
   "The search and the map of this country are ready.": "この国の検索と地図は準備できています。",
-  "Preparing the search and the map of {country}": "{country} の検索と地図を準備中"
+  "Preparing the search and the map of {country}": "{country} の検索と地図を準備中",
+  "Read from the start": "最初から読み込む",
+  "Stopped before everything was removed. Press \"Remove what was read\" again to finish.": "すべて削除する前に停止しました。完了するには、もう一度「読み込んだ分を削除」を押してください。",
+  "This country holds recorded changes, so it is not removed here. Read it again to finish it.": "この国には記録された変更があるため、ここでは削除されません。完了するには、もう一度読み込んでください。"
 }

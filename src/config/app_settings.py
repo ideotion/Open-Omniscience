@@ -19,6 +19,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import threading
 from dataclasses import asdict, dataclass
 from typing import Any
 
@@ -432,8 +433,25 @@ def load_settings(*, strict: bool = False) -> AppSettings:
     )
 
 
+#: One save at a time: each reads the whole record, changes its part and writes it back, and a download's thread saves too (row 1365).
+_SAVING = threading.RLock()
+
+
+def set_osm_country(setting: str, cc: str, on: bool) -> None:
+    """Put one country into, or take it out of, one of the map data's lists, whatever another save does at the same moment."""
+    with _SAVING:
+        now = list(getattr(load_settings(), setting) or [])
+        if (cc in now) != on:
+            save_settings({setting: [c for c in now if c != cc] + ([cc] if on else [])})
+
+
 def save_settings(updates: dict, *, replace_damaged: bool = False) -> AppSettings:
     """Apply a partial update and persist atomically. Validates before writing."""
+    with _SAVING:
+        return _save_settings(updates, replace_damaged=replace_damaged)
+
+
+def _save_settings(updates: dict, *, replace_damaged: bool) -> AppSettings:
     reset: list[str] = []
     try:
         current = load_settings(strict=True)  # an unreadable store refuses; it does not save the defaults over it

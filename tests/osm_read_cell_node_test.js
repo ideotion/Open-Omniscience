@@ -32,10 +32,10 @@ function extract(name) {
   assert(false, "unbalanced " + name);
 }
 
-const NAMES = ["_osmReadLive", "_osmDuration", "_osmReadEstimate", "_osmReadPill", "_osmReadButtons", "_osmReadNotes", "_osmPickLaneCell",
+const NAMES = ["_osmReadLive", "_osmDuration", "_osmGoesOn", "_osmReadEstimate", "_osmReadPill", "_osmReadButtons", "_osmReadNotes", "_osmPickLaneCell",
   "_osmReadAct", "osmReadStart", "osmReadStop", "osmReadClear", "osmReadIndexes", "osmDownloadAndRead"];
 
-function build(lang, { lane = {}, reads = {}, downloads = {}, online = true, confirmed = true } = {}) {
+function build(lang, { lane = {}, reads = {}, updating = [], downloads = {}, online = true, confirmed = true } = {}) {
   const loc = LOCALE(lang);
   const t = (s) => (loc[s] || s);
   const tf = (s, v) => t(s).replace(/\{(\w+)\}/g, (m, k) => (v[k] == null ? m : String(v[k])));
@@ -44,7 +44,7 @@ function build(lang, { lane = {}, reads = {}, downloads = {}, online = true, con
     window: { OOI18N: { t, tf } }, OOI18N: { t, tf },
     esc: (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;"),
     humanBytes: (n) => n + " B", fmtNum: (n) => String(n), ooIsoDate: (s) => String(s).slice(0, 10), ooLtrIsolate: (s) => s,
-    ooOsmUpdated: () => false, ooOsmUpdatesHtml: () => "", _osmPickLabel: (a3) => "<" + a3 + ">", _osmLaneByA3: () => lane, _osmReads: reads,
+    ooOsmUpdated: () => false, ooOsmUpdatesHtml: () => "", _osmPickLabel: (a3) => "<" + a3 + ">", _osmLaneByA3: () => lane, _osmReads: reads, _osmUpdating: updating,
     _osmDlByCode: () => downloads, _osmPicker: { selected: [{ cc: "at", extract: { code: "europe" } }] },
     ensureOnline: async (what) => { asked.push(what); return online; },
     api: async (url, opt) => { calls.push([opt.method, url, JSON.parse(opt.body)]); return {}; },
@@ -76,15 +76,19 @@ const buttons = (html) => [...html.matchAll(/data-on-click="(\w+)\(/g)].map((m) 
   });
 
   await test("while it runs there is only Stop, the percentage, and a buildings tick that cannot be moved", () => {
-    const html = build("en", { reads: { AUT: { alpha3: "AUT", state: "running", phase: "read", percent: 41.9, kept: 7 } } })._osmPickLaneCell({ ...ROW, on_disk: true });
+    const html = build("en", { reads: { AUT: { alpha3: "AUT", state: "running", phase: "read", percent: 41.9, kept: 7, what: "read" } } })._osmPickLaneCell({ ...ROW, on_disk: true });
     assert(buttons(html).join() === "osmReadStop", html);
     assert(html.includes("Reading 41%") && html.includes('title="7 objects kept so far"') && html.includes("disabled"), html);
   });
 
   await test("a stopped first read can go on or be removed", () => {
-    const lane = { AUT: { alpha3: "AUT", status: "ingesting", unfinished: true, percent_read: 63.2 } };
+    const lane = { AUT: { alpha3: "AUT", status: "ingesting", unfinished: true, unfinished_bytes: 100, removable: true, percent_read: 50 } };
     const html = build("en", { lane })._osmPickLaneCell({ ...ROW, on_disk: true });
-    assert(buttons(html).join() === "osmReadStart,osmReadClear" && html.includes("Continue reading") && html.includes("Stopped at 63%"), html);
+    assert(buttons(html).join() === "osmReadStart,osmReadClear" && html.includes("Continue reading") && html.includes("Stopped at 50%"), html);
+    assert(html.includes("about 45 min and 3100 B of disk") && html.includes("disabled"), html);   // what is left; the choice stays
+    assert(!buttons(build("en", { lane: { AUT: { ...lane.AUT, removable: false } } })._osmPickLaneCell({ ...ROW, on_disk: true })).includes("osmReadClear"), "tracked");
+    const other = build("en", { lane })._osmPickLaneCell({ ...ROW, on_disk: true, file_bytes: 101 });
+    assert(other.includes("Read from the start") && other.includes("about 1.5 h"), other);
   });
 
   await test("a country already read is offered again only when a new read would change something", () => {
@@ -111,6 +115,45 @@ const buttons = (html) => [...html.matchAll(/data-on-click="(\w+)\(/g)].map((m) 
     assert(buttons(b._osmPickLaneCell({ ...ROW, on_disk: true })).join() === "osmReadIndexes", "the same file");
     await b.osmReadIndexes("at", {});
     assert(b.asked.length === 0 && JSON.stringify(b.calls) === JSON.stringify([["POST", "/api/osm/countries/at/read", { indexes_only: true }]]), JSON.stringify(b.calls));
+  });
+
+  await test("objects that went with another country can be brought back without the file here", () => {
+    const lane = { AUT: { alpha3: "AUT", status: "complete", missing: 3, extract_bytes: 100, counts: {} } };
+    assert(buttons(build("en", { lane })._osmPickLaneCell(ROW)).join() === "osmDownloadAndRead", "no way to read it again");
+  });
+
+  await test("while a daily update runs on it, a country offers nothing and does not read as stopped", () => {
+    const lane = { AUT: { alpha3: "AUT", status: "complete", unfinished: true, percent_read: 43, extract_bytes: 100, counts: {} } };
+    const html = build("en", { lane, updating: ["AUT"] })._osmPickLaneCell({ ...ROW, on_disk: true });
+    assert(buttons(html).length === 0 && !html.includes("Stopped"), html);
+  });
+
+  await test("a stop that was taken shows as one, and is not offered twice", () => {
+    const html = build("en", { reads: { AUT: { alpha3: "AUT", state: "running", phase: "read", stopping: true, what: "read" } } })._osmPickLaneCell({ ...ROW, on_disk: true });
+    assert(buttons(html).length === 0 && html.includes("Stopping"), html);
+  });
+
+  await test("a wish to read does not hide the button once the file is here", () => {
+    assert(buttons(build("en")._osmPickLaneCell({ ...ROW, on_disk: true, read_after_download: true })).join() === "osmReadStart", "hidden");
+  });
+
+  await test("a file that arrived since the page was drawn is not downloaded, nor asked about, again", async () => {
+    const b = build("en", { downloads: { europe: { status: "done" } } });
+    await b.osmDownloadAndRead("at", {});
+    assert(b.asked.length === 0 && b.calls.length === 1 && b.calls[0][1].endsWith("/read"), JSON.stringify(b.calls));
+  });
+
+  await test("the rows are asked for again when one country ends, though another is still read", async () => {
+    const src = extract("_osmLoadReads");
+    const env = { answers: [{ jobs: [{ alpha3: "AUT", state: "running" }, { alpha3: "DEU", state: "queued" }], updating: ["LUX"] },
+      { jobs: [{ alpha3: "AUT", state: "running" }, { alpha3: "DEU", state: "queued" }], updating: ["LUX"] },
+      { jobs: [{ alpha3: "AUT", state: "done" }, { alpha3: "DEU", state: "running" }], updating: ["LUX"] },
+      { jobs: [{ alpha3: "AUT", state: "done" }, { alpha3: "DEU", state: "running" }], updating: [] }] };
+    const load = new Function("api", "setInterval", "clearInterval", "_osmReadTick",
+      "let _osmReads = {}, _osmUpdating = [], _osmReadTimer = null;\n" + extract("_osmReadLive") + "\n" + src + "\nreturn _osmLoadReads;")(
+      async () => env.answers.shift(), () => 1, () => {}, () => {});
+    const got = [await load(), await load(), await load(), await load()];
+    assert(got.join() === "false,false,true,true", got.join());
   });
 
   await test("objects stored with a neighbour are said, with the neighbour's name escaped", () => {

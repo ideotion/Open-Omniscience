@@ -134,7 +134,7 @@ def test_geography_and_trends_read_the_same_source(osm_lane_dir):
     assert d["updates"] == "date_not_read" and d["last_diff"] is None
 
 
-@pytest.mark.parametrize("name", ["_osmPickLaneCell", "loadOsmVintage", "_renderOsmCompleteness"])
+@pytest.mark.parametrize("name", ["_osmReadPill", "loadOsmVintage", "_renderOsmCompleteness"])
 def test_the_map_surfaces_use_the_one_wording(name):
     from tests.js_source_helper import function_source
 

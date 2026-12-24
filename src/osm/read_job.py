@@ -40,6 +40,7 @@ OUTCOME_SENTENCES = {
     "read": "Read into the map.",
     "removed": "The unfinished read was removed.",
     "stopped": "Stopped. What was read is kept; reading goes on from there.",
+    "clear-stopped": "Stopped before everything was removed. Press \"Remove what was read\" again to finish.",
     "disk-full": "Stopped: the disk is almost full. Free some space, then continue.",
     "not-in-order": "This file does not list its objects in the usual order, so the app cannot read it.",
     "not-in-file": "The downloaded file does not hold this country.",
@@ -53,6 +54,7 @@ REFUSALS = {
     "older": "The map data already stands at a later date than this file. Download the file again to read a newer one.",
     "reading": "This country is being read from its file. Update it when that has ended.",
     "no-room": "There is not enough free disk to read this country. Free some space, then read it.",
+    "tracked": "This country holds recorded changes, so it is not removed here. Read it again to finish it.",
     "ready": "The search and the map of this country are ready.",
     "nothing": "There is nothing unfinished to remove for this country.",
 }
@@ -107,12 +109,9 @@ def _in_list(setting: str, cc: str) -> bool:
 
 
 def _set_in_list(setting: str, cc: str, on: bool) -> None:
-    from src.config.app_settings import load_settings, save_settings
+    from src.config.app_settings import set_osm_country
 
-    now = list(getattr(load_settings(), setting) or [])
-    want = [c for c in now if c != cc] + ([cc] if on else [])
-    if (cc in now) != on:
-        save_settings({setting: want})
+    set_osm_country(setting, cc, on)
 
 
 def buildings_wanted(cc: str) -> bool:
@@ -126,6 +125,19 @@ def set_buildings(cc: str, on: bool) -> None:
 
 def waits_for_download(cc: str) -> bool:
     return _in_list("osm_read_after_download", cc)
+
+
+def drop_wishes(gone) -> None:
+    """End the wish to read after a download for every waiting country ``gone`` says yes to: its download was deleted, or it was taken off
+    the list. Never raises: what was asked for is done either way, and a wish left over is ended when the country is next read."""
+    from src.config.app_settings import load_settings
+
+    try:
+        for cc in list(load_settings().osm_read_after_download or []):
+            if gone(cc):
+                _set_in_list("osm_read_after_download", cc, False)
+    except Exception as exc:  # noqa: BLE001 - see above
+        log_failure(_LOG, "osm: a wish to read after a download could not be ended", exc, level=logging.WARNING)
 
 
 # --------------------------------------------------------------------------- #
@@ -154,7 +166,7 @@ def request_read(country: str, *, buildings: bool | None = None) -> dict[str, An
     alpha2, alpha3 = country_codes(country)
     cc = alpha2.lower()
     if is_reading(alpha3):
-        return {**_public(alpha3), "started": False}
+        return _already(alpha3)
     found = extract_on_disk(cc)
     if found is None:
         raise ReadNotStarted("no-file")
@@ -162,7 +174,9 @@ def request_read(country: str, *, buildings: bool | None = None) -> dict[str, An
         raise ReadNotStarted("updating")
     if buildings is not None:
         set_buildings(cc, buildings)
-    leave_out = () if buildings_wanted(cc) else ("building",)
+    leave_out = _choice_begun(alpha3)
+    if leave_out is None:
+        leave_out = () if buildings_wanted(cc) else ("building",)
     if not _has_room(cc, alpha3, found[1]):
         raise ReadNotStarted("no-room")
     try:
@@ -170,7 +184,7 @@ def request_read(country: str, *, buildings: bool | None = None) -> dict[str, An
             raise ReadNotStarted("file-damaged")
         if not block_read.can_read(found[1]):
             raise ReadNotStarted("not-in-order")
-        if _file_is_older(alpha3, pbf.read_header(found[1]).replication_sequence, leave_out):
+        if _file_is_older(alpha3, pbf.read_header(found[1]).replication_sequence):
             raise ReadNotStarted("older")
     except (pbf.PbfError, OSError):
         raise ReadNotStarted("file-damaged") from None
@@ -189,8 +203,33 @@ def request_after_download(country: str, *, buildings: bool | None = None) -> di
     _set_in_list("osm_read_after_download", cc, True)
     # After the note: a download that ends between the two finds the note, or is found here.
     if extract_on_disk(cc) is not None:
-        return request_read(country)
+        try:
+            return request_read(country)
+        except ReadNotStarted:
+            _set_in_list("osm_read_after_download", cc, False)  # refused and said: it must not start by itself some later day
+            raise
     return {"alpha2": alpha2, "state": "waiting", "started": False}
+
+
+def _already(alpha3: str) -> dict[str, Any]:
+    """A press on a country already waiting or running: nothing new, but a worker that could not start is tried again."""
+    start_if_needed()
+    return {**_public(alpha3), "started": False}
+
+
+def _choice_begun(alpha3: str) -> tuple[str, ...] | None:
+    """The kinds an unfinished read leaves out: going on with it keeps them, whatever the tick says now (another choice would mean
+    starting again). None when no read is unfinished."""
+    from src.osm import block_read
+    from src.osm.lane_models import OsmCountry
+    from src.versioned import store
+
+    if not store.lane_exists("osm"):
+        return None
+    with store.lane_session("osm") as s:
+        row = s.query(OsmCountry).filter_by(alpha3=alpha3).one_or_none()
+        state = block_read.unfinished(row) if row is not None else None
+        return None if state is None else tuple(state["leave_out"])
 
 
 def _has_room(cc: str, alpha3: str, path: Path) -> bool:
@@ -219,7 +258,7 @@ def request_indexes(country: str) -> dict[str, Any]:
 
     alpha2, alpha3 = country_codes(country)
     if is_reading(alpha3):
-        return {**_public(alpha3), "started": False}
+        return _already(alpha3)
     if not any(c["alpha3"] == alpha3 and c["indexes_missing"] for c in countries()):
         raise ReadNotStarted("ready")
     if _being_updated(alpha3):
@@ -228,18 +267,22 @@ def request_indexes(country: str) -> dict[str, Any]:
 
 
 def request_clear(country: str) -> dict[str, Any]:
-    """Remove a first read that did not finish: its rows and its work files. A country already read is not touched."""
+    """Remove a first read that did not finish: its rows and its work files. A country already read is not touched, nor is one that holds
+    changes on record: those are not found again by reading a file."""
+    from src.osm.block_read import tracked
     from src.osm.ingest import country_codes
     from src.osm.lane_models import OsmCountry
     from src.versioned import store
 
     alpha2, alpha3 = country_codes(country)
     if is_reading(alpha3):
-        return {**_public(alpha3), "started": False}
+        return _already(alpha3)
     status = None
     if store.lane_exists("osm"):
         with store.lane_session("osm") as s:
             status = s.query(OsmCountry.status).filter_by(alpha3=alpha3).scalar()
+            if status not in (None, "complete") and tracked(s, alpha3):
+                raise ReadNotStarted("tracked")
     if status is None or status == "complete":
         raise ReadNotStarted("nothing")
     return _enqueue(alpha2, alpha3, "clear")
@@ -262,6 +305,7 @@ def stop(country: str) -> bool:
             job.update(state="done", outcome="stopped", finished_at=_now())
         else:
             _STOP.add(alpha3)
+            job["stopping"] = True
         return True
 
 
@@ -303,8 +347,8 @@ def _note_refusal(cc: str, kind: str) -> None:
             }
 
 
-def _file_is_older(alpha3: str, sequence: int | None, leave_out: tuple[str, ...]) -> bool:
-    """The country already stands later than the file and nothing else would change by reading it: refused, not run for nothing."""
+def _file_is_older(alpha3: str, sequence: int | None) -> bool:
+    """The country already stands later than the file, so reading it would take the map back in time: refused, whatever else would change."""
     from src.osm import block_read
     from src.osm.lane_models import OsmCountry
     from src.versioned import store
@@ -316,7 +360,7 @@ def _file_is_older(alpha3: str, sequence: int | None, leave_out: tuple[str, ...]
         if row is None or row.status != "complete" or block_read.unfinished(row) is not None:
             return False
         stands = row.diff_sequence if row.diff_sequence is not None else row.extract_sequence
-        return stands is not None and sequence < stands and block_read.left_out(row) == leave_out
+        return stands is not None and sequence < stands
 
 
 # --------------------------------------------------------------------------- #
@@ -382,8 +426,10 @@ def _worker(ctx: JobContext) -> dict[str, int]:
                 outcome = _one(ctx, job)
             finally:
                 with _LOCK:
+                    asked = alpha3 in _STOP
                     _STOP.discard(alpha3)
-                    if outcome == "stopped" and ctx.pausing_for_import:
+                    job["stopping"] = False
+                    if outcome in ("stopped", "clear-stopped") and ctx.pausing_for_import and not asked:
                         job.update(state="queued", phase=None)
                         _QUEUE.insert(0, alpha3)
                     else:
@@ -426,7 +472,7 @@ def _one(ctx: JobContext, job: dict[str, Any]) -> str:
         _read(job, stopping, progress)
         return "read"
     except (block_read.ReadStopped, LaneStopped):
-        return "stopped"
+        return "clear-stopped" if job["what"] == "clear" else "stopped"
     except block_read.DiskFull:
         return "disk-full"
     except block_read.FileChanged:

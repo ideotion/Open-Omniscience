@@ -583,6 +583,60 @@ def test_a_country_holding_objects_outside_its_own_border_is_refused(machines, t
     assert _country_row() is None and _objects() == {}
 
 
+def test_a_backup_taken_while_a_second_read_was_unfinished_is_copied(machines, tmp_path, monkeypatch):
+    """The rows such a read wrote stand by the newer file's border; the country's row keeps the old one until it ends."""
+    import json
+
+    from src.osm import block_read as B
+    from src.osm.geometry import decode_rings, encode_rings
+
+    a, b, use = machines
+    use(b)
+    _cut_here(b)
+    with store.lane_session("osm") as s:
+        row = s.query(OsmCountry).one()
+        (ring,) = decode_rings(row.border_rings)
+        wider = encode_rings([[(lat * 1.5, lon * 1.5) if lat > 0.19 and lon > 0.19 else (lat, lon) for lat, lon in ring]])
+        assert wider != row.border_rings
+        row.blob_json = json.dumps({B.STATE_KEY: {"v": 1, "renewal": True, "border": {"rings_hex": wider.hex()}}})
+    store.dispose_lane("osm")
+
+    def beyond(con):
+        con.execute("UPDATE osm_objects SET lat = 0.22, lon = 0.22 WHERE osm_type = 'n' AND osm_id = 5")
+
+    snap = _snap(b, use, tmp_path, edit=beyond)
+    use(a)
+    out = lane_merge.merge_lane_file("osm", snap, [None])
+    assert out["tables"]["osm_countries"]["copied"] == 1, out["tables"]
+    # Without that state the same row is refused, as before.
+    assert "refused_outside_border" not in out["tables"]["osm_countries"]
+
+
+def test_objects_stored_with_a_country_that_did_not_come_are_named_missing(machines, tmp_path):
+    import json
+
+    from src.osm import block_read as B
+    from src.osm.completeness import countries
+
+    a, b, use = machines
+    use(b)
+    _cut_here(b)
+    with store.lane_session("osm") as s:
+        row = s.query(OsmCountry).one()
+        counts = json.loads(row.counts_json)
+        row.counts_json = json.dumps({**counts, "shared": {"YYY": {"n": 1, "w": 2, "r": [900]}}})
+        s.add(OsmCountry(alpha2="YY", alpha3="YYY", status="ingesting"))
+    store.dispose_lane("osm")
+    snap = _snap(b, use, tmp_path)
+    use(a)
+    out = lane_merge.merge_lane_file("osm", snap, [None])
+    assert (out["tables"]["osm_countries"]["copied"], out["tables"]["osm_countries"]["not_finished_in_backup"]) == (1, 1)
+    with store.lane_session("osm") as s:
+        assert B.missing(s.query(OsmCountry).one()) == 4
+    (c,) = countries()
+    assert c["missing"] == 4 and c["counts"]["shared"] == {}
+
+
 def test_a_country_with_no_stored_border_is_not_copied(machines, tmp_path):
     a, b, use = machines
     use(b)

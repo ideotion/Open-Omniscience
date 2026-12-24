@@ -67,11 +67,12 @@ def test_a_recorded_folder_that_is_not_there_is_refused_and_not_made(env_file, t
     assert not gone.exists()
 
 
-def _run(script: str, folder: Path, passphrase: str | None, *more: str) -> subprocess.CompletedProcess:
+def _run(script: str, folder: Path, passphrase: str | None, *more: str, **extra: str) -> subprocess.CompletedProcess:
     env = {k: v for k, v in os.environ.items() if k not in ("OO_DB_PLAINTEXT", "OO_DB_PASSPHRASE", "DATABASE_URL")}
     env["OO_DATA_DIR"] = str(folder)
     if passphrase:
         env["OO_DB_PASSPHRASE"] = passphrase
+    env.update(extra)
     return subprocess.run(
         [sys.executable, str(ROOT / "scripts" / script), "--extract", str(FIXTURE), "--country", "ZZ", "--reader", "python", *more],
         capture_output=True, text=True, encoding="utf-8", env=env, timeout=120, check=False,
@@ -118,3 +119,37 @@ def test_the_right_passphrase_reads_the_country_and_the_library_key_opens_it(lib
 def test_no_passphrase_is_refused_as_before(library):
     got = _run("osm_ingest.py", library, None)
     assert got.returncode == 2 and "set OO_DB_PASSPHRASE" in got.stdout, got.stdout
+
+
+def test_a_passphrase_for_an_unencrypted_library_is_refused(tmp_path):
+    """It used to write map data under a passphrase the app never asks for, which the app then could not open."""
+    import sqlite3
+
+    with sqlite3.connect(tmp_path / "open_omniscience.db") as conn:
+        conn.execute("CREATE TABLE t (x)")
+    conn.close()
+    got = _run("osm_ingest.py", tmp_path, WRONG)
+    assert got.returncode == 2 and "is not encrypted" in got.stdout, got.stdout + got.stderr
+    assert not (tmp_path / "osm.db").exists()
+    assert _run("osm_ingest.py", tmp_path, None, OO_DB_PLAINTEXT="1").returncode == 0, "what the refusal says to do"
+
+
+def test_a_library_placed_elsewhere_is_the_one_the_passphrase_is_checked_against(library, tmp_path):
+    folder = tmp_path / "other"
+    folder.mkdir()
+    url = f"sqlite:///{library / 'open_omniscience.db'}"
+    got = _run("osm_ingest.py", folder, WRONG, DATABASE_URL=url)
+    assert got.returncode == 2 and "does not open the library" in got.stdout, got.stdout + got.stderr
+    assert not (folder / "osm.db").exists()
+
+
+def test_a_library_that_cannot_be_read_is_refused(library, monkeypatch):
+    from src.api import unlock
+    from src.database import connect
+
+    monkeypatch.setattr(unlock, "main_db_path", lambda: library / "open_omniscience.db")
+    monkeypatch.setattr(connect, "is_encrypted_file", lambda p: None)
+    monkeypatch.setenv("OO_DB_PASSPHRASE", RIGHT)
+    monkeypatch.delenv("OO_DB_PLAINTEXT", raising=False)
+    with pytest.raises(H.HandRunRefused, match="could not be read"):
+        H.refuse_a_wrong_passphrase()

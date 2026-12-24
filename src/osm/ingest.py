@@ -254,8 +254,7 @@ def ingest_country(
     started = datetime.now(UTC)
     hdr = extract.header()
 
-    store.create_lane("osm")
-    with store.lane_session("osm") as s:
+    def begin(s) -> None:
         row = s.query(OsmCountry).filter_by(alpha3=alpha3).one_or_none() or OsmCountry(alpha2=alpha2, alpha3=alpha3)
         row.alpha2 = alpha2
         row.status = "ingesting"
@@ -274,6 +273,14 @@ def ingest_country(
         row.error = None
         s.add(row)
 
+    store.create_lane("osm")
+    with store.lane_session("osm") as s:
+        # Row 1365: a country already read stays read until the new file is known to hold it. A bad file used to leave it "failed", all
+        # its objects still there.
+        stands = s.query(OsmCountry.status).filter_by(alpha3=alpha3).scalar() == "complete"
+        if not stands:
+            begin(s)
+
     border_blob: bytes | None = None
     locations = None  # made inside the try: a bad OO_OSM_LOCATION_INDEX or an unwritable work directory must end the row "failed", named
     try:
@@ -287,8 +294,10 @@ def ingest_country(
         kept_nodes = _IdSet()
         kept_ways = _IdSet()
         with store.lane_session("osm") as s:
+            begin(s)
             _clear_derived(s, alpha3)
             s.execute(delete(osm_objects_table).where(osm_objects_table.c.country_alpha3 == alpha3))
+        stands = False
         batch: list[dict] = []
         shared: dict[str, dict] = {}
 
@@ -388,20 +397,21 @@ def ingest_country(
         if locations is not None:
             locations.close()
         report.seconds = round(time.monotonic() - t0, 3)
-        with store.lane_session("osm") as s:
-            row = s.query(OsmCountry).filter_by(alpha3=alpha3).one()
-            row.status = report.status
-            row.finished_at = datetime.now(UTC)
-            row.ingest_seconds = report.seconds
-            row.counts_json = json.dumps(report.counts, sort_keys=True)
-            row.blob_json = json.dumps(report.blob, sort_keys=True)
-            row.border_json = json.dumps(report.border, sort_keys=True)
-            row.relation_id = report.border.get("relation_id")
-            # Kept only for a cut that finished: a daily update places an object by it, and a failed cut is refused by every reader.
-            row.border_rings = border_blob if report.status == "complete" else None
-            row.error = report.error
-            if report.name:
-                row.name = report.name
+        if not stands:  # else the cut never began: the error goes on to the caller, and the country stands as it did
+            with store.lane_session("osm") as s:
+                row = s.query(OsmCountry).filter_by(alpha3=alpha3).one()
+                row.status = report.status
+                row.finished_at = datetime.now(UTC)
+                row.ingest_seconds = report.seconds
+                row.counts_json = json.dumps(report.counts, sort_keys=True)
+                row.blob_json = json.dumps(report.blob, sort_keys=True)
+                row.border_json = json.dumps(report.border, sort_keys=True)
+                row.relation_id = report.border.get("relation_id")
+                # Kept only for a cut that finished: a daily update places an object by it, and a failed cut is refused by every reader.
+                row.border_rings = border_blob if report.status == "complete" else None
+                row.error = report.error
+                if report.name:
+                    row.name = report.name
     if report.status == "complete":
         # The "Places" facet and the geocoder read an index, never the rows on a keystroke
         # (src/osm/places.py). Built from what was just written; a failure is logged and the

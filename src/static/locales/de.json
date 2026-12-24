@@ -9848,5 +9848,8 @@
   "The reading of this country did not finish. Continue the reading, then update.": "Das Einlesen dieses Landes wurde nicht abgeschlossen. Setzen Sie das Einlesen fort und aktualisieren Sie dann.",
   "There is not enough free disk to read this country. Free some space, then read it.": "Der freie Speicherplatz reicht nicht, um dieses Land einzulesen. Geben Sie Speicherplatz frei und lesen Sie es dann ein.",
   "The search and the map of this country are ready.": "Die Suche und die Karte dieses Landes sind bereit.",
-  "Preparing the search and the map of {country}": "Suche und Karte werden vorbereitet: {country}"
+  "Preparing the search and the map of {country}": "Suche und Karte werden vorbereitet: {country}",
+  "Read from the start": "Von vorn einlesen",
+  "Stopped before everything was removed. Press \"Remove what was read\" again to finish.": "Angehalten, bevor alles entfernt war. Drücken Sie erneut „Eingelesenes entfernen“, um es abzuschließen.",
+  "This country holds recorded changes, so it is not removed here. Read it again to finish it.": "Dieses Land enthält aufgezeichnete Änderungen und wird deshalb hier nicht entfernt. Lesen Sie es erneut ein, um es abzuschließen."
 }

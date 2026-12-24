@@ -9848,5 +9848,8 @@
   "The reading of this country did not finish. Continue the reading, then update.": "该国家/地区的读取尚未完成。请先继续读取，再更新。",
   "There is not enough free disk to read this country. Free some space, then read it.": "磁盘可用空间不足，无法读取该国家/地区。请先释放空间，再读取。",
   "The search and the map of this country are ready.": "该国家/地区的搜索和地图已准备好。",
-  "Preparing the search and the map of {country}": "正在准备{country}的搜索和地图"
+  "Preparing the search and the map of {country}": "正在准备{country}的搜索和地图",
+  "Read from the start": "从头读取",
+  "Stopped before everything was removed. Press \"Remove what was read\" again to finish.": "在全部删除之前已停止。请再次点击“删除已读取的部分”以完成。",
+  "This country holds recorded changes, so it is not removed here. Read it again to finish it.": "该国家/地区包含已记录的变更，因此不会在此处删除。请重新读取以完成。"
 }

@@ -46,9 +46,11 @@ function build(lang) {
   const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;");
   const ooIsoDate = (s) => String(s).slice(0, 10);
   const _osmLaneByA3 = () => build.lane;
+  // The country's pill alone: the buttons and the estimate beside it are tests/osm_read_cell_node_test.js's.
+  const cell = "const _osmUpdating = []; function _osmPickLaneCell(r) { return _osmReadPill(r, _osmLaneByA3()[r.alpha3], null, OOI18N.t, OOI18N.tf); }";
   const body = [
     extract("ooOsmUpdated", CORE), extract("ooOsmUpdatesClause", CORE), extract("ooOsmUpdatesHtml", CORE),
-    extract("_osmPickLaneCell", MAP), extract("_osmVintageHead", MAP), extract("_osmCardDate", ANA),
+    extract("_osmReadPill", MAP), cell, extract("_osmVintageHead", MAP), extract("_osmCardDate", ANA),
     "return { _osmPickLaneCell, _osmVintageHead, _osmCardDate, ooOsmUpdatesClause };",
   ].join("\n");
   return new Function("window", "OOI18N", "esc", "ooIsoDate", "_osmLaneByA3", body)(window, window.OOI18N, esc, ooIsoDate, _osmLaneByA3);

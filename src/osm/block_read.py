@@ -610,7 +610,17 @@ def forget(alpha3: str) -> None:
     _Work(data_dir() / "osm_work", alpha3).remove()
 
 
-def _all_lost(counts: dict[str, Any], lost_key: str, holder: str) -> bool:
+def tracked(s, alpha3: str) -> bool:
+    """The country was read before and has changes on record (daily files, or its history): those are not found again by reading a file."""
+    from src.osm.lane_models import OsmDiffRun, OsmHistoryCut, OsmTagChange
+
+    return any(
+        s.query(col).filter(col == alpha3).first() is not None
+        for col in (OsmDiffRun.alpha3, OsmTagChange.country_alpha3, OsmHistoryCut.alpha3)
+    )
+
+
+def all_lost(counts: dict[str, Any], lost_key: str, holder: str) -> bool:
     """Everything ``counts`` says is stored with ``holder`` is going: counted as lost. True when there was an entry."""
     entry = (counts.get("shared") or {}).pop(holder, None)
     if entry is None:
@@ -628,12 +638,14 @@ def clear(alpha3: str, *, stopping: Callable[[], bool] = lambda: False) -> int:
     from src.osm.lane_models import OsmCountry
     from src.versioned import store
 
-    with lane_work(), store.lane_session("osm") as s:
+    with lane_work(stopping), store.lane_session("osm") as s:
         row = s.query(OsmCountry).filter_by(alpha3=alpha3).one_or_none()
         if row is None:
             return 0
         if row.status == "complete":
             raise ReadRefused("this country is read; only a read that did not finish can be removed here")
+        if tracked(s, alpha3):
+            raise ReadRefused("this country holds recorded changes, so it is not removed here")
         _clear_derived(s, alpha3)
         # The place reached goes with the first of them: a removal that stops half way must not leave a read that seems to go on.
         blob = _loads(row.blob_json)
@@ -641,15 +653,15 @@ def clear(alpha3: str, *, stopping: Callable[[], bool] = lambda: False) -> int:
         row.blob_json = json.dumps(blob, sort_keys=True) if blob else None
         for other in s.query(OsmCountry).filter(OsmCountry.alpha3 != alpha3):
             counts, blob = _loads(other.counts_json), _loads(other.blob_json)
-            if _all_lost(counts, "missing", alpha3):
+            if all_lost(counts, "missing", alpha3):
                 other.counts_json = json.dumps(counts, sort_keys=True)
-            if isinstance(blob.get(STATE_KEY), dict) and _all_lost(blob[STATE_KEY], "lost", alpha3):
+            if isinstance(blob.get(STATE_KEY), dict) and all_lost(blob[STATE_KEY], "lost", alpha3):
                 other.blob_json = json.dumps(blob, sort_keys=True)
     removed = 0
     while True:
         if stopping():
             raise ReadStopped
-        with lane_work(), store.lane_session("osm") as s:
+        with lane_work(stopping), store.lane_session("osm") as s:
             n = runner(s)(
                 "DELETE FROM osm_objects WHERE id IN (SELECT id FROM osm_objects WHERE country_alpha3 = ? LIMIT 20000)", (alpha3,)
             ).rowcount
@@ -785,7 +797,7 @@ def read_country(
             state["border"] = facts
         facts = state["border"]
         rings = bytes.fromhex(facts["rings_hex"])
-        with lane_work(), store.lane_session("osm") as s:
+        with lane_work(stopping), store.lane_session("osm") as s:
             row = s.query(OsmCountry).filter_by(alpha3=alpha3).one_or_none() or OsmCountry(alpha2=alpha2, alpha3=alpha3)
             if not state["renewal"]:
                 # A first read (or one after a failure): hidden from every reader until it ends.
@@ -831,17 +843,19 @@ def read_country(
                 for req, frames in pool.answers(requests, stopping):
                     if free_disk(work_dir) < KEEP_FREE + 2 * sum(len(p) for _t, p in frames):
                         raise DiskFull(DISK_FULL)
-                    _commit_piece(state, kind, req["end"], frames, alpha3, work, save)
+                    _commit_piece(state, kind, req["end"], frames, alpha3, work, save, stopping)
                     tell("read", req["end"], file["bytes"], sum(state["counts"].get(k, 0) for k in T.KINDS))
             # The kind is finished: in a second read, what is stored past the last id of this file is gone.
-            with lane_work(), store.lane_session("osm") as s:
+            with lane_work(stopping), store.lane_session("osm") as s:
                 if state["renewal"]:
                     _renew(state, s, kind, [], alpha3, None)
                 state["kind"], state["last_id"] = kind + 1, None
                 save(s.query(OsmCountry).filter_by(alpha3=alpha3).one())
         if _file_facts(path, hdr.replication_sequence) != file:
             raise FileChanged("the file changed while it was being read; read it again")
-        _finish(state, alpha3, path, hdr, rings, report, spent())
+        _finish(state, alpha3, path, hdr, rings, report, spent(), stopping)
+    except LaneStopped:
+        raise ReadStopped from None
     except ReadStopped:
         raise
     except Exception as exc:
@@ -900,7 +914,7 @@ def runner(s) -> Callable[..., Any]:
     return run
 
 
-def _commit_piece(state: dict[str, Any], kind: int, end: int, frames, alpha3: str, work: _Work, save) -> None:
+def _commit_piece(state: dict[str, Any], kind: int, end: int, frames, alpha3: str, work: _Work, save, stopping: Callable[[], bool]) -> None:
     """The work files first, then the rows, the counts and the place reached, in one transaction."""
     from src.osm.lane_models import OsmCountry
     from src.versioned import store
@@ -921,7 +935,7 @@ def _commit_piece(state: dict[str, Any], kind: int, end: int, frames, alpha3: st
     if kind != RELATION:
         work.add("kept_nodes" if kind == NODE else "kept_ways", array("q", sorted(kept)).tobytes())
     work.flush()
-    with lane_work(), store.lane_session("osm") as s:
+    with lane_work(stopping), store.lane_session("osm") as s:
         if state["renewal"]:
             if last is not None:
                 _renew(state, s, kind, rows, alpha3, last)
@@ -936,7 +950,7 @@ def _commit_piece(state: dict[str, Any], kind: int, end: int, frames, alpha3: st
         save(s.query(OsmCountry).filter_by(alpha3=alpha3).one())
 
 
-def _finish(state: dict[str, Any], alpha3: str, path: Path, hdr, rings: bytes, report: IngestReport, seconds: float) -> None:
+def _finish(state: dict[str, Any], alpha3: str, path: Path, hdr, rings: bytes, report: IngestReport, seconds: float, stopping: Callable[[], bool]) -> None:
     from src.osm.ingest import _country_name
     from src.osm.lane_models import OsmCountry
     from src.versioned import store
@@ -954,7 +968,7 @@ def _finish(state: dict[str, Any], alpha3: str, path: Path, hdr, rings: bytes, r
     if state["renewal"]:
         report.blob["changes"] = state["changes"]
     report.name = _country_name(facts["relation_id"])
-    with lane_work(), store.lane_session("osm") as s:
+    with lane_work(stopping), store.lane_session("osm") as s:
         _drop(runner(s), state["delete_last"])
         row = s.query(OsmCountry).filter_by(alpha3=alpha3).one()
         row.status, row.error = "complete", None

@@ -400,7 +400,7 @@ def test_the_reader_process_is_given_no_key_and_no_environment(osm_lane_dir, sma
     assert calls and sent
     for argv, kw in calls:
         assert argv[1:3] == ["-I", "-S"] and argv[3].endswith("block_child.py") and len(argv) == 4
-        assert not any(k.startswith("OO_") for k in kw["env"])
+        assert [k for k in kw["env"] if "OO_" in k] == []
         assert "a-secret-only-the-app-has" not in " ".join([*argv, *kw["env"].values()])
     assert not any(b"a-secret-only-the-app-has" in b for b in sent)
 
@@ -644,3 +644,26 @@ def test_the_indexes_stop_before_the_disk_is_full_and_the_read_stands(osm_lane_d
 def test_a_large_answer_needs_its_own_room_on_the_disk(osm_lane_dir, small_pieces):
     with pytest.raises(B.DiskFull):
         B.read_country(_file(osm_lane_dir), "ZZ", free_disk=lambda p: B.KEEP_FREE + 10)
+
+
+# --------------------------------------------------------------------------- #
+#  the older ways in and out
+# --------------------------------------------------------------------------- #
+def test_a_whole_cut_from_a_file_without_the_country_leaves_a_finished_one_as_it_was(osm_lane_dir):
+    path = _file(osm_lane_dir)
+    B.read_country(path, "ZZ")
+    before, rows = _country(), _rows()
+    bad = _file(osm_lane_dir, "bad.osm.pbf", relations=G.LANE_RELATIONS)
+    with pytest.raises(BorderError):
+        ingest.ingest_country(bad, "ZZ", reader="python")
+    assert _country() == before and _rows() == rows
+
+
+def test_a_panic_wipe_ends_the_readers():
+    """They hold the extract and their work files open, and Windows deletes no open file."""
+    from src.safety import panic
+    from tests.js_source_helper import python_function_source
+
+    body = python_function_source(Path(panic.__file__).read_text(encoding="utf-8"), "_close_database_now")
+    told, found = body.index("stop_jobs_and_close(0.0)"), body.index('sys.modules.get("src.osm.block_read")')
+    assert told < found < body.index("kill_live_readers()"), "a reader could be started again after it was ended"
