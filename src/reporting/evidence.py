@@ -551,6 +551,15 @@ def build_manifest(
         scope = {**scope, "match_count": scope.get("match_count", len(items))}
         if scope.get("complete") is not True or not _same_count(scope["match_count"], len(items)):
             raise ScopeIncomplete("refused: an evidence bundle is built only from every article its scope matched")
+    # Row 1263: the app's JSON boundary rewrites country codes to their wire form (alpha-3, src/api/country_wire.py) on
+    # the way out. A bundle signed over the inside form ("fr") but sent in the wire form ("FRA") fails its own check, so
+    # every part of the manifest is put in its wire form BEFORE it is hashed and signed; the boundary then finds nothing
+    # to rewrite. Items carry no country field today; they go through too, so a future one cannot reopen this.
+    from src.api.country_wire import to_wire
+
+    items = [to_wire(it) for it in items]
+    dossier = to_wire(dossier) if dossier is not None else None
+    scope = to_wire(scope) if scope is not None else None
     leaves = [_leaf(it) for it in items]
     merkle_root = compute_merkle_root(leaves) if leaves else None
     manifest: dict = {
@@ -605,6 +614,45 @@ def _same_count(stated: object, actual: int) -> bool:
     return type(stated) is int and stated == actual
 
 
+#: The verdict for a bundle written by a 0.6.0 build whose country codes were rewritten after signing (row 1263).
+SIGNED_BEFORE_ROW_1263 = (
+    "signature does not match as sent, but matches with its country codes in the form they were signed in: a known "
+    "fault of 0.6.0 dossier exports (row 1263), not by itself a sign of tampering; re-export and verify on 0.7.0"
+)
+
+
+def _codes_as_signed_before_row1263(payload):
+    """``payload`` with each wire-form country code (``FRA``) put back in the inside form a 0.6.0 build signed (``fr``).
+
+    The inverse of :func:`src.api.country_wire.to_wire` on the same fields; a value that is not a recognised code is
+    left as it is. Approximate: a code the wire form cannot give back (``uk`` sent as ``GBR``, ``int``) is read as the
+    usual alpha-2, so such a bundle gets the plain verdict. Used only to NAME the row 1263 fault, never to pass a bundle.
+    """
+    from src.api.country_wire import CODE_FIELDS, CODE_KEYED_FIELDS, CODE_LIST_FIELDS
+    from src.catalog.countries import country_payload_iso2
+
+    def code(v):
+        return (country_payload_iso2(v) or v) if isinstance(v, str) and len(v) == 3 and v.isascii() and v.isupper() else v
+
+    if isinstance(payload, dict):
+        out = {}
+        for k, v in payload.items():
+            if k in CODE_FIELDS and isinstance(v, str):
+                out[k] = code(v)
+            elif k in CODE_LIST_FIELDS and isinstance(v, list):
+                out[k] = [code(x) if isinstance(x, str) else
+                          ({**_codes_as_signed_before_row1263(x), "code": code(x["code"])} if isinstance(x, dict) and "code" in x
+                           else _codes_as_signed_before_row1263(x)) for x in v]
+            elif k in CODE_KEYED_FIELDS and isinstance(v, dict):
+                out[k] = {code(kk): vv for kk, vv in v.items()}
+            else:
+                out[k] = _codes_as_signed_before_row1263(v)
+        return out
+    if isinstance(payload, list):
+        return [_codes_as_signed_before_row1263(v) for v in payload]
+    return payload
+
+
 def verify_bundle(bundle: dict, *, trusted_public_key: str | None = None) -> tuple[bool, str]:
     """Verify a bundle's Merkle root and Ed25519 signature.
 
@@ -650,7 +698,24 @@ def verify_bundle(bundle: dict, *, trusted_public_key: str | None = None) -> tup
     except (KeyError, ValueError, TypeError):
         return False, "malformed signature or public key"
     except InvalidSignature:
-        return False, "signature does not match (manifest altered or wrong key)"
+        # Row 1263 (R1119): a bundle signed before the fix was signed over its country codes' inside form ("fr") and
+        # sent in their wire form ("FRA"). Checked again with the codes read back in the inside form; a match is named
+        # as that known fault, never passed: the bytes as presented are still not the bytes that were signed.
+        # Named only when the presented manifest is EXACTLY the wire form of what was signed: a code added beside its
+        # other spelling, or anything else changed, folds differently and gets the plain verdict.
+        mismatch = (False, "signature does not match (manifest altered or wrong key)")
+        try:
+            from src.api.country_wire import to_wire
+
+            as_signed = _codes_as_signed_before_row1263(manifest)
+            if to_wire(as_signed) != manifest:
+                return mismatch
+            pub.verify(bytes.fromhex(bundle["signature"]), canonical_bytes(as_signed))
+        except ImportError:  # an offline checker without the app's web layer: the plain verdict, never a traceback
+            return mismatch
+        except (InvalidSignature, KeyError, ValueError, TypeError):
+            return mismatch
+        return False, SIGNED_BEFORE_ROW_1263
 
     # 3. Row 1135 (R1078): the counts the manifest states must describe the items it carries. ``item_count`` has
     # always been written as the number of items, so a bundle made before this check still passes it (an altered

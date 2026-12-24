@@ -113,7 +113,7 @@ assert.ok(vu.includes("none of its names names the country its code says"), vu);
 // Row 1150: the conflict rail. GED and Candidate apart, Candidate labelled preliminary, deaths as a range with the
 // events without a figure counted, the release and its licence line visible, the caveat visible, never one number.
 const LIC = "Source: UCDP Georeferenced Event Dataset (GED) Global version 26.1, Uppsala Conflict Data Program (ucdp.uu.se), CC BY 4.0.";
-const conflict = {key: "conflict", joined: true, country, count: 3, datasets: [
+const conflict = {key: "conflict", joined: true, country, events_by_dataset: {ged: 30}, datasets: [
   {dataset: "ged", held: true, status: "final", version: "26.1", loaded_at: "2026-12-18T10:00:00", attribution: LIC,
    events: 30, first: "1989-01-03", last: "2025-12-30", by_violence_type: {1: 20, 3: 10},
    deaths: {low: 100, best: 140, high: 300, events_without: 2},
@@ -134,7 +134,10 @@ assert.ok(vk.includes(LIC), "the licence line is visible with the rows");
 assert.ok(/class="card-caveat small">These are reports coded by one project/.test(hc), hc);
 assert.ok(vk.includes("Candidate (preliminary) Not loaded on this machine"), vk);
 assert.ok(!hc.includes("<b>X</b>"), "server text is escaped");
-assert.ok(R._dossierRailCount(conflict, t, tf) === "3 events");
-assert.ok(R._dossierRailCount({...conflict, count: 0}, t, tf) === null, "no event is a gap, never a 0");
+// Row 1264: each dataset's count apart, never the sum (3).
+assert.ok(R._dossierRailCount(conflict, t, tf) === "GED (final): 30 events", R._dossierRailCount(conflict, t, tf));
+const both = R._dossierRailCount({...conflict, events_by_dataset: {ged: 30, candidate: 12}}, t, tf);
+assert.ok(both === "GED (final): 30 events · Candidate (preliminary): 12 events" && !both.includes("42"), both);
+assert.ok(R._dossierRailCount({...conflict, events_by_dataset: {}}, t, tf) === null, "no event is a gap, never a 0");
 
 console.log("all checks passed");

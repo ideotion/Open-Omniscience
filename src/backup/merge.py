@@ -4267,6 +4267,12 @@ def _merge_steps() -> tuple[tuple[str, Callable[..., None]], ...]:
     )
 
 
+#: ASCII-only case fold, as SQLite folds identifiers (``str.lower`` also folds non-ASCII).
+_ASCII_LOWER = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
+#: Handled tables whose handler looks them up ignoring ASCII case (``_has_table_nocase``).
+_NOCASE_HANDLED = frozenset({"conflict_datasets", "conflict_events"})
+
+
 def _unmerged_tables(con: sqlite3.Connection) -> tuple[dict[str, int], list[str]]:
     """Tables present in the incoming corpus that no handler covered.
 
@@ -4285,6 +4291,12 @@ def _unmerged_tables(con: sqlite3.Connection) -> tuple[dict[str, int], list[str]
         "AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'article_fts%'",
     ):
         if name in _MERGE_HANDLED or name in _MERGE_IGNORED:
+            continue
+        # Row 1206: the conflict handler finds its tables as SQLite resolves names, ignoring
+        # ASCII case, so a table stored as ``Conflict_Events`` is carried and must not also be
+        # listed here. Only those two: every other handler checks for its table by exact case
+        # and skips a differently-cased one, which therefore still belongs in this report.
+        if name.translate(_ASCII_LOWER) in _NOCASE_HANDLED:
             continue
         if not _SAFE_TABLE_NAME.fullmatch(name):
             rejected.append(name)
@@ -8634,6 +8646,15 @@ def _tally_or_none(value):
     return value if all(type(v) is int and 0 <= v <= MAX_COUNT for v in got.values()) else None
 
 
+def _has_table_nocase(con: sqlite3.Connection, schema: str, name: str) -> bool:
+    """Whether ``schema`` holds table ``name`` as SQLite resolves it, ASCII case ignored (row 1206); schema is a literal."""
+    if schema not in ("main", "inc"):
+        raise ValueError("a conflict table is looked up in the main or the incoming schema only")
+    return bool(con.execute(
+        f"SELECT 1 FROM {schema}.sqlite_master WHERE type = 'table' AND name = ? COLLATE NOCASE", (name,)  # noqa: S608  # nosec B608 # schema checked against two literals
+    ).fetchone())
+
+
 def _merge_conflict_events(con, batch_id, results) -> None:
     """UCDP's conflict events (row 1149, 0.8 row A): each dataset's LIVE release is carried when this library holds none.
 
@@ -8651,11 +8672,18 @@ def _merge_conflict_events(con, batch_id, results) -> None:
 
     def note(reason: str) -> None:  # bounded by the fixed reasons, however many rows a forged table repeats
         notes[reason] = notes.get(reason, 0) + 1
-    if not (
-        _inc_has_table(con, "conflict_datasets") and _inc_has_table(con, "conflict_events")
-        and _local_has_table(con, "conflict_datasets") and _local_has_table(con, "conflict_events")
-    ):
+    # Row 1206: looked up as SQLite resolves a name (ASCII case ignored), so a table stored as "Conflict_Events" is read,
+    # never skipped; and a backup holding only one of the two tables is named in the report, never passed over in silence.
+    inc_has = [_has_table_nocase(con, "inc", t) for t in ("conflict_datasets", "conflict_events")]
+    local_has = [_has_table_nocase(con, "main", t) for t in ("conflict_datasets", "conflict_events")]
+    if not any(inc_has):
         results["conflict_events"] = d  # a backup written before the tables existed carries none
+        return
+    if not all(inc_has) or not all(local_has):
+        d.deferred += 1
+        d.note = ("incoming conflict events were not carried: the backup holds only one of the two conflict tables"
+                  if not all(inc_has) else "incoming conflict events were not carried: this library lacks a conflict table")
+        results["conflict_events"] = d
         return
     local = {r[0]: r[1] for r in _q(con, "SELECT dataset, version FROM main.conflict_datasets")}
     # Text read as bytes and decoded strictly here: a value that is not UTF-8 would otherwise abort the whole restore.
