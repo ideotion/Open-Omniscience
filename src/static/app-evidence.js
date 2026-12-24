@@ -97,9 +97,9 @@
       if (typeof plan.reading_sha256 === "string" && /^[0-9a-f]{64}$/.test(plan.reading_sha256)) expected.reading_sha256 = plan.reading_sha256;
       // row 1319: and the dossier's own part of the file (its names, totals, places)
       if (typeof plan.dossier_sha256 === "string" && /^[0-9a-f]{64}$/.test(plan.dossier_sha256)) expected.dossier_sha256 = plan.dossier_sha256;
-      // and the key the review named, or that it said one would be made
+      // row 1332: and the key the review named, or that it said one would be made, or that the file there cannot be used
       const signer = plan.signer || {};
-      if (signer.state === "none") expected.signer = "none";
+      if (signer.state === "none" || signer.state === "unreadable") expected.signer = signer.state;
       else if (typeof signer.ed25519_pub === "string" && /^[0-9a-f]{64}$/.test(signer.ed25519_pub)) expected.signer = signer.ed25519_pub;
       return Object.assign({}, scope, {expected});
     }

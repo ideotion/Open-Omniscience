@@ -25,6 +25,7 @@ from src.reporting.evidence import (
     BUNDLE_VERSION,
     ITEM_FIELDS,
     ScopeIncomplete,
+    SigningKeyThere,
     build_manifest,
     load_or_create_signing_key,
     public_key_hex,
@@ -80,8 +81,9 @@ class EvidenceExpected(BaseModel):
     reading_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
     # row 1319: the SHA-256 of an item's dossier block (``dossier_sha256`` of the plan), which is signed beside its articles
     dossier_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
-    # the key the review said would sign: its public half, or "none" when it said one would be made at the save
-    signer: str | None = Field(default=None, pattern=r"^(none|[0-9a-f]{64})$")
+    # row 1332: the key the review said would sign: its public half, "none" when it said one would be made at the save, or
+    # "unreadable" when it said the key file there cannot be used
+    signer: str | None = Field(default=None, pattern=r"^(none|unreadable|[0-9a-f]{64})$")
 
 
 
@@ -394,12 +396,12 @@ def _count_articles_and_sources(db, ids: list[int]) -> tuple[int, int]:
 KEY_UNUSABLE = "refused: the evidence signing key could not be used, so nothing was signed and no new key was made: "
 
 
-def _signing_key():
+def _signing_key(*, only_new: bool = False):
     """This install's evidence key, or a 409 naming why it cannot be used (never a bare 500).
 
     Raised before anything is signed or written, and the loader never makes a key over a file that is there (row 1199)."""
     try:
-        return load_or_create_signing_key()
+        return load_or_create_signing_key(only_new=only_new)
     except (ValueError, OSError, UnsupportedAlgorithm) as exc:
         # a key file that is there but unusable: say so, instead of a bare 500 (the review
         # screen names this state before the person gets here)
@@ -422,7 +424,12 @@ def _sign(articles, *, case_name: str | None, dossier: dict | None = None, scope
     if named is not None and named != ("none" if key is None else public_key_hex(key)):
         raise HTTPException(status_code=409, detail=SIGNER_CHANGED)
     manifest = build_manifest(articles, case_name=case_name, dossier=dossier, scope=scope, listed=listed)
-    return sign_manifest(manifest, key if key is not None else _signing_key())
+    if key is None:
+        try:
+            key = _signing_key(only_new=named == "none")  # one put there while the articles were read is not the one named
+        except SigningKeyThere:
+            raise HTTPException(status_code=409, detail=SIGNER_CHANGED) from None
+    return sign_manifest(manifest, key)
 
 
 def _signed_scope(db, ids: list[int], scope: dict | None, case_name: str | None, *, listed: dict | None = None,

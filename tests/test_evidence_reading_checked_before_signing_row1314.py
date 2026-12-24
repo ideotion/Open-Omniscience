@@ -178,3 +178,49 @@ def test_only_the_key_the_review_named_signs(key_path):  # noqa: F811
         fresh = client.post("/api/reports/evidence/plan", json=body).json()
         ok = client.post("/api/reports/evidence", json={**body, "expected": named(fresh)})
         assert ok.status_code == 200 and ok.json()["public_key"] == fresh["signer"]["ed25519_pub"]
+
+
+def test_a_key_put_there_while_the_articles_are_read_never_signs_for_a_review_that_said_none(key_path, monkeypatch):  # noqa: F811
+    from src.api import reporting
+    from src.reporting import evidence as ev
+
+    marker = "sg" + uuid.uuid4().hex[:10]
+    _seed(marker, _WORDS)
+    body = {"query": marker}
+    real = reporting.build_manifest
+
+    def slow(*a, **k):
+        out = real(*a, **k)
+        ev.load_or_create_signing_key()  # another program's, or a restore's
+        return out
+
+    with TestClient(app) as client:
+        plan = client.post("/api/reports/evidence/plan", json=body).json()
+        assert plan["signer"]["state"] == "none"
+        monkeypatch.setattr(reporting, "build_manifest", slow)
+        r = client.post("/api/reports/evidence", json={**body, "expected": {**_expected(plan), "signer": "none"}})
+        assert r.status_code == 409 and r.json()["detail"] == evidence_scope.SIGNER_CHANGED, r.text
+        key_path.unlink()
+        assert client.post("/api/reports/evidence", json=body).status_code == 200, "a caller that names none is not checked"
+
+
+def test_a_key_that_replaces_an_unreadable_one_after_the_review_never_signs_unseen(key_path):  # noqa: F811
+    from src.reporting import evidence as ev
+
+    marker = "sg" + uuid.uuid4().hex[:10]
+    _seed(marker, _WORDS)
+    body = {"query": marker}
+    key_path.parent.mkdir(parents=True, exist_ok=True)
+    key_path.write_bytes(b"not a key")
+    with TestClient(app) as client:
+        plan = client.post("/api/reports/evidence/plan", json=body).json()
+        assert plan["signer"]["state"] == "unreadable"
+        save = {**body, "expected": {**_expected(plan), "signer": "unreadable"}}
+        still = client.post("/api/reports/evidence", json=save)
+        assert still.status_code == 409 and still.json()["detail"] != evidence_scope.SIGNER_CHANGED, "the unusable key is named as that"
+        key_path.unlink()  # moved aside, as the review says
+        gone = client.post("/api/reports/evidence", json=save)
+        assert gone.status_code == 409 and gone.json()["detail"] == evidence_scope.SIGNER_CHANGED and not key_path.exists()
+        ev.load_or_create_signing_key()  # or another one restored
+        other = client.post("/api/reports/evidence", json=save)
+        assert other.status_code == 409 and other.json()["detail"] == evidence_scope.SIGNER_CHANGED
