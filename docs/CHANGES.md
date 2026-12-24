@@ -96,6 +96,17 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
   (`scripts/osm_ingest.py`) does not check the passphrase the first time. With a mistyped one it makes a map file the
   app cannot open: delete `osm.db` in the data folder and run the script again; your library is untouched. If you
   chose another folder for your data, set `OO_DATA_DIR` to it when you run the script.
+- **A press can be lost if the page closes at once** (row 1491): If you press airplane mode or confirm the emergency
+  wipe and close the page or the browser at that very moment while the app is busy, the press can be lost: the app
+  stays online, or nothing is erased. Keep the page open until the airplane button shows as on, or until the result of
+  the wipe is shown. Stop collection is not affected. Affected: 0.2.0 to 0.7.0.
+- **Closing the app during an emergency wipe** (row 1358): An emergency wipe that takes longer than 30 seconds is cut
+  short if the app is closed meanwhile with the power button, or by logging out. Files can then be left, and a library
+  that is not encrypted can be left readable. Let the wipe finish before you close the app. Affected: 0.4.0 to 0.7.0.
+- **Temporary mode can leave its folder** (row 1392): `--ephemeral` keeps its data in a temporary folder, which is on
+  disk on most computers, not only in memory, and deletes it when you stop the app with Ctrl-C. Closing the terminal
+  window, or ending the launcher another way, leaves the folder behind (its name starts with oo-ephemeral-). Stop it
+  with Ctrl-C. Affected: 0.2.0 to 0.7.0.
 - **Windows shortcuts after an uninstall** (row 1296): On Windows, the app's own uninstall (from Settings, or by
   declining the legal terms at first launch) leaves the two shortcuts the installer made, Open Omniscience on the
   Desktop and in the Start menu. They point at the removed folder and can be deleted by hand; running install.ps1
