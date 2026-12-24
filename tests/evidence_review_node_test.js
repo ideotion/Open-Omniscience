@@ -40,7 +40,7 @@ function extract(name) {
   return SRC.slice(at, j);
 }
 
-const FNS = ["_evNum", "evidenceLeftOutHtml", "evidenceSaveBody", "_evListChanged", "evidenceMembersHtml", "evidenceDossierHtml", "evidenceReadingHtml", "evidenceReviewHtml", "evidenceDoneHtml", "evidenceScopeRefusal"];
+const FNS = ["_evNum", "evidenceLeftOutHtml", "evidenceSaveBody", "_evListChanged", "_evReadingChanged", "evidenceMembersHtml", "evidenceDossierHtml", "evidenceReadingHtml", "evidenceReviewHtml", "evidenceDoneHtml", "evidenceScopeRefusal"];
 const src =
   "function esc(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\"/g, '&quot;'); }\n" +
   FNS.map(extract).join("\n") + "\n" +
@@ -210,6 +210,9 @@ const DG = "a".repeat(64);
 assert.strictEqual(R.evidenceSaveBody(LS, { articles: 2, ids_sha256: DG }).expected.ids_sha256, DG);
 assert.ok(!("ids_sha256" in R.evidenceSaveBody(LS, { articles: 2, ids_sha256: "<b>" }).expected));
 assert.ok(!("ids_sha256" in R.evidenceSaveBody(LS, { articles: 2 }).expected));
+// row 1314: so does the digest of how the search was read
+assert.strictEqual(R.evidenceSaveBody(SCOPE_Q, { articles: 14, reading_sha256: DG }).expected.reading_sha256, DG);
+assert.ok(!("reading_sha256" in R.evidenceSaveBody(SCOPE_Q, { articles: 14, reading_sha256: "<b>" }).expected));
 // a dossier's save is checked against its review too
 const DS = { dossier_qid: "Q9", lang: "en" };
 assert.deepStrictEqual(R.evidenceSaveBody(DS, { articles: 4, left_out: { quarantined: 1, source_being_deleted: 2 } }).expected,
@@ -221,7 +224,7 @@ console.log("evidence review node test: all checks passed");
 // Row 1178: a save refused because the list changed reads the review again, so the next save sends the current
 // counts; a save of a closed review touches nothing. Run as real code with a stub page and server.
 (async () => {
-  const names = ["_evNum", "_evListChanged", "evidenceScopeRefusal", "evidenceSaveBody", "evidenceSave"];
+  const names = ["_evNum", "_evListChanged", "_evReadingChanged", "evidenceScopeRefusal", "evidenceSaveBody", "evidenceSave"];
   const LC = "refused: the library changed while this was being made (a listed article was removed, set aside or brought back), so the file would not hold what the review showed. Nothing was written; try again.";
   const make = (replies) => {
     const els = { "evidence-status": { textContent: "" }, "evidence-save": { disabled: false, hidden: false } };
@@ -263,6 +266,13 @@ console.log("evidence review node test: all checks passed");
   assert.ok(k.els["evidence-status"].textContent.startsWith("Every listed article is set aside"), k.els["evidence-status"].textContent);
   assert.strictEqual(k.M.plan(), P1);
 
+  // row 1314: another reading of the search is named as that, and the review is read again so it shows the new one
+  k = make([err(409, "refused: how the search is read changed since the review (its NEAR distance, or the forms in other languages it adds), so the file would not say what the review showed. Nothing was written; try again."), P2]);
+  k.M.set({ query: "q" }, P1);
+  await k.M.save();
+  assert.ok(k.els["evidence-status"].textContent.startsWith("How the search is read changed since the review"), k.els["evidence-status"].textContent);
+  assert.ok(k.sent.length === 2 && k.M.plan() === P2 && k.env.painted === 1);
+
   // a search refusal is not re-read
   k = make([err(409, "refused: the library changed while this was being made (an article of the search was removed)")]);
   k.M.set({ query: "q" }, P1);
@@ -298,6 +308,11 @@ assert.ok(rd({ expand: true, expanded_terms: [] }).includes("forms in other lang
 const missed = rd({ expand: true, expanded_terms: [], senses_not_applied: ["bank:Q1"] });
 assert.ok(missed.includes("bank: The sense you chose is not one this word belongs to, so it was ignored.") &&
   missed.includes("forms in other languages added nothing"), "a meaning Search ignored is named in the review, as Search names it");
+// row 1315: the review states the NEAR distance the file will be signed with, expansion on or off
+assert.ok(rd({ expand: true, near: 10, near_in_query: [] }).includes("NEAR distance (words): 10 by default."));
+assert.ok(rd({ expand: false, near: 25, near_in_query: [3, 7] }).includes("NEAR distance (words): 25 by default; given in the search: 3, 7."));
+assert.ok(!rd({ expand: true, near: "<b>" }).includes("NEAR distance"), "a distance that is not a number is not shown");
+assert.ok(rd({ expand: true, near: 10, near_in_query: "junk" }).includes("NEAR distance (words): 10 by default."));
 const letter = rd({ expand: true, expanded_terms: [], not_expanded_single_letter: ["d"] });
 assert.ok(letter.includes("Not widened, because each is a single letter (as in Search): d") &&
   !letter.includes("forms in other languages added nothing"), "a lone letter is named, never hidden behind silence or a false 'no forms'");

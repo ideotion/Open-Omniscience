@@ -93,6 +93,8 @@
         left_out: {quarantined: Number(lo.quarantined) || 0, source_being_deleted: Number(lo.source_being_deleted) || 0}};
       // row 1202: the reviewed set itself, so a swap that keeps the counts is refused too
       if (typeof plan.ids_sha256 === "string" && /^[0-9a-f]{64}$/.test(plan.ids_sha256)) expected.ids_sha256 = plan.ids_sha256;
+      // row 1314: and how the search was read (NEAR distances, added forms), which is signed too
+      if (typeof plan.reading_sha256 === "string" && /^[0-9a-f]{64}$/.test(plan.reading_sha256)) expected.reading_sha256 = plan.reading_sha256;
       return Object.assign({}, scope, {expected});
     }
 
@@ -101,7 +103,14 @@
     function evidenceReadingHtml(plan, t, tf) {
       const r = plan && plan.reading;
       if (!r) return "";
-      if (!r.expand) return `<p class="muted">${esc(t("Other languages are not added, as in Search: only the words as typed are searched."))}</p>`;
+      // row 1315: the NEAR distance is signed with the search, so the review states it: the default, then each distance a
+      // NEAR group in the search gives for itself
+      const near = Number.isInteger(r.near) ? _evNum(r.near) : "";
+      const given = (Array.isArray(r.near_in_query) ? r.near_in_query : []).filter(Number.isInteger).map((n) => _evNum(n)).join(", ");
+      const nearLine = !near ? "" : `<p class="muted">${esc(given
+        ? tf("NEAR distance (words): {n} by default; given in the search: {list}.", {n: near, list: given})
+        : tf("NEAR distance (words): {n} by default.", {n: near}))}</p>`;
+      if (!r.expand) return `<p class="muted">${esc(t("Other languages are not added, as in Search: only the words as typed are searched."))}</p>` + nearLine;
       const terms = (r.expanded_terms || []).map((x) => {
         const langs = x.languages || {};
         // each word isolated (FSI…PDI) so a right-to-left form cannot reorder its neighbours
@@ -129,7 +138,7 @@
         const word = String(pin).replace(/:[^:]*$/, "");
         out += `<p class="muted">${esc("\u2068" + word + "\u2069: " + t("The sense you chose is not one this word belongs to, so it was ignored."))}</p>`;
       });
-      return out;
+      return out + nearLine;
     }
 
     // scope is the selection the file will be written for: the case name it carries is the
@@ -238,7 +247,14 @@
       const d = err && err.detail;
       return !!(err && err.status === 409 && typeof d === "string"
         && (d.indexOf("refused: the library changed while this was being made (a listed article") === 0
-          || d.indexOf("refused: the library changed since the review") === 0));   // row 1214: a search's review
+          || d.indexOf("refused: the library changed since the review") === 0   // row 1214: a search's review
+          || _evReadingChanged(err)));
+    }
+
+    // Row 1314: the search is read another way than its review showed (a new NEAR default, other added forms).
+    function _evReadingChanged(err) {
+      return !!(err && err.status === 409 && typeof err.detail === "string"
+        && err.detail.indexOf("refused: how the search is read changed since the review") === 0);
     }
 
     // Row 1135 (R1078): a search scope too large for one file is refused with its exact count, before anything is
@@ -246,6 +262,7 @@
     // methods appendix has no review step, so a changed list is said as the articles selected, not what a review showed.
     function evidenceScopeRefusal(err, tf, opts) {
       const d = err && err.detail;
+      if (_evReadingChanged(err)) return tf("How the search is read changed since the review (its NEAR distance, or the forms in other languages it adds), so the file would not say what the review showed. Nothing was written; try again.", {});
       if (_evListChanged(err)) {
         return (opts && opts.noReview)
           ? tf("The library changed while this was being made, so the file would not hold the articles you selected. Nothing was written; try again.", {})

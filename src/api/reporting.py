@@ -35,6 +35,7 @@ from src.reporting.evidence_scope import (
     LIST_CHANGED,
     SCOPE_CHANGED,
     SEARCH_CHANGED_SINCE_REVIEW,
+    SEARCH_READING_CHANGED,
     any_stored,
     explicit_ids,
     gate_listed_ids,
@@ -42,6 +43,7 @@ from src.reporting.evidence_scope import (
     iter_articles,
     listed_all_left_out,
     query_scope_ids,
+    reading_sha256,
 )
 from src.reporting.methods import METHODS_SCHEMA, build_methods_markdown
 
@@ -67,6 +69,9 @@ class EvidenceExpected(BaseModel):
     # row 1202: the SHA-256 of the reviewed ids (``ids_sha256`` of the plan); a set that changed while its counts did not
     # is refused too. Optional, so a caller that sends counts only is checked on counts.
     ids_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    # row 1314: the SHA-256 of a search's query and reading (``reading_sha256`` of the plan); a search read another way since
+    # the review (a new NEAR default, other added forms) is refused even when it matches the same articles. Optional, as above
+    reading_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
 
 
 
@@ -187,7 +192,9 @@ def plan_evidence(req: EvidenceRequest, db: Session = Depends(get_db)) -> dict:
         # row 1214: and for a search, whose set can change between the review and the save as a list's can
         **({"ids_sha256": ids_sha256(ids)} if listed is not None or scope is not None else {}),
         # row 1214 (R1101): how the query was read (cross-language expansion and its added forms), as the manifest records it
-        **({"reading": scope["reading"]} if scope is not None else {}),
+        # row 1314: and its digest, so the save signs that reading or is refused
+        **({"reading": scope["reading"], "reading_sha256": reading_sha256(scope["query"], scope["reading"])}
+           if scope is not None else {}),
         "sources": int(n_sources),
         "sources_note": FEEDS_NOT_OUTLETS,
         "item_fields": list(ITEM_FIELDS),
@@ -342,10 +349,15 @@ def _selection(req, db) -> tuple[list[int], dict | None, dict | None]:
         # row 1214 (R1101): the query read as Search read it (cross-language expansion, NEAR, exact), recorded in the scope
         expander, near = _search_reading(req)
         ids = query_scope_ids(db, req.query, expand=expander, near_default=near, exact=req.exact)
+        reading = _reading_record(req, expander, near, field_only=_is_field_only(req.query, near, req.exact))
+        # row 1314: how the query was read is signed too, so it is checked first: a changed NEAR default or changed forms
+        # are named as that, never as a library that changed
+        exp = req.expected
+        if exp is not None and exp.reading_sha256 not in (None, reading_sha256(req.query, reading)):
+            raise HTTPException(status_code=409, detail=SEARCH_READING_CHANGED)
         # row 1214: the save is checked against what the review showed, as a list's is (the search's set, not its count)
         _check_expected(req, ids, {"quarantined": 0, "source_being_deleted": 0}, refused=SEARCH_CHANGED_SINCE_REVIEW)
-        scope = {"query": req.query, "complete": True, "match_count": len(ids),
-                 "reading": _reading_record(req, expander, near, field_only=_is_field_only(req.query, near, req.exact))}
+        scope = {"query": req.query, "complete": True, "match_count": len(ids), "reading": reading}
         return ids, scope, None
     raise HTTPException(status_code=400, detail="Provide article_ids or query.")
 

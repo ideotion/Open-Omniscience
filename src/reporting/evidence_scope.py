@@ -21,6 +21,7 @@ allocations, by tracemalloc, in scripts/evidence_scope_memory.py).
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 from collections.abc import Iterator, Sequence
 
@@ -99,6 +100,12 @@ SEARCH_CHANGED_SINCE_REVIEW = (
     "so the file would not hold what the review showed. Nothing was written; try again."
 )
 
+#: Row 1314: the same query, read another way than the review showed (a new NEAR default, other added forms).
+SEARCH_READING_CHANGED = (
+    "refused: how the search is read changed since the review (its NEAR distance, or the forms in other languages it "
+    "adds), so the file would not say what the review showed. Nothing was written; try again."
+)
+
 
 def query_scope_ids(
     db: Session,
@@ -171,6 +178,13 @@ def explicit_ids(ids: Sequence[int], *, limit: int | None = None) -> list[int]:
 def ids_sha256(ids: Sequence[int]) -> str:
     """Row 1202: the digest of a selection's ids, ascending, comma-joined: what the review showed, as the save checks it."""
     return hashlib.sha256(",".join(str(int(i)) for i in sorted(ids)).encode("ascii")).hexdigest()
+
+
+def reading_sha256(query: str, reading: dict) -> str:
+    """Row 1314: the digest of a search scope's query and how it was read (the manifest's ``reading`` record: NEAR
+    distances, added forms, parts searched as typed), as the review showed it and as the save checks it."""
+    text = json.dumps({"query": query, "reading": reading}, ensure_ascii=True, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(text.encode("ascii")).hexdigest()
 
 
 LISTED_ALL_LEFT_OUT = "listed_all_left_out"

@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-24,reporting,rows 1314/1315: a search's reading is shown and checked before an evidence bundle is signed,shipped,PR pending,src/api/reporting.py src/reporting/evidence_scope.py src/static/app-evidence.js tests/test_evidence_reading_checked_before_signing_row1314.py,"the review gives the digest of the query and its reading and shows the NEAR distances; a save whose reading changed since the review is refused with its own sentence, nothing signed, no key made; three strings x12"
