@@ -84,7 +84,8 @@ def test_url_containing_pipe_is_escaped_in_the_url_column():
     row = rows[0]
     # The literal pipe from the URL must be escaped, not left to break the
     # table's column count.
-    assert "https://example.com/search?q=a\\|b" in row
+    # It stands escaped between two code spans (row 1181), so a backslash before it cannot undo the escape.
+    assert "`https://example.com/search?q=a`\\|`b`" in row
     # Every remaining "|" in the row is a real column delimiter (i.e. not
     # preceded by a backslash) -- a naive split() would otherwise treat the
     # escaped pipe as an extra delimiter and misreport the column count.
