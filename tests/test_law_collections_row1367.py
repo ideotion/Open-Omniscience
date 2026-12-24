@@ -10,6 +10,8 @@ Copyright (C) 2026 Ideotion. GPL-3.0-or-later.
 from __future__ import annotations
 
 import io
+import re
+import subprocess
 import zipfile
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -18,7 +20,14 @@ import pytest
 from sqlalchemy.orm import sessionmaker
 
 from src.database.models import Article, Base, LawDocument, LawRevision
-from src.ingest import CrawlDelayDeferred, FetchFailed, FetchResult, RobotsDisallowed, activate_kill_switch, clear_kill_switch
+from src.ingest import (
+    CrawlDelayDeferred,
+    FetchFailed,
+    FetchResult,
+    RobotsDisallowed,
+    activate_kill_switch,
+    clear_kill_switch,
+)
 from src.law import collect
 from src.law.lists import COLLECTIONS, ListRefusal, german_kind, parse_gii_toc
 from src.versioned import store
@@ -90,7 +99,8 @@ def test_the_genuine_list_is_read_and_its_addresses_are_upgraded_not_changed():
 @pytest.mark.parametrize(
     ("title", "kind"),
     [
-        ("Zivilprozessordnung", "act"), ("Verordnung zur Durchführung des Gesetzes über X", "regulation"),
+        ("Zivilprozessordnung", "act"), ("Bundeshaushaltsordnung", "act"), ("Grundstücksverkehrsordnung", "act"),
+        ("Straßenverkehrs-Zulassungs-Ordnung", "regulation"), ("Geschäftsordnung des Bundesrates", "regulation"), ("Verordnung zur Durchführung des Gesetzes über X", "regulation"),
         ("Gesetz zu dem Abkommen vom 24. September 1997", "act"), ("Bekanntmachung über Bundesmünzen", "regulation"),
         ("Abkommen über Soziale Sicherheit", "treaty"), ("Proklamation des Bundespräsidenten", "other"),
     ],
@@ -356,3 +366,24 @@ def test_a_restore_brings_neither_the_list_nor_the_choice(db):
 
     assert not {"law_collections", "law_list_entries"} & lane_merge._READ_TABLES
     assert set(COLLECTIONS) == {"de-gii"}, "a country is added only with genuine files read for its list and its acts (R1179 (1))"
+
+
+def test_a_law_named_by_what_was_typed_comes_before_one_that_mentions_it(db):
+    collect.read_list(_Site(), KEY, now=T0)
+    titles = [e["title"] for e in collect.entries(db, KEY, q="grundgesetz")["entries"]]
+    assert titles[0] == "Grundgesetz für die Bundesrepublik Deutschland"
+
+
+def test_the_screen_in_node():
+    proc = subprocess.run(  # noqa: S603
+        ["node", str(Path(__file__).with_name("law_collections_node_test.js"))],  # noqa: S607
+        capture_output=True, text=True, encoding="utf-8", check=False, timeout=120,
+    )
+    assert proc.returncode == 0 and "OK" in proc.stdout, proc.stdout + proc.stderr
+
+
+def test_the_screen_offers_the_countries_this_build_can_collect():
+    """The coverage list's "collect its laws" link and the collections it leads to."""
+    js = (Path(__file__).parents[1] / "src" / "static" / "app-living.js").read_text(encoding="utf-8")
+    named = re.search(r"_LAW_COLLECT_COUNTRIES = new Set\(\[([^\]]*)\]\)", js)
+    assert named and set(re.findall(r'"(\w+)"', named.group(1))) == {c.country for c in COLLECTIONS.values()}

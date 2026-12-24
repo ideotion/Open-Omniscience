@@ -1020,6 +1020,8 @@
     // Every country in the dated floor file (all three bases counted and labelled) is in ONE of four states, never a
     // blank: "No eligible source" is a state, the one that says research is owed. Counts and lists only -- a share of the
     // floor would be a coverage claim the report refuses to make. zh is its own line (the standing Q911 emphasis).
+    //: The countries whose publisher's own list of laws this build can read (src/law/lists.py; a test holds the two together).
+    const _LAW_COLLECT_COUNTRIES = new Set(["de"]);
     const _LAW_FLOOR_ORDER = ["tracked", "verified-not-yet-tracked", "unverified", "no-eligible-source", "unchecked"];
     function lawFloorStateWords(state, t) {
       if (state === "tracked") return t("Tracked here");
@@ -1138,7 +1140,8 @@
           + `${contested.has(m.cc) ? " · " + esc(t("contested")) : ""}</span> · ${esc(lawFloorStateWords(stateOf[m.cc], t))}`
           + `${stateOf[m.cc] !== "tracked" && evidence[m.cc] ? ` <span class="muted">(${esc(lawPortalEvidenceWords(evidence[m.cc], t, tf))})</span>` : ""}`
           // Row 1366: a country with nothing tracked had nothing to press. The Law view's own add form opens with it chosen.
-          + `${stateOf[m.cc] === "tracked" ? "" : ` <a href="#" data-on-click="lawAddFor(${esc(JSON.stringify(ooCountryCode(m.cc)))}); return false">${esc(t("add a law"))}</a>`}</div>`).join("");
+          + `${stateOf[m.cc] === "tracked" ? "" : ` <a href="#" data-on-click="lawAddFor(${esc(JSON.stringify(ooCountryCode(m.cc)))}); return false">${esc(t("add a law"))}</a>`
+            + (_LAW_COLLECT_COUNTRIES.has(String(m.cc).toLowerCase()) ? ` · <a href="#" data-on-click="lawCollectShow(); return false">${esc(t("collect its laws"))}</a>` : "")}</div>`).join("");
         const name = typeof ooLangName === "function" ? ooLangName(r.language, r.language) : r.language;
         const openAttr = r.language === "zh" ? " open" : ""; // a flag for the markup, not a language value shown on screen
         return `<details class="living-row"${openAttr}><summary>${ooLangCell(r.language)} ${esc(name)} · `

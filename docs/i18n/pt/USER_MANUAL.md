@@ -3266,6 +3266,29 @@ leu. Por isso os textos das leis acompanhadas ficam fora das palavras em alta, d
 do mapa de um período e dos grupos em alta, e uma linha abaixo dessas visões diz quantos são. Eles
 continuam contando na busca e nos totais de uma palavra.
 
+### Coletar as leis de um país a partir da lista do editor
+
+Alguns editores listam todas as suas leis em um único arquivo. **Governos → Direito → Coletar as leis de um país** pode ler essa lista
+e coletar as leis a partir dela. Nesta versão há um só editor: as leis federais da Alemanha, em
+`www.gesetze-im-internet.de`.
+
+1. **Ler a lista do editor** pede ao editor a sua lista e nada mais. A página mostra então quantas leis a lista nomeia,
+   por tipo. A lista não informa o tipo, por isso o aplicativo o lê no título.
+2. Escolha o que coletar: leis e códigos, tudo o que está listado, ou apenas as leis que você escolher
+   com a busca abaixo. **Começar a coletar** diz o que será pedido e pergunta antes.
+3. A partir daí, cada passagem de coleta lê no máximo 25 leis, até que todas as escolhidas estejam
+   guardadas. Depois, cada lei é relida cerca de uma vez por mês e a lista uma vez por semana. Isso só
+   acontece enquanto o aplicativo coleta e **Leis acompanhadas em cada passagem** está ativado em **Configurações**. **Parar de coletar** encerra a coleta e
+   mantém as leis.
+
+A contagem mostra sempre dois números: as leis guardadas aqui e as que o editor listava no dia em que a
+lista foi lida. Uma lei que não pôde ser lida aparece com o motivo e é pedida de novo um dia depois. Uma
+lei que sai da lista é mantida, e a página não diz que foi revogada.
+
+Os leitores deste aplicativo foram testados com cópias dos arquivos deste editor, nunca com o site real.
+Até você ler uma primeira lei, considere isto não testado. Uma biblioteca restaurada em outro computador
+não pede nada ao editor até você começar a coletar lá.
+
 ### Como funciona o acompanhamento (reaproveita o motor da Wikipedia)
 
 Para cada documento acompanhado, a primeira busca bem-sucedida é a **referência** imutável
@@ -3355,6 +3378,7 @@ a análise de palavras-chave funcionam sobre ele como sobre qualquer outra fonte
 | `GET /api/law/documents/{id}` | um documento com seu histórico de alterações (diffs) |
 | `GET /api/law/changes` | alterações jurídicas recentes (sinalizadas), as mais novas primeiro |
 | `PUT /api/law/documents/{id}/country` | indicar de que país é uma lei que você adicionou (nada é baixado) |
+| `/api/law/collections` | coletar as leis de um país: `GET` o que está listado e guardado; `POST /{key}/list` (lê a lista) e `/{key}/start` (cada um exige `consent: true`), `/{key}/stop`, `/{key}/pick`; `GET /{key}/entries` busca na lista |
 | `POST /api/law/track` | buscar agora todos os documentos vigiados (buscador ético) |
 | `POST /api/law/seed` | (re)semear o catálogo mundial + registrar documentos |
 

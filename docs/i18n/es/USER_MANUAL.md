@@ -3319,6 +3319,29 @@ que la leyó. Por eso los textos de las leyes seguidas quedan fuera de las palab
 las cronologías, del mapa de un periodo y de los grupos en alza, y una línea bajo esas vistas dice
 cuántos son. Siguen contando en la búsqueda y en los totales de una palabra.
 
+### Recopilar las leyes de un país desde la lista del editor
+
+Algunos editores listan todas sus leyes en un archivo. **Gobiernos → Derecho → Recopilar las leyes de un país** puede leer esa lista y
+recopilar las leyes a partir de ella. En esta versión hay un solo editor: las leyes federales de
+Alemania, en `www.gesetze-im-internet.de`.
+
+1. **Leer la lista del editor** pide al editor su lista y nada más. La página muestra entonces cuántas leyes nombra la
+   lista, por tipo. La lista no indica el tipo, así que la aplicación lo lee en el título.
+2. Elija qué recopilar: leyes y códigos, todo lo listado, o solo las leyes que elija con la búsqueda
+   de abajo. **Empezar a recopilar** dice qué se va a pedir y le pregunta antes.
+3. Desde entonces, cada pasada de recopilación lee como máximo 25 leyes, hasta tener todas las
+   elegidas. Después, cada ley se vuelve a leer más o menos una vez al mes y la lista una vez por
+   semana. Solo ocurre mientras la aplicación recopila y **Leyes vigiladas en cada pasada** está activado en **Ajustes**. **Dejar de recopilar** lo
+   termina y conserva las leyes.
+
+El recuento muestra siempre dos números: las leyes guardadas aquí y las que el editor listaba el día
+en que se leyó la lista. Una ley que no se pudo leer aparece con el motivo y se pide de nuevo un día
+después. Una ley que sale de la lista se conserva, y la página no dice que haya sido derogada.
+
+Los lectores de esta aplicación se probaron con copias de los archivos de este editor, nunca con su
+sitio real. Hasta que haya leído una primera ley, considérelo sin probar. Una biblioteca restaurada en
+otro ordenador no pide nada al editor hasta que empiece a recopilar allí.
+
 ### Cómo funciona el seguimiento (reutiliza el motor de Wikipedia)
 
 Para cada documento seguido, la primera obtención correcta es la **base de referencia** inmutable
@@ -3409,6 +3432,7 @@ analítica de palabras clave funcionan sobre él como con cualquier otra fuente.
 | `GET /api/law/documents/{id}` | un documento con su historial de cambios (diffs) |
 | `GET /api/law/changes` | cambios jurídicos recientes (marcados), del más nuevo al más antiguo |
 | `PUT /api/law/documents/{id}/country` | indicar de qué país es una ley que usted añadió (no se descarga nada) |
+| `/api/law/collections` | recopilar las leyes de un país: `GET` lo listado y lo guardado; `POST /{key}/list` (lee la lista) y `/{key}/start` (cada uno requiere `consent: true`), `/{key}/stop`, `/{key}/pick`; `GET /{key}/entries` busca en la lista |
 | `POST /api/law/track` | descargar ahora todos los documentos vigilados (descargador ético) |
 | `POST /api/law/seed` | (re)sembrar el catálogo mundial + registrar documentos |
 

@@ -1119,9 +1119,33 @@
         <button data-on-click="lawAddDocument(this)" style="margin-top:0">Add &amp; track now</button>
         <div id="law-add-msg" class="hint" style="margin-top:8px"></div>
       </section>
+      <!-- Row 1367: collecting a country's laws from the publisher's own list. Drawn by loadLawCollect() (app-gov-law.js). -->
+      <section class="panel" id="law-collect-panel">
+        <h2>Collect a country's laws</h2>
+        <p class="hint">Some publishers list all their laws in one file. This app can read that list, then collect the laws a few at a time. Nothing is asked of the publisher until you press a button here.</p>
+        <div id="law-collect"><div class="muted">Loading…</div></div>
+        <div id="law-collect-find" hidden>
+          <div class="row">
+            <div style="flex:2"><label for="law-collect-q">Search the publisher's list</label>
+              <input type="search" id="law-collect-q" maxlength="200" data-on-key="Enter" data-on-keydown="lawListSearch()"></div>
+            <div style="flex:1;max-width:240px"><label for="law-collect-state">Show</label>
+              <select id="law-collect-state" data-on-change="lawListSearch()">
+                <option value="all">Everything listed</option>
+                <option value="held">Held here</option>
+                <option value="missing">Not held yet</option>
+                <option value="failed">Could not be read</option>
+                <option value="unlisted">No longer listed</option>
+              </select></div>
+          </div>
+          <button class="secondary" data-on-click="lawListSearch()" style="margin-top:0">Search the list</button>
+          <div id="law-collect-entries" style="margin-top:8px"></div>
+        </div>
+        <div id="law-collect-msg" class="hint" role="status" aria-live="polite" style="margin-top:8px"></div>
+      </section>
       <section class="panel">
         <h2>Tracked laws</h2>
         <div style="overflow:auto"><table id="law-docs"></table></div>
+        <div id="law-docs-note" class="hint"></div>
       </section>
       </div><!-- /gov-law -->
 

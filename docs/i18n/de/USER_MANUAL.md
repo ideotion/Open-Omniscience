@@ -3277,6 +3277,30 @@ den Zeitverläufen, der Karte über einen Zeitraum und den steigenden Gruppen en
 Zeile unter diesen Ansichten nennt ihre Zahl. In der Suche und in den Summen eines Wortes zählen sie
 weiterhin.
 
+### Die Gesetze eines Landes aus der Liste des Herausgebers sammeln
+
+Manche Herausgeber führen alle ihre Gesetze in einer Datei auf. **Regierungen → Recht → Die Gesetze eines Landes sammeln** kann eine solche
+Liste einlesen und die Gesetze daraus sammeln. In dieser Version ist das ein Herausgeber: das deutsche
+Bundesrecht auf `www.gesetze-im-internet.de`.
+
+1. **Liste des Herausgebers einlesen** fragt beim Herausgeber nur die Liste an, sonst nichts. Danach zeigt die Seite, wie viele
+   Gesetze die Liste nennt, nach Art. Die Liste gibt die Art nicht an; die App liest sie aus dem Titel.
+2. Wählen Sie, was gesammelt wird: Gesetze und Gesetzbücher, alles auf der Liste oder nur die Gesetze,
+   die Sie mit der Suche darunter auswählen. **Sammeln starten** sagt, was angefragt wird, und fragt Sie vorher.
+3. Danach liest jeder Sammeldurchlauf höchstens 25 Gesetze, bis alle gewählten vorhanden sind. Jedes
+   Gesetz wird dann etwa einmal im Monat neu gelesen, die Liste einmal pro Woche. Das geschieht nur,
+   während die App sammelt und **Beobachtete Gesetze bei jedem Durchlauf** in **Einstellungen** an ist. **Sammeln beenden** beendet es; die Gesetze bleiben.
+
+Es stehen immer zwei Zahlen da: die hier vorhandenen Gesetze und die Gesetze, die der Herausgeber am
+Tag des Einlesens aufführte. Ein Gesetz, das nicht gelesen werden konnte, steht mit dem Grund da und
+wird einen Tag später erneut angefragt. Ein Gesetz, das von der Liste verschwindet, bleibt erhalten,
+und die Seite behauptet nicht, es sei aufgehoben.
+
+Die Leseprogramme dieser App wurden an Kopien der Dateien dieses Herausgebers getestet, nie an seiner
+echten Website. Bis Sie ein erstes Gesetz eingelesen haben, gilt das als ungetestet. Eine auf einem
+anderen Computer wiederhergestellte Bibliothek fragt beim Herausgeber nichts an, bis Sie dort das
+Sammeln starten.
+
 ### Wie die Verfolgung funktioniert (nutzt den Wikipedia-Motor erneut)
 
 Für jedes verfolgte Dokument ist der erste erfolgreiche Abruf die unveränderliche **Basisversion**
@@ -3372,6 +3396,7 @@ Außerdem funktionieren, weil der Rechtstext im einheitlichen Korpus liegt, die 
 | `GET /api/law/documents/{id}` | ein Dokument mit seinem Änderungsverlauf (Diffs) |
 | `GET /api/law/changes` | jüngste (markierte) Rechtsänderungen, neueste zuerst |
 | `PUT /api/law/documents/{id}/country` | angeben, aus welchem Land ein von Ihnen hinzugefügtes Gesetz stammt (es wird nichts abgerufen) |
+| `/api/law/collections` | die Gesetze eines Landes sammeln: `GET` was gelistet und vorhanden ist; `POST /{key}/list` (liest die Liste ein) und `/{key}/start` (beide brauchen `consent: true`), `/{key}/stop`, `/{key}/pick`; `GET /{key}/entries` durchsucht die Liste |
 | `POST /api/law/track` | alle beobachteten Dokumente jetzt abrufen (ethischer Fetcher) |
 | `POST /api/law/seed` | den weltweiten Katalog (neu) einspielen + Dokumente registrieren |
 

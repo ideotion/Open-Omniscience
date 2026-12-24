@@ -405,7 +405,7 @@ def report(session: Session) -> dict:
     out = []
     for coll in COLLECTIONS.values():
         block: dict[str, Any] = {
-            "key": coll.key, "country": coll.country, "jurisdiction": coll.jurisdiction, "publisher": coll.publisher, "host": coll.host,
+            "key": coll.key, "country": coll.country, "language": coll.language, "jurisdiction": coll.jurisdiction, "publisher": coll.publisher, "host": coll.host,
             "list_url": coll.list_url, "licence": _licence(coll), "collecting": False, "scope": "acts", "list_read_at": None,
             "list_tried_at": None, "list_error": None, "paused_until": None, "pause_reason": None, "listed": None,
         }
@@ -481,6 +481,9 @@ def entries(session: Session, key: str, *, q: str = "", state: str = "all", limi
                 "document_id": have["id"] if have else None, "outcome": e.outcome if failed else None, "detail": e.detail if failed else None,
                 "asked_at": _iso(e.asked_at), "unlisted_at": _iso(e.unlisted_at),
             })
+    if words:  # a law whose title starts with what was typed comes before one that only mentions it
+        first = q.strip().casefold()
+        found.sort(key=lambda x: not x["title"].casefold().startswith(first))
     return {"total": len(found), "entries": found[offset : offset + limit]}
 
 

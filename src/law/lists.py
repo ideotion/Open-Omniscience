@@ -57,7 +57,10 @@ class Collection:
 #: regulation). The list itself states no kind. Measured on the 6,155 titles of 2026-12: 14 carry none of these words.
 _DE_KIND_RE = re.compile(
     r"(?P<regulation>\w*verordnung\w*|\w*anordnung\w*|\w*bekanntmachung\w*|\w*satzung\b|\w*richtlinien?\b|\w*erla(?:ß|ss)\b"
-    r"|\w*entscheidung\w*|\w*beschlu(?:ß|ss)\b|\w*vorschrift\w*|\w*formel\w*)"
+    r"|\w*entscheidung\w*|\w*beschlu(?:ß|ss)\b|\w*vorschrift\w*|\w*formel\w*"
+    # an "-ordnung" is an act (Zivilprozessordnung, Insolvenzordnung) except for these, issued under one
+    r"|\w*(?:wahl|approbations|gebühren|prüfungs|ausbildungs|geschäfts|haus|betriebs|signal|kosten|straßen-|verkehrs-|zulassungs-"
+    r"|untersuchungs|lotsen|geheimschutz)ordnung\w*)"
     r"|(?P<act>\w*gesetz(?:e|es|buch|buches|bücher)?\b|\w*ordnung\b)"
     r"|(?P<treaty>\w*abkommen\w*|\w*vertrag\w*|\w*übereinkommen\w*|\w*vereinbarung\w*|\w*protokoll\w*|\w*konvention\w*)",
     re.IGNORECASE,

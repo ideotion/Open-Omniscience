@@ -78,6 +78,7 @@ const src =
   extractConst("_LIVING_WARM_WHY") + "\n" +
   extractConst("_LIVING_TRANSPORT") + "\n" +
   extractConst("_LAW_FLOOR_ORDER") + "\n" +
+  extractConst("_LAW_COLLECT_COUNTRIES") + "\n" +
   extractConst("OO_LAW_DIFF_NOTES") + "\n" +
   "var window = {};\n" +
   // The Q302 display helpers are STUBBED to mark what passed through them: their own

@@ -3377,6 +3377,31 @@ le jour où elle l'a lue. Les textes de loi suivis sont donc écartés des mots 
 chronologies, de la carte sur une période et des groupes en hausse, et une ligne sous ces vues dit
 combien. Ils comptent toujours dans la recherche et dans les totaux d'un mot.
 
+### Collecter les lois d'un pays depuis la liste de l'éditeur
+
+Certains éditeurs listent toutes leurs lois dans un seul fichier. **Gouvernements → Droit → Collecter les lois d'un pays** peut lire une
+telle liste, puis collecter les lois qu'elle nomme. Dans cette version, il y a un seul éditeur : les
+lois fédérales allemandes, sur `www.gesetze-im-internet.de`.
+
+1. **Lire la liste de l'éditeur** demande à l'éditeur sa liste, et rien d'autre. La page montre alors combien de lois la liste
+   nomme, par type. La liste n'indique pas le type : l'application le lit dans le titre.
+2. Choisissez ce qui est collecté : les lois et codes, tout ce qui est listé, ou seulement les lois que
+   vous choisissez avec la recherche en dessous. **Commencer la collecte** dit ce qui sera demandé, et vous pose d'abord
+   la question.
+3. Ensuite, chaque passage de collecte lit au plus 25 lois, jusqu'à ce que toutes les lois choisies
+   soient conservées. Chaque loi est alors relue environ une fois par mois et la liste une fois par
+   semaine. Cela n'a lieu que pendant que l'application collecte et que **Lois suivies à chaque passage** est activé dans
+   **Paramètres**. **Arrêter la collecte** y met fin et garde les lois.
+
+Le décompte montre toujours deux nombres : les lois conservées ici, et celles que l'éditeur listait le
+jour de la lecture. Une loi qui n'a pas pu être lue est affichée avec la raison et redemandée un jour
+plus tard. Une loi qui quitte la liste est conservée, et la page ne dit pas qu'elle a été abrogée.
+
+Les lecteurs de cette application ont été testés sur des copies des fichiers de cet éditeur, jamais sur
+son site réel. Tant que vous n'avez pas lu une première loi, considérez cela comme non testé. Une
+bibliothèque restaurée sur un autre ordinateur ne demande rien à l'éditeur tant que vous n'y lancez pas
+la collecte.
+
 ### Fonctionnement du suivi (réutilise le moteur Wikipédia)
 
 Pour chaque document suivi, la première récupération réussie constitue la **version de référence** immuable
@@ -3466,6 +3491,7 @@ l'analyse des mots-clés s'y appliquent comme à n'importe quelle autre source.
 | `GET /api/law/documents/{id}` | un document avec son historique de modifications (différences) |
 | `GET /api/law/changes` | modifications juridiques récentes (signalées), les plus récentes en premier |
 | `PUT /api/law/documents/{id}/country` | indiquer de quel pays est une loi que vous avez ajoutée (rien n'est téléchargé) |
+| `/api/law/collections` | collecter les lois d'un pays : `GET` ce qui est listé et conservé ; `POST /{key}/list` (lit la liste) et `/{key}/start` (chacun exige `consent: true`), `/{key}/stop`, `/{key}/pick` ; `GET /{key}/entries` cherche dans la liste |
 | `POST /api/law/track` | récupérer maintenant tous les documents surveillés (récupérateur éthique) |
 | `POST /api/law/seed` | (ré)initialiser le catalogue mondial + enregistrer les documents |
 

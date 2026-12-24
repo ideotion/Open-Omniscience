@@ -3417,6 +3417,28 @@ the texts of tracked laws are left out of the trending words, the timelines, the
 period and the rising groups, and a line under those views says how many. They still count in
 search and in a word's totals.
 
+### Collecting a country's laws from the publisher's list
+
+Some publishers list all their laws in one file. **Governments → Law → Collect a country's laws** can read such a list and
+then collect the laws from it. In this version that is one publisher: Germany's federal laws, on
+`www.gesetze-im-internet.de`.
+
+1. **Read the publisher's list** asks the publisher for its list, and for nothing else. The page then shows how many laws
+   the list names, by kind. The list does not state the kind, so the app reads it from the title.
+2. Choose what to collect: acts and codes, everything listed, or only the laws you pick with the
+   search below. **Start collecting** says what will be asked, and asks you first.
+3. From then on, each collection pass reads at most 25 laws, until all the chosen ones are held.
+   Each law is then read again about once a month and the list once a week. This happens only while
+   the app is collecting and **Watched laws on every pass** is on in **Settings**. **Stop collecting** ends it and keeps the laws.
+
+The count always shows two numbers: the laws held here, and the laws the publisher listed on the day
+the list was read. A law that could not be read is shown with the reason and is asked for again a day
+later. A law that leaves the list is kept, and the page does not say that it was repealed.
+
+This app's readers were tested on copies of this publisher's files, never on its live site. Until you
+have read a first law, treat this as untested. A library restored on another computer asks the
+publisher for nothing until you start collecting there.
+
 ### How tracking works (reuses the Wikipedia engine)
 
 For each tracked document, the first successful fetch is the immutable **baseline**
@@ -3506,6 +3528,7 @@ keyword analytics work over it like any other source.
 | `GET /api/law/documents/{id}` | one document with its change history (diffs) |
 | `GET /api/law/changes` | recent (flagged) legal changes, newest first |
 | `PUT /api/law/documents/{id}/country` | state which country a law you added is from (nothing is fetched) |
+| `/api/law/collections` | collecting a country's laws: `GET` what is listed and held; `POST /{key}/list` (reads the list) and `/{key}/start` (each needs `consent: true`), `/{key}/stop`, `/{key}/pick`; `GET /{key}/entries` searches the list |
 | `POST /api/law/track` | fetch all watched documents now (ethical fetcher) |
 | `POST /api/law/seed` | (re)seed the worldwide catalog + register documents |
 

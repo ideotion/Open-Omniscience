@@ -3261,6 +3261,32 @@ aplikasi membacanya. Karena itu teks hukum yang dilacak tidak disertakan dalam k
 tren, garis waktu, peta untuk suatu periode, dan grup yang naik, dan sebuah baris di bawah tampilan
 itu menyebutkan jumlahnya. Teks itu tetap dihitung dalam pencarian dan dalam total sebuah kata.
 
+### Mengumpulkan undang-undang suatu negara dari daftar penerbit
+
+Sebagian penerbit mendaftar semua undang-undangnya dalam satu berkas. **Pemerintah → Hukum → Mengumpulkan undang-undang suatu negara** dapat membaca
+daftar itu, lalu mengumpulkan undang-undang dari sana. Dalam versi ini hanya ada satu penerbit: hukum
+federal Jerman, di `www.gesetze-im-internet.de`.
+
+1. **Baca daftar penerbit** meminta daftar kepada penerbit, dan tidak meminta yang lain. Halaman itu lalu menampilkan
+   berapa undang-undang yang disebut daftar, menurut jenisnya. Daftar tidak menyebutkan jenisnya, jadi
+   aplikasi membacanya dari judul.
+2. Pilih apa yang dikumpulkan: undang-undang dan kitab undang-undang, semua yang ada di daftar, atau
+   hanya yang Anda pilih dengan pencarian di bawahnya. **Mulai mengumpulkan** menyebutkan apa yang akan diminta, dan
+   bertanya dulu kepada Anda.
+3. Sejak itu, setiap putaran pengumpulan membaca paling banyak 25 undang-undang, sampai semua pilihan
+   tersimpan. Setelahnya, tiap undang-undang dibaca lagi kira-kira sebulan sekali dan daftarnya seminggu
+   sekali. Ini hanya terjadi selama aplikasi mengumpulkan dan **Hukum yang dipantau di setiap putaran** aktif di **Pengaturan**. **Berhenti mengumpulkan**
+   menghentikannya dan tetap menyimpan undang-undangnya.
+
+Hitungan selalu menampilkan dua angka: undang-undang yang tersimpan di sini, dan yang didaftar penerbit
+pada hari daftar dibaca. Undang-undang yang tidak dapat dibaca ditampilkan dengan alasannya dan diminta
+lagi sehari kemudian. Undang-undang yang hilang dari daftar tetap disimpan, dan halaman tidak menyatakan
+bahwa itu dicabut.
+
+Pembaca aplikasi ini diuji pada salinan berkas penerbit ini, belum pernah pada situs aslinya. Sampai Anda
+membaca undang-undang pertama, anggap ini belum teruji. Pustaka yang dipulihkan di komputer lain tidak
+meminta apa pun dari penerbit sampai Anda mulai mengumpulkan di sana.
+
 ### Cara kerja pelacakan (memakai ulang mesin Wikipedia)
 
 Untuk setiap dokumen yang dilacak, pengambilan pertama yang berhasil adalah **baseline** yang tidak dapat diubah
@@ -3350,6 +3376,7 @@ analitik kata kunci bekerja atasnya seperti pada sumber lainnya.
 | `GET /api/law/documents/{id}` | satu dokumen beserta riwayat perubahannya (diff) |
 | `GET /api/law/changes` | perubahan hukum terbaru (yang ditandai), terbaru lebih dulu |
 | `PUT /api/law/documents/{id}/country` | menyatakan dari negara mana hukum yang Anda tambahkan (tidak ada yang diunduh) |
+| `/api/law/collections` | mengumpulkan undang-undang suatu negara: `GET` yang terdaftar dan tersimpan; `POST /{key}/list` (membaca daftar) dan `/{key}/start` (keduanya memerlukan `consent: true`), `/{key}/stop`, `/{key}/pick`; `GET /{key}/entries` mencari di daftar |
 | `POST /api/law/track` | ambil semua dokumen yang dipantau sekarang (pengambil etis) |
 | `POST /api/law/seed` | isi (ulang) katalog seluruh dunia + daftarkan dokumen |
 
