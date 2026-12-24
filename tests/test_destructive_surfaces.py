@@ -162,8 +162,8 @@ _EXEMPT_GROUPS: dict[str, tuple[str, ...]] = {
         "diagnostics.keyword_triage.keyword_triage_cancel", "diagnostics.model_bench.model_bench_cancel",
         "diagnostics.p0.p0_validation_cancel", "diagnostics.perception.perception_extract_cancel",
         "diagnostics.release_run.release_run_cancel", "diagnostics.source_tags.source_tags_cancel",
-        "geo.osm_download_pause", "jobs.cancel_job", "llm.bulk_queue_cancel", "llm.llm_pull_cancel", "llm.ollama_stop", "llm.vllm_install_cancel",
-        "llm.vllm_stop", "quarantine.quarantine_action", "scheduler.scheduler_stop",
+        "geo.osm_download_pause", "jobs.cancel_job_route", "llm.bulk_queue_cancel", "llm.llm_pull_cancel", "llm.ollama_stop", "llm.vllm_install_cancel",
+        "llm.vllm_stop", "quarantine.quarantine_action", "scheduler.scheduler_stop_route",
         "source_management.qualify_sources_bulk_cancel", "system.unattended_stop", "wiki.dumps_index_cancel",
         "wiki.dumps_pause",
     ),
@@ -177,6 +177,7 @@ _EXEMPT_GROUPS: dict[str, tuple[str, ...]] = {
         "source_management.dismiss_feed_proposal",  # R852: a dismissed feed proposal is kept, never re-proposed
         "source_management.dismiss_pending_deletion",  # R856 (2): only the prompt goes; the intent, the articles and the counts stay
         "system.floor_cleared_dismiss",  # R1034: marks the one-time notice read; the record and its CSV stay
+        "system.adopted_settings_dismiss",  # R1188: marks the one-time notice read; no setting is touched
         "database.earlier_copies_dismiss",  # R1042: marks the "removed at this start" notice read; no file or record is touched
         "database.sample_checks_stop",  # row 1085 (R1055): stops a background confirmation after its chunk; every mark not confirmed stays
     ),
@@ -336,7 +337,8 @@ def test_every_route_that_can_start_a_restore_says_what_it_can_remove() -> None:
     naming = _routes_naming(_RESTORE_ENTRY_POINTS)
     by_verb = _destructive_routes()
     # the finder still finds: the routes the verb finder also sees, which are classified by the tables above
-    for known in ("backup_v2.folder_backup_restore", "backup_v2.import_queue_stop", "jobs.cancel_job"):
+    # (not jobs.cancel_job_route: since row 1337 it hands the import queue's stop to cancel_job, the finder's stated limit)
+    for known in ("backup_v2.folder_backup_restore", "backup_v2.import_queue_stop"):
         assert known in naming and known in by_verb, f"{known}: the restore-reach finder has stopped finding routes"
     assert by_verb["backup_v2.folder_backup_restore"][2] or _EXEMPT["backup_v2.folder_backup_restore"] == _ADDITIVE_OWN_TEMPS
     unseen_by_verb = {n: v for n, v in naming.items() if n not in by_verb}
@@ -435,6 +437,7 @@ _REQUEST_EXEMPT = {
     "dismissRetiredMode": "clears one informational 'retired mode' notice flag in the scheduler config",
     "dismissDeletion": "R856 (2): sets aside the prompt for a deletion this copy did not start; nothing is deleted or restored, "
     "the intent stays, and the source reads 'partly deleted' until the person's own Delete (which confirms) finishes it",
+    "adoptedSettingsDismiss": "R1188: marks the one-time notice about settings from a backup read; no setting is touched",
     "floorClearedDismiss": "R1034: marks the one-time cleared-values notice read; the kept record and its CSV download stay "
     "(Settings, Import / export source list)",
     "dismissSettingsRepair": "clears one informational 'settings were repaired' notice in the scheduler config (row 94)",
@@ -442,6 +445,8 @@ _REQUEST_EXEMPT = {
     "ooPaintBriefDismissed": "brings every dismissed Lead BACK (R685, /api/briefing/dismissed/clear): it removes nothing, it un-hides",
     "ooRestoreCard": "brings one dismissed Lead BACK from the Undo left in its place (R685, /api/briefing/restore); Dismiss hides it again",
     "overlayMerge": "posts the picked export files and reads back a merged REPORT; it writes no corpus row",
+    "stopMentionPlaces": "stops the missing-countries fill (job control, bound by addEventListener): what is filled in is kept and the "
+    "button goes on from there",
     "rebuildStop": "stops a running rebuild at its next safe point (job control, bound by addEventListener): the library stays "
     "exactly as it was, the unfinished copy is removed, and the rebuild can be started again from the same panel",
     "stopWikiLane": "switches the wiki lane off in the scheduler config (job control; the toggle switches it on again)",

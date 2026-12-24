@@ -81,7 +81,8 @@ Vous préférez le terminal ? `cd ~/open-omniscience && ./scripts/launch.sh` fai
 ./install.sh --check        # health report: Python, data dir, database, LLM, launcher
 #   (same as: open-omniscience doctor)
 ./install.sh --uninstall    # remove the virtualenv + launcher; your data is kept
-                            #   (it asks separately, defaulting to NO, before deleting data)
+                            #   (it asks separately, defaulting to NO, before deleting data,
+                            #   and only offers it for a folder the app does not share with you)
 ```
 
 ---
@@ -251,8 +252,8 @@ défaut** et il n'existe **aucune récupération** possible d'une phrase secrèt
 | `-NoPython` | Ne jamais installer Git/Python automatiquement ; échouer avec des instructions à la place |
 | `-NoLauncher` | Ne pas créer les raccourcis du Bureau / du menu Démarrer |
 | `-Check` | Rapport d'état (identique à `open-omniscience doctor`) |
-| `-Uninstall` | Supprimer `.venv` + les lanceurs ; les données sont conservées sauf confirmation séparée |
-| `-Yes` | Répondre oui aux questions (sans surveillance) |
+| `-Uninstall` | Supprimer `.venv` + les lanceurs ; les données sont conservées sauf si vous confirmez deux fois au clavier |
+| `-Yes` | Répondre oui aux questions (sans surveillance) ; jamais pour supprimer des données |
 
 Seul `analysis` est prouvé sous Windows par la CI. Si l'ensemble par défaut plus complet ne parvient pas à
 s'installer, le script **se replie sur `analysis` et le signale** au lieu d'échouer
@@ -335,7 +336,7 @@ cd $HOME\Open-Omniscience
   `%LOCALAPPDATA%\Open-Omniscience\python-x64`, sans élévation de privilèges, sans modification de PATH
   et sans entrée dans le registre. Il se trouve volontairement **en dehors** du dépôt cloné : c'est une ressource
   de la machine, il survit donc à la suppression du dossier de l'application (le `.venv` construit dessus
-  cesserait sinon de fonctionner) et un second dépôt cloné avec `-Path` le réutilise. `-Uninstall` le supprime. Une empreinte qui ne correspond pas, ou une
+  cesserait sinon de fonctionner) et un second dépôt cloné avec `-Path` le réutilise. `-Uninstall` le laisse en place et le nomme. Une empreinte qui ne correspond pas, ou une
   version pour laquelle nuget n'atteste aucune empreinte, entraîne un **refus**.
 
   Si toutes les étapes échouent, vous obtenez un arrêt avec la solution en un seul téléchargement, et non une compilation

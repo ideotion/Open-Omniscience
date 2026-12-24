@@ -81,7 +81,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File $env:TEMP\oo-install.ps1
 ./install.sh --check        # health report: Python, data dir, database, LLM, launcher
 #   (same as: open-omniscience doctor)
 ./install.sh --uninstall    # remove the virtualenv + launcher; your data is kept
-                            #   (it asks separately, defaulting to NO, before deleting data)
+                            #   (it asks separately, defaulting to NO, before deleting data,
+                            #   and only offers it for a folder the app does not share with you)
 ```
 
 ---
@@ -251,8 +252,8 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1
 | `-NoPython` | عدم تثبيت Git/Python تلقائيًا أبدًا؛ والفشل مع تعليمات بدلًا من ذلك |
 | `-NoLauncher` | تخطّي اختصارات سطح المكتب / قائمة ابدأ |
 | `-Check` | تقرير الحالة (مثل `open-omniscience doctor`) |
-| `-Uninstall` | إزالة `.venv` + المُشغِّلات؛ وتُحفظ البيانات ما لم يُؤكَّد حذفها بشكل منفصل |
-| `-Yes` | افتراض «نعم» عند الأسئلة (دون تدخّل) |
+| `-Uninstall` | إزالة `.venv` + المُشغِّلات؛ وتُحفظ البيانات ما لم تؤكد حذفها مرتين على لوحة المفاتيح |
+| `-Yes` | افتراض «نعم» عند الأسئلة (دون تدخّل)؛ ولا يسري ذلك أبدًا على حذف البيانات |
 
 لا يُثبت التكامل المستمر (CI) على Windows إلا `analysis`. وإذا فشل تثبيت المجموعة
 الافتراضية الأوسع، **يرجع السكربت إلى `analysis` ويقول ذلك** بدلًا من الفشل
@@ -334,7 +335,7 @@ cd $HOME\Open-Omniscience
   `%LOCALAPPDATA%\Open-Omniscience\python-x64`، دون حاجة إلى رفع الصلاحيات، ولا تغيير في PATH
   ولا إدخال في السجل. وهي تقع **خارج** النسخة المستنسخة عمدًا: فهي مورد
   للجهاز، لذا تبقى بعد حذف مجلد التطبيق (وإلا لتعطّلت `.venv` المبنية عليها)
-  وتعيد نسخةٌ مستنسخة ثانية عبر `-Path` استخدامها. ويزيلها `-Uninstall`. وعند عدم تطابق
+  وتعيد نسخةٌ مستنسخة ثانية عبر `-Path` استخدامها. ويتركها `-Uninstall` ويذكرها بالاسم. وعند عدم تطابق
   البصمة، أو مع إصدار لا يشهد له nuget ببصمة، **يرفض**.
 
   إذا فشلت كل الدرجات، تحصل على توقّف مع حلّ يتطلب تنزيلًا واحدًا، لا على بناء

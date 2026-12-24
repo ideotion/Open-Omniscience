@@ -137,8 +137,8 @@ you to restart the app; the diagnostics log names the step that failed.
 Once you're in, a one-time in-app **guided setup** (a stepped dialog) can walk you
 through your first choices: it opens on a **Language** step and ends on a **Finish**
 step that states the app **boots offline** and offers a *"Go online & start
-collecting"* button. Going online always passes the network-consent popup (below) —
-the guide only invites you; it never connects on its own. You can re-run it any time
+collecting"* button. That step shows the same list of what the app will contact as the
+network-consent popup (below), and pressing the button is your consent; the guide never connects on its own. You can re-run it any time
 from **Settings → General → "Re-run the first-launch guide."**
 
 After that, the app opens on **Home**, which leads with your **Briefing** — a feed of
@@ -581,7 +581,8 @@ storage are removed. Simple view then keeps only the view, the sort order and th
 
 **A link to an outside site asks first.** A click on it, with the left or the middle
 button, first asks *Open this external link in your browser?* and shows the full address;
-the article and law readers ask the same way before any live request.
+the article and law readers, and a bulletin you open from the app, ask the same way before
+any live request.
 
 ### 3.1a Analysis — the corpora window
 
@@ -655,6 +656,8 @@ coexist as **named tabs** in a strip at the top; each is titled by its query and
 The action row carries **Methods appendix**, **Export signed evidence**, **Synthesize
 results** (the member-selection window), and queued **Summarize all / Translate all / Run
 extractor** local-model runs — the same set as the search above it.
+When you choose one kind of source under **Show** in the Articles tab, the files this row
+exports hold only that kind; the local-model runs still cover the whole set.
 
 ### 3.2 Collect *(in Settings → Advanced → Collection)*
 
@@ -669,13 +672,14 @@ timer. Controls:
 - **Start / Stop / Scrape now** — run continuously, halt, or run a single pass
   immediately. The status pill shows `running` / `running — scrape in progress` /
   `stopped` and the next run time; the line below shows the last run's tally.
-- **Interval (minutes)** has no effect while collection is continuous, which is the default. The **Collection speed**
-  slider sets a download-rate target. The
+- **Collection speed** slider (a download-rate target). The
   app measures its own real download rate and raises or lowers the number of concurrent
   hosts to track your target, backing off automatically when CPU, memory or the single
   encrypted writer becomes the limit; per-host politeness is never traded for speed.
   *(There is no "max sources per run" cap — over time every source is covered, so none is
   starved.)*
+- **Interval (minutes)** — the wait between two passes. Shown only while continuous collection is
+  turned off in the saved settings; by default passes follow one another and it does not apply.
 - **No mode to choose:** feeds, a bounded crawl, markets, laws and Wikipedia run side by side. **Crawl depth** and
   **Max pages / source** cap the crawl, which never goes past depth 2 or 20 pages per source whatever you enter (the crawler stays inside each source's own domain, honours robots.txt
   fail-closed, is rate-limited, and is hard-bounded — it *discovers* articles, it
@@ -683,8 +687,8 @@ timer. Controls:
 - **Targeting:** **Languages**, **Source types**, and **Tags/keywords (match any)**
   narrow which sources a run touches. **Preview targets** shows how many
   sources match the saved settings (with a breakdown by language and type) *before* you run.
-- **Save schedule** stores these settings. **Start automatically on launch** is stored but has no effect: the app
-  always starts offline, and collection starts when you go online.
+- **Save schedule** keeps these settings. The app always starts in airplane mode, with collection
+  stopped: go online to start it.
 - **Re-check the laws I watch on every pass** (on by default). While collection runs, the law documents you watch
   are fetched again from their publishers' servers when due, at most once a day each and 5 to 25 per pass, with no
   click for each page. If a local AI model is running, changes to laws in one of the app's languages are then
@@ -1711,7 +1715,7 @@ bake in bias and silence small, foreign, new or dissident sources. Full guide:
 
 - **Anti-amplification (propose → you dispose):** *Scan for coordination* finds
   near-duplicate floods published in lockstep across many sources, with their evidence
-  (shared text, timing, host). By default they are only **annotated** — never silently
+  (shared text, timing). By default they are only **annotated** — never silently
   collapsed. **Apply collapse** to count a network as **one voice** (in any count that
   measures consensus); it stays flagged, **Expand (revert)** restores the raw equal view
   exactly. Nothing is ever collapsed without your action. Echo-chamber Leads on Home
@@ -2145,12 +2149,16 @@ Official **figures** are not here at all — they are data, so they live under
     Wikimedia's API policy asks each tool to name itself, so in protected mode those
     requests still carry the tool's own User-Agent, through the same proxy and only over
     https. Anything else fetched from a Wikimedia site (an article collected like any other
-    page) gets the generic one. Three things connect directly even in protected mode, as
-    the network consent window's hover says for each: the newsletter mailbox pull,
-    OpenTimestamps anchoring and the local-AI downloads.
+    page) gets the generic one. Two things connect directly even in protected mode, as
+    the network consent window's hover says for each: the newsletter mailbox pull and
+    OpenTimestamps anchoring. The local-AI downloads do not go through the proxy either,
+    so the app refuses to start them while protected mode is on.
     Protected mode **cannot guarantee anonymity** — you must run and trust the proxy
     yourself; it refuses to enable without a proxy URL. SOCKS proxies such as Tor need
-    nothing extra installed.
+    nothing extra installed. In protected mode the proxy looks up the name of every site
+    reached through it, never the app itself: `socks5://` is used as `socks5h://`, and
+    `socks4://` as `socks4a://`. In transparent mode the proxy is not used, and this computer
+    looks names up itself.
   The two **irreversible** actions live one section further down, under **Advanced →
   Uninstall & wipe**, deliberately away from everything above:
 
@@ -2171,7 +2179,8 @@ Official **figures** are not here at all — they are data, so they live under
     then stops the server (type-confirmed). In the default **Minimal** mode your **data is kept** (use Panic wipe first to
     destroy it) and the app folder is left in place to delete manually. Similar to
     `./install.sh --uninstall` or the **“Uninstall Open Omniscience”** desktop icon the
-    installer creates next to the two app launchers.
+    installer creates next to the two app launchers. Those (and `install.ps1 -Uninstall` on Windows) name the folder your data is in
+    first, and offer to delete it only when nothing in it looks like yours by its name (a file you put inside one of the app's own folders, such as `annotations`, would go with it).
     The modes that delete the app folder delete it only when it is the app's own install folder: it holds the
     app's `install.sh`, its code and a `pyproject.toml` naming `open-omniscience`. Even then it is kept when any of
     these is true: it is, or sits inside, a Python packages folder; it holds an installed package's `.dist-info` at
@@ -2197,14 +2206,13 @@ Official **figures** are not here at all — they are data, so they live under
     The uninstall never crosses into another disk: anything inside a folder it removes that is on another disk or file system,
     a mount point, or on Windows a junction or volume mount point, is kept untouched, and the preview and the uninstall log name it (0.7, row 1289).
     The installers' own uninstall (`./install.sh --uninstall`, the **“Uninstall Open Omniscience”** icon and
-    `install.ps1 -Uninstall`) never deletes the app folder. It removes the virtualenv and the launchers;
-    `install.ps1` does so without asking first, and also removes the Python the installer downloaded for your account,
-    so another copy of the app that uses that Python stops working. Both then ask about the data folder they find,
-    usually `data` in the app folder. If you agree, everything in that folder is deleted, files of yours included,
-    and nothing is overwritten first. Read the path it shows before you agree. If you
-    chose another place for your data, or a separate columnar store, that data normally stays and the script does not
-    say so: `install.sh` offers it only when `OO_DATA_DIR` is set where you run it, and asks nothing about data when
-    the virtualenv is already gone. To wipe that data, use the app's own uninstall in Secure mode instead of the script.
+    `install.ps1 -Uninstall`) never deletes the app folder. After one question it removes the virtualenv and the
+    launchers. The Python that `install.ps1` downloaded for your account stays, and the script names it, because
+    another copy of the app may use it. It offers to delete the data folder only in the case described above, and
+    that takes two more answers, both yes (`install.ps1 -Yes` never gives them). Everything in that folder is then
+    deleted, and nothing is overwritten first. The script never deletes any other data folder, nor a columnar store
+    kept outside it: to wipe that data, use the app's own uninstall in Secure mode instead. If the script cannot
+    tell where your data is, or its drive is not connected, it deletes no data.
     Anything inside the folders it removes that is on another disk, a mount point, on Windows a junction or volume
     mount point, or whose identity cannot be read, is kept, with the folders holding it. A link is removed as a link,
     never followed; a data folder that is itself a link is kept, with what it points to. At the end the script lists
@@ -2284,9 +2292,9 @@ raw API schema is at `/openapi.json`.
 
 **Continuously monitor a beat in the background**
 1. **Settings → Advanced → Collection** → open **Advanced (legacy)**, set **Languages** and
-   **Tags / keywords (match any)**, and press **Save schedule**: the page then shows how many sources match. Collection
-   runs pass after pass while you are online. The app always starts offline, so go online again after each launch.
-2. Optionally enable **Evidence & custody → Auto-log on ingest** so each capture is
+   **Tags / keywords (match any)**, and press **Save schedule**: the page then shows how many sources match.
+2. Go online: collection runs until you stop it or go offline. After a restart, go online again.
+3. Optionally enable **Evidence & custody → Auto-log on ingest** so each capture is
    signed as it lands.
 
 **Produce court-/editor-defensible proof of an article**
@@ -2629,8 +2637,9 @@ default sources imported over Tor in one pass):
   anonymity — you run and trust the proxy; the app's part is routing its web
   fetches through it with a generic User-Agent, except in its API and dump
   requests to Wikimedia's servers, which still name the tool (Wikimedia's API
-  policy asks for it). The newsletter mailbox pull, OpenTimestamps anchoring and
-  the local-AI downloads connect directly.
+  policy asks for it). The newsletter mailbox pull and OpenTimestamps
+  anchoring connect directly; the local-AI downloads are refused while protected
+  mode is on.
 
 ---
 
@@ -3020,7 +3029,7 @@ why** (loud degradation); it never fabricates a card.
 | **Price ↔ narrative** | context | honest scipy correlation (coef + p + n) | now¹ |
 | **Stale data** | data integrity | market extraction-rule `last_run_at` / `last_status` | now |
 | **Diet self-audit** | context | `signals.concentration` (Gini + top-3 share over your sources) | now |
-| **Echo chamber** | overtold | `signals.coordination` actor graph (near-dup + timing + host) | new |
+| **Echo chamber** | overtold | `signals.coordination` actor graph (near-dup + timing) | new |
 | **Lonely signal** | undertold | single-source near-dup cluster that did not echo | new |
 | **Capacity implausible** | investigate | articles/day vs corpus median | new |
 | **Emotion profile** | context | emotion lexicon over a keyword's context windows | new² |
@@ -3168,10 +3177,47 @@ We live strictly in the **allowed** half of the §6 distinction:
 |---|---|---|
 | `concentration` | Gini + top-N share | ownership/diet concentration, prominence |
 | `near_dup` | MinHash + LSH near-duplicate clusters | echo / syndication detection |
-| `coordination` | actor graph from near-dup + lockstep timing + shared host | actor-collapse |
+| `coordination` | actor graph from near-dup + lockstep timing | actor-collapse |
 | `novelty` | share of word-shingles new to the corpus | originates-vs-echoes weighting |
 
 All four are **pure** (no DB, no network), property-tested, and carry method + caveat.
+
+#### How near-identical text is found, and how often it is wrong
+
+Each article is cut into runs of five words. The overlap of two articles is the number of runs they
+share, divided by the number of different runs in the two articles taken together. The app estimates
+this overlap from 128 hash values per article, so every figure has an error. Two articles are joined
+when the estimate reaches 0.5, 0.6 or 0.7, depending on the view. The error was measured on 3,000
+pairs of invented 600-word texts for each line:
+
+| True overlap | 19 estimates in 20 were within | Joined at 0.5 (%) | Joined at 0.6 (%) | Joined at 0.7 (%) |
+|---|---|---|---|---|
+| 0 % | 0.00 | 0 | 0 | 0 |
+| 10 % | 0.05 | 0 | 0 | 0 |
+| 30 % | 0.08 | 0 | 0 | 0 |
+| 50 % | 0.09 | 49 | 1 | 0 |
+| 70 % | 0.08 | 100 | >99 | 54 |
+| 80 % | 0.07 | 100 | 100 | >99 |
+| 90 % | 0.05 | 100 | 100 | 100 |
+| 100 % | 0.00 | 100 | 100 | 100 |
+
+Near the level itself the answer is close to a coin toss: a pair with a true overlap of 70 % is
+joined at 0.7 about half the time. Real articles vary in length and repeat themselves, so take the
+table as a guide. A few articles joined in a chain (A with B, B with C) form one group even when A
+and C differ. You can repeat the measurement with `python scripts/near_dup_error_table.py`.
+
+Small edits spread through a text lower the overlap quickly: with one word in twenty changed, about
+60 % is left, so such a copy is usually not joined at 0.7. Chinese and Japanese are written without
+spaces, so there a run is five stretches of text between punctuation marks, and an edited copy is
+missed more often. In Hindi and Bengali words are also cut at vowel signs, so the runs are shorter.
+
+**From 0.2.0 until this correction, the app used a method with much larger errors.** In the same
+test, at 0.7, it joined 3 % of the pairs with an overlap of only 10 % and 32 % of those with 50 %,
+and it missed 11 % of the pairs with 90 %. Groups found now can therefore differ from those shown
+before. A collapse you applied earlier is kept and marked on the desk, and never undone for you. A
+Lead pinned to the draft and a saved bulletin keep their text, with a mark beside it. A claim trail
+bundle exported by an earlier version still verifies, because the file is what was signed, but the
+check says that it was made with the earlier method.
 
 ### Anti-amplification is **user-guided** (propose → you dispose)
 
@@ -3189,7 +3235,7 @@ Anti-amplification is **never** a silent transform the app performs and you mere
 
 This is the **source-integrity desk** (Settings → Advanced → Safety → "Open the source-integrity
 desk"): *Scan for coordination* lists proposed actors with their evidence (shared text,
-lockstep timing, shared host); *Apply collapse* / *Expand (revert)* are yours to choose.
+lockstep timing); *Apply collapse* / *Expand (revert)* are yours to choose.
 The echo-chamber Leads on Home carry the same *Collapse to one actor* action.
 
 ### The source profile — measured dimensions, **no composite score**
@@ -3233,8 +3279,8 @@ raw equal view always one click away.
 
 - **Arms race / Goodhart** — every published signal is an optimisation target; this is
   defence-in-depth, never a claim of completeness.
-- **False merges hurt the innocent** — detection is high-precision, biased to
-  *under*-merge, always evidence-shown, always reversible.
+- **False merges hurt the innocent** — the overlap is an estimate and a group can be
+  wrong (see the error table above), so the evidence is always shown and a collapse is always reversible.
 - **Capture** — we ship *mechanisms, not verdicts*; the default is the transparent
   equal view; you override everything.
 - **The goal** is not "detect all garbage" (impossible, and claiming it would be the
@@ -3372,6 +3418,7 @@ ingest an article ──► extract (baseline / opt-in spaCy) ──► KeywordM
 | Trends | `GET /trending`, `GET /top` | Rising terms (recent-vs-prior **ratio**, a labelled measure) and top terms, filterable by window / kind / country |
 | Map | `GET /map?days=&kind=` | Top keywords **per country and per city** (source-based region signal) |
 | Indexing | `GET /status`, `POST /reindex?limit=` | Indexed/remaining counts; chunked corpus backfill |
+| Missing countries | `GET /mention-places`, `POST /mention-places` | Shown only when an import or a re-index made by a version before 0.7.0 left keywords without the country of their source, or when a source was given its country after its articles were indexed: says which figures are affected and fills them in from what is stored (about 3 seconds per million keyword mentions measured on a fast disk; can be stopped and continued). Also offered on Home until dismissed, and when an import finishes |
 
 `kind` filters: `term`, `entity`, `person`, `org`, `location`.
 

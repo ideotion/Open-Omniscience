@@ -12,7 +12,7 @@ broken down per reason. It is DESCRIPTIVE, never a score, and deliberately does
 NOT assert "Tor" for a 403 (a 403 has many causes) — it reports the HTTP status
 and lets the operator read it against their transport.
 
-No heavy imports on purpose: kept out of ``pipeline`` (which pulls feedparser) so
+No heavy imports on purpose: kept out of ``pipeline`` (which pulls the database) so
 it is unit-testable anywhere.
 """
 
@@ -23,7 +23,7 @@ import re
 # The buckets, each tied to a FetchFailed raise site. Order matters only for the
 # HTTP status split; the string checks below are mutually exclusive in practice.
 FETCH_FAIL_REASONS = (
-    "offline",  # kill switch / airplane engaged — not a failure of the source
+    "offline",  # refused by a setting (airplane mode, or a change of the fetch mode) — not a failure of the source
     "http_403",  # forbidden (often a Tor-block on premium news; NOT asserted here)
     "http_401",  # auth required
     "http_429",  # rate limited
@@ -45,6 +45,10 @@ _HTTP_RE = re.compile(r"\bHTTP (\d{3})\b")
 # words before " -- "), which is also what a caller that appends its own detail to the sentence still starts with.
 KILL_SWITCH_REFUSAL_HEAD = "network kill switch is active"
 KILL_SWITCH_REFUSAL = f"{KILL_SWITCH_REFUSAL_HEAD} -- collection stopped by operator"
+# THE FETCHER'S OTHER REFUSAL BY A SETTING (row 1349): the fetch mode changed, or cannot be read, after this fetcher was built. Defined once,
+# and raised only as ``TransportChanged`` (``src/ingest/__init__.py``). Like the switch's it says nothing about the target.
+TRANSPORT_CHANGE_HEAD = "the fetch mode was changed or the safety settings cannot be read"
+TRANSPORT_CHANGE_REFUSAL = f"{TRANSPORT_CHANGE_HEAD} -- this fetch was started before that and does not go on; start it again"
 # THE PRE-CHECK'S REFUSAL SENTENCE, defined once (R328, the R317 defect in a second place). The routes and loaders that refuse UP FRONT, before any
 # request is built (``if kill_switch_active(): raise ...``), said it as a literal each: eight HTTP 409 ``detail``s, the four statistics fetchers, the
 # catalogue, entity and ring loaders, the mailbox import (the count is pinned in tests/test_kill_switch_refusal_constant.py). The one reader of the text
@@ -394,6 +398,11 @@ def is_kill_switch_refusal(text: str | None) -> bool:
     return text is not None and _OFFLINE_RE.match(text) is not None
 
 
+def is_transport_change_refusal(text: str | None) -> bool:
+    """True when ``text`` IS the fetcher's transport-change sentence, bare or led by its class name: anchored, as above (R298)."""
+    return text is not None and text.removeprefix("TransportChanged: ").startswith(TRANSPORT_CHANGE_HEAD)
+
+
 def classify_fetch_failure(detail: str | None) -> str:
     """Map a FetchError message to one of :data:`FETCH_FAIL_REASONS`.
 
@@ -404,7 +413,7 @@ def classify_fetch_failure(detail: str | None) -> str:
         return "other"
     d = detail.lower()
 
-    if is_kill_switch_refusal(detail):
+    if is_kill_switch_refusal(detail) or is_transport_change_refusal(detail):
         return "offline"
 
     m = _HTTP_RE.search(detail)

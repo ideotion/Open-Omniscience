@@ -142,6 +142,7 @@ def test_a_part_holds_exactly_the_rows_the_normal_path_writes(data, backup):
     # must read them through the restore's conversion, so the part holds what the main file would.
     b = sqlite3.connect(backup)
     b.execute("UPDATE article_mentioned_places SET country = 'DEU' WHERE country = 'de'")
+    b.execute("INSERT INTO source_metadata (source_id, city) SELECT id, 'Lyon' FROM sources WHERE domain = 'wire.example'")
     b.commit()
     b.close()
     normal = data / "normal.db"
@@ -171,6 +172,9 @@ def test_a_part_holds_exactly_the_rows_the_normal_path_writes(data, backup):
     for key in mine:
         assert mine[key] == theirs[key], key  # both targets start empty, so the shared keyword ids agree too
     assert {k for k in ("mentions", "stamps", "www_stamps", "places", "entities", "dates") if not mine[k]} == set(), "real rows"
+    # Audit R-COUNTRY: the source's country and city (columns 6 and 7 of the snapshot), not the article's empty ones.
+    assert {r[6:8] for r in mine["mentions"] if r[9] == "wire.example"} == {("fr", "Lyon")}
+    assert {r[6:8] for r in mine["mentions"] if r[9] == "dailytest.example"} == {("fr", None)}
 
 
 @posix_only

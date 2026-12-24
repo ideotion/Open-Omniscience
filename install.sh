@@ -911,7 +911,7 @@ _oo_esc() {   # $2 with a space, tab, newline and backslash escaped: k as the ke
     # d for display (tab \t, newline \n, backslash \\, a space kept). A loop, not ${x//\\/...}: bash 3.2 (macOS) treats
     # backslashes in a pattern replacement differently from bash 5
     local s="$2" out="" c i bs='\' tab=$'\t' nl=$'\n'
-    case "$s" in *"$bs"*|*" "*|*"$tab"*|*"$nl"*) ;; *) printf '%s' "$s"; return 0 ;; esac
+    case "$s" in *"$bs"*|*" "*|*"$tab"*|*"$nl"*|*[[:cntrl:]]*) ;; *) printf '%s' "$s"; return 0 ;; esac
     for (( i = 0; i < ${#s}; i++ )); do
         c="${s:i:1}"
         if [ "$c" = "$bs" ]; then
@@ -922,6 +922,8 @@ _oo_esc() {   # $2 with a space, tab, newline and backslash escaped: k as the ke
             if [ "$1" = k ]; then out="$out${bs}012"; else out="$out${bs}n"; fi
         elif [ "$c" = " " ] && [ "$1" = k ]; then
             out="$out${bs}040"
+        elif [ "$1" = d ]; then   # for display: a character a terminal could act on is a "?"
+            case "$c" in [[:cntrl:]]) out="$out?" ;; *) out="$out$c" ;; esac
         else
             out="$out$c"
         fi
@@ -1026,17 +1028,68 @@ _oo_say_kept() {   # names what the removals kept, and why
     say "  The folders holding them were kept too. Delete them yourself if they are yours to delete."
 }
 
+# Which folder holds the data (rows 1324, 1333), answered by the app's own Python before anything is removed
+# (src/safety/script_uninstall_data.py): OO_DATA_STATE own | shared | link | missing | unresolved, OO_DATA_PATH, OO_DATA_WHY, and
+# OO_DATA_ALSO, the other places that may hold the app's data. No answer, or half of one, is "unresolved": nothing is deleted.
+OO_DATA_STATE=unresolved; OO_DATA_PATH=""; OO_DATA_WHY=""; OO_DATA_ALSO=()
+_oo_find_data() {
+    local field n=0 ended=0 state="" path="" why=""
+    OO_DATA_STATE=unresolved; OO_DATA_PATH=""; OO_DATA_WHY="the app's own Python could not say"; OO_DATA_ALSO=()
+    [ -x "$SRC_DIR/.venv/bin/python" ] || return 0
+    while IFS= read -r -d '' field; do
+        n=$((n + 1))
+        case "$n" in
+            1) state="$field" ;;
+            2) path="$field" ;;
+            3) why="$field" ;;
+            *) if [ "$field" = end ]; then ended=1; break; fi
+               OO_DATA_ALSO[${#OO_DATA_ALSO[@]}]="$field" ;;
+        esac
+    done < <(cd "$SRC_DIR" && ./.venv/bin/python -m src.safety.script_uninstall_data 2>/dev/null)
+    if [ "$ended" != 1 ]; then OO_DATA_ALSO=(); return 0; fi
+    case "$state" in own|shared|link|missing|unresolved) ;; *) OO_DATA_ALSO=(); return 0 ;; esac
+    if [ "$state" = own ]; then case "$path" in /*) ;; *) state=unresolved ;; esac; fi   # only a full path is ever deleted
+    OO_DATA_STATE="$state"; OO_DATA_PATH="$path"; OO_DATA_WHY="$why"
+}
+
+_oo_say_data() {   # where the data is and what this script will do about it, in words that claim no deletion
+    local p shown
+    shown="$(_oo_esc d "$OO_DATA_PATH")"
+    case "$OO_DATA_STATE" in
+        own)     say "  Your data (database, signing keys, exports) is in: ${BOLD}$shown${RST}"
+                 say "  It is ${BOLD}kept${RST} unless you say yes twice when asked at the end." ;;
+        shared)  say "  Your data is in ${BOLD}$shown${RST}, which this script never deletes:"
+                 say "  $(_oo_esc d "$OO_DATA_WHY")."
+                 say "  To remove only the app's files from it, stop here and use the uninstall inside the app, in Secure mode." ;;
+        link)    say "  Your data folder ${BOLD}$shown${RST} is a link. The uninstall never follows it:"
+                 say "  the folder it points to is kept; delete it yourself if you mean to." ;;
+        missing) say "  The data folder ${BOLD}$shown${RST} was not found${OO_DATA_WHY:+ ($(_oo_esc d "$OO_DATA_WHY"))}."
+                 say "  Nothing there will be deleted. If it is on a drive that is not connected, your data is still on that drive." ;;
+        *)       say "  ${BOLD}Where your data is could not be worked out${RST} ($(_oo_esc d "$OO_DATA_WHY")), so no data will be deleted."
+                 if [ "${#OO_DATA_ALSO[@]}" = 0 ]; then
+                     if [ -f "$SRC_DIR/oo.env" ]; then
+                         say "  A folder chosen for it is named in $SRC_DIR/oo.env (OO_DATA_DIR), if one was chosen:"
+                         LC_ALL=C grep 'OO_DATA_DIR' "$SRC_DIR/oo.env" 2>/dev/null | LC_ALL=C tr -d '\000-\010\013-\037\177' | sed 's/^/    /' || true
+                     fi
+                     if [ -e "$SRC_DIR/data" ]; then OO_DATA_ALSO[0]="$SRC_DIR/data"; fi
+                 fi ;;
+    esac
+    if [ "${#OO_DATA_ALSO[@]}" -gt 0 ]; then
+        say "  These places may also hold data of the app. They are not deleted:"
+        for p in "${OO_DATA_ALSO[@]}"; do say "    • $(_oo_esc d "$p")"; done
+    fi
+}
+
 do_uninstall() {
     banner
     step "Uninstalling Open Omniscience"
 
     OO_KEPT_FILE="$(mktemp "${TMPDIR:-/tmp}/oo-uninstall-kept.XXXXXX" 2>/dev/null)" || OO_KEPT_FILE=""
 
-    # Discover the data dir (best-effort) before we remove the venv.
-    local data_dir=""
-    if [ -d "$SRC_DIR/.venv" ]; then
-        data_dir="$("$SRC_DIR/.venv/bin/python" -c 'from src.paths import data_dir; print(data_dir())' 2>/dev/null || true)"
-    fi
+    # Which folder holds the data, and which folder that is now (its identity), before the venv goes and before the first question.
+    local data_dir="" data_id=""
+    _oo_find_data
+    if [ "$OO_DATA_STATE" = own ]; then data_dir="$OO_DATA_PATH"; data_id="$(_oo_devino "$data_dir" || true)"; fi
 
     # Collect launcher files that exist (Console + Desk, apps menu + Desktop + macOS).
     local desk; desk="$(xdg-user-dir DESKTOP 2>/dev/null || echo "$HOME/Desktop")"
@@ -1068,8 +1121,10 @@ do_uninstall() {
     [ -f "$mac_file_uninstall" ] && say "    • launcher:    $mac_file_uninstall"
     [ -f "$autostart_file" ]     && say "    • autostart:   $autostart_file"
     [ -f "$mac_autostart" ]      && say "    • autostart:   $mac_autostart"
-    say "  Your repository ($SRC_DIR) and your data will be ${BOLD}kept${RST} unless you choose otherwise."
+    say "  The app folder ($SRC_DIR) is ${BOLD}kept${RST}."
     say "  Nothing on another disk, no mount point and nothing a link points to is removed: those are kept and named."
+    say ""
+    _oo_say_data
     say ""
 
     # OO_ASSUME_YES=1 confirms the venv/launcher removal non-interactively (for
@@ -1094,23 +1149,19 @@ do_uninstall() {
         warn "The virtualenv was not removed whole: what was kept is listed below."
     fi
 
-    # Data is precious -- ask separately, defaulting to keep.
-    if [ -n "$data_dir" ] && [ -L "$data_dir" ]; then
-        say ""
-        say "  Your data folder ${BOLD}$data_dir${RST} is a link. The uninstall never follows it:"
-        say "  the folder it points to is kept; delete it yourself if you mean to."
-    elif [ -n "$data_dir" ] && [ -d "$data_dir" ]; then
-        local data_id; data_id="$(_oo_devino "$data_dir" || true)"
+    # Data is precious -- ask separately, defaulting to keep. Asked only for a folder that is the app's own (rows 1324, 1333).
+    if [ "$OO_DATA_STATE" = own ] && [ -d "$data_dir" ] && [ ! -L "$data_dir" ]; then
+        local shown; shown="$(_oo_esc d "$data_dir")"
         say ""
         say "  Your data (database, signing keys, exports) lives at:"
-        say "    ${BOLD}$data_dir${RST}"
+        say "    ${BOLD}$shown${RST}"
         if ask_yn "Also DELETE this data directory? This cannot be undone." n; then
-            if ask_yn "Are you sure? Permanently delete $data_dir ?" n; then
+            if ask_yn "Are you sure? Permanently delete $shown ?" n; then
                 if [ -z "$data_id" ]; then
                     _oo_keep "$data_dir" unreadable
                     warn "Kept data directory: its identity could not be read."
                 elif oo_rm_bounded "$data_dir" 1 "$data_id"; then
-                    ok "Deleted data directory."
+                    ok "Deleted data directory: $shown"
                 else
                     warn "The data directory was not deleted whole: what was kept is listed below."
                 fi
@@ -1118,8 +1169,10 @@ do_uninstall() {
                 warn "Kept data directory."
             fi
         else
-            warn "Kept data directory ($data_dir)."
+            warn "Kept data directory ($shown)."
         fi
+    else
+        warn "No data was deleted. See above for where it is."
     fi
 
     _oo_say_kept

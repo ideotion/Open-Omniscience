@@ -81,7 +81,8 @@ Lebih suka terminal? `cd ~/open-omniscience && ./scripts/launch.sh` melakukan ha
 ./install.sh --check        # health report: Python, data dir, database, LLM, launcher
 #   (same as: open-omniscience doctor)
 ./install.sh --uninstall    # remove the virtualenv + launcher; your data is kept
-                            #   (it asks separately, defaulting to NO, before deleting data)
+                            #   (it asks separately, defaulting to NO, before deleting data,
+                            #   and only offers it for a folder the app does not share with you)
 ```
 
 ---
@@ -251,8 +252,8 @@ bawaan** dan **tidak ada pemulihan** untuk frasa sandi yang hilang. Aplikasi kem
 | `-NoPython` | Jangan pernah memasang Git/Python secara otomatis; gagal disertai petunjuk |
 | `-NoLauncher` | Lewati pintasan Desktop / menu Start |
 | `-Check` | Laporan kesehatan (sama dengan `open-omniscience doctor`) |
-| `-Uninstall` | Hapus `.venv` + peluncur; data tetap disimpan kecuali dikonfirmasi secara terpisah |
-| `-Yes` | Anggap jawaban "ya" pada setiap pertanyaan (tanpa pengawasan) |
+| `-Uninstall` | Hapus `.venv` + peluncur; data tetap disimpan kecuali Anda mengonfirmasi dua kali lewat papan ketik |
+| `-Yes` | Anggap jawaban "ya" pada setiap pertanyaan (tanpa pengawasan); tidak pernah untuk menghapus data |
 
 Hanya `analysis` yang dibuktikan oleh CI di Windows. Jika kumpulan bawaan yang lebih lengkap gagal
 dipasang, skrip **kembali ke `analysis` dan memberitahukannya** alih-alih gagal
@@ -335,7 +336,7 @@ cd $HOME\Open-Omniscience
   `%LOCALAPPDATA%\Open-Omniscience\python-x64`, tanpa perlu hak elevasi, tanpa perubahan PATH
   dan tanpa entri registri. Lokasinya sengaja **di luar** salinan repositori: ini adalah sumber daya
   mesin, sehingga tetap ada saat folder aplikasi dihapus (jika tidak, `.venv` yang dibangun di atasnya
-  akan rusak) dan salinan `-Path` kedua memakainya kembali. `-Uninstall` menghapusnya. Hash yang tidak cocok, atau
+  akan rusak) dan salinan `-Path` kedua memakainya kembali. `-Uninstall` membiarkannya dan menyebutkannya. Hash yang tidak cocok, atau
   versi yang tidak memiliki hash yang dijamin nuget, akan **ditolak**.
 
   Jika semua tahapan gagal, Anda mendapat penghentian disertai perbaikan berupa satu unduhan, bukan build

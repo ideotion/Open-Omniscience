@@ -28,6 +28,14 @@ from src.database.country_form import order_key
 from src.database.models import LawDocument, LawRevision, LawRevisionSummary
 from src.database.session import get_db
 from src.ingest.pdf import is_not_fully_read
+from src.law.track import (
+    MOVED_REASON,
+    REORDERED_REASON,
+    law_change_clause,
+    law_flag_reasons,
+    law_flagged_clause,
+    law_is_flagged,
+)
 from src.monitoring.secret_scrub import http_detail, log_failure
 
 router = APIRouter(prefix="/api/law", tags=["law"])
@@ -209,11 +217,12 @@ def law_status(db: Session = Depends(get_db)) -> dict:
         .filter(LawDocument.baseline_text.isnot(None))
         .scalar()
         or 0,
+        # R1136: a text that was only reordered is a change, and flagged, with a 0 delta.
         "changes": db.query(func.count(LawRevision.id))
-        .filter(LawRevision.delta_bytes != 0)
+        .filter(law_change_clause())
         .scalar()
         or 0,
-        "flagged": db.query(func.count(LawRevision.id)).filter_by(flagged=True).scalar() or 0,
+        "flagged": db.query(func.count(LawRevision.id)).filter(law_flagged_clause()).scalar() or 0,
         # Field report 2026-07-17 (the law-vertical brief, S2): a working tracker with
         # no *flagged* amendments yet renders a bare "no changes" that reads identically
         # to a tracker that never ran. Surface the last pass so the two are distinguishable.
@@ -244,7 +253,7 @@ def law_documents(
     flag_counts: dict[int, int] = {
         doc_id: n
         for doc_id, n in db.query(LawRevision.document_id, func.count(LawRevision.id))
-        .filter_by(flagged=True)
+        .filter(law_flagged_clause())  # R1136: 0.7 reorder-only rows too
         .group_by(LawRevision.document_id)
         .all()
     }
@@ -274,9 +283,9 @@ def law_changes(
     q = db.query(LawRevision, LawDocument).join(
         LawDocument, LawDocument.id == LawRevision.document_id
     )
-    q = q.filter(LawRevision.delta_bytes != 0)
+    q = q.filter(law_change_clause())  # R1136: a reorder-only revision is listed, flagged
     if flagged_only:
-        q = q.filter(LawRevision.flagged.is_(True))
+        q = q.filter(law_flagged_clause())
     rows = q.order_by(LawRevision.observed_at.desc(), LawRevision.id.desc()).limit(limit).all()
     by_rev = _latest_summaries_by_revision(db, [rev.id for rev, _doc in rows])
     return {
@@ -291,8 +300,8 @@ def law_changes(
                 "category": doc.category,
                 "observed_at": rev.observed_at.isoformat() if rev.observed_at else None,
                 "delta_bytes": rev.delta_bytes,
-                "flagged": bool(rev.flagged),
-                "flag_reasons": (rev.flag_reasons or "").split(",") if rev.flag_reasons else [],
+                "flagged": law_is_flagged(rev.flagged, rev.diff),
+                "flag_reasons": law_flag_reasons(rev.flag_reasons, rev.diff),
                 "diff": rev.diff or "",
                 # AI-derived, unreliable (S3, ruled): auto-populated for UI-language
                 # jurisdictions, else null until the on-demand button is clicked.
@@ -309,11 +318,13 @@ def law_track(
     db: Session = Depends(get_db),
 ) -> dict:
     """Fetch all watched legal documents now (through the ethical fetcher)."""
+    from src.ingest import kill_switch_epoch, stopped_by_field
     from src.law.track import track_watched
     from src.safety.fetcher import make_fetcher
 
     fetcher = make_fetcher()
-    return track_watched(db, fetcher, limit_documents=limit)
+    epoch = kill_switch_epoch()
+    return {**track_watched(db, fetcher, limit_documents=limit), **stopped_by_field(epoch)}
 
 
 @router.post("/seed")
@@ -469,8 +480,8 @@ def law_document(document_id: int, db: Session = Depends(get_db)) -> dict:
                 "id": r.id,
                 "observed_at": r.observed_at.isoformat() if r.observed_at else None,
                 "delta_bytes": r.delta_bytes,
-                "flagged": bool(r.flagged),
-                "flag_reasons": (r.flag_reasons or "").split(",") if r.flag_reasons else [],
+                "flagged": law_is_flagged(r.flagged, r.diff),
+                "flag_reasons": law_flag_reasons(r.flag_reasons, r.diff),
                 "diff": r.diff or "",
                 "ai_summary": _summary_dict(by_rev.get(r.id)),
             }
@@ -534,6 +545,14 @@ _BASIS_WORDS = {
     "previous": "measured against the previous version",
     "previous-text": "measured against the text this document held before the change",
     "baseline": "measured against the first captured snapshot",
+}
+#: The reader page's words for the flag reason codes it shows (R1136: never the bare code
+#: for a reorder, which has a 0 byte delta and must not read as "no change").
+_FLAG_WORDS = {
+    REORDERED_REASON: "reordered; order not compared",
+    MOVED_REASON: "lines moved; none added or removed",
+    "large_removal": "large removal",
+    "large_addition": "large addition",
 }
 _BASIS_UNRECORDED = "recorded before the comparison's anchor was stored — the figures are against the first captured snapshot"
 
@@ -1141,9 +1160,10 @@ def view_law_document(
             )
             continue
         delta = f"{'+' if (r.delta_bytes or 0) > 0 else ''}{r.delta_bytes or 0} bytes"
+        reasons = law_flag_reasons(r.flag_reasons, r.diff)
         flags = (
-            f" · <span class='flag'>{_html.escape(r.flag_reasons or 'flagged')}</span>"
-            if r.flagged
+            f" · <span class='flag'>{_html.escape(', '.join(_FLAG_WORDS.get(c, c) for c in reasons) or 'flagged')}</span>"
+            if law_is_flagged(r.flagged, r.diff)
             else ""
         )
         # The anchor the byte figure and the diff were measured against. A history that

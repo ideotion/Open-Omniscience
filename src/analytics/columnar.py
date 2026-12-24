@@ -620,10 +620,11 @@ def encryption_gate(path: str | Path) -> bool:
 
 
 def _store_dir() -> Path:
+    from src.paths import data_dir, from_start
+
     override = os.getenv("OO_COLUMNAR_DIR")
     if override:
-        return Path(override)
-    from src.paths import data_dir
+        return from_start(Path(override))
 
     return Path(data_dir())
 

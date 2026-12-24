@@ -944,6 +944,13 @@ def install_history_bounds() -> dict:
 _proc: subprocess.Popen | None = None
 
 
+def end_children() -> None:
+    """The emergency wipe: kill the server THIS process started, engine workers included, without waiting (row 1337)."""
+    from src.safety.children import kill_tree
+
+    kill_tree(_proc)
+
+
 def base_url() -> str:
     """The address the app talks to vLLM at, read when asked (row 247): ``OO_VLLM_URL``, else ``default_vllm_url()`` --
     the client's own rule. The import-time ``DEFAULT_VLLM_URL`` it used froze ``OO_PORT`` / ``OO_VLLM_PORT`` as they were
@@ -2547,6 +2554,10 @@ def start(
         enforce_eager=bool(args["enforce_eager"]),
         max_num_seqs=args.get("max_num_seqs"),
     )
+    from src.safety.children import WIPED, may_start
+
+    if not may_start():
+        raise VllmLifecycleError(WIPED)
     run = popen or subprocess.Popen
     # CAPTURE the server's output instead of discarding it (field report 2026-07-29).
     # This used to be stdout=DEVNULL, stderr=DEVNULL, which made every startup failure
@@ -2574,6 +2585,8 @@ def start(
         # disagree about where the weights are.
         proc = run(argv, stdout=out, stderr=subprocess.STDOUT, env=_server_env())  # noqa: S603
         _proc = proc
+        if not may_start():
+            end_children()  # a wipe came in between: no job may hand it text any more (row 1337)
     _record_start_attempt({
         "at": time.time(),
         "event": "spawned",

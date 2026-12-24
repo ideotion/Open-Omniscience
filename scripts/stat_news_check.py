@@ -207,13 +207,14 @@ def distinct_dates(text: str) -> int:
 
 def feed_entries(body: str) -> int | None:
     """Entries of an RSS/Atom body, or None when it is not a feed."""
-    import feedparser
+    from src.ingest.feed_reader import read_feed
 
-    # BYTES, never the str: feedparser fetches a string that looks like a URL, outside the one fetch path (security read 2).
-    parsed = feedparser.parse(body.encode("utf-8"))
-    if not getattr(parsed, "version", ""):
+    parsed = read_feed(body, titles=True)
+    if parsed.not_read == "start":
+        raise RuntimeError("the feed reader could not be started on this computer")  # not the feed's doing
+    if not parsed.version:
         return None
-    return sum(1 for e in parsed.entries if e.get("title") and e.get("link"))
+    return sum(1 for e in parsed.entries if e["title"] and e["link"])
 
 
 def shape(body: str, final_url: str, home_site: str) -> dict[str, Any]:

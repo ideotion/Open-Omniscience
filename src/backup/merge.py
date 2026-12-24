@@ -37,6 +37,7 @@ import contextvars
 import errno
 import functools
 import glob
+import hashlib
 import heapq
 import json
 import logging
@@ -56,7 +57,13 @@ from itertools import groupby, islice
 from pathlib import Path, PurePosixPath
 from typing import Any, NoReturn
 
-from src.backup.artifact import _LOG_FILES, _STATE_FILES, StagedArtifact, member_segment_is_safe
+from src.backup.artifact import (
+    _LOG_FILES,
+    _SETTINGS_FILES,
+    _STATE_FILES,
+    StagedArtifact,
+    member_segment_is_safe,
+)
 from src.backup.fetch_history import resolve_trust_fetch_history
 from src.database import stmt_phases as _stmt_phases
 from src.database.fts import index_articles, rebuild_index
@@ -3561,7 +3568,18 @@ def _build_map(con: sqlite3.Connection, name: str, select_old_new: str) -> None:
     """Create temp mapping table ``name(old -> new)`` from a SELECT old, new."""
     con.execute(f'DROP TABLE IF EXISTS temp."{name}"')
     con.execute(f'CREATE TEMP TABLE "{name}" (old INTEGER PRIMARY KEY, new INTEGER NOT NULL)')
-    con.execute(f'INSERT INTO temp."{name}" (old, new) {select_old_new}')  # noqa: S608
+    try:
+        con.execute(f'INSERT INTO temp."{name}" (old, new) {select_old_new}')  # noqa: S608
+    except Exception:
+        if not _q(con, f"SELECT old FROM (SELECT NULL AS old, NULL AS new UNION ALL {select_old_new}) GROUP BY old HAVING COUNT(*) > 1 LIMIT 1"):  # noqa: S608  # nosec B608 # as above
+            raise
+        # Every other map matches on a key both schemas keep unique, so this is a store whose unique index is gone, not a user's data.
+        raise MergeError(
+            sentence.said(
+                "one row of the backup matches two rows here ({table}), so it cannot be said which it is; nothing was imported",
+                table=sentence.judged(name.removeprefix("map_")),
+            )
+        ) from None
 
 
 # --------------------------------------------------------------------------- #
@@ -6249,7 +6267,9 @@ def _ensure_carry_tables(con: sqlite3.Connection) -> None:
         " kw INTEGER NOT NULL DEFAULT 0, www INTEGER NOT NULL DEFAULT 0, www_inputs TEXT,"
         " key_lang TEXT NOT NULL DEFAULT '',"
         # Row 1085: the other engine whose stamp a passing SAMPLE let this half carry (NULL: carried the ordinary way), and the group.
-        " kw_seen TEXT, www_seen TEXT, sample_lang TEXT)"
+        " kw_seen TEXT, www_seen TEXT, sample_lang TEXT,"
+        # The mentions' city, from the local source's metadata (``country`` above is that source's too).
+        " city TEXT)"
     )
     # Row 1085: the sample groups that passed, per half, with the counts each article's mark records.
     con.execute(
@@ -6940,9 +6960,8 @@ def _plan_derived_carry(con, batch_id, results) -> None:
 
     from src.analytics.engine_identity import date_part, index_inputs_digest, www_inputs_digest
     from src.analytics.managed import normalize_lang
-    from src.analytics.store import _self_name_forms
+    from src.analytics.store import _self_name_forms, city_text, mention_country
     from src.backup.country_codes import canonical_country, store_form_of
-    from src.catalog.countries import normalize_country
     from src.database.country_form import CountryCode
 
     # The staged articles are read in this store's form (the step before the carry decided it, ``_cc``). The stamp's
@@ -6985,16 +7004,20 @@ def _plan_derived_carry(con, batch_id, results) -> None:
                              tuple(r[12] for r in rows))
         }
         src_ids = tuple({int(r[3]) for r in rows if r[3] is not None})
-        local_src: dict[int, tuple] = {}
+        local_src: dict[int, tuple] = {}  # incoming source id -> (local id, name, domain, country as stored, city)
         if src_ids:
             smarks = ",".join("?" * len(src_ids))
-            for old, new, name, domain in _q(
+            for old, new, name, domain, src_country, city in _q(
                 con,
-                "SELECT ms.old, m.id, m.name, m.domain FROM temp.map_sources ms"  # noqa: S608  # nosec B608 # only placeholders are interpolated
-                f" JOIN sources m ON m.id = ms.new WHERE ms.old IN ({smarks})",
+                # The country and the city as bytes: a stored value that is not UTF-8 would stop the whole import where it is read.
+                "SELECT ms.old, m.id, m.name, m.domain,"  # noqa: S608  # nosec B608 # only placeholders are interpolated
+                " CASE WHEN typeof(m.country) = 'text' THEN CAST(m.country AS BLOB) END,"
+                " (SELECT CAST(sm.city AS BLOB) FROM main.source_metadata sm WHERE sm.source_id = m.id AND typeof(sm.city) = 'text')"
+                " FROM temp.map_sources ms"
+                f" JOIN main.sources m ON m.id = ms.new WHERE ms.old IN ({smarks})",
                 src_ids,
             ):
-                local_src[int(old)] = (int(new), name, domain)
+                local_src[int(old)] = (int(new), name, domain, _utf8_or_none(src_country), city_text(_utf8_or_none(city)))
         planned = []
         for (aid, kw_inputs, www_inputs, sid, title, content, compressed, lang, detected,
              published, created, country, ahash) in rows:
@@ -7069,21 +7092,20 @@ def _plan_derived_carry(con, batch_id, results) -> None:
             known = (lang or "").strip() or (detected or "").strip() or None
             planned.append((
                 int(aid), src[0], kw_inputs if kw_ok else None, date_part(published or created),
-                # A re-index passes the ARTICLE's country and no city
-                # (src.analytics.store.reindex_articles), so that is what a carried mention
-                # carries -- not whatever the exporter's ingest denormalised from its source.
-                _carried_country(normalize_country(country), form, canonical_country),
+                # What a re-index here writes (src.analytics.store.index_article): the LOCAL source's country (the
+                # article's own when it has none) and city, never the exporter's own mention rows.
+                _carried_country(mention_country(to_python(src[3], None), country), form, canonical_country),
                 normalize_lang(known) or None,
                 int(kw_ok), int(www_ok), www_inputs if www_ok else None,
                 # The value index_article hands the keyword resolution (known_lang): the
                 # stripped tag or detection, NOT its normalised form -- "-en" normalises to
                 # "" yet is a language, and keyword_language_takes treats the two apart.
                 known or "",
-                kw_seen if kw_ok else None, www_seen if www_ok else None, sample_lang,
+                kw_seen if kw_ok else None, www_seen if www_ok else None, sample_lang, src[4],
             ))
         con.executemany(
             "INSERT INTO temp.carry_plan (old, source_id, inputs, observed_on, country, language, kw, www, www_inputs, key_lang,"
-            " kw_seen, www_seen, sample_lang) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " kw_seen, www_seen, sample_lang, city) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             planned,
         )
 
@@ -7130,15 +7152,15 @@ def _plan_derived_carry(con, batch_id, results) -> None:
         "entity_upgrade",
         "SELECT im.article_id FROM temp.carry_plan cp"
         " CROSS JOIN inc.keyword_mentions im ON im.article_id = cp.old"
-        " JOIN temp.carry_kw ck ON ck.old = im.keyword_id AND ck.lang = cp.key_lang"
-        " JOIN keywords k ON k.id = ck.new"
+        " CROSS JOIN temp.carry_kw ck ON ck.old = im.keyword_id AND ck.lang = cp.key_lang"
+        " CROSS JOIN keywords k ON k.id = ck.new"
         " WHERE cp.kw = 1 AND ck.inc_entity = 1 AND COALESCE(k.is_entity, 0) = 0",
     )
     _refuse(
         "keyword_collision",
         "SELECT im.article_id FROM temp.carry_plan cp"
         " CROSS JOIN inc.keyword_mentions im ON im.article_id = cp.old"
-        " JOIN temp.carry_kw ck ON ck.old = im.keyword_id AND ck.lang = cp.key_lang"
+        " CROSS JOIN temp.carry_kw ck ON ck.old = im.keyword_id AND ck.lang = cp.key_lang"
         " WHERE cp.kw = 1"
         " GROUP BY im.article_id, ck.new HAVING COUNT(*) > 1",
     )
@@ -7162,18 +7184,18 @@ def _plan_derived_carry(con, batch_id, results) -> None:
     con.execute(
         "UPDATE temp.carry_plan SET top_keyword_count = ("
         " SELECT MAX(im.count) FROM inc.keyword_mentions im"
-        " JOIN temp.carry_kw ck ON ck.old = im.keyword_id AND ck.lang = carry_plan.key_lang"
+        " CROSS JOIN temp.carry_kw ck ON ck.old = im.keyword_id AND ck.lang = carry_plan.key_lang"
         " WHERE im.article_id = carry_plan.old AND im.count > 0"
         " AND ck.new NOT IN (SELECT new FROM temp.carry_hidden)) WHERE kw = 1"
     )
     con.execute(
         "UPDATE temp.carry_plan SET"
         " top_keyword_tied_n = (SELECT COUNT(*) FROM inc.keyword_mentions im"
-        "  JOIN temp.carry_kw ck ON ck.old = im.keyword_id AND ck.lang = carry_plan.key_lang"
+        "  CROSS JOIN temp.carry_kw ck ON ck.old = im.keyword_id AND ck.lang = carry_plan.key_lang"
         "  WHERE im.article_id = carry_plan.old AND im.count = carry_plan.top_keyword_count"
         "  AND ck.new NOT IN (SELECT new FROM temp.carry_hidden)),"
         " top_keyword_id = (SELECT MIN(ck.new) FROM inc.keyword_mentions im"
-        "  JOIN temp.carry_kw ck ON ck.old = im.keyword_id AND ck.lang = carry_plan.key_lang"
+        "  CROSS JOIN temp.carry_kw ck ON ck.old = im.keyword_id AND ck.lang = carry_plan.key_lang"
         "  WHERE im.article_id = carry_plan.old AND im.count = carry_plan.top_keyword_count"
         "  AND ck.new NOT IN (SELECT new FROM temp.carry_hidden))"
         " WHERE kw = 1 AND top_keyword_count IS NOT NULL"
@@ -7265,13 +7287,13 @@ def _carry_derived_rows(con, batch_id, results) -> dict:
         "CREATE TEMP TABLE carry_ids (old INTEGER PRIMARY KEY, new INTEGER NOT NULL,"
         " source_id INTEGER, inputs TEXT, observed_on TEXT, country TEXT,"
         " language TEXT, kw INTEGER NOT NULL, www INTEGER NOT NULL, www_inputs TEXT,"
-        " key_lang TEXT NOT NULL, kw_seen TEXT, www_seen TEXT, sample_lang TEXT)"
+        " key_lang TEXT NOT NULL, kw_seen TEXT, www_seen TEXT, sample_lang TEXT, city TEXT)"
     )
     con.execute(
         "INSERT INTO temp.carry_ids (old, new, source_id, inputs, observed_on, country, language, kw, www, www_inputs, key_lang,"
-        " kw_seen, www_seen, sample_lang)"
+        " kw_seen, www_seen, sample_lang, city)"
         " SELECT cp.old, ma.new, cp.source_id, cp.inputs, cp.observed_on, cp.country,"
-        " cp.language, cp.kw, cp.www, cp.www_inputs, cp.key_lang, cp.kw_seen, cp.www_seen, cp.sample_lang FROM temp.carry_plan cp"
+        " cp.language, cp.kw, cp.www, cp.www_inputs, cp.key_lang, cp.kw_seen, cp.www_seen, cp.sample_lang, cp.city FROM temp.carry_plan cp"
         " JOIN temp.map_articles ma ON ma.old = cp.old"
         " JOIN merged_rows r ON r.batch_id = ? AND r.table_name = 'articles' AND r.row_id = ma.new",
         (batch_id,),
@@ -7308,19 +7330,25 @@ def _carry_derived_rows(con, batch_id, results) -> dict:
             "CREATE TEMP TABLE carry_win (old INTEGER PRIMARY KEY, new INTEGER NOT NULL,"
             " source_id INTEGER, inputs TEXT, observed_on TEXT, country TEXT,"
             " language TEXT, kw INTEGER NOT NULL, www INTEGER NOT NULL, www_inputs TEXT,"
-            " key_lang TEXT NOT NULL, kw_seen TEXT, www_seen TEXT, sample_lang TEXT)"
+            " key_lang TEXT NOT NULL, kw_seen TEXT, www_seen TEXT, sample_lang TEXT, city TEXT)"
         )
         con.execute(
             "INSERT INTO temp.carry_win SELECT * FROM temp.carry_ids WHERE old >= ? AND old <= ?",
             (lo, hi),
         )
-        # CROSS JOIN, here and in every carry statement driven by the plan: SQLite's
-        # spelling for "keep this join order". The staged copy has no planner statistics,
-        # so SQLite cannot know the window holds 2,000 articles and the incoming mention
-        # table ~100 M rows -- and on the fixture it chose to SCAN the mention table and
-        # probe the window, which at field scale is a full pass over every incoming mention
-        # PER WINDOW. The plan now drives from the window and reads only its articles'
-        # rows, through the index on article_id (EXPLAIN QUERY PLAN, checked).
+        # CROSS JOIN before EVERY table, here and in every statement that joins the plan or a
+        # window to the incoming mentions and carry_kw: SQLite's spelling for "keep this join
+        # order". The temp tables have no planner statistics, and the staged copy usually DOES
+        # (a backup is a copy of a library that has run ``ANALYZE``), so the planner prices the
+        # two sides on different terms, and either gap, left unpinned, has been seen to go wrong:
+        #   * window -> mentions unpinned: it SCANNED the mention table and probed the
+        #     window, a full pass over every incoming mention PER WINDOW;
+        #   * mentions -> carry_kw unpinned (row 1381): for each article it walked EVERY
+        #     incoming keyword of the article's language and probed the mentions by
+        #     (keyword, article), so an import cost articles x keywords.
+        # The order is window -> its articles' mentions, by the index on article_id -> each
+        # mention's keyword, by carry_kw's key. The rows are the same in any order
+        # (tests/test_carry_join_order_row1381.py pins the plans with statistics present).
         # "Sorted bulk" (R24's words): keyword-major order, so the unique
         # (keyword_id, article_id) index takes runs of neighbouring entries instead of a
         # scatter across the whole B-tree.
@@ -7328,9 +7356,9 @@ def _carry_derived_rows(con, batch_id, results) -> dict:
             "INSERT INTO main.keyword_mentions (keyword_id, article_id, count, first_offset,"
             " observed_on, country, city, language, source_id, extractor, created_at)"
             " SELECT ck.new, w.new, im.count, im.first_offset, w.observed_on, w.country,"
-            " NULL, w.language, w.source_id, 'baseline', ?"
+            " w.city, w.language, w.source_id, 'baseline', ?"
             " FROM temp.carry_win w CROSS JOIN inc.keyword_mentions im ON im.article_id = w.old"
-            " JOIN temp.carry_kw ck ON ck.old = im.keyword_id AND ck.lang = w.key_lang"
+            " CROSS JOIN temp.carry_kw ck ON ck.old = im.keyword_id AND ck.lang = w.key_lang"
             " WHERE w.kw = 1"
             " ORDER BY ck.new, w.new",
             (now,),
@@ -7366,7 +7394,7 @@ def _carry_derived_rows(con, batch_id, results) -> dict:
             "INSERT INTO temp.carry_delta (kid, m, a) SELECT ck.new, SUM(im.count), COUNT(*)"
             " FROM temp.carry_win w"
             " CROSS JOIN inc.keyword_mentions im ON im.article_id = w.old"
-            " JOIN temp.carry_kw ck ON ck.old = im.keyword_id AND ck.lang = w.key_lang WHERE w.kw = 1"
+            " CROSS JOIN temp.carry_kw ck ON ck.old = im.keyword_id AND ck.lang = w.key_lang WHERE w.kw = 1"
             # R101: an article that arrives already quarantined adds nothing to the counters. Answered from
             # idx_article_quarantined (one covering range read per window), never by reading the article rows.
             " AND w.new NOT IN (SELECT id FROM main.articles WHERE quarantined IS 1)"
@@ -8375,6 +8403,70 @@ def _merge_law_format_changes(con, batch_id) -> DomainResult:
     return fc
 
 
+#: More watches than this in one backup were not made by a person: refused by name, before their keys are held in memory.
+_WATCHES_MAX = 100_000
+
+
+def _refuse_unreadable_watches(con) -> None:
+    held, ids, whole = con.execute(
+        "SELECT COUNT(*), COUNT(DISTINCT id), COALESCE(SUM(typeof(id) = 'integer'), 0) FROM inc.watches"
+    ).fetchone()
+    if held > _WATCHES_MAX:
+        raise MergeError(sentence.said("the backup lists {n} watches, more than this app reads from one backup", n=sentence.judged(int(held))))
+    if ids != held or whole != held:
+        raise MergeError("the backup's watches do not each have a number of their own, so their history cannot be placed")
+
+
+def _watch_keys(con, schema: str) -> dict[bytes, list[tuple]]:
+    """Every watch of one side by name, each as (id, then its keys from the narrowest to the widest). Digests, never the texts: a backup
+    is not trusted, so neither the size of what it wrote there nor bytes that are no text may stop the import."""
+    def mark(*parts) -> bytes:
+        h = hashlib.blake2b(digest_size=16)
+        for part in parts:
+            h.update(b"-" if part is None else b"%d:" % len(part) + part)
+        return h.digest()
+
+    out: dict[bytes, list[tuple]] = {}
+    for wid, name, query, filters, made, threshold, window, saved_only in con.execute(
+        "SELECT id, CAST(name AS BLOB), CAST(COALESCE(query,'') AS BLOB), CAST(NULLIF(filters,'') AS BLOB), CAST(created_at AS BLOB),"  # noqa: S608  # nosec B608 # ``schema`` is one of two literals
+        " CAST(CAST(threshold AS NUMERIC) AS BLOB), CAST(CAST(window_days AS NUMERIC) AS BLOB), CAST(threshold AS NUMERIC) <= 0"
+        f" FROM {schema}.watches ORDER BY id"
+    ):
+        same = (query, filters, b"saved" if saved_only else b"fires")
+        out.setdefault(mark(name), []).append((wid, mark(*same, made), mark(*same, threshold, window), mark(*same)))
+    return out
+
+
+def _watch_homes(con) -> dict[int, int | None]:
+    """Which watch here each incoming watch IS, or None when it becomes a new one. Never two incoming watches to one, never one to two.
+
+    The name decides (the 2026-08-03 ruling below) while one watch on each side holds it. Nothing makes a name unique, though (every
+    search saved with filters only is first called "Filtered search"): once either library holds SEVERAL watches of a name, the name no
+    longer says which one is meant. An incoming one is then the watch of that name with its own query and filters, and one no watch here
+    equals in those is a watch of its own; a saved search (threshold 0, it never fires) is never a watch that fires. Among several that
+    qualify: the one made at the same time, then the one with the same threshold and window, then any not taken yet, in id order."""
+    here = _watch_keys(con, "main")
+    homes: dict[int, int | None] = {}
+    for name, rows in _watch_keys(con, "inc").items():
+        local = here.get(name, [])
+        homes.update((r[0], None) for r in rows)
+        if len(rows) == 1 and len(local) == 1:
+            homes[rows[0][0]] = local[0][0]
+            continue
+        taken: set[int] = set()
+        for key in (1, 2, 3):
+            free: dict[bytes, list[int]] = {}
+            for m in reversed(local):
+                if m[0] not in taken:
+                    free.setdefault(m[key], []).append(m[0])
+            for r in rows:
+                if homes[r[0]] is None and free.get(r[key]):
+                    home = free[r[key]].pop()
+                    homes[r[0]] = home
+                    taken.add(home)
+    return homes
+
+
 def _merge_watches(con, batch_id, results) -> None:
     """The user's saved watch conditions and the history of when they fired.
 
@@ -8390,27 +8482,29 @@ def _merge_watches(con, batch_id, results) -> None:
     These are hand-authored content -- a saved condition is something the user wrote, not
     something the app can recompute -- and a fresh-install restore dropped them entirely.
     """
+    _refuse_unreadable_watches(con)
+    homes = _watch_homes(con)
+    con.execute("DROP TABLE IF EXISTS temp.map_watches")
+    con.execute('CREATE TEMP TABLE "map_watches" (old INTEGER PRIMARY KEY, new INTEGER NOT NULL)')
+    con.executemany("INSERT INTO temp.map_watches (old, new) VALUES (?, ?)", [(o, n) for o, n in homes.items() if n is not None])
     w = DomainResult()
-    w.duplicate = _count(
-        con,
-        "SELECT COUNT(*) FROM inc.watches i"
-        " WHERE EXISTS (SELECT 1 FROM watches m WHERE m.name = i.name)",
-    )
+    w.duplicate = _count(con, "SELECT COUNT(*) FROM temp.map_watches")
     # Local wins, the merge's standing policy: a watch that already exists here keeps ITS
-    # query/threshold/window. The incoming differences are reported rather than applied.
-    for row in _q(
-        con,
-        "SELECT i.name, i.query, m.query FROM inc.watches i"  # nosec B608 # table/column names come from the app's OWN fixed schema maps (design doc D3), never input
-        " JOIN watches m ON m.name = i.name"
-        " WHERE COALESCE(i.query,'') <> COALESCE(m.query,'')"
-        f" LIMIT {_SAMPLE_LIMIT}",
-    ):
-        w.conflicts.append({"name": row[0], "incoming_query": row[1], "local_query": row[2]})
-    w.conflict = _count(
-        con,
-        "SELECT COUNT(*) FROM inc.watches i JOIN watches m ON m.name = i.name"
-        " WHERE COALESCE(i.query,'') <> COALESCE(m.query,'')",
+    # query/filters/threshold/window. A difference in what it searches, or in whether it fires at all, is reported rather than
+    # applied; another threshold or window alone is not reported.
+    other_kind = "(CAST(i.threshold AS NUMERIC) <= 0) IS NOT (m.threshold <= 0)"   # a saved search against a watch that fires
+    other_filters = "COALESCE(i.filters,'') <> COALESCE(m.filters,'')"
+    differs = (
+        " FROM inc.watches i JOIN temp.map_watches mw ON mw.old = i.id JOIN watches m ON m.id = mw.new"
+        f" WHERE COALESCE(i.query,'') <> COALESCE(m.query,'') OR {other_filters} OR {other_kind}"
     )
+    for row in _q(con, "SELECT CAST(i.name AS BLOB), CAST(i.query AS BLOB), CAST(m.query AS BLOB),"  # noqa: S608  # nosec B608 # module literals only
+                       f" {other_filters}, {other_kind}{differs} LIMIT {_SAMPLE_LIMIT}"):
+        name, theirs, ours = (None if t is None else bytes(t).decode("utf-8", "replace") for t in row[:3])
+        w.conflicts.append({"name": name, "incoming_query": theirs, "local_query": ours,
+                            **{k: True for k, on in (("filters_differ", row[3]), ("kind_differs", row[4])) if on}})
+    w.conflict = _count(con, "SELECT COUNT(*)" + differs)
+    before = con.execute("SELECT COALESCE(MAX(id), 0) FROM main.watches").fetchone()[0]
     w.new = _insert_tracked(
         con, batch_id, "watches",
         "INSERT INTO main.watches (name, query, threshold, window_days, enabled, created_at,"
@@ -8420,18 +8514,18 @@ def _merge_watches(con, batch_id, results) -> None:
         # 1146): meaningless against this corpus's ids, so a merged watch starts with none and counts all it matches
         " i.last_evaluated_at, i.last_matched_at, NULL, i.filters"
         " FROM inc.watches i"
-        " WHERE NOT EXISTS (SELECT 1 FROM watches m WHERE m.name = i.name)",
+        " WHERE i.id NOT IN (SELECT old FROM temp.map_watches) ORDER BY i.id",
     )
     results["watches"] = w
+    # The ones just added, in the order they were added: each new row is the home of the incoming watch it came from.
+    added = [r[0] for r in _q(con, f"SELECT id FROM main.watches WHERE id > {int(before)} ORDER BY id")]  # noqa: S608  # nosec B608 # an integer
+    con.executemany("INSERT INTO temp.map_watches (old, new) VALUES (?, ?)",
+                    list(zip(sorted(o for o, n in homes.items() if n is None), added, strict=True)))
 
     # Follows the watch ruling with no separate decision: once a watch has a stable
     # cross-corpus identity, a firing is identified by (that watch, when it fired).
     # ``matched_at`` is a real event timestamp, so two genuine firings of one watch are
     # never the same row, and re-importing the same backup collapses correctly.
-    _build_map(
-        con, "map_watches",
-        "SELECT i.id, m.id FROM inc.watches i JOIN watches m ON m.name = i.name",
-    )
     wm = DomainResult()
     wm_key = "t.watch_id = mw.new AND t.matched_at IS i.matched_at"
     wm.duplicate = _count(
@@ -10172,6 +10266,8 @@ _STATE_NAMES = frozenset(_STATE_FILES)
 _LOG_NAMES = frozenset(f"logs/{n}" for n in _LOG_FILES)
 #: The fixed code a refused member is reported with (the import report says it in words: ``import_reports``).
 _SIDE_NOT_APP = "not_an_app_file"
+#: The fixed code of a settings file an import leaves in the backup because this computer has none (row 1487, R1188).
+_SIDE_SETTINGS_STAY = "settings_stay_local"
 
 
 def merge_side_files(staged: StagedArtifact) -> dict:
@@ -10199,10 +10295,12 @@ def merge_side_files(staged: StagedArtifact) -> dict:
             from src.events.feeds import merge_imported_store
 
             state[name] = merge_imported_store(name, incoming)
+        elif name not in _SETTINGS_FILES:
+            state[name] = {"action": "refused", "reason": _SIDE_NOT_APP}  # a name added to _STATE_FILES needs a branch of its own
         elif not local.exists():
-            local.parent.mkdir(parents=True, exist_ok=True)
-            _replace_file_bytes(local, path.read_bytes())
-            state[name] = {"action": "restored", "reason": "no local file existed"}
+            # Row 1487 (R1188): never placed, whoever signed the backup. The app reads such a file as saved settings, so placing it
+            # changed the connection, the proxy and the consent choices of a computer that had not saved its own.
+            state[name] = {"action": "not_restored", "reason": _SIDE_SETTINGS_STAY}
         else:
             try:
                 same = local.read_bytes() == path.read_bytes()

@@ -39,8 +39,8 @@ Open Omniscience targets a **single local user** on a **Qubes OS Debian AppVM**:
   otherwise. Last checked **2026-09-26**.
 
   **One consent, many hosts.** Every offline→online transition passes the ONE consent
-  popup (`ensureOnline`, UI invariant #14), whose hover lists exactly the hosts below,
-  per lane, so that single decision is an informed one. Every row is gated by the airplane
+  gate (`ensureOnline`, UI invariant #14): the consent popup or, on the first-launch guide's
+  last step, the same disclosure shown in the guide. It lists exactly the hosts below, per lane, so that single decision is an informed one. Every row is gated by the airplane
   kill switch, which is enforced **process-wide at the socket level** — not only inside the
   fetcher — so a row that bypasses `EthicalFetcher` still cannot open a socket while
   offline.
@@ -76,6 +76,10 @@ Open Omniscience targets a **single local user** on a **Qubes OS Debian AppVM**:
   over the direct connection it started on: every session checks its transport before each
   request, redirect hop and chunk, so a dump or map download is held at the head of its queue
   (its partial file kept) and a Medical papers run ends, each saying why, until you start it again.
+  Collection and every other job that reads pages (the bulk source check, the source and feed preflights, topic
+  discovery, markets, hazard feeds, calendars, laws, links you paste) keep to the fetch mode they started under in the same way:
+  the check runs at each name lookup, request, redirect hop and piece of a page, the job stops there and says why, no source is
+  marked failed or put off for it, and the sources left go first in the next pass, which uses the settings then in force.
   Downloads queued under the direct connection are held too, never started over the proxy
   unasked; one "Resume the queue" click, behind the consent popup, resumes them in order,
   and the button names the transport it resumes over before you click. The other direction
@@ -372,6 +376,22 @@ Open Omniscience targets a **single local user** on a **Qubes OS Debian AppVM**:
 - **Encrypted by default (SQLCipher 4).** A new corpus is created encrypted, opened with
   a passphrase the user chooses at first launch and re-enters at every start. Running a
   **plaintext** store is an explicit opt-out that requires typed confirmation of the risk.
+- **What the passphrase does not cover (row 1390).** The passphrase encrypts the library, its custody log and its source
+  stores. Ordinary files beside them in the app's folders are **plain text on the disk**: the reader's annotations, bulletins
+  and drafts, the Home briefing (article titles and links), word lists and calendars, some settings files, what Diagnostics
+  saved, and logs, reports and working files, which can name sources and articles; downloads are not encrypted either. "Encrypt
+  this corpus" also does not touch **older copies made while the library was unencrypted**: the `pre-encrypt-*.db` files it keeps
+  on purpose, a restore's safety copy (`pre-restore-*.db`: the three newest are kept, and from 0.3.0 one older than a week is
+  normally removed), and copies a repair or a rebuild left. A backup or restore cut short can leave one too, there or in the
+  backup's folder; a restore works in a folder `.restore-*`, where the backup's content was written unencrypted up to 0.5.0, and still is
+  for a moment, until it is sealed, when the backup was made from an unencrypted library or is
+  a single file or in an older format; so a crash there could leave one beside a
+  library that was always encrypted (a later start normally removes it). A pre-encrypt file may be the only readable copy of a store that does not open with the passphrase, and
+  a pre-restore file made since the last import that completed and was checked the state to return to, so the panel
+  says when each may be deleted. The local anchor book (`anchors.db`) and a signing key in `keys/` made before the encryption are in use and can be unencrypted too: neither is to be
+  deleted. The panel says all this for every encrypted library; except for the pre-encrypt copies and the unfinished `.enc-*`
+  ones, it does **not look for them** or name the ones it has. Only full-disk encryption protects these files. **Version 0.6.0
+  showed "Every store is encrypted" without saying this.**
 - **The browser's own cache is outside the encrypted store (row 1025, R1020; row 1027, R1021).** The app is read in a
   browser, and a browser keeps what it caches on disk, in plaintext, beyond this app's reach and beyond the panic wipe.
   From 0.7 every response outside `/static/` (every `/api/*` answer, the reader and article pages, the app's own pages) is
@@ -470,6 +490,23 @@ Open Omniscience targets a **single local user** on a **Qubes OS Debian AppVM**:
   Python raises for it names the character and holds the whole text. A failed unlock,
   a failed create and the crypto-erase also close the columnar cache's open connections, which keep their key inside the engine
   until they are closed (one in use at that moment is left open and named in the log).
+- **The controls do not wait behind slow requests (row 1337; 0.7).** Airplane mode, Stop collection, the power button and the panic
+  wipe run on threads of their own (`src/api/control_lane.py`), not on the 40 shared ones that slow searches and exports can all hold:
+  with 60 whole-library exports asked for at once they used to wait 31 s. The kill switch is set as soon as a press has passed the
+  Origin, token and confirmation checks, before anything that can take time. Going offline wins over every request to go online that
+  reached the server earlier, however late that one is carried out; going online stays a later, deliberate act. A panic wipe sets the
+  same switch first and never sets it back: if the erase fails or is refused, the app stays offline and says so. Ctrl-C during a wipe
+  closes the app once the erase has finished; a stop signal from the system, or the power button outside
+  Windows, still ends the app after 30 seconds, whatever is running. The wipe also ends
+  the child processes the app started (`src/safety/children.py`), because they hold article text (not an update's helper, the uninstaller's
+  watcher or Python's own resource tracker, which hold none), and until the app is opened again it starts no new reader, re-index worker or model server, whether or not the erase succeeded; airplane mode ends the ones that
+  fetch or read fetched content and leaves an analysis of the library running. The browser has a limit too, six connections to one
+  address, so while one of these presses is on its way every open page of the app drops its own unfinished reads and asks for them
+  again after (`src/static/oo-token.js`; a heavy one may then be told that the server is busy); a write is not dropped, nor one of the three exports the server makes one at a time. The one
+  exception: going offline from a page also drops an unanswered request to go online asked for earlier in any open page, because the
+  server could not tell that it is the older one, and a request to go online whose page has closed the connection opens nothing. Limits: while the
+  server is stalled, two presses made in two different programs can be read in the other order, and a connection closed a moment ago may not be noticed; six exports or writes that all
+  stall still hold the browser's connections, and a computer that is out of memory or whose drive does not answer can still delay a press.
 - **Airplane mode is a socket-level kill switch, not just a per-call convention.** When
   offline is engaged, `src/ingest/airplane.py` installs a process-wide guard over
   `socket.getaddrinfo` / `create_connection` / `socket.connect(_ex)` — and, since
@@ -620,10 +657,16 @@ Open Omniscience targets a **single local user** on a **Qubes OS Debian AppVM**:
   and the one `requests` performs at connect time. One patch layer, two gates, so a call site
   cannot meet one and miss the other; each has its own opt-out
   (`OO_SSRF_CONNECT_GUARD=0` here), and neither flag disables the other. **Stated limit:** it
-  cannot see a PROXIED destination. Through an HTTP proxy or a remote-resolving SOCKS proxy
-  (`socks5h`), the proxy resolves the target, so the only address this process resolves or
-  connects to is the proxy's own; what the proxy reaches is checked by the pre-fetch guard
-  alone.
+  cannot see a PROXIED destination. In protected mode the proxy resolves every target,
+  whatever proxy address was typed, so the only address this process resolves or connects to
+  is the proxy's own. What is judged here is the host's text, before anything is sent: a
+  non-public address, an address in a legacy numeric spelling (`127.1`, `2130706433`) and a
+  local-only name (`localhost`, `*.local`, `*.localdomain` (4 and 6 too), `*.internal`, `*.home.arpa`,
+  `*.lan`, `*.home`, `*.corp`, `*.intranet`, `*.private`, `fritz.box`, a name with no dot) are
+  refused. That list holds common local names, not every name a network can use. A public-looking name that ANSWERS with a private address is
+  not caught here, because learning that would take the lookup protected mode must not make:
+  the proxy decides. Tor refuses such an address by default; another proxy, above all one on
+  your own machine or network, may connect to it.
 - **A resolver blip on a Wikimedia name gets the last good answer, behind both gates**
   (`src/ingest/dns_stale.py`, 2026-11-16, field test row 72). Only inside the same patched
   `getaddrinfo`, only for `wikipedia.org`, `wikimedia.org` and `wikidata.org` names, only when
@@ -684,10 +727,16 @@ down is a RECORD of that date and carries its own disposition table.)*
 - **The fetch path.** Robots fail-closed, per-host rate limits, an honest bot User-Agent,
   bounded redirects re-validated per hop on the page *and* robots fetches, a declared
   `Content-Length` refused up front, and the streamed body aborted mid-read once it exceeds
-  the cap (so a gzip bomb never materialises). SSRF is checked twice: the target is resolved
+  the cap (so a gzip bomb never materialises). A robots.txt is read up to 1 MiB, inflated, and for at most 60 seconds
+  once the host has answered; one past either, damaged, cut short, holding what no text file holds, or with more rules than the app applies is
+  not used in part: nothing on that host is fetched until it is asked again, with the ordinary back-off. An address of more
+  than 8,192 characters, written out in full, is not checked against the rules, and not fetched. The time a host
+  takes over its response headers is bounded per read by the request timeout, not as a whole; so is the whole answer through a
+  proxy that is itself reached over TLS. SSRF is checked twice: the target is resolved
   and validated before the fetch, and — since 2026-09-07 — every address the request actually
   resolves or connects to is validated as it happens, closing the DNS-rebinding window
-  between the two (`src/ingest/ssrf_guard.py`).
+  between the two (`src/ingest/ssrf_guard.py`). In protected mode the proxy resolves the name,
+  so the host's text is judged instead, as stated above.
 - **Untrusted PDFs** (row 1276, R1125). Every PDF's text layer (imported files, tracked law
   pages fetched without a click, the IPCC summaries) is read in a separate process
   (`src/ingest/pdf_child.py`, run with `python -I -S`, so it sees the standard library and the
@@ -719,14 +768,42 @@ down is a RECORD of that date and carries its own disposition table.)*
   warning, so such a page can still be stored short. **The OCR fallback is the exception:** with the optional `[ocr]` extra, an imported PDF
   with no usable text layer is rendered by pypdfium2 in the app's own process, outside these
   budgets (law tracking and the IPCC fetch never use OCR).
-- **Law diffs** (row 1278). Comparing two versions of a tracked law, whose pages are fetched
-  without a click, is bounded in time: shared leading and trailing lines are set aside, the rest
-  is cut at lines that occur once in each version, and the parts are aligned only when they are
-  small enough to align quickly, summed over the parts (old times new lines at most 1,000,000,
-  and, for parts whose new side has under 200 lines, old times new times new at most
-  10,000,000; the slowest shape four reads found within them took 0.44 s of CPU). Anything larger is
-  compared by counting (linear) under notes in the diff that say so and that moved passages are
-  not shown. The bounds are measured, not proven: a shape slower than those found is possible.
+- **Feeds** (rows 1339 and 1341). The app's own process never parses an RSS or Atom feed. Its text goes over a
+  pipe to a separate process (`src/ingest/feed_child.py`, run with `python -I -S`), which sees the
+  standard library and the folder feedparser is installed in (the installed packages), an environment holding only what an interpreter needs (no key, no
+  setting, no proxy), and no database handle. Once its modules are loaded
+  it refuses connections, name lookups, programs and opening any file but a Python module: a
+  guard against accidents, not a sandbox. Only each entry's link and dates come back, for the first 20,000 entries at most; their size is bounded, every
+  field is checked, and a link over 8,192 characters is dropped. The app holds the limits from its side on every system: a wall clock
+  (15 s plus 4.5 s per million characters, so at most about a minute; `OO_FEED_MAX_SECONDS` lowers it) and the memory in
+  use, looked at twenty times a second (`OO_FEED_MAX_MEMORY_MB`, default 768). Linux (a resource limit)
+  and Windows (a job object) hold the memory limit as well; on macOS only the app's own look does, and
+  it does not see memory the system has compressed. At most two such processes run at once and others wait their turn. One
+  serves many feeds, is replaced after a limit, an error, 500 feeds or 50 million characters, and ends after a minute
+  without work, when the app closes or is killed, and at once on Stop, airplane mode or the panic wipe. A feed that
+  could not be read is a failed check: it is backed off like any other (unless the reader itself could not be started), Coverage says so in its own words, and
+  the source keeps its standing.
+- **Law diffs** (row 1278) **and version diffs** (row 1280). Comparing two versions of a
+  tracked law or a watched Wikipedia page (both fetched without a click; anyone can edit a
+  Wikipedia page), and the law and wiki compare view, are bounded in time: shared leading and
+  trailing lines are set aside, the rest is cut at lines that occur once in each version, and
+  the changed parts are aligned directly when an upper estimate of the matcher's work, summed
+  over them, is at most 10,000,000 line steps, and otherwise by a matcher charged before each
+  of its searches with an upper bound of that search's steps and stopped at 3,000,000
+  (`src/versioned/diff_bound.py`). Lines that fill more than 1% of a long text are judged once
+  for the whole text, as difflib does. The slowest shapes found took about 0.45 s of CPU, about
+  0.65 s for a law of about 10 MB in very long lines (comparing two lines costs more the longer
+  they are), and up to about twice that in the compare view, which aligns as the stored diffs
+  do and then aligns each replaced block again from a second budget, showing a block it could
+  not refine line by line when it was rewritten in place and otherwise as removed then added
+  (`refined_opcodes`); the work around the matcher is linear but not free, so a
+  text of a million lines still takes seconds (a law of about 10 MB edited on most of its lines
+  took about 1.1 to 1.5 s, almost all of it outside the matcher); a law diff with more than 100,000
+  changed parts between anchors, more than 20,000 of them needing the matcher, or more than 700,000 lines between its first and last change,
+  is counted without aligning. Past the bound a law diff is counted (linear)
+  under notes that say so and that moved passages are not shown, and a page change or a
+  comparison is recorded or shown as too large to compare, never approximated. The bound is
+  measured, not proven: a shape slower than those found is possible.
 - **The local API.** A state-changing request whose `Origin` (or `Referer`, when no `Origin` is
   sent) does not name this server is refused (403): it must carry the same hostname and the same
   port as the `Host` header, so another web app on a different loopback port is cross-origin
@@ -888,6 +965,18 @@ imply a protection we cannot deliver.
   install" only when every check the app counts is clean, and otherwise says that not everything could be confirmed erased.
   The answers of a wipe run while locked name folder paths (the data and app folders it removed or left); they go only to the
   page that sent the request, and by then that wipe has already run.
+- **The terminal erase uses the folder the app uses (0.7).** `open-omniscience panic` reads the data folder recorded for the install
+  (`src/launch_env.py`), as every start does. Up to 0.6.0 it used the default folder unless `OO_DATA_DIR` was set in the terminal, so on an
+  install with a recorded folder it left the library. With a library in each of two folders it asks which, or erases both with `--both`; when
+  one folder is inside the other it does not offer the outer one alone. It erases no other folder than those two, or the one
+  `OO_DATA_DIR` names. Exit status: 0 erased, and no library, key, note or other store of this install was found left in either folder; 1 the data drive went away
+  during the erase; 2 nothing or not everything was erased, because the folder is not known, its drive is not there, no folder was chosen,
+  nobody confirmed, or it was stopped; 3 nothing was found, something of this install was left (which it names), or the erase may be
+  incomplete (it says why; that it could not check whether another program had the database open is said, and does not change the status).
+  The erase and the uninstall inside the app reach only the folder in use, with everything of the app inside it; the notice about a second
+  folder says so. The uninstall names and keeps the second folder when it is inside the app folder, or names it as erased when it is inside
+  the data folder being wiped. A start from `scripts/launch.sh` opens the recorded folder and does not mention a library left in the default
+  one. When `oo.env` cannot be read exactly and `OO_DATA_DIR` names another folder, the uninstall does not know the recorded one.
 - **Panic wipe** (`src/safety/panic.py`, under **Advanced → Uninstall & wipe** — kept in a
   section of its own, apart from the tools above, because it cannot be undone):
   best-effort overwrite-then-delete of the whole data dir, requiring an explicit confirmation. **The app's log folder too
@@ -967,7 +1056,13 @@ imply a protection we cannot deliver.
   junction is entered (the app's own databases, if linked into place, are erased where they really are, and so is a
   data, keys or cache folder that is itself a link; a key file, `anchors.db`, a cache file or a
   sidecar that is itself a link is NOT destroyed: its link is removed and it is named in `overwrite_failures`); a hard-linked
-  file shares its bytes with its other names, and a mount point under the data dir is walked like any folder. A transaction already under way can still commit into the
+  file shares its bytes with its other names, and a folder or file mounted under the data dir from another place, on
+  the same disk or another, is neither entered by the walks nor removed, and is named in the result, which is then never a clean one (row 1326; until then a folder of the same disk mounted there was
+  erased at its real place). The steps that erase by the app's own file names (the databases and their logs, the key files, the caches) still do, a file mounted at such a name or in a mounted `keys` or `corpus` folder included.
+  On Windows such a mount shows as a junction and is taken as the link it is: no step goes through it, what is on the mounted drive
+  stays, the app's own files there too, and the result names no mount. The link is removed, except one named `keys` (its keys are not destroyed,
+  and the result says so), one inside a folder such as `models`, and one in a shared folder that the app does not know by name; when a
+  junction named `corpus` that holds only library parts is removed, the result does not say that the parts are still on that drive. A transaction already under way can still commit into the
   unlinked files; the wipe keeps a descriptor on each and rewrites them once the pool is closed and again 15 s later, and
   a commit later than that is the window left, each wipe's own (a second wipe within the 15 s never shortens the first
   one's late pass). **Another process holding the store (R792).** A second copy of the app or a database tool that has the
@@ -1207,8 +1302,8 @@ imply a protection we cannot deliver.
   not see the library swapped away and back within the probe; on Windows the record read cannot refuse a link (no
   `O_NOFOLLOW`), though the size and regular-file checks hold.
   **A data folder the app does not own (R711).** Ownership is where the app put the
-  folder, never what is in it (the app writes its own files at every start): the default location and the first-launch
-  `OOS data` folder are the app's; a folder set by hand in `OO_DATA_DIR` is shared when it is, on the path it leads to, the
+  folder, never what is in it (the app writes its own files at every start): the default location (unless it is a link to a
+  folder elsewhere, or a mount point, one of the same disk included: row 1352) and the first-launch `OOS data` folder are the app's; a folder set by hand in `OO_DATA_DIR` is shared when it is, on the path it leads to, the
   home folder, a folder above it or one of its standard folders such as Documents, a drive root or a mount point, or when it
   holds any entry the app does not own (system clutter such as `.DS_Store` aside; the check stops at the first such entry).
   There every step above still runs by name, and the rest reaches only the app's own entries (`src/safety/data_scope.py`:
@@ -1303,6 +1398,14 @@ imply a protection we cannot deliver.
   yourself. Refuses to enable without a proxy URL. HTTP/HTTPS proxies work out of the box;
   **SOCKS** proxies (e.g. `socks5h://127.0.0.1:9050` for Tor) use **PySocks**, which the app
   installs as a core dependency (R656; it was a separate `pip install pysocks` before).
+  Names are looked up by the proxy, never by the app itself: `socks5://` is used as `socks5h://`
+  and `socks4://` as `socks4a://`, and an HTTP proxy is handed the name (row 1327). A SOCKS4
+  proxy that cannot look names up fails, and the app does not look them up in its place. The
+  proxy's own address is the exception: give it as an IP address, or this computer looks up
+  that one name. What does not use the proxy at all: the newsletter mailbox pull and
+  OpenTimestamps anchoring, which connect directly and look their servers up here, as the
+  Settings page and the network consent window say; and the local-AI installs, which refuse to
+  start in protected mode.
 
 These are local and loopback-only; the destructive/state-changing routes are protected by the
 same cross-origin refusal middleware as the rest of the API.
@@ -1332,7 +1435,7 @@ ethical-fetch path and the evidence-verification guarantees above.
 >
 > | # | 2026-06 finding | State on 2026-09-07 | Anchor |
 > |---|---|---|---|
-> | S-001 | SSRF (CWE-918) | **Closed, including the residual.** Resolve-then-validate on the target, manual bounded redirects re-validated per hop on the page *and* robots paths. The `OO-D2-003` DNS-rebinding TOCTOU the report left open — the one thing "pin to the validated IP" was for — was live-reproduced and closed on 2026-09-07 by validating the address the connection *actually reaches*, not by pinning. | `src/ingest/__init__.py::_guard_target`, `::_guarded_redirect_get`, `src/ingest/ssrf_guard.py`, `tests/test_ssrf_connect_guard.py` |
+> | S-001 | SSRF (CWE-918) | **Closed, including the residual.** Resolve-then-validate on the target, manual bounded redirects re-validated per hop on the page *and* robots paths. The `OO-D2-003` DNS-rebinding TOCTOU the report left open — the one thing "pin to the validated IP" was for — was live-reproduced and closed on 2026-09-07 by validating the address the connection *actually reaches*, not by pinning. In protected mode the proxy resolves the name, so the host's text is judged instead (the stated limit above). | `src/ingest/__init__.py::_guard_target`, `::_guarded_redirect_get`, `src/ingest/ssrf_guard.py`, `tests/test_ssrf_connect_guard.py` |
 > | S-002 | Decompression-bomb / size DoS | **Closed.** `Content-Length` refused up front; the real (streamed) body is read in chunks against a running ceiling, so a gzip bomb is aborted mid-read rather than after materialising. | `src/ingest/__init__.py::_read_body` |
 > | S-003 | CSRF on no-body POSTs | **Closed.** A middleware refuses any state-changing method whose `Origin`/`Referer` does not name this server, host and port (403), and since row 1078 (0.7) any that does not carry the per-start action token (403). A separate `Host`-header guard refuses a DNS-rebinding host with 421. | `src/api/main.py::csrf_and_security_headers` |
 > | S-004 | CSV formula injection | **Closed.** Exported cells beginning `= + - @` or a control char are prefixed with `'`. | `src/utils/security.py::csv_safe_cell`, `tests/test_security_hardening.py` |

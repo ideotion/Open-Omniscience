@@ -154,9 +154,9 @@ Une fois entré, une **configuration guidée (guided setup)** unique dans l'appl
 boîte de dialogue par étapes) peut vous accompagner dans vos premiers choix : elle s'ouvre
 sur une étape **Langue** et se termine sur une étape **Terminer** qui indique que
 l'application **démarre hors ligne** et propose un bouton *« Passer en ligne et lancer la
-collecte »*. Passer en ligne passe toujours par la fenêtre de consentement réseau
-(ci-dessous) — le guide se contente de vous y inviter ; il ne se connecte jamais de
-lui-même. Vous pouvez le relancer à tout moment depuis **Paramètres → Général →
+collecte »*. Cette étape affiche la même liste de ce que l'application va contacter que la
+fenêtre de consentement réseau (ci-dessous), et appuyer sur le bouton vaut consentement ; le guide ne se
+connecte jamais de lui-même. Vous pouvez le relancer à tout moment depuis **Paramètres → Général →
 « Relancer le guide de premier lancement. »**
 
 Ensuite, l'application s'ouvre sur **Accueil**, qui commence par votre **Briefing** — un
@@ -768,6 +768,9 @@ La ligne d'actions comporte **Annexe méthodologique**, **Exporter des preuves s
 **Synthétiser les résultats** (la fenêtre de sélection des éléments), et les exécutions
 du modèle local mises en file d'attente **Tout résumer / Tout traduire / Lancer
 l'extracteur** — le même ensemble que pour la recherche au-dessus.
+Si vous choisissez un type de source sous **Afficher**, dans l'onglet Articles, les fichiers
+exportés par cette ligne ne contiennent que ce type ; les exécutions du modèle local portent
+toujours sur tout l'ensemble.
 
 ### 3.2 Collecter *(dans Paramètres → Avancé → Collecte)*
 
@@ -782,13 +785,14 @@ intervalles réguliers. Commandes :
 - **Démarrer / Arrêter / Collecter maintenant** : tourner en continu, s'arrêter, ou lancer une seule passe
   immédiatement. La pastille d'état affiche `running` / `running — scrape in progress` /
   `stopped` et l'heure de la prochaine exécution ; la ligne en dessous donne le bilan de la dernière exécution.
-- **Intervalle (minutes)** est sans effet tant que la collecte est continue, ce qui est le réglage par défaut. Le curseur
-  **Vitesse de collecte** fixe un débit de téléchargement visé. L'application
+- Curseur **Vitesse de collecte** (un débit de téléchargement visé). L'application
   mesure son propre débit de téléchargement réel et augmente ou réduit le nombre d'hôtes interrogés
   simultanément pour suivre votre objectif, en ralentissant automatiquement lorsque le processeur, la mémoire ou
   l'unique processus d'écriture chiffrée devient le facteur limitant ; la politesse envers chaque hôte n'est jamais sacrifiée à la vitesse.
   *(Il n'y a pas de plafond « nombre maximal de sources par exécution » : avec le temps, chaque source est couverte, si bien qu'aucune n'est
   laissée de côté.)*
+- **Intervalle (minutes)** : l'attente entre deux passes. Il n'apparaît que lorsque la collecte continue est
+  désactivée dans les réglages enregistrés ; par défaut, les passes s'enchaînent et cette valeur ne s'applique pas.
 - **Aucun mode à choisir :** les flux, une exploration bornée, les marchés, les lois et Wikipédia fonctionnent côte à côte. **Profondeur
   d'exploration** et **Pages max / source** plafonnent l'exploration, qui ne dépasse jamais la profondeur 2 ni 20 pages par source,
   quelle que soit la valeur saisie (l'explorateur reste à l'intérieur du domaine propre à chaque source, respecte robots.txt
@@ -797,8 +801,8 @@ intervalles réguliers. Commandes :
 - **Ciblage :** **Langues**, **Types de source** et **Étiquettes / mots-clés (au moins un)**
   restreignent les sources concernées par une exécution. **Aperçu des cibles** indique combien de
   sources correspondent aux réglages enregistrés (avec une répartition par langue et par type) *avant* que vous ne lanciez l'exécution.
-- **Enregistrer la planification** enregistre ces réglages. **Démarrer automatiquement au lancement** est enregistré mais sans effet :
-  l'application démarre toujours hors ligne, et la collecte commence lorsque vous passez en ligne.
+- **Enregistrer la planification** conserve ces réglages. L'application démarre toujours en mode avion, collecte
+  arrêtée : passez en ligne pour la lancer.
 - **Revérifier les lois que je suis à chaque passage** (activé par défaut). Pendant que la collecte tourne, les documents juridiques
   que vous suivez sont récupérés à nouveau sur les serveurs de leurs éditeurs lorsque leur tour est venu : chacun au plus une fois par
   jour, 5 à 25 par passage, sans un clic pour chaque page. Si un modèle d'IA local est en cours d'exécution, les modifications des lois
@@ -1835,7 +1839,7 @@ figerait des biais et réduirait au silence les sources petites, étrangères, n
 
 - **Anti-amplification (proposer → vous décidez) :** *Détecter la coordination* trouve
   des déferlements de quasi-doublons publiés en même temps par de nombreuses sources, avec leurs éléments de preuve
-  (texte commun, chronologie, hôte). Par défaut, ils sont seulement **annotés** — jamais regroupés
+  (texte commun, chronologie). Par défaut, ils sont seulement **annotés** — jamais regroupés
   en silence. **Appliquer le regroupement** pour compter un réseau comme **une seule voix** (dans tout comptage qui
   mesure un consensus) ; il reste signalé, et **Développer (annuler)** rétablit exactement la vue brute
   où chaque source pèse autant. Rien n'est jamais regroupé sans votre action. Les pistes de chambre d'écho sur l'Accueil
@@ -2258,12 +2262,17 @@ Les **chiffres** officiels ne sont pas du tout ici — ce sont des données, ils
     la politique d'API de Wikimedia demande à chaque outil de se nommer, donc en mode protégé ces
     requêtes portent toujours le User-Agent propre à l'outil, via le même proxy et uniquement en
     https. Tout autre contenu récupéré sur un site Wikimedia (un article collecté comme n'importe quelle autre
-    page) reçoit le User-Agent générique. Trois éléments se connectent directement même en mode protégé, comme
-    l'indique pour chacun l'info-bulle de la fenêtre de consentement réseau : la récupération depuis la boîte mail des infolettres,
-    l'ancrage OpenTimestamps et les téléchargements de l'IA locale.
+    page) reçoit le User-Agent générique. Deux éléments se connectent directement même en mode protégé, comme
+    l'indique pour chacun l'info-bulle de la fenêtre de consentement réseau : la récupération depuis la boîte mail des infolettres
+    et l'ancrage OpenTimestamps. Les téléchargements de l'IA locale ne passent pas non plus par le proxy :
+    l'application refuse donc de les lancer tant que le mode protégé est activé.
     Le mode protégé **ne peut pas garantir l'anonymat** — vous devez faire tourner le proxy et lui faire confiance
     vous-même ; il refuse de s'activer sans URL de proxy. Les proxies SOCKS comme Tor ne demandent
     rien d'autre à installer.
+    En mode protégé, c'est le proxy qui recherche le nom de chaque site atteint par son
+    intermédiaire, jamais l'application elle-même : une adresse `socks5://` est utilisée comme
+    `socks5h://`, et une adresse `socks4://` comme `socks4a://`. En mode transparent, le
+    proxy n'est pas utilisé et cet ordinateur recherche lui-même les noms.
   Les deux actions **irréversibles** se trouvent une section plus bas, sous **Avancé →
   Désinstaller et effacer**, délibérément à l'écart de tout ce qui précède :
 
@@ -2278,6 +2287,10 @@ Les **chiffres** officiels ne sont pas du tout ici — ce sont des données, ils
     d'abord l'Effacement d’urgence pour les détruire) et le dossier de l'application est laissé en place, à supprimer manuellement. Semblable à
     `./install.sh --uninstall` ou à l'icône de bureau **« Uninstall Open Omniscience »** que
     l'installateur crée à côté des deux lanceurs de l'application.
+    Ceux-ci (et `install.ps1 -Uninstall` sous Windows) nomment d'abord le dossier où se trouvent vos données, et ne
+    proposent de le supprimer que si rien de ce qu'il contient ne semble, d'après son nom, être à vous (un fichier
+    que vous auriez mis dans l'un des dossiers propres à l'application, comme `annotations`, disparaîtrait avec
+    lui).
     Les modes qui suppriment le dossier de l’application ne le suppriment que s’il s’agit du propre
     dossier d’installation de l’application : il contient le `install.sh` de l’application, son code
     et un `pyproject.toml` qui nomme `open-omniscience`. Même alors, il est conservé dès que l’un de
@@ -2315,19 +2328,16 @@ Les **chiffres** officiels ne sont pas du tout ici — ce sont des données, ils
     supprime, se trouve sur un autre disque ou système de fichiers, est un point de montage ou, sous
     Windows, est une jonction ou un point de montage de volume, est conservé intact, et l’aperçu et
     le journal de désinstallation le nomment (0.7, ligne 1289).
-    La désinstallation propre aux installateurs (`./install.sh --uninstall`, l’icône **« Uninstall
-    Open Omniscience »** et `install.ps1 -Uninstall`) ne supprime jamais le dossier de
-    l’application. Elle supprime le virtualenv et les lanceurs ; `install.ps1` le fait sans demander
-    d’abord, et supprime aussi le Python que l’installateur a téléchargé pour votre compte, si bien
-    qu’une autre copie de l’application qui utilise ce Python cesse de fonctionner. Tous deux posent
-    ensuite la question pour le dossier de données qu’ils trouvent, en général `data` dans le
-    dossier de l’application. Si vous acceptez, tout ce que contient ce dossier est supprimé, vos
-    propres fichiers compris, et rien n’est écrasé au préalable. Lisez le chemin affiché avant
-    d’accepter. Si vous avez choisi un autre emplacement pour vos données, ou un magasin en colonnes
-    séparé, ces données restent normalement en place et le script ne le dit pas : `install.sh` ne
-    propose de les supprimer que si `OO_DATA_DIR` est définie là où vous le lancez, et ne demande
-    rien au sujet des données quand le virtualenv a déjà disparu. Pour effacer ces données, utilisez
-    la propre désinstallation de l’application en mode sécurisé plutôt que le script.
+    La désinstallation propre aux installateurs (`./install.sh --uninstall`, l’icône **« Uninstall Open Omniscience
+    »** et `install.ps1 -Uninstall`) ne supprime jamais le dossier de l’application. Après une question, elle
+    supprime le virtualenv et les lanceurs. Le Python que `install.ps1` a téléchargé pour votre compte reste en
+    place, et le script le nomme, car une autre copie de l’application peut l’utiliser. Elle ne propose de supprimer
+    le dossier de données que dans le cas décrit plus haut, et cela demande deux réponses de plus, toutes deux « oui
+    » (`install.ps1 -Yes` ne les donne jamais). Tout ce que contient ce dossier est alors supprimé, et rien n’est
+    écrasé au préalable. Le script ne supprime jamais un autre dossier de données, ni un magasin en colonnes placé
+    en dehors : pour effacer ces données, utilisez plutôt la propre désinstallation de l’application en mode
+    sécurisé. Si le script ne parvient pas à savoir où sont vos données, ou si leur disque n’est pas connecté, il ne
+    supprime aucune donnée.
     Tout ce qui, dans les dossiers qu’il supprime, se trouve sur un autre disque, est un point de
     montage ou, sous Windows, une jonction ou un point de montage de volume, ou dont l’identité ne
     peut pas être lue, est conservé, avec les dossiers qui le contiennent. Un lien est supprimé en
@@ -2421,9 +2431,9 @@ schéma brut de l'API se trouve à `/openapi.json`.
 **Surveiller un sujet en continu, en arrière-plan**
 1. **Paramètres → Avancé → Collecte** → ouvrez **Avancé (hérité)**, réglez **Langues** et
    **Étiquettes / mots-clés (au moins un)**, puis cliquez sur **Enregistrer la planification** : la page montre alors combien de sources
-   correspondent. La collecte enchaîne les passages tant que vous êtes en ligne. L'application démarre toujours hors ligne : repassez donc
-   en ligne après chaque lancement.
-2. Vous pouvez aussi activer **Preuves & possession → Journalisation automatique à l'ingestion** pour que chaque capture soit
+   correspondent.
+2. Passez en ligne : la collecte tourne jusqu'à ce que vous l'arrêtiez ou passiez hors ligne. Après un redémarrage, repassez en ligne.
+3. Vous pouvez aussi activer **Preuves & possession → Journalisation automatique à l'ingestion** pour que chaque capture soit
    signée dès son arrivée.
 
 **Produire une preuve d'un article recevable devant un tribunal ou une rédaction**
@@ -2753,8 +2763,9 @@ sources par défaut importées via Tor en une passe) :
   l'anonymat — c'est vous qui faites tourner le proxy et lui faites confiance ; le rôle de l'application est de faire passer ses
   récupérations web par ce proxy avec un User-Agent générique, sauf pour ses requêtes d'API et de dumps
   vers les serveurs de Wikimedia, qui nomment toujours l'outil (la politique d'API de Wikimedia
-  le demande). La récupération de la boîte aux lettres des newsletters, l'ancrage OpenTimestamps et
-  les téléchargements de l'IA locale se connectent directement.
+  le demande). La récupération de la boîte aux lettres des newsletters et l'ancrage OpenTimestamps
+  se connectent directement ; les téléchargements de l'IA locale sont refusés tant que le mode protégé
+  est activé.
 
 ---
 
@@ -3144,7 +3155,7 @@ pourquoi** (dégradation signalée) ; il ne fabrique jamais de carte.
 | **Prix ↔ récit** | contexte | corrélation scipy honnête (coef + p + n) | disponible¹ |
 | **Données périmées** | intégrité des données | `last_run_at` / `last_status` de la règle d'extraction des marchés | disponible |
 | **Auto-audit du régime d'information (Diet self-audit)** | contexte | `signals.concentration` (Gini + part des 3 premières sur vos sources) | disponible |
-| **Chambre d'écho** | sur-raconté | graphe d'acteurs `signals.coordination` (quasi-doublon + synchronisation + hôte) | nouveau |
+| **Chambre d'écho** | sur-raconté | graphe d'acteurs `signals.coordination` (quasi-doublon + synchronisation) | nouveau |
 | **Signal isolé** | sous-raconté | groupe de quasi-doublons à source unique qui n'a pas eu d'écho | nouveau |
 | **Capacité invraisemblable (Capacity implausible)** | à enquêter | articles/jour par rapport à la médiane du corpus | nouveau |
 | **Profil émotionnel** | contexte | lexique des émotions appliqué aux fenêtres de contexte d'un mot-clé | nouveau² |
@@ -3292,11 +3303,52 @@ Nous restons strictement dans la moitié **autorisée** de la distinction du §6
 |---|---|---|
 | `concentration` | Gini + part des N premiers | concentration de la propriété / du régime d'information, notoriété |
 | `near_dup` | groupes de quasi-doublons MinHash + LSH | détection d'écho / de syndication |
-| `coordination` | graphe d'acteurs issu des quasi-doublons + synchronisation en cadence + hôte partagé | regroupement d'acteurs |
+| `coordination` | graphe d'acteurs issu des quasi-doublons + synchronisation en cadence | regroupement d'acteurs |
 | `novelty` | part des séquences de mots nouvelles pour le corpus | pondération source d'origine / simple écho |
 
 Les quatre sont **pures** (ni base de données, ni réseau), testées par propriétés, et portent une méthode + une mise en garde.
 
+#### Comment les textes quasi identiques sont trouvés, et à quelle fréquence c'est faux
+
+Chaque article est découpé en suites de cinq mots. Le recouvrement de deux articles est le nombre de
+suites communes, divisé par le nombre de suites différentes dans les deux articles réunis.
+L'application estime ce recouvrement à partir de 128 valeurs de hachage par article : chaque chiffre
+comporte donc une erreur. Deux articles sont réunis quand l'estimation atteint 0,5, 0,6 ou 0,7,
+selon la vue. L'erreur a été mesurée sur 3 000 paires de textes inventés de 600 mots pour chaque
+ligne :
+
+| Recouvrement réel | 19 estimations sur 20 s'écartaient d'au plus | Réunis à 0,5 (%) | Réunis à 0,6 (%) | Réunis à 0,7 (%) |
+|---|---|---|---|---|
+| 0 % | 0,00 | 0 | 0 | 0 |
+| 10 % | 0,05 | 0 | 0 | 0 |
+| 30 % | 0,08 | 0 | 0 | 0 |
+| 50 % | 0,09 | 49 | 1 | 0 |
+| 70 % | 0,08 | 100 | >99 | 54 |
+| 80 % | 0,07 | 100 | 100 | >99 |
+| 90 % | 0,05 | 100 | 100 | 100 |
+| 100 % | 0,00 | 100 | 100 | 100 |
+
+Près du seuil lui-même, la réponse tient presque du pile ou face : une paire dont le recouvrement
+réel est de 70 % est réunie à 0,7 environ une fois sur deux. Les vrais articles varient en longueur
+et se répètent ; prenez donc ce tableau comme un repère. Des articles réunis en chaîne (A avec B, B
+avec C) forment un seul groupe même si A et C diffèrent. Vous pouvez refaire la mesure avec
+`python scripts/near_dup_error_table.py`.
+
+De petites modifications réparties dans un texte font vite baisser le recouvrement : si un mot sur
+vingt change, il en reste environ 60 %, et une telle copie n'est donc généralement pas réunie à 0,7.
+Le chinois et le japonais s'écrivent sans espaces ; une suite y est faite de cinq portions de texte
+entre signes de ponctuation, et une copie modifiée est plus souvent manquée. En hindi et en bengali,
+les mots sont aussi coupés aux signes de voyelle, et les suites sont donc plus courtes.
+
+**De la version 0.2.0 jusqu'à cette correction, l'application utilisait une ancienne méthode aux
+erreurs bien plus grandes.** Dans le même test, à 0,7, elle réunissait 3 % des paires au
+recouvrement de seulement 10 % et 32 % de celles à 50 %, et elle manquait 11 % des paires à 90 %.
+Les groupes trouvés aujourd'hui peuvent donc différer de ceux affichés auparavant. Un regroupement
+que vous avez appliqué auparavant est conservé et signalé sur le bureau, jamais annulé à votre
+place. Une piste épinglée au brouillon et un bulletin enregistré gardent leur texte, avec une
+mention à côté. Une archive du fil d'une affirmation exportée par une version antérieure se vérifie
+toujours, car c'est bien ce fichier qui a été signé, mais la vérification indique qu'elle a été
+faite avec l'ancienne méthode.
 ### L'anti-amplification est **guidée par l'utilisateur** (l'application propose → vous disposez)
 
 L'anti-amplification n'est **jamais** une transformation silencieuse que l'application effectue et que vous vous contentez
@@ -3313,7 +3365,7 @@ d'*annuler* — cela ferait de l'application l'arbitre que le §6 interdit.
 
 C'est le **bureau d'intégrité des sources** (Paramètres → Avancé → Sécurité → « Ouvrir le bureau d'intégrité des sources ») :
 *Détecter la coordination* liste les acteurs proposés avec leurs éléments (texte partagé,
-synchronisation en cadence, hôte partagé) ; *Appliquer le regroupement* / *Développer (annuler)* sont à votre choix.
+synchronisation en cadence) ; *Appliquer le regroupement* / *Développer (annuler)* sont à votre choix.
 Les Pistes chambre d'écho de l'Accueil portent la même action *Regrouper en un seul acteur*.
 
 ### Le profil de la source — des dimensions mesurées, **aucun score composite**
@@ -3357,8 +3409,8 @@ vue brute à égalité toujours à un clic.
 
 - **Course aux armements / Goodhart** — tout signal publié devient une cible d'optimisation ; il s'agit
   d'une défense en profondeur, jamais d'une prétention à l'exhaustivité.
-- **Les fusions erronées pénalisent les innocents** — la détection privilégie la précision, penche vers
-  le *sous*-regroupement, montre toujours ses éléments, reste toujours réversible.
+- **Les fusions erronées pénalisent les innocents** — le recouvrement est une estimation et un groupe peut
+  être erroné (voir le tableau des erreurs plus haut) ; les éléments sont donc toujours montrés et un regroupement reste toujours réversible.
 - **Capture** — nous livrons *des mécanismes, pas des verdicts* ; la vue par défaut est la vue transparente
   à égalité ; vous pouvez tout outrepasser.
 - **L'objectif** n'est pas de « détecter tous les contenus pourris » (impossible, et le prétendre serait la
@@ -3496,6 +3548,7 @@ ingest an article ──► extract (baseline / opt-in spaCy) ──► KeywordM
 | Tendances | `GET /trending`, `GET /top` | Termes en hausse (**rapport** période récente / période précédente, une mesure étiquetée) et termes principaux, filtrables par fenêtre / type / pays |
 | Carte | `GET /map?days=&kind=` | Principaux mots-clés **par pays et par ville** (signal régional fondé sur la source) |
 | Indexation | `GET /status`, `POST /reindex?limit=` | Nombres d'éléments indexés/restants ; rattrapage du corpus par lots |
+| Pays manquants | `GET /mention-places`, `POST /mention-places` | Affiché seulement quand un import ou une réindexation faits par une version antérieure à 0.7.0 ont laissé des mots-clés sans le pays de leur source, ou quand une source a reçu son pays après l'indexation de ses articles : indique quels chiffres sont touchés et les complète à partir de ce qui est enregistré (environ 3 secondes par million de mentions de mots-clés, mesurées sur un disque rapide ; peut être arrêté et repris). Également proposé sur l'accueil jusqu'à ce que vous l'écartiez, et à la fin d'un import |
 
 Filtres `kind` : `term`, `entity`, `person`, `org`, `location`.
 

@@ -115,7 +115,7 @@ def test_the_licence_block_is_rendered_BEFORE_the_article_and_is_not_hidden():
 
 
 def test_both_links_go_through_the_readers_OWN_external_confirm():
-    """Invariant #7. The reader's confirm fires on ``a.ext`` and nothing else."""
+    """Invariant #7. The reader's confirm asks for every link to another host; the class marks these as such."""
     src = _reader_source()
     block = src[src.index('licence_block = (') : src.index('licence_block = (') + 1400]
     anchors = re.findall(r"<a ([^>]*)href=", block)

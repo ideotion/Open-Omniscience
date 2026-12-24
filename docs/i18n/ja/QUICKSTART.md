@@ -81,7 +81,8 @@ Web から作り直すことになります）。アプリはその後**オフ�
 ./install.sh --check        # health report: Python, data dir, database, LLM, launcher
 #   (same as: open-omniscience doctor)
 ./install.sh --uninstall    # remove the virtualenv + launcher; your data is kept
-                            #   (it asks separately, defaulting to NO, before deleting data)
+                            #   (it asks separately, defaulting to NO, before deleting data,
+                            #   and only offers it for a folder the app does not share with you)
 ```
 
 ---
@@ -251,8 +252,8 @@ Defender は `install.ps1` を見つけた瞬間に削除することがあり�
 | `-NoPython` | Git/Python を自動インストールしない。代わりに手順を示して失敗する |
 | `-NoLauncher` | デスクトップ / スタートメニューのショートカットを作らない |
 | `-Check` | 健全性レポート（`open-omniscience doctor` と同じ） |
-| `-Uninstall` | `.venv` とランチャーを削除。データは別途確認しない限り残す |
-| `-Yes` | 確認にすべて「はい」と答える（無人実行） |
+| `-Uninstall` | `.venv` とランチャーを削除。データは、キーボードで 2 回確認しない限り残す |
+| `-Yes` | 確認にすべて「はい」と答える（無人実行）。データの削除には決して適用されない |
 
 Windows で CI により証明されているのは `analysis` だけです。より充実した既定のセットのインストールに
 失敗した場合、スクリプトは黙って失敗したり、エクストラが入ったふりをしたりせずに、**`analysis` に切り替え、
@@ -333,7 +334,7 @@ cd $HOME\Open-Omniscience
   SHA-512 と照合して検証され、`%LOCALAPPDATA%\Open-Omniscience\python-x64` に展開されます。
   管理者権限への昇格も、PATH の変更も、レジストリへの登録も必要ありません。これは意図的にチェックアウトの
   **外**に置かれています：マシンのリソースなので、アプリのフォルダーを削除しても残り（そうしないと、
-  その上に作られた `.venv` が壊れてしまいます）、2 つ目の `-Path` のチェックアウトでも再利用されます。`-Uninstall` で削除されます。ハッシュが一致しない場合や、
+  その上に作られた `.venv` が壊れてしまいます）、2 つ目の `-Path` のチェックアウトでも再利用されます。`-Uninstall` はこれを残し、その場所を示します。ハッシュが一致しない場合や、
   nuget がハッシュを証明していないバージョンの場合は、**拒否**します。
 
   すべての手段が失敗した場合は、20 分かけた Rust のビルドの末に `linker link.exe not found` で

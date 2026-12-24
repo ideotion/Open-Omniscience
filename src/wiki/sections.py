@@ -44,7 +44,11 @@ from dataclasses import dataclass, field
 #: trailing ``=`` run is matched independently of the leading one on purpose: real
 #: wikitext carries mismatched pairs, MediaWiki renders them, and refusing to read one
 #: would silently merge two sections into one.
-_HEADING = re.compile(r"^[ \t]*(={1,6})[ \t]*(.+?)[ \t]*=+[ \t]*$", re.M)
+#:
+#: Only the START of a heading line is a pattern; :func:`_heading` reads the rest by position. As one pattern the line read is
+#: ``^[ \t]*(={1,6})[ \t]*(.+?)[ \t]*=+[ \t]*$``, and the two answer the same (``tests/test_wiki_text_scans.py``).
+_HEADING_START = re.compile(r"^[ \t]*=", re.M)
+_MAX_LEVEL: int = 6
 
 #: The name for text before the first heading. A TOKEN, not a sentence: the words an
 #: operator reads are composed by the UI and ship ×12.
@@ -135,6 +139,51 @@ class SectionDiff:
         }
 
 
+@dataclass(frozen=True, slots=True)
+class _Heading:
+    start: int
+    end: int
+    level: int
+    title: str
+
+
+def _heading(text: str, start: int, first: int, end: int) -> _Heading | None:
+    """The heading on the line ``text[start:end]`` whose first ``=`` is at ``first``, or ``None``.
+
+    The line must end in an ``=`` run (spaces and tabs aside) with at least one character left for the title. The title starts after the
+    opening run and its blanks, or as late as still leaves one character and one closing ``=`` ("===" is level 1, titled "=").
+    """
+    line = text[start:end].rstrip(" \t")
+    stop = len(line)
+    if not line.endswith("="):
+        return None
+    first -= start
+    run = first
+    while run < stop and run - first < _MAX_LEVEL and line[run] == "=":
+        run += 1
+    latest = stop - 2  # the title keeps one character, the closing run one "="
+    for level in range(run - first, 0, -1):
+        after = first + level
+        if after > latest:
+            continue
+        opened = after
+        while opened < latest and line[opened] in " \t":
+            opened += 1
+        closed = len(line.rstrip("=").rstrip(" \t"))
+        return _Heading(start, end, level, line[opened : max(opened + 1, closed)])
+    return None
+
+
+def _headings(text: str) -> list[_Heading]:
+    out: list[_Heading] = []
+    for m in _HEADING_START.finditer(text):
+        end = text.find("\n", m.end())
+        found = _heading(text, m.start(), m.end() - 1, len(text) if end < 0 else end)
+        if found is not None:
+            out.append(found)
+    return out
+
+
 def split_sections(wikitext: str) -> list[Section]:
     """Split a page into its sections, the lead first.
 
@@ -143,15 +192,13 @@ def split_sections(wikitext: str) -> list[Section]:
     never true of a page that has text.
     """
     text = wikitext or ""
-    matches = list(_HEADING.finditer(text))
-    if not matches:
+    found = _headings(text)
+    if not found:
         return [Section(level=0, title=LEAD, body=text)]
-    out = [Section(level=0, title=LEAD, body=text[: matches[0].start()])]
-    for i, m in enumerate(matches):
-        end = matches[i + 1].start() if i + 1 < len(matches) else len(text)
-        out.append(
-            Section(level=len(m.group(1)), title=m.group(2), body=text[m.end() : end])
-        )
+    out = [Section(level=0, title=LEAD, body=text[: found[0].start])]
+    for i, h in enumerate(found):
+        end = found[i + 1].start if i + 1 < len(found) else len(text)
+        out.append(Section(level=h.level, title=h.title, body=text[h.end : end]))
     return out
 
 

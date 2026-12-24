@@ -79,7 +79,8 @@ Prefer the terminal? `cd ~/open-omniscience && ./scripts/launch.sh` does the sam
 ./install.sh --check        # health report: Python, data dir, database, LLM, launcher
 #   (same as: open-omniscience doctor)
 ./install.sh --uninstall    # remove the virtualenv + launcher; your data is kept
-                            #   (it asks separately, defaulting to NO, before deleting data)
+                            #   (it asks separately, defaulting to NO, before deleting data,
+                            #   and only offers it for a folder the app does not share with you)
 ```
 
 ---
@@ -250,8 +251,8 @@ default** and there is **no recovery** for a lost passphrase. The app then boots
 | `-NoPython` | Never auto-install Git/Python; fail with instructions instead |
 | `-NoLauncher` | Skip the Desktop / Start-menu shortcuts |
 | `-Check` | Health report (same as `open-omniscience doctor`) |
-| `-Uninstall` | Remove `.venv` + launchers; data kept unless separately confirmed |
-| `-Yes` | Assume yes at prompts (unattended) |
+| `-Uninstall` | Remove `.venv` + launchers; data kept unless you confirm twice at the keyboard |
+| `-Yes` | Assume yes at prompts (unattended); never for deleting data |
 
 Only `analysis` is proven on Windows by CI. If the fuller default set fails to
 install, the script **falls back to `analysis` and says so** rather than failing
@@ -334,7 +335,7 @@ cd $HOME\Open-Omniscience
   `%LOCALAPPDATA%\Open-Omniscience\python-x64`, needing no elevation, no PATH change
   and no registry entry. It sits **outside** the checkout on purpose: it is a machine
   resource, so it survives deleting the app folder (the `.venv` built on it would
-  otherwise break) and a second `-Path` checkout reuses it. `-Uninstall` removes it. A hash mismatch, or a
+  otherwise break) and a second `-Path` checkout reuses it. `-Uninstall` leaves it and names it. A hash mismatch, or a
   version nuget attests no hash for, **refuses**.
 
   If every rung fails you get a stop with the one-download fix, not a twenty-minute

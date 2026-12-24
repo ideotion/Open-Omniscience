@@ -226,6 +226,9 @@ def _validated(a: AdvancedSearch) -> AdvancedSearch:
         a.source_ids = [int(v) for v in (a.source_ids or [])][:500]
     except (TypeError, ValueError) as exc:
         raise HTTPException(status_code=400, detail="sources must be article-source ids") from exc
+    if any(not -(2**63) <= v < 2**63 for v in a.source_ids):
+        # row 1223 (security read): an id SQLite cannot hold reached the driver and came back as a 500
+        raise HTTPException(status_code=400, detail="sources must be article-source ids")
     a.countries = [str(v).strip() for v in (a.countries or []) if str(v).strip()][:100]
     a.regions = [str(v).strip() for v in (a.regions or []) if str(v).strip()][:50]
     a.published_from = _iso_date(a.published_from, "published_from")

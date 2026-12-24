@@ -65,10 +65,14 @@ class SettingsStore:
         if not path.exists():  # type: ignore[attr-defined]
             return None
         try:
-            return json.loads(path.read_text("utf-8"))  # type: ignore[attr-defined]
+            raw = json.loads(path.read_text("utf-8"))  # type: ignore[attr-defined]
         except Exception as exc:  # noqa: BLE001 - a bad file must not take the app down
             logging.getLogger(self.logger_name).warning("%s is unreadable; using defaults (%s)", self.file_name, type(exc).__name__)
             return None
+        if not isinstance(raw, dict):  # copied into the row it would read as damaged for good
+            logging.getLogger(self.logger_name).warning("%s is not an object; using defaults", self.file_name)
+            return None
+        return raw
 
     def _migrate(self, raw: dict) -> None:
         from src.config.kv_store import kv_set_json

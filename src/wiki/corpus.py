@@ -324,6 +324,8 @@ def _ns_rule(names: tuple[str, ...]) -> _SubRule:
     )
 
 
+#: :func:`plain_from_wikitext` reads the namespace links and the two web-link rows by position (:func:`_drop_namespace_links`,
+#: :func:`_label_web_links`, :func:`_drop_web_links`); their patterns stay here as what those three stand for.
 _WIKI_SUBS: tuple[_SubRule, ...] = (
     (re.compile(r"<ref[^>/]*/>"), " ", "<ref", stop_char_resync(">/")),
     _ns_rule(_CANONICAL_NS),
@@ -370,6 +372,85 @@ _MEDIA_LINK_SUB: _SubRule = (
 )
 
 
+_NS_INSIDE = re.compile(_NS_BODY + r"\]\]")
+_WEB_LINK_OPEN = re.compile(r"\[https?://")
+_NOT_BLANK = re.compile(r"\S*")
+_BLANKS = re.compile(r"\s*")
+
+
+def _drop_namespace_links(text: str, wiki: str | None) -> str:
+    """File and Category links of one edition as a space: the answer of :func:`_ns_rule_for`'s pattern."""
+    head = _ns_rule_for(wiki)[2]
+    assert not isinstance(head, str)  # noqa: S101 - a namespace head is always a pattern
+    last = text.rfind("]]")
+    out: list[str] = []
+    copied = pos = 0
+    close = -1  # the first "]" at or after the last place asked about
+    while (m := head.search(text, pos)) is not None and m.end() <= last:
+        pos = m.end()
+        inside = _NS_INSIDE.match(text, pos)
+        if inside is not None:
+            end = inside.end()
+        else:
+            if close < pos:
+                close = text.find("]", pos)
+            if not text.startswith("]]", close):
+                continue
+            end = close + 2
+        out.append(text[copied : m.start()])
+        out.append(" ")
+        copied = pos = end
+    if not out:
+        return text
+    out.append(text[copied:])
+    return "".join(out)
+
+
+def _label_web_links(text: str) -> str:
+    """``[https://host/path the label]`` as its label; a link without one stays."""
+    out: list[str] = []
+    copied = pos = 0
+    while (m := _WEB_LINK_OPEN.search(text, pos)) is not None:
+        address_end = _NOT_BLANK.match(text, m.end()).end()  # type: ignore[union-attr]  # an empty match is a match
+        label = _BLANKS.match(text, address_end).end()  # type: ignore[union-attr]
+        pos = max(address_end, m.end())
+        if address_end == m.end() or label == address_end:
+            continue
+        close = text.find("]", label)
+        if close < 0:
+            break  # no later one can close either
+        if close == label:  # nothing but blanks: the last of them is the label, when one is left to part it from the address
+            label -= 1
+            if label == address_end:
+                continue
+        out.append(text[copied : m.start()])
+        out.append(text[label:close])
+        copied = pos = close + 1
+    if not out:
+        return text
+    out.append(text[copied:])
+    return "".join(out)
+
+
+def _drop_web_links(text: str) -> str:
+    """``[https://host/path]`` as a space, up to the last bracket its address holds."""
+    out: list[str] = []
+    copied = pos = 0
+    while (m := _WEB_LINK_OPEN.search(text, pos)) is not None:
+        address_end = _NOT_BLANK.match(text, m.end()).end()  # type: ignore[union-attr]
+        close = text.rfind("]", m.end() + 1, address_end)
+        if close < 0:
+            pos = max(address_end, m.end())
+            continue
+        out.append(text[copied : m.start()])
+        out.append(" ")
+        copied = pos = close + 1
+    if not out:
+        return text
+    out.append(text[copied:])
+    return "".join(out)
+
+
 #: The `<ref …>` block OPENER, found linearly. `_WIKI_BLOCKS[1]`'s opener carries the
 #: same `ANCHOR [^X]* CLOSER` shape as the substitutions above, and `strip_blocks`
 #: calls `.search` with it, so the block scanner inherited the cliff it exists to fix.
@@ -381,6 +462,58 @@ def _ref_open_search(text: str, pos: int) -> re.Match[str] | None:
     return search_anchored(
         text, _WIKI_BLOCKS[1][0], pos, anchor=_REF_OPEN_ANCHOR, resync=_REF_OPEN_RESYNC
     )
+
+
+_HEADING_START = re.compile(r"^=", re.M)
+_EQUALS = re.compile(r"=*")
+
+
+def _closing_run_end(text: str, pos: int) -> int | None:
+    """Where a heading ends when an ``=`` run at ``pos`` closes it: the end of the last line its blanks reach. ``None`` when it does not."""
+    run = _EQUALS.match(text, pos).end()  # type: ignore[union-attr]  # an empty match is a match
+    if run == pos:
+        return None
+    blanks = _BLANKS.match(text, run).end()  # type: ignore[union-attr]
+    if blanks == len(text):
+        return blanks
+    line_end = text.rfind("\n", run, blanks)
+    return None if line_end < 0 else line_end
+
+
+def _unwrap_headings(text: str) -> str:
+    """``== Title ==`` lines as their title.
+
+    The answer is that of ``re.sub(r"^=+\\s*(.*?)\\s*=+\\s*$", r"\\1", text, flags=re.M)``, blanks that run over a line end included
+    (the title or the closing run may sit on the next line that is not blank); ``tests/test_wiki_text_scans.py`` compares the two.
+    """
+    out: list[str] = []
+    copied = pos = 0
+    while (m := _HEADING_START.search(text, pos)) is not None:
+        start = m.start()
+        opened = _EQUALS.match(text, start).end()  # type: ignore[union-attr]
+        title = _BLANKS.match(text, opened).end()  # type: ignore[union-attr]
+        line_end = text.find("\n", title)
+        if line_end < 0:
+            line_end = len(text)
+        kept = text[title:line_end].rstrip()
+        bare = kept.rstrip("=")
+        if len(bare) < len(kept):  # the title's own line closes it
+            kept, closes_at = bare.rstrip(), title + len(bare)
+        else:  # the next line that is not blank may be the closing run
+            closes_at = _BLANKS.match(text, title + len(kept)).end()  # type: ignore[union-attr]
+        end = _closing_run_end(text, closes_at)
+        if end is None and opened - start > 1:  # a line of "=" alone: its last "=" closes it, with nothing between
+            kept, end = "", _closing_run_end(text, opened - 1)
+        if end is None:
+            pos = opened
+            continue
+        out.append(text[copied:start])
+        out.append(kept)
+        copied = pos = end
+    if not out:
+        return text
+    out.append(text[copied:])
+    return "".join(out)
 
 
 def plain_from_wikitext(text: str, *, max_passes: int = 4, wiki: str | None = None) -> str:
@@ -416,10 +549,14 @@ def plain_from_wikitext(text: str, *, max_passes: int = 4, wiki: str | None = No
         t = t2
     table_open, table_close = _WIKI_BLOCKS[2]
     t = strip_one_block(t, table_open, table_close)
-    for pat, repl, anchor, resync in (_ns_rule_for(wiki), _MEDIA_LINK_SUB, *_WIKI_SUBS[2:]):
+    t = _drop_namespace_links(t, wiki)
+    for pat, repl, anchor, resync in (_MEDIA_LINK_SUB, *_WIKI_SUBS[2:4]):
         t = sub_anchored(t, pat, repl, anchor=anchor, resync=resync)
+    t = _drop_web_links(_label_web_links(t))
+    tag, repl, anchor, resync = _WIKI_SUBS[6]
+    t = sub_anchored(t, tag, repl, anchor=anchor, resync=resync)
     t = t.replace("'''", "").replace("''", "")
-    t = re.sub(r"^=+\s*(.*?)\s*=+\s*$", r"\1", t, flags=re.M)  # ==headings==
+    t = _unwrap_headings(t)  # ==headings==
     return re.sub(r"[ \t]+", " ", t).strip()
 
 

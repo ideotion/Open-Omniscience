@@ -28,6 +28,7 @@ import re
 import tempfile
 import threading
 from contextlib import suppress
+from typing import Any
 
 from src.monitoring.secret_scrub import log_failure
 
@@ -86,7 +87,7 @@ def _looks_like_real_text(text: str) -> bool:
 
 
 def extract_pdf_text(
-    data: bytes | None, *, min_chars: int = _MIN_CHARS, ocr: bool = False
+    data: bytes | None, *, min_chars: int = _MIN_CHARS, ocr: bool = False, fetched: bool = True
 ) -> tuple[str | None, str]:
     """Extract a PDF's visible text, returning ``(text, "ok")`` or ``(None, reason)``.
 
@@ -96,6 +97,8 @@ def extract_pdf_text(
     binary), it falls back to OCR — returning ``(text, "ocr")`` so the caller can
     label the LOWER-TRUST provenance (OCR can mis-read; it is never the
     text-layer's exactness).
+
+    ``fetched``: whether the document came from the network. Going offline ends the reader of one that did (row 1337).
 
     ``reason`` is recorded as the caller's status so every failure mode degrades
     loudly and NEVER stores a fabricated body:
@@ -118,7 +121,7 @@ def extract_pdf_text(
         # knob that is already on.
         return None, "pdf extractor not installed (pypdf is missing from this install)"
 
-    result = _read_in_child(data)
+    result = _read_in_child(data, fetched=fetched)
     refusal = _refusal_reason(result)
     if refusal is not None:
         return None, refusal
@@ -158,6 +161,11 @@ _NOT_FULLY_READ = re.compile(
     r"refused by a safety limit \([a-z' ]+\)|\d+ of \d+ pages unreadable"
     r"|pdf extraction failed: the reader process ended unexpectedly \(code (-?\d+|unknown)\)"
 )
+
+
+def reader_ended(reason: str) -> bool:
+    """Whether ``reason`` says that the reader process ended before it answered: also what an airplane press, which ends the readers of fetched documents, leaves."""
+    return reason.startswith(REASON_READER_ENDED)
 
 
 def is_not_fully_read(status: str) -> bool:
@@ -229,7 +237,23 @@ _CHILDREN = threading.BoundedSemaphore(2)
 _CPU_SIGNAL = 24  # SIGXCPU: the child's own CPU-time limit
 
 
-def _read_in_child(data: bytes) -> dict:
+#: The readers running now, each with whether its document was fetched (a law, a report) or is a file of the person's own.
+_LIVE: dict[Any, bool] = {}
+_LIVE_LOCK = threading.Lock()
+
+
+def end_children(*, fetched_only: bool = False) -> None:
+    """Kill the readers running now, without waiting: every one for the emergency wipe, those of fetched documents when the app goes offline (row 1337).
+    Each reads as a reader that ended (``REASON_READER_ENDED``): nothing is stored from it."""
+    with _LIVE_LOCK:
+        live = list(_LIVE.items())
+    for child, fetched in live:
+        if fetched or not fetched_only:
+            with suppress(OSError):
+                child.kill()  # the process only: it may start none, and ``Popen`` never signals a number it has reaped
+
+
+def _read_in_child(data: bytes, *, fetched: bool = True) -> dict:
     """Run ``pdf_child.py`` on ``data`` under the budgets. Returns its report, or a parent verdict."""
     import json
     import subprocess
@@ -267,7 +291,18 @@ def _read_in_child(data: bytes) -> dict:
             except OSError as exc:
                 log_failure(_LOG, "pdf reader process did not start", exc, level=logging.WARNING)
                 return {"parent": "start"}
-            return _run_child(child, child_job, data, header, limits, max_output)
+            with _LIVE_LOCK:
+                _LIVE[child] = fetched
+            try:
+                from src.ingest import kill_switch_active
+                from src.safety.children import may_start
+
+                if (fetched and kill_switch_active()) or not may_start():
+                    child.kill()  # it waited for its turn while the app went offline or was wiped; registered first, so a press from here on finds it (row 1337)
+                return _run_child(child, child_job, data, header, limits, max_output)
+            finally:
+                with _LIVE_LOCK:
+                    _LIVE.pop(child, None)
     except Exception as exc:  # noqa: BLE001 - never an exception to the caller, always a reason
         log_failure(_LOG, "pdf reader could not be run", exc, level=logging.WARNING)
         return {"parent": "start"}
@@ -550,6 +585,8 @@ def ocr_pdf(
     except Exception as exc:  # noqa: BLE001 - optional seam, never a crash
         return None, f"ocr import failed: {type(exc).__name__}"
 
+    from src.safety.children import may_start
+
     page_texts: list[str] = []
     page_confs: list[float] = []
     try:
@@ -560,6 +597,8 @@ def ocr_pdf(
     try:
         pages = min(len(pdf), max(1, max_pages))
         for pno in range(pages):
+            if not may_start():
+                return None, REASON_READER_ENDED  # an emergency wipe (row 1337): the engine is a child too, one for every page
             try:
                 bitmap = pdf[pno].render(scale=_OCR_SCALE)
                 image = bitmap.to_pil()

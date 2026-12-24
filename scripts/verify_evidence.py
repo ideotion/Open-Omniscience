@@ -46,10 +46,29 @@ def _key(value: object) -> str:
 
 #: Row 1214: the most expanded terms printed from a bundle's reading (the rest are counted).
 _READING_TERMS_SHOWN = 50
+#: Row 1223: the most filters printed from a bundle's scope (a bundle this app signs states at most 19).
+_FILTERS_SHOWN = 30
 
 def _say(line: object, *, file=None) -> None:
     """Every line goes out through console_safe: a bundle's own text can never draw a second verdict (row 199)."""
     print(console_safe(line), file=file if file is not None else sys.stdout)
+
+
+def _say_filters(filters: object) -> None:
+    """The filters the signer states (row 1223: a search's; row 1335: a listed set's), each alone on its own line."""
+    if isinstance(filters, dict):
+        names = list(filters)[:_FILTERS_SHOWN]
+        for k in names:
+            _say(f"  filter       : {_value(k)}")
+            _say(f"    value      : {_value(filters[k])}")
+        if len(filters) > _FILTERS_SHOWN:
+            _say(f"  filter       : ... and {len(filters) - _FILTERS_SHOWN} more, not shown")
+    elif filters is not None:
+        _say("  filters      : present but not an object (not checked)")
+    else:
+        for line in console_wrap("none stated (the search alone, or a bundle made before 0.7.0's row 1223)",
+                                 first="  filters      : ", rest=" " * 17):
+            _say(line)
 
 
 def main(argv: list[str]) -> int:
@@ -105,13 +124,28 @@ def main(argv: list[str]) -> int:
         _say(f"  query        : {_value(scope.get('query'))}")
         _say(f"  matched      : {_value(scope.get('match_count'))}")
         _say(f"  complete     : {_value(scope.get('complete'))}")
+        # row 1223 (R1091): the filters the signer says narrowed the search, each alone at the end of its own line
+        _say_filters(scope.get("filters"))
         # row 1214: how the signer's Search read the query (cross-language expansion and the forms it added)
         reading = scope.get("reading")
         if isinstance(reading, dict):
             _say(f"reading        : cross-language expansion {'on' if reading.get('expand') is True else 'off'} "
                  "(as stated by the signer)")
             _say(f"  exact        : {_value(reading.get('exact'))}")
-            _say(f"  near         : {_value(reading.get('near'))}")
+            # row 1257: the default distance, then each distance a NEAR group in the query names for itself; row 1256: the
+            # parts expansion never widens. Bundle text like the rest: one value a line, cut
+            _say(f"  near default : {_value(reading.get('near'))}")
+            if "near_in_query" in reading:
+                _say(f"  near named   : {_value(reading.get('near_in_query'))}")
+            if "not_widened" in reading:
+                parts = reading.get("not_widened")
+                for kind, label in (("phrases", "typed phrase"), ("prefixes", "typed prefix"),
+                                    ("near_groups", "typed NEAR  "), ("field_filters", "typed filter")):
+                    if not isinstance(parts, dict):
+                        _say("  as typed     : present but malformed (not an object)")
+                        break
+                    if parts.get(kind):
+                        _say(f"  {label} : {_value(parts.get(kind))}")
             # a bundle is untrusted input: a malformed list is said so, never a traceback before the verdict, and a
             # long one is cut on screen with the number left out
             terms = reading.get("expanded_terms")
@@ -137,6 +171,9 @@ def main(argv: list[str]) -> int:
                                  "made then held at most the 20,000 most relevant matches)",
                                  first="scope          : ", rest=" " * 17):
             _say(line)
+    if "filters" in manifest:  # row 1335: a listed set the "Show" choice narrowed
+        _say("listed set     : narrowed before signing, as stated by the signer")
+        _say_filters(manifest["filters"])
     # row 1178: a bundle made from a list of ids or a dossier says how many articles it left out and why
     left_out = manifest.get("left_out")
     well_formed = (isinstance(left_out, dict) and set(left_out) == {"quarantined", "source_being_deleted"}

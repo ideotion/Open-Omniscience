@@ -219,6 +219,18 @@ def report() -> dict[str, Any]:
     }
 
 
+def recorded_elsewhere(folder: Path) -> bool:
+    """``oo.env`` records another folder than ``folder``: its drive id is that folder's, so an erase of ``folder`` keeps it."""
+    from src.launch_env import DATA_DIR, read, same_folder
+    from src.safety.data_location import env_file_path
+
+    try:
+        named = read(env_file_path()).get(DATA_DIR)
+    except (OSError, ValueError):
+        return True  # not known whose id it is: kept, so that no other drive is ever taken for this one
+    return bool(named) and not same_folder(str(named), folder)
+
+
 def forget_volume_id() -> None:
     """Drop the id from ``oo.env`` and the environment (after a deliberate wipe, so the
     next start makes a fresh folder instead of waiting for a drive that was erased)."""
@@ -252,7 +264,7 @@ def _is_server_launch() -> bool:
     prog = Path(sys.argv[0]).name if sys.argv else ""
     rest = sys.argv[1:]
     serving = not rest or rest[0] == "serve"
-    return serving and (prog == "open-omniscience" or "src.api.main" in argv)
+    return serving and (prog.removesuffix(".exe") == "open-omniscience" or "src.api.main" in argv)
 
 
 def mark_booted() -> None:
@@ -285,17 +297,33 @@ def guard_data_dir(folder: Path) -> None:
         raise DataVolumeMissing(f"data drive not available at {folder}")
 
 
-def _restart_process() -> None:
-    """Re-execute this same command line (same pid, so the launcher keeps holding it)."""
+def _restart_process(*, wait: bool = False) -> None:
+    """Re-execute this same command line (same pid, so the launcher keeps holding it). Windows cannot replace a process: there the
+    waiting page (``wait``), which holds nothing, runs the app as its child and ends with it, and a running app raises, so its
+    caller shuts it down (the person starts it again)."""
     argv = list(getattr(sys, "orig_argv", [sys.executable, *sys.argv]))
     sys.stdout.flush()
     sys.stderr.flush()
     # The passphrases this process was started with left its environment at start (``take_from_environment``), and the process
     # that replaces it needs them to open the corpus as this one did: exactly those, handed to the program that IS this one and
     # to no other. (A key typed into the unlock page is not among them: it is in memory, and a restart asks for it again.)
+    from src.launch_env import READ_MARK
     from src.monitoring.secret_scrub import taken_environment
 
-    os.execve(sys.executable, [sys.executable, *argv[1:]], {**os.environ, **taken_environment()})
+    env = {**os.environ, **taken_environment()}
+    env.pop(READ_MARK, None)  # a fresh start of the app reads the record again (a folder already in the environment stays)
+    if os.name == "nt":
+        if not wait:
+            raise OSError("Windows cannot replace a running process")
+        import subprocess  # nosec B404
+
+        child = subprocess.Popen([sys.executable, *argv[1:]], env=env)  # noqa: S603  # nosec B603 # this same command line
+        while True:
+            try:
+                os._exit(child.wait())
+            except KeyboardInterrupt:  # Ctrl-C reaches the app too: it is given its time to stop
+                continue
+    os.execve(sys.executable, [sys.executable, *argv[1:]], env)
 
 
 #: Row 1217: how many Accept-Language entries are looked at (a browser sends a handful; a long header is not a loop of file checks).
@@ -603,7 +631,7 @@ def wait_for_volume(state: dict[str, Any]) -> None:
             if server is not None:
                 server.shutdown()
                 server.server_close()
-            _restart_process()
+            _restart_process(wait=True)
 
 
 # --------------------------------------------------------------------------- #

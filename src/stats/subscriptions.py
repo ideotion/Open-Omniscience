@@ -147,7 +147,12 @@ def refresh_due(
     when the kill switch is engaged (returns ``skipped_offline`` = number due). One bad
     subscription is recorded in ``last_status`` and never breaks the others.
     """
-    from src.ingest import kill_switch_active, kill_switch_engaged_since, kill_switch_epoch
+    from src.ingest import (
+        kill_switch_active,
+        kill_switch_engaged_since,
+        kill_switch_epoch,
+        stopped_by_field,
+    )
     from src.stats import fetch as statfetch
     from src.stats.store import store_figures
 
@@ -162,6 +167,7 @@ def refresh_due(
 
     refreshed = stored = errors = 0
     skipped_offline = 0
+    cause: dict[str, bool] = {}
     for i, s in enumerate(due):
         # This subscription's window (R614), opened BEFORE the check that lets its request go: a Stop landing between the two is in it.
         epoch = kill_switch_epoch()
@@ -197,6 +203,7 @@ def refresh_due(
                 # it stay due and are asked on the next online pass. The cost: a genuine failure sharing its window with a Stop is
                 # not recorded, and is asked again.
                 skipped_offline = len(due) - i
+                cause = stopped_by_field(epoch)  # a change of the fetch mode is named as one (row 1349)
                 break
             errors += 1
             s.last_fetched_at = now_dt
@@ -204,4 +211,4 @@ def refresh_due(
             session.commit()
     session.flush()
     return {"checked": len(due), "refreshed": refreshed, "stored": stored,
-            "skipped_offline": skipped_offline, "errors": errors}
+            "skipped_offline": skipped_offline, "errors": errors, **cause}

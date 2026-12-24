@@ -81,7 +81,8 @@ Lieber im Terminal? `cd ~/open-omniscience && ./scripts/launch.sh` bewirkt dasse
 ./install.sh --check        # health report: Python, data dir, database, LLM, launcher
 #   (same as: open-omniscience doctor)
 ./install.sh --uninstall    # remove the virtualenv + launcher; your data is kept
-                            #   (it asks separately, defaulting to NO, before deleting data)
+                            #   (it asks separately, defaulting to NO, before deleting data,
+                            #   and only offers it for a folder the app does not share with you)
 ```
 
 ---
@@ -251,8 +252,8 @@ verschlüsselt**, und es gibt **keine Wiederherstellung** einer verlorenen Passp
 | `-NoPython` | Git/Python niemals automatisch installieren; stattdessen mit Anleitung abbrechen |
 | `-NoLauncher` | Die Verknüpfungen auf dem Desktop / im Startmenü überspringen |
 | `-Check` | Zustandsbericht (wie `open-omniscience doctor`) |
-| `-Uninstall` | `.venv` + Starter entfernen; Daten bleiben erhalten, sofern nicht gesondert bestätigt |
-| `-Yes` | Bei Rückfragen „Ja“ annehmen (unbeaufsichtigt) |
+| `-Uninstall` | `.venv` + Starter entfernen; Daten bleiben erhalten, sofern Sie nicht zweimal an der Tastatur bestätigen |
+| `-Yes` | Bei Rückfragen „Ja“ annehmen (unbeaufsichtigt); nie für das Löschen von Daten |
 
 Nur `analysis` ist unter Windows durch die CI belegt. Wenn sich die umfangreichere Standardauswahl nicht
 installieren lässt, **fällt das Skript auf `analysis` zurück und sagt das auch**, statt
@@ -335,7 +336,7 @@ cd $HOME\Open-Omniscience
   `%LOCALAPPDATA%\Open-Omniscience\python-x64`, ohne Rechteerhöhung, ohne PATH-Änderung
   und ohne Registry-Eintrag. Er liegt bewusst **außerhalb** des Checkouts: Er ist eine Ressource des
   Rechners, überlebt also das Löschen des App-Ordners (die darauf aufgebaute `.venv` würde
-  sonst kaputtgehen), und ein zweiter Checkout mit `-Path` verwendet ihn wieder. `-Uninstall` entfernt ihn. Ein abweichender Hash oder eine
+  sonst kaputtgehen), und ein zweiter Checkout mit `-Path` verwendet ihn wieder. `-Uninstall` lässt ihn stehen und nennt ihn. Ein abweichender Hash oder eine
   Version, für die nuget keinen Hash bestätigt, wird **abgelehnt**.
 
   Wenn jede Stufe scheitert, erhalten Sie einen Abbruch mit der Lösung per einem einzigen Download, nicht einen zwanzigminütigen

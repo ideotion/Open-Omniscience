@@ -81,7 +81,8 @@ Terminal पसंद है? `cd ~/open-omniscience && ./scripts/launch.sh` य
 ./install.sh --check        # health report: Python, data dir, database, LLM, launcher
 #   (same as: open-omniscience doctor)
 ./install.sh --uninstall    # remove the virtualenv + launcher; your data is kept
-                            #   (it asks separately, defaulting to NO, before deleting data)
+                            #   (it asks separately, defaulting to NO, before deleting data,
+                            #   and only offers it for a folder the app does not share with you)
 ```
 
 ---
@@ -251,8 +252,8 @@ power बटन का उपयोग करें)।
 | `-NoPython` | Git/Python को कभी अपने-आप इंस्टॉल न करें; इसके बजाय निर्देशों के साथ विफल हों |
 | `-NoLauncher` | Desktop / Start-menu shortcuts छोड़ दें |
 | `-Check` | Health report (`open-omniscience doctor` जैसा ही) |
-| `-Uninstall` | `.venv` + launchers हटाएँ; डेटा तब तक रखा जाता है जब तक अलग से पुष्टि न की जाए |
-| `-Yes` | Prompts पर हाँ मान लें (बिना निगरानी के) |
+| `-Uninstall` | `.venv` + launchers हटाएँ; डेटा तब तक रखा जाता है जब तक आप कीबोर्ड पर दो बार पुष्टि न करें |
+| `-Yes` | Prompts पर हाँ मान लें (बिना निगरानी के); डेटा मिटाने के लिए कभी नहीं |
 
 Windows पर CI द्वारा केवल `analysis` सिद्ध है। अगर अधिक पूर्ण डिफ़ॉल्ट सेट इंस्टॉल होने में
 विफल होता है, तो script चुपचाप विफल होने या extras के आ जाने का दिखावा करने के बजाय **`analysis` पर लौट आता है
@@ -334,7 +335,7 @@ cd $HOME\Open-Omniscience
   सत्यापित, `%LOCALAPPDATA%\Open-Omniscience\python-x64` में खोला गया, जिसे न elevation चाहिए, न PATH में बदलाव
   और न कोई registry entry। यह जानबूझकर checkout के **बाहर** रहता है: यह एक मशीन
   संसाधन है, इसलिए ऐप folder हटाने पर भी बचा रहता है (वरना उस पर बना `.venv`
-  टूट जाता) और दूसरा `-Path` checkout इसका दोबारा उपयोग करता है। `-Uninstall` इसे हटा देता है। Hash का मेल न खाना, या
+  टूट जाता) और दूसरा `-Path` checkout इसका दोबारा उपयोग करता है। `-Uninstall` इसे छोड़ देता है और इसका नाम बताता है। Hash का मेल न खाना, या
   ऐसा संस्करण जिसके लिए nuget कोई hash प्रमाणित नहीं करता, **अस्वीकार** कर दिया जाता है।
 
   अगर हर सीढ़ी विफल हो जाए, तो आपको एक-download वाले समाधान के साथ रुकने का संदेश मिलता है, न कि बीस मिनट का

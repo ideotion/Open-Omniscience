@@ -309,6 +309,32 @@ def test_a_stop_cleared_inside_the_page_read_does_not_stamp_the_law_check(tmp_pa
     assert _sidecar(tmp_path)[_HOST_KEY]["kind"] == "parsed"
 
 
+@pytest.mark.parametrize("pressed", [True, False])
+def test_a_stop_that_ends_the_reader_of_a_law_pdf_does_not_stamp_the_law_check(tmp_path, monkeypatch, pressed):
+    """Row 1337: going offline ends the reader process of a fetched PDF. With no Stop, a reader that ended is the document's failure, as before."""
+    from src.ingest.pdf import REASON_READER_ENDED
+    from src.law import track
+
+    db, doc = _db_and_doc()
+    before = doc.last_checked_at
+    ended = f"{REASON_READER_ENDED} (code -9)"
+
+    def read(_result, *, retrieved_on):
+        if pressed:
+            activate_kill_switch()
+        return "", ended, None
+
+    monkeypatch.setattr(track, "_document_text", read)
+    f, _made = _fetcher(tmp_path, robots=["ok"], page=["ok"])
+    out = track_document(db, f, doc)
+    db.refresh(doc)
+    if pressed:
+        assert out["offline"] is True and doc.last_checked_at == before
+        assert "reader process" not in doc.last_status
+    else:
+        assert out["status"] == "empty" and doc.last_checked_at > before and doc.last_status == ended
+
+
 def test_a_real_failure_of_the_page_still_stamps_the_law_check(tmp_path):
     """The control: a 503 with no Stop is the document's failure, and the stamp is the back-off, as before."""
     db, doc = _db_and_doc()

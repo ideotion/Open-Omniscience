@@ -142,8 +142,8 @@ Diagnoseprotokoll nennt den Schritt, der fehlschlug.
 Sobald Sie drin sind, kann Sie eine einmalige **geführte Einrichtung** in der App (ein Dialog in Schritten) durch
 Ihre ersten Entscheidungen führen: Sie beginnt mit einem Schritt **Sprache** und endet mit einem Schritt **Fertig**,
 der erklärt, dass die App **offline startet**, und eine Schaltfläche *„Online gehen und mit dem Sammeln
-beginnen“* anbietet. Online gehen führt immer über das Netzwerk-Zustimmungsfenster (siehe unten) —
-die Anleitung lädt Sie nur ein; sie verbindet sich nie von selbst. Sie können sie jederzeit erneut ausführen,
+beginnen“* anbietet. Dieser Schritt zeigt dieselbe Liste der Ziele, mit denen sich die App verbinden wird, wie das
+Netzwerk-Zustimmungsfenster (siehe unten), und der Klick auf die Schaltfläche ist Ihre Zustimmung; die Anleitung verbindet sich nie von selbst. Sie können sie jederzeit erneut ausführen,
 über **Einstellungen → Allgemein → „Erststart-Anleitung erneut ausführen“.**
 
 Danach öffnet sich die App auf **Start**, wo Ihr **Briefing** an erster Stelle steht — ein Feed
@@ -667,6 +667,8 @@ bestehen nebeneinander als **benannte Tabs** in einem Streifen oben; jede ist na
 Die Aktionszeile enthält **Methodenanhang**, **Signierte Belege exportieren**, **Ergebnisse
 synthetisieren** (das Fenster zur Auswahl der Elemente) und die in die Warteschlange gestellten Läufe des lokalen Modells **Alle zusammenfassen / Alle übersetzen / Extraktor
 ausführen** — derselbe Satz wie bei der Suche darüber.
+Wenn Sie im Tab Artikel unter **Anzeigen** eine Art von Quelle wählen, enthalten die Dateien,
+die diese Zeile exportiert, nur diese Art; die Läufe des lokalen Modells umfassen weiterhin die ganze Menge.
 
 ### 3.2 Sammeln *(unter Einstellungen → Erweitert → Erfassung)*
 
@@ -681,13 +683,14 @@ Zeitabständen erfasst. Bedienelemente:
 - **Starten / Stoppen / Jetzt sammeln** – dauerhaft laufen lassen, anhalten oder sofort einen
   einzelnen Durchlauf ausführen. Die Statusanzeige zeigt `running` / `running — scrape in progress` /
   `stopped` sowie den Zeitpunkt des nächsten Laufs; die Zeile darunter zeigt die Bilanz des letzten Laufs.
-- **Intervall (Minuten)** hat keine Wirkung, solange die Erfassung fortlaufend ist, was die Voreinstellung ist. Der
-  Schieberegler **Sammelgeschwindigkeit** legt einen Zielwert für die Downloadrate fest. Die
+- Schieberegler **Sammelgeschwindigkeit** (ein Zielwert für die Downloadrate). Die
   App misst ihre eigene tatsächliche Downloadrate und erhöht oder senkt die Zahl der gleichzeitig
   angesprochenen Hosts, um Ihren Zielwert zu halten; sie drosselt automatisch, wenn CPU, Arbeitsspeicher oder der eine
   verschlüsselte Schreibvorgang zum Engpass werden. Die Rücksichtnahme pro Host wird nie gegen Geschwindigkeit eingetauscht.
   *(Es gibt keine Obergrenze „max. Quellen pro Lauf“ – mit der Zeit kommt jede Quelle an die Reihe, sodass keine
   zu kurz kommt.)*
+- **Intervall (Minuten)**: die Wartezeit zwischen zwei Durchläufen. Nur sichtbar, solange das kontinuierliche Sammeln
+  in den gespeicherten Einstellungen ausgeschaltet ist; standardmäßig folgen die Durchläufe direkt aufeinander, und der Wert gilt nicht.
 - **Kein Modus zu wählen:** Feeds, ein begrenztes Crawling, Märkte, Gesetze und Wikipedia laufen nebeneinander. **Crawl-Tiefe** und
   **Max. Seiten / Quelle** begrenzen das Crawling, das nie über Tiefe 2 oder 20 Seiten pro Quelle hinausgeht, was immer Sie
   eingeben (der Crawler bleibt innerhalb der Domain der jeweiligen Quelle, beachtet robots.txt
@@ -696,8 +699,8 @@ Zeitabständen erfasst. Bedienelemente:
 - **Ausrichtung:** **Sprachen**, **Quellentypen** und **Tags / Schlüsselwörter (eines genügt)**
   schränken ein, welche Quellen ein Lauf berührt. **Ziele vorschauen** zeigt, wie viele
   Quellen zu den gespeicherten Einstellungen passen (aufgeschlüsselt nach Sprache und Typ), *bevor* Sie den Lauf starten.
-- **Zeitplan speichern** speichert diese Einstellungen. **Beim Start automatisch beginnen** wird gespeichert, hat aber keine
-  Wirkung: Die App startet immer offline, und die Erfassung beginnt, wenn Sie online gehen.
+- **Zeitplan speichern** behält diese Einstellungen. Die App startet immer im Flugmodus, das Sammeln ist
+  dann gestoppt: Gehen Sie online, um es zu starten.
 - **Die von mir beobachteten Gesetze bei jedem Durchlauf erneut prüfen** (standardmäßig eingeschaltet). Während die Erfassung
   läuft, werden die von Ihnen beobachteten Rechtsdokumente erneut von den Servern ihrer Herausgeber abgerufen, sobald sie fällig
   sind: jedes höchstens einmal am Tag, 5 bis 25 pro Durchlauf und ohne einen Klick für jede Seite. Läuft ein lokales KI-Modell,
@@ -1736,7 +1739,7 @@ Voreingenommenheit festschreiben und kleine, ausländische, neue oder dissidente
 
 - **Anti-Verstärkung (vorschlagen → Sie entscheiden):** *Nach Koordination suchen* findet
   Fluten nahezu identischer Inhalte, die im Gleichschritt über viele Quellen veröffentlicht werden, mit ihren Belegen
-  (gemeinsamer Text, Zeitpunkt, Host). Standardmäßig werden sie nur **annotiert** — nie stillschweigend
+  (gemeinsamer Text, Zeitpunkt). Standardmäßig werden sie nur **annotiert** — nie stillschweigend
   zusammengefasst. **Zusammenfassung anwenden** zählt ein Netzwerk als **eine Stimme** (in jeder Zählung, die
   Konsens misst); es bleibt markiert, und **Aufklappen (rückgängig)** stellt die ursprüngliche, gleichgewichtete Ansicht
   exakt wieder her. Ohne Ihr Zutun wird nie etwas zusammengefasst. Echokammer-Spuren auf der Startseite
@@ -2161,12 +2164,17 @@ Amtliche **Zahlen** stehen hier überhaupt nicht — sie sind Daten und liegen d
     Die API-Richtlinie von Wikimedia verlangt, dass sich jedes Werkzeug zu erkennen gibt, daher tragen diese
     Anfragen im geschützten Modus weiterhin den eigenen User-Agent des Werkzeugs, über denselben Proxy und nur über
     https. Alles andere, was von einer Wikimedia-Seite abgerufen wird (ein Artikel, der wie jede andere
-    Seite gesammelt wird), erhält den generischen. Drei Dinge verbinden sich selbst im geschützten Modus direkt, wie
-    der Hover-Text im Netzwerk-Zustimmungsfenster für jedes davon sagt: der Abruf aus dem Newsletter-Postfach,
-    die OpenTimestamps-Verankerung und die Downloads für die lokale KI.
+    Seite gesammelt wird), erhält den generischen. Zwei Dinge verbinden sich selbst im geschützten Modus direkt, wie
+    der Hover-Text im Netzwerk-Zustimmungsfenster für jedes davon sagt: der Abruf aus dem Newsletter-Postfach
+    und die OpenTimestamps-Verankerung. Auch die Downloads für die lokale KI laufen nicht über den Proxy;
+    deshalb weigert sich die App, sie zu starten, solange der geschützte Modus eingeschaltet ist.
     Der geschützte Modus **kann keine Anonymität garantieren** — Sie müssen den Proxy selbst betreiben und ihm
     vertrauen; ohne Proxy-URL lässt er sich nicht aktivieren. SOCKS-Proxys wie Tor brauchen
     keine zusätzliche Installation.
+    Im geschützten Modus schlägt der Proxy den Namen jeder Website nach, die über ihn
+    erreicht wird, niemals die App selbst: Eine `socks5://`-Adresse wird als `socks5h://`
+    verwendet, eine `socks4://`-Adresse als `socks4a://`. Im transparenten Modus wird der
+    Proxy nicht verwendet, und dieser Computer schlägt die Namen selbst nach.
   Die beiden **unumkehrbaren** Aktionen liegen einen Abschnitt weiter unten, unter **Erweitert →
   Deinstallieren und löschen**, bewusst entfernt von allem oben Genannten:
 
@@ -2182,6 +2190,9 @@ Amtliche **Zahlen** stehen hier überhaupt nicht — sie sind Daten und liegen d
     werden. Das ähnelt
     `./install.sh --uninstall` oder dem Desktop-Symbol **„Open Omniscience deinstallieren“** (Uninstall Open Omniscience), das das
     Installationsprogramm neben den beiden App-Startern anlegt.
+    Diese (und unter Windows `install.ps1 -Uninstall`) nennen zuerst den Ordner, in dem Ihre Daten liegen, und
+    bieten seine Löschung nur an, wenn nichts darin dem Namen nach wie Ihr Eigenes aussieht (eine Datei, die Sie in
+    einen der eigenen Ordner der App gelegt haben, etwa `annotations`, würde mitgelöscht).
     Die Modi, die den App-Ordner löschen, löschen ihn nur, wenn er der eigene Installationsordner
     der App ist: Er enthält die `install.sh` der App, ihren Code und eine `pyproject.toml`, die
     `open-omniscience` nennt. Selbst dann bleibt er erhalten, wenn einer dieser Punkte zutrifft: Er
@@ -2218,20 +2229,16 @@ Amtliche **Zahlen** stehen hier überhaupt nicht — sie sind Daten und liegen d
     ist oder unter Windows eine Verbindung (Junction) oder ein Volume-Bereitstellungspunkt ist,
     bleibt unberührt erhalten, und die Vorschau und das Deinstallationsprotokoll nennen es (0.7,
     Zeile 1289).
-    Die in die Installationsprogramme eingebaute Deinstallation (`./install.sh --uninstall`, das Symbol
-    **„Open Omniscience deinstallieren“** (Uninstall Open Omniscience) und `install.ps1 -Uninstall`)
-    löscht den App-Ordner nie. Sie entfernt die virtuelle Umgebung und die Starter; `install.ps1`
-    tut das, ohne vorher zu fragen, und entfernt auch das Python, das das Installationsprogramm für
-    Ihr Benutzerkonto heruntergeladen hat, sodass eine andere Kopie der App, die dieses Python
-    verwendet, nicht mehr funktioniert. Beide fragen dann nach dem Datenordner, den sie finden,
-    meist `data` im App-Ordner. Wenn Sie zustimmen, wird alles in diesem Ordner gelöscht, auch Ihre
-    eigenen Dateien, und nichts wird vorher überschrieben. Lesen Sie den angezeigten Pfad, bevor Sie
-    zustimmen. Wenn Sie einen anderen Ort für Ihre Daten oder einen getrennten Spaltenspeicher
-    gewählt haben, bleiben diese Daten normalerweise bestehen, und das Skript sagt es nicht:
-    `install.sh` bietet ihre Löschung nur an, wenn `OO_DATA_DIR` dort gesetzt ist, wo Sie es
-    ausführen, und fragt gar nicht nach Daten, wenn die virtuelle Umgebung bereits fort ist. Um
-    diese Daten zu löschen, verwenden Sie statt des Skripts die eigene Deinstallation der App im
-    sicheren Modus.
+    Die in die Installationsprogramme eingebaute Deinstallation (`./install.sh --uninstall`, das Symbol **„Open
+    Omniscience deinstallieren“** (Uninstall Open Omniscience) und `install.ps1 -Uninstall`) löscht den App-Ordner
+    nie. Nach einer Rückfrage entfernt sie die virtuelle Umgebung und die Starter. Das Python, das `install.ps1` für
+    Ihr Benutzerkonto heruntergeladen hat, bleibt, und das Skript nennt es, weil eine andere Kopie der App es
+    verwenden könnte. Das Löschen des Datenordners bietet sie nur in dem oben beschriebenen Fall an, und dafür sind
+    zwei weitere Antworten nötig, beide Ja (`install.ps1 -Yes` gibt sie nie). Dann wird alles in diesem Ordner
+    gelöscht, und nichts wird vorher überschrieben. Einen anderen Datenordner oder einen außerhalb davon liegenden
+    Spaltenspeicher löscht das Skript nie: Um diese Daten zu löschen, verwenden Sie stattdessen die eigene
+    Deinstallation der App im sicheren Modus. Kann das Skript nicht feststellen, wo Ihre Daten liegen, oder ist
+    deren Laufwerk nicht angeschlossen, löscht es keine Daten.
     Alles in den von ihm entfernten Ordnern, was auf einem anderen Datenträger liegt, ein
     Einhängepunkt oder unter Windows eine Verbindung (Junction) oder ein Volume-Bereitstellungspunkt
     ist oder dessen Identität nicht gelesen werden kann, bleibt erhalten, samt den Ordnern, die es
@@ -2324,9 +2331,9 @@ rohe API-Schema liegt unter `/openapi.json`.
 **Ein Themenfeld dauerhaft im Hintergrund beobachten**
 1. **Einstellungen → Erweitert → Erfassung** → öffnen Sie **Erweitert (Legacy)**, legen Sie **Sprachen** und
    **Tags / Schlüsselwörter (eines genügt)** fest und klicken Sie auf **Zeitplan speichern**: Die Seite zeigt dann, wie viele Quellen
-   passen. Die Erfassung läuft Durchlauf für Durchlauf, solange Sie online sind. Die App startet immer offline, gehen Sie also nach
-   jedem Start wieder online.
-2. Aktivieren Sie optional **Beweise & Verwahrung → Automatisch beim Erfassen protokollieren**, damit jede Erfassung
+   passen.
+2. Gehen Sie online: Das Sammeln läuft, bis Sie es stoppen oder offline gehen. Gehen Sie nach einem Neustart wieder online.
+3. Aktivieren Sie optional **Beweise & Verwahrung → Automatisch beim Erfassen protokollieren**, damit jede Erfassung
    beim Eintreffen signiert wird.
 
 **Einen vor Gericht bzw. gegenüber einer Redaktion belastbaren Nachweis eines Artikels erstellen**
@@ -2657,8 +2664,9 @@ Standardquellen in einem Durchlauf über Tor importiert):
   Anonymität garantieren — Sie betreiben den Proxy und vertrauen ihm; der Beitrag der App besteht darin, ihre Web-
   Abrufe mit einem generischen User-Agent darüber zu leiten, außer bei ihren API- und Dump-
   Anfragen an die Server von Wikimedia, die das Werkzeug weiterhin nennen (die API-
-  Richtlinie von Wikimedia verlangt das). Das Abholen aus dem Newsletter-Postfach, die Verankerung mit OpenTimestamps und
-  die Downloads für die lokale KI verbinden sich direkt.
+  Richtlinie von Wikimedia verlangt das). Das Abholen aus dem Newsletter-Postfach und die Verankerung mit OpenTimestamps
+  verbinden sich direkt; die Downloads für die lokale KI werden verweigert, solange der geschützte Modus
+  eingeschaltet ist.
 
 ---
 
@@ -3048,7 +3056,7 @@ warum** (lautes Herabstufen); er erfindet niemals eine Karte.
 | **Preis ↔ Narrativ (Price ↔ narrative)** | Kontext | ehrliche scipy-Korrelation (Koeffizient + p + n) | jetzt¹ |
 | **Veraltete Daten** | Datenintegrität | `last_run_at` / `last_status` der Marktextraktionsregeln | jetzt |
 | **Selbstprüfung der Lesediät (Diet self-audit)** | Kontext | `signals.concentration` (Gini + Top-3-Anteil über Ihre Quellen) | jetzt |
-| **Echokammer** | Überbelichtet | Akteursgraph aus `signals.coordination` (Beinahe-Duplikate + Zeitpunkte + Host) | neu |
+| **Echokammer** | Überbelichtet | Akteursgraph aus `signals.coordination` (Beinahe-Duplikate + Zeitpunkte) | neu |
 | **Einsames Signal** | Unterbelichtet | Beinahe-Duplikat-Cluster aus einer einzigen Quelle, das kein Echo fand | neu |
 | **Unplausible Kapazität (Capacity implausible)** | Untersuchenswert | Artikel/Tag im Vergleich zum Median des Korpus | neu |
 | **Emotionsprofil** | Kontext | Emotionslexikon über die Kontextfenster eines Schlagworts | neu² |
@@ -3196,11 +3204,51 @@ Wir bewegen uns strikt in der **erlaubten** Hälfte der Unterscheidung aus §6:
 |---|---|---|
 | `concentration` | Gini + Top-N-Anteil | Konzentration von Eigentum/Lesediät, Prominenz |
 | `near_dup` | Beinahe-Duplikat-Cluster per MinHash + LSH | Erkennung von Echos / Syndizierung |
-| `coordination` | Akteursgraph aus Beinahe-Duplikaten + Gleichschritt-Zeitpunkten + gemeinsamem Host | Zusammenfassen von Akteuren |
+| `coordination` | Akteursgraph aus Beinahe-Duplikaten + Gleichschritt-Zeitpunkten | Zusammenfassen von Akteuren |
 | `novelty` | Anteil der Wort-Schindeln, die für den Korpus neu sind | Gewichtung Hervorbringen-oder-Echo |
 
 Alle vier sind **rein** (keine Datenbank, kein Netzwerk), eigenschaftsbasiert getestet und tragen Methode + Vorbehalt.
 
+#### Wie nahezu identischer Text gefunden wird und wie oft das falsch ist
+
+Jeder Artikel wird in Folgen von fünf Wörtern zerlegt. Die Überlappung zweier Artikel ist die Zahl
+der gemeinsamen Folgen, geteilt durch die Zahl der verschiedenen Folgen in beiden Artikeln zusammen.
+Die App schätzt diese Überlappung aus 128 Hashwerten je Artikel, deshalb hat jede Zahl einen Fehler.
+Zwei Artikel werden verbunden, wenn die Schätzung je nach Ansicht 0,5, 0,6 oder 0,7 erreicht. Der
+Fehler wurde für jede Zeile an 3.000 Paaren erfundener Texte mit 600 Wörtern gemessen:
+
+| Wahre Überlappung | 19 von 20 Schätzungen höchstens daneben um | Verbunden bei 0,5 (%) | Verbunden bei 0,6 (%) | Verbunden bei 0,7 (%) |
+|---|---|---|---|---|
+| 0 % | 0,00 | 0 | 0 | 0 |
+| 10 % | 0,05 | 0 | 0 | 0 |
+| 30 % | 0,08 | 0 | 0 | 0 |
+| 50 % | 0,09 | 49 | 1 | 0 |
+| 70 % | 0,08 | 100 | >99 | 54 |
+| 80 % | 0,07 | 100 | 100 | >99 |
+| 90 % | 0,05 | 100 | 100 | 100 |
+| 100 % | 0,00 | 100 | 100 | 100 |
+
+Nahe an der Schwelle selbst gleicht das Ergebnis einem Münzwurf: Ein Paar mit einer wahren
+Überlappung von 70 % wird bei 0,7 etwa in der Hälfte der Fälle verbunden. Echte Artikel sind
+unterschiedlich lang und wiederholen sich, nehmen Sie die Tabelle daher als Anhaltspunkt. In einer
+Kette verbundene Artikel (A mit B, B mit C) bilden eine Gruppe, auch wenn A und C sich
+unterscheiden. Sie können die Messung mit `python scripts/near_dup_error_table.py` wiederholen.
+
+Kleine, über den Text verteilte Änderungen senken die Überlappung schnell: Ist jedes zwanzigste Wort
+geändert, bleiben etwa 60 %, eine solche Kopie wird bei 0,7 also meist nicht verbunden. Chinesisch
+und Japanisch werden ohne Leerzeichen geschrieben; dort besteht eine Folge aus fünf Textstücken
+zwischen Satzzeichen, und eine bearbeitete Kopie wird öfter übersehen. In Hindi und Bengalisch
+werden Wörter auch an Vokalzeichen getrennt, die Folgen sind also kürzer.
+
+**Von Version 0.2.0 bis zu dieser Korrektur verwendete die App eine frühere Methode mit viel
+größeren Fehlern.** Im selben Test bei 0,7 verband sie 3 % der Paare mit nur 10 % Überlappung und 32
+% der Paare mit 50 %, und übersah 11 % der Paare mit 90 %. Die jetzt gefundenen Gruppen können daher
+von früher angezeigten abweichen. Eine Zusammenfassung, die Sie früher angewendet haben, bleibt
+erhalten und wird auf dem Desk gekennzeichnet; sie wird nie für Sie rückgängig gemacht. Eine an den
+Entwurf angeheftete Spur und ein gespeichertes Bulletin behalten ihren Text, mit einem Hinweis
+daneben. Ein Paket mit der Belegkette einer Behauptung aus einer früheren Version besteht die
+Prüfung weiterhin, denn genau diese Datei wurde signiert, aber die Prüfung sagt, dass es mit der
+früheren Methode erstellt wurde.
 ### Anti-Verstärkung ist **nutzergesteuert** (Vorschlag → Sie entscheiden)
 
 Anti-Verstärkung ist **niemals** eine stille Umwandlung, die die App vornimmt und die Sie lediglich
@@ -3217,7 +3265,7 @@ Anti-Verstärkung ist **niemals** eine stille Umwandlung, die die App vornimmt u
 
 Das ist der **Quellenintegritäts-Desk** (Einstellungen → Erweitert → Sicherheit → „Quellenintegritäts-Desk
 öffnen“): *Nach Koordination suchen* listet vorgeschlagene Akteure mit ihren Belegen auf (gemeinsamer Text,
-Gleichschritt-Zeitpunkte, gemeinsamer Host); *Zusammenfassung anwenden* / *Aufklappen (rückgängig)* liegen in Ihrer Wahl.
+Gleichschritt-Zeitpunkte); *Zusammenfassung anwenden* / *Aufklappen (rückgängig)* liegen in Ihrer Wahl.
 Die Echokammer-Spuren auf der Startseite tragen dieselbe Aktion *Auf einen Akteur zusammenfassen*.
 
 ### Das Quellenprofil — gemessene Dimensionen, **kein zusammengesetzter Wert**
@@ -3261,8 +3309,8 @@ ungefilterte gleiche Ansicht immer nur einen Klick entfernt.
 
 - **Wettrüsten / Goodhart** — jedes veröffentlichte Signal ist ein Optimierungsziel; dies ist
   gestaffelte Verteidigung, niemals ein Anspruch auf Vollständigkeit.
-- **Falsche Zusammenführungen schaden Unschuldigen** — die Erkennung ist auf hohe Präzision ausgelegt, neigt dazu,
-  *zu wenig* zusammenzuführen, zeigt immer die Belege und ist immer umkehrbar.
+- **Falsche Zusammenführungen schaden Unschuldigen** — die Überlappung ist eine Schätzung, und eine Gruppe
+  kann falsch sein (siehe die Fehlertabelle oben); deshalb werden die Belege immer gezeigt, und eine Zusammenfassung ist immer umkehrbar.
 - **Vereinnahmung** — wir liefern *Mechanismen, keine Urteile*; der Standard ist die transparente
   gleiche Ansicht; Sie können alles übersteuern.
 - **Das Ziel** ist nicht, „allen Müll zu erkennen“ (unmöglich, und es zu behaupten wäre der
@@ -3400,6 +3448,7 @@ ingest an article ──► extract (baseline / opt-in spaCy) ──► KeywordM
 | Trends | `GET /trending`, `GET /top` | Steigende Begriffe (**Verhältnis** aktuell zu vorher, eine beschriftete Kennzahl) und Top-Begriffe, filterbar nach Zeitfenster / Art / Land |
 | Karte | `GET /map?days=&kind=` | Top-Schlagwörter **je Land und je Stadt** (regionales Signal auf Basis der Quelle) |
 | Indizierung | `GET /status`, `POST /reindex?limit=` | Anzahl indiziert/verbleibend; schrittweises Nachindizieren des Korpus |
+| Fehlende Länder | `GET /mention-places`, `POST /mention-places` | Erscheint nur, wenn ein Import oder eine Neuindexierung mit einer Version vor 0.7.0 Schlüsselwörter ohne das Land ihrer Quelle hinterlassen hat oder wenn eine Quelle ihr Land erst nach der Indexierung ihrer Artikel erhielt: nennt die betroffenen Zahlen und ergänzt sie aus dem Gespeicherten (etwa 3 Sekunden pro Million Schlüsselwort-Erwähnungen, gemessen auf einem schnellen Datenträger; lässt sich anhalten und fortsetzen). Wird auch auf der Startseite angeboten, bis Sie es ausblenden, und wenn ein Import endet |
 
 Filter für `kind`: `term`, `entity`, `person`, `org`, `location`.
 

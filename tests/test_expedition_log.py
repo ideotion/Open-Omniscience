@@ -200,10 +200,10 @@ def test_the_button_and_the_log_are_wired_on_the_system_router():
     from pathlib import Path
 
     src = Path("src/api/system.py").read_text(encoding="utf-8")
-    assert '@router.post("/unattended/start")' in src
+    assert '@router.post("/unattended/start"' in src
     assert '@router.get("/unattended/log")' in src
     # the one button must reuse the RULED online path, not open a second way in
-    assert "clear_kill_switch()" in src and "note_operator_crossed_online()" in src
+    assert "clear_kill_switch_unless_engaged_since(arrival_epoch())" in src and "note_operator_crossed_online()" in src
 
 
 def test_the_refresh_rides_the_hourly_recorder_it_reads_from():

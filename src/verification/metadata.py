@@ -90,6 +90,9 @@ def _parse_gps(gps_ifd: dict) -> dict:
     return out
 
 
+# The kinds of image this check reads, told apart by the file's own first bytes, never by its name (row 1340).
+READ_FORMATS = ("JPEG", "PNG", "GIF", "BMP", "TIFF", "WEBP", "JPEG2000", "AVIF")  # a multi-picture JPEG (MPO) is read under JPEG
+
 _OBJECT_ADDRESS = re.compile(r"<[^<>]* at 0x[0-9a-fA-F]+>")
 
 
@@ -129,7 +132,7 @@ def extract_image_metadata(data: bytes) -> ImageMetadata:
     # (no process-wide warnings filter: this runs in a thread pool, and the cap below
     # fires before Pillow's own bomb warning; past twice that, open() itself raises)
     try:
-        img = Image.open(io.BytesIO(data))
+        img = Image.open(io.BytesIO(data), formats=READ_FORMATS)
         if img.width * img.height > MAX_DECODE_PIXELS:
             raise ImageError(
                 f"image too large to read here: {img.width} x {img.height} pixels "

@@ -50,6 +50,7 @@ from functools import lru_cache
 from typing import Any
 
 from src.analytics.quarantine_scope import not_counted
+from src.utils.publish_day import order_note, possible_firsts, shown_moment
 
 #: The longest claim the workspace accepts (characters). A claim is a sentence or a short
 #: paragraph; anything longer is a document, and deriving a query from it would widen the
@@ -64,8 +65,8 @@ MAX_TRAIL = 200
 #: The most words a derived query carries. More words OR-ed together widen the related set
 #: faster than they sharpen its order.
 MAX_TERMS = 8
-#: The near-identical threshold, the one ``queries.corpus_coordination`` uses (high
-#: precision, biased toward under-merging).
+#: The near-identical threshold, the one ``queries.corpus_coordination`` uses. The
+#: overlap is an estimate: USER_MANUAL.md has its measured error.
 NEAR_DUP_THRESHOLD = 0.7
 #: A said-what sentence is cut at this many characters (never mid-claim silently: the cut
 #: is marked with an ellipsis).
@@ -502,7 +503,7 @@ def build_workspace(session, claim: str, *, query: str | None = None,
     from src.database.fts import search_ids
     from src.database.models import Article, ArticleLink, Source
     from src.signals.lineage import detect_wire_attribution
-    from src.signals.near_dup import near_duplicate_clusters
+    from src.signals.near_dup import NEAR_DUP_METHOD, near_duplicate_clusters
 
     claim = (claim or "").strip()
     if not claim:
@@ -568,7 +569,7 @@ def build_workspace(session, claim: str, *, query: str | None = None,
             "source_type": ((s.source_type or "").strip().lower() or "untyped") if s else None,
             "country": ((s.country or "").strip().lower() or None) if s else None,
             "language": a.language or a.detected_language or (s.language if s else None),
-            "published_at": a.published_at.isoformat() if a.published_at else None,
+            "published_at": shown_moment(a.published_at),
             "wire": detect_wire_attribution(content),
             "said": said,
             "said_words": carried,
@@ -604,12 +605,16 @@ def build_workspace(session, claim: str, *, query: str | None = None,
     # ③ publication order; undated last, in the index's order among themselves.
     timeline = sorted(trail, key=lambda a: (a["published_at"] is None, a["published_at"] or "",
                                             a["position"]))
-    first_dated = next((a["id"] for a in timeline if a["published_at"]), None)
+    # "First" is said of one article only when nothing else can have come before it that day (src/utils/publish_day.py).
+    firsts = {
+        a["id"] for a in possible_firsts(trail, lambda a: datetime.fromisoformat(a["published_at"]) if a["published_at"] else None)
+    }
     timeline_rows = [
         {**{k: a[k] for k in ("id", "title", "url", "source", "published_at", "wire", "said",
                               "said_words", "language", "country", "source_type")},
          "path": path_of.get(a["id"]),
-         "first_in_corpus": a["id"] == first_dated}
+         "first_in_corpus": firsts == {a["id"]},
+         "may_be_first": len(firsts) > 1 and a["id"] in firsts}
         for a in timeline
     ]
 
@@ -647,8 +652,10 @@ def build_workspace(session, claim: str, *, query: str | None = None,
                 for a in trail
             ],
         },
-        "independence": independence,
+        # The way near-identical text was found, so a signed copy of this trail says which one it used.
+        "independence": {**independence, "near_identical_method": NEAR_DUP_METHOD},
         "timeline": timeline_rows,
+        "timeline_order_note": order_note([(a.published_at, (a.url, a.canonical_url)) for a, _s in by_id.values()]),
         "corroboration": corroboration_offers(session, [a["id"] for a in trail]),
         "missing": missing,
         "steps_built": [1, 2, 3, 4, 5, 6],

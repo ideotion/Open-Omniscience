@@ -92,6 +92,38 @@ def top_keyword_of(contrib: Mapping[int, int]) -> tuple[int | None, int | None, 
     return (min(tied), int(top), len(tied))
 
 
+def mention_country(source_country: str | None, article_country: str | None) -> str | None:
+    """The country a keyword mention carries, in canonical lowercase ISO-2: its SOURCE's, or the article's own when the
+    source has none.
+
+    THE ONE RULE for every writer of a keyword mention (collection, re-index, backfill, the import's carry, a library
+    part). They used to differ: collection wrote the source's country, the others ``article.country``, which collection never
+    sets, so a re-index or an import wrote NULL and those articles left every per-country figure."""
+    from src.catalog.countries import normalize_country
+
+    # Through the one conversion layer (0.09): the old `cc[:2].lower()` truncation corrupted legacy full-name values into
+    # wrong codes ("china" -> "ch" = Switzerland); unrecognisable input is None.
+    # A value that is no text (a damaged or forged file keeps a BLOB in a text column) is no country.
+    for value in (source_country, article_country):
+        if value and isinstance(value, str):
+            return normalize_country(value)
+    return None
+
+
+def city_text(value) -> str | None:
+    """A stored city as a mention may carry it: text of a sensible length, else none (it is copied onto every mention)."""
+    return value if isinstance(value, str) and 0 < len(value) <= 200 else None
+
+
+def source_city(source) -> str | None:
+    """The city a mention carries: its source's, from the source's metadata row. ``None`` when it has none or cannot be read."""
+    try:
+        meta = source.source_metadata if source is not None else None
+        return city_text(meta.city) if meta else None
+    except Exception:  # noqa: BLE001 - metadata is optional
+        return None
+
+
 def _self_name_forms(source) -> set[str]:
     """Normalized forms of the article's OWN source identity.
 
@@ -1129,12 +1161,12 @@ def index_article(
 
     observed = article.published_at or article.created_at
     observed_on = observed.date() if observed else None
-    # Canonical lowercase ISO-2 via the one conversion layer (0.09). The old
-    # `cc[:2].lower()` truncation corrupted legacy full-name values into wrong
-    # codes ("china" -> "ch" = Switzerland); unrecognisable input is now None.
-    from src.catalog.countries import normalize_country
-
-    cc = normalize_country(country or article.country)
+    # Where the mention was published FROM. A caller that has the source at hand passes both; every other one (a re-index, the
+    # backfill, the law and Wikipedia corpora) gets the same two values from the article's source here.
+    src = getattr(article, "source", None)
+    cc = mention_country(country or (src.country if src is not None else None), article.country)
+    if city is None:
+        city = source_city(src)
     # The one place the mention language is decided, so every row of one pass agrees.
     mention_language = normalize_lang(known_lang) or None
 
@@ -1526,7 +1558,7 @@ def backfill_corpus(session: Session, *, extractor, limit: int | None = 200, sho
                     "remaining": None, "never_attempted": None, "stopped": True}
         art_id = art.id
         try:
-            out = index_article(session, art, extractor=extractor, country=art.country)
+            out = index_article(session, art, extractor=extractor)
             attempted += 1
             if int(out.get("mentions") or 0) > 0:
                 newly_indexed += 1
@@ -1793,7 +1825,6 @@ def _reindex_articles_impl(
                 session,
                 article,
                 extractor=extractor,
-                country=article.country,
                 scope=scope,
                 content=content,
                 precomputed_terms=terms,
@@ -1956,7 +1987,6 @@ def _reindex_articles_impl(
                     session,
                     art,
                     extractor=extractor,
-                    country=art.country,
                     scope=scope,
                     commit=False,
                     content=content_by_id.get(art.id),

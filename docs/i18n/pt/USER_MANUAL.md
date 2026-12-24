@@ -140,8 +140,8 @@ passo que falhou.
 Depois de entrar, uma **configuração guiada (guided setup)** única dentro do aplicativo (uma caixa de diálogo em etapas) pode acompanhá-lo
 nas primeiras escolhas: ela abre em uma etapa **Idioma** e termina em uma etapa **Concluir**
 que informa que o aplicativo **inicia offline** e oferece um botão *"Ficar online e começar a
-recolher"*. Ficar online sempre passa pela janela de consentimento de rede (abaixo) —
-o guia apenas convida; ele nunca se conecta por conta própria. Você pode executá-lo de novo quando quiser
+recolher"*. Essa etapa mostra a mesma lista do que o aplicativo vai contatar que a
+janela de consentimento de rede (abaixo), e pressionar o botão é o seu consentimento; o guia nunca se conecta por conta própria. Você pode executá-lo de novo quando quiser
 em **Configurações → Geral → "Executar novamente o guia de primeira execução."**
 
 Depois disso, o aplicativo abre em **Início**, que começa pelo seu **Briefing** — um fluxo de
@@ -658,6 +658,8 @@ coexistem como **abas nomeadas** em uma faixa no topo; cada uma tem como título
 A linha de ações traz **Apêndice de métodos**, **Exportar evidência assinada**, **Sintetizar
 resultados** (a janela de seleção de membros) e as execuções do modelo local em fila **Resumir tudo / Traduzir tudo / Executar
 extrator** — o mesmo conjunto da pesquisa acima.
+Se você escolher um tipo de fonte em **Mostrar**, na aba Artigos, os arquivos que esta linha
+exporta contêm só esse tipo; as execuções do modelo local continuam abrangendo todo o conjunto.
 
 ### 3.2 Coletar *(em Configurações → Avançado → Coleta)*
 
@@ -672,13 +674,14 @@ em intervalos regulares. Controles:
 - **Iniciar / Parar / Coletar agora** — executar continuamente, interromper ou fazer uma única passagem
   imediatamente. A etiqueta de status mostra `running` / `running — scrape in progress` /
   `stopped` e o horário da próxima execução; a linha abaixo mostra o balanço da última execução.
-- **Intervalo (minutos)** não tem efeito enquanto a coleta é contínua, que é o padrão. O controle deslizante
-  **Velocidade de coleta** define uma meta de taxa de download. O
+- Controle deslizante **Velocidade de coleta** (uma meta de taxa de download). O
   aplicativo mede sua própria taxa real de download e aumenta ou diminui o número de hosts
   simultâneos para acompanhar a sua meta, recuando automaticamente quando a CPU, a memória ou o único
   gravador criptografado se torna o limite; a cortesia com cada host nunca é trocada por velocidade.
   *(Não existe um limite de "máximo de fontes por execução" — com o tempo todas as fontes são cobertas, então nenhuma
   fica sem vez.)*
+- **Intervalo (minutos)**: a espera entre duas passagens. Só aparece enquanto a coleta contínua está desativada
+  nas configurações salvas; por padrão as passagens se sucedem e este valor não se aplica.
 - **Nenhum modo para escolher:** feeds, um rastreamento limitado, mercados, leis e Wikipédia rodam lado a lado.
   **Profundidade de rastreamento** e **Páginas máx. / fonte** limitam o rastreamento, que nunca passa da profundidade 2
   nem de 20 páginas por fonte, seja qual for o valor que você informe (o rastreador fica dentro do próprio domínio de
@@ -687,8 +690,8 @@ em intervalos regulares. Controles:
 - **Alvos:** **Idiomas**, **Tipos de fonte** e **Tags / palavras-chave (qualquer uma)**
   restringem quais fontes uma execução toca. **Pré-visualizar alvos** mostra quantas
   fontes correspondem às configurações salvas (com detalhamento por idioma e tipo) *antes* de você executar.
-- **Guardar agendamento** salva estas configurações. **Iniciar automaticamente ao abrir** é salvo, mas não tem efeito: o
-  aplicativo sempre começa offline, e a coleta começa quando você fica online.
+- **Guardar agendamento** mantém estas configurações. O aplicativo sempre inicia em modo avião, com a coleta
+  parada: fique online para iniciá-la.
 - **Reverificar as leis que acompanho a cada passagem** (ativado por padrão). Enquanto a coleta está em andamento, os
   documentos legais que você acompanha são buscados de novo nos servidores de quem os publica quando chega a hora, no
   máximo uma vez por dia cada um e de 5 a 25 por passagem, sem um clique para cada página. Se um modelo de IA local
@@ -1721,7 +1724,7 @@ embutiria vieses e silenciaria fontes pequenas, estrangeiras, novas ou dissident
 
 - **Antiamplificação (propor → você decide):** *Buscar coordenação* encontra
   enxurradas de quase duplicatas publicadas em sincronia por muitas fontes, com as suas provas
-  (texto compartilhado, horário, host). Por padrão elas são apenas **anotadas** — nunca
+  (texto compartilhado, horário). Por padrão elas são apenas **anotadas** — nunca
   agrupadas silenciosamente. **Aplicar agrupamento** para contar uma rede como **uma voz** (em qualquer contagem que
   meça consenso); ela continua sinalizada, e **Expandir (reverter)** restaura exatamente a visão bruta
   de pesos iguais. Nada é jamais agrupado sem uma ação sua. As Pistas de câmara de eco no Início
@@ -2147,12 +2150,16 @@ Os **números** oficiais não ficam aqui de jeito nenhum — eles são dados, po
     a política de API da Wikimedia pede que cada ferramenta se identifique, então, no modo protegido, essas
     requisições ainda levam o User-Agent próprio da ferramenta, pelo mesmo proxy e somente por
     https. Qualquer outra coisa obtida de um site da Wikimedia (um artigo coletado como qualquer outra
-    página) recebe o genérico. Três coisas se conectam diretamente mesmo no modo protegido, como
-    o texto ao passar o mouse na janela de consentimento de rede diz para cada uma: a extração da caixa de correio de boletins,
-    a ancoragem OpenTimestamps e os downloads da IA local.
+    página) recebe o genérico. Duas coisas se conectam diretamente mesmo no modo protegido, como
+    o texto ao passar o mouse na janela de consentimento de rede diz para cada uma: a extração da caixa de correio de boletins
+    e a ancoragem OpenTimestamps. Os downloads da IA local também não passam pelo proxy,
+    por isso o aplicativo se recusa a iniciá-los enquanto o modo protegido está ativado.
     O modo protegido **não pode garantir anonimato** — você precisa executar o proxy e confiar nele
     por conta própria; ele se recusa a ser ativado sem uma URL de proxy. Proxies SOCKS como o Tor não precisam
     de nada extra instalado.
+    No modo protegido, o proxy procura o nome de cada site acessado por ele, nunca o próprio aplicativo: um endereço `socks5://` é usado como `socks5h://`, e um endereço `socks4://`
+    como `socks4a://`. No modo transparente, o proxy não é usado e este computador procura
+    os nomes ele mesmo.
   As duas ações **irreversíveis** ficam uma seção mais abaixo, em **Avançado →
   Desinstalar e apagar**, deliberadamente longe de tudo o que está acima:
 
@@ -2167,6 +2174,9 @@ Os **números** oficiais não ficam aqui de jeito nenhum — eles são dados, po
     Apagamento de emergência para destruí-los) e a pasta do app fica no lugar para ser excluída manualmente. Semelhante a
     `./install.sh --uninstall` ou ao ícone **“Desinstalar o Open Omniscience” [Uninstall Open Omniscience]** na área de trabalho que o
     instalador cria ao lado dos dois atalhos do app.
+    Estes (e `install.ps1 -Uninstall` no Windows) informam primeiro a pasta em que estão os seus dados, e só
+    oferecem excluí-la quando nada nela parece, pelo nome, ser seu (um arquivo que você tenha colocado dentro de uma
+    das pastas do próprio app, como `annotations`, iria junto).
     Os modos que excluem a pasta do app só a excluem quando ela é a pasta de instalação do próprio app: ela contém o
     `install.sh` do app, o código dele e um `pyproject.toml` que nomeia `open-omniscience`. Mesmo assim, ela é mantida
     quando qualquer uma destas condições é verdadeira: ela é uma pasta de pacotes Python ou fica dentro de uma; contém, no
@@ -2193,16 +2203,15 @@ Os **números** oficiais não ficam aqui de jeito nenhum — eles são dados, po
     A desinstalação nunca passa para outro disco: tudo o que, dentro de uma pasta que ela remove, estiver em outro
     disco ou sistema de arquivos, for um ponto de montagem ou, no Windows, for uma junção (junction) ou um ponto de
     montagem de volume é mantido intacto, e a prévia e o registro de desinstalação o nomeiam (0.7, linha 1289).
-    A desinstalação dos próprios instaladores (`./install.sh --uninstall`, o ícone
-    **“Desinstalar o Open Omniscience” [Uninstall Open Omniscience]** e `install.ps1 -Uninstall`) nunca exclui a pasta do app. Ela remove o virtualenv e os
-    atalhos; o `install.ps1` faz isso sem perguntar antes, e também remove o Python que o instalador baixou para a sua
-    conta, de modo que outra cópia do app que use esse Python para de funcionar. Os dois perguntam depois sobre a pasta de
-    dados que encontram, normalmente `data` na pasta do app. Se você concordar, tudo o que há nessa pasta é excluído,
-    inclusive arquivos seus, e nada é sobrescrito antes. Leia o caminho que é mostrado antes de concordar. Se você escolheu
-    outro lugar para os seus dados, ou um armazenamento colunar separado, esses dados normalmente permanecem e o script não
-    diz isso: o `install.sh` só oferece excluí-los quando `OO_DATA_DIR` está definida onde você o executa, e não pergunta
-    nada sobre dados quando o virtualenv já não existe. Para apagar esses dados, use a desinstalação do próprio app no modo
-    seguro em vez do script.
+    A desinstalação dos próprios instaladores (`./install.sh --uninstall`, o ícone **“Desinstalar o Open
+    Omniscience” [Uninstall Open Omniscience]** e `install.ps1 -Uninstall`) nunca exclui a pasta do app. Após uma
+    pergunta, ela remove o virtualenv e os atalhos. O Python que o `install.ps1` baixou para a sua conta fica, e o
+    script o nomeia, porque outra cópia do app pode usá-lo. Ela só oferece excluir a pasta de dados no caso descrito
+    acima, e isso exige mais duas respostas, ambas sim (`install.ps1 -Yes` nunca as dá). Tudo o que há nessa pasta é
+    então excluído, e nada é sobrescrito antes. O script nunca exclui nenhuma outra pasta de dados, nem um
+    armazenamento colunar mantido fora dela: para apagar esses dados, use a desinstalação do próprio app no modo
+    seguro. Se o script não conseguir saber onde estão os seus dados, ou se a unidade deles não estiver conectada,
+    ele não exclui nenhum dado.
     Tudo o que, dentro das pastas que ele remove, estiver em outro disco, for um ponto de montagem ou, no Windows, uma
     junção ou um ponto de montagem de volume, ou cuja identidade não puder ser lida, é mantido, com as pastas que o contêm.
     Um link é removido como link, nunca seguido; uma pasta de dados que é ela mesma um link é mantida, com aquilo para o
@@ -2288,9 +2297,9 @@ esquema bruto da API fica em `/openapi.json`.
 **Monitorar continuamente um assunto em segundo plano**
 1. **Configurações → Avançado → Coleta** → abra **Avançado (legado)**, defina **Idiomas** e
    **Tags / palavras-chave (qualquer uma)** e clique em **Guardar agendamento**: a página mostra então quantas fontes
-   correspondem. A coleta roda uma passagem após a outra enquanto você está online. O aplicativo sempre começa offline,
-   então fique online de novo a cada vez que o abrir.
-2. Se quiser, ative **Provas e custódia → Registro automático na ingestão** para que cada captura seja
+   correspondem.
+2. Fique online: a coleta funciona até você pará-la ou ficar offline. Depois de reiniciar o aplicativo, fique online de novo.
+3. Se quiser, ative **Provas e custódia → Registro automático na ingestão** para que cada captura seja
    assinada assim que chega.
 
 **Produzir uma prova de um artigo defensável diante de um tribunal ou de um editor**
@@ -2621,8 +2630,8 @@ fontes padrão importadas pelo Tor numa passagem):
   anonimato — você executa o proxy e confia nele; a parte do aplicativo é encaminhar as suas buscas
   na web por ele com um User-Agent genérico, exceto nas requisições de API e de dumps
   aos servidores da Wikimedia, que continuam identificando a ferramenta (a política de API da Wikimedia
-  pede isso). A coleta da caixa de correio de newsletters, a ancoragem OpenTimestamps e
-  os downloads da IA local conectam-se diretamente.
+  pede isso). A coleta da caixa de correio de newsletters e a ancoragem OpenTimestamps
+  conectam-se diretamente; os downloads da IA local são recusados enquanto o modo protegido está ativado.
 
 ---
 
@@ -3013,7 +3022,7 @@ o porquê** (degradação ruidosa); ele nunca fabrica um cartão.
 | **Preço ↔ narrativa (Price ↔ narrative)** | contexto | correlação honesta do scipy (coef + p + n) | agora¹ |
 | **Dados desatualizados** | integridade dos dados | `last_run_at` / `last_status` da regra de extração de mercado | agora |
 | **Autoauditoria da dieta (Diet self-audit)** | contexto | `signals.concentration` (Gini + parcela das 3 maiores entre as suas fontes) | agora |
-| **Câmara de eco** | sobrecontado | grafo de atores de `signals.coordination` (quase-duplicata + sincronia + host) | novo |
+| **Câmara de eco** | sobrecontado | grafo de atores de `signals.coordination` (quase-duplicata + sincronia) | novo |
 | **Sinal isolado** | subcontado | agrupamento de quase-duplicatas de uma única fonte que não ecoou | novo |
 | **Capacidade implausível** | investigar | artigos/dia em comparação com a mediana do corpus | novo |
 | **Perfil emocional** | contexto | léxico de emoções sobre as janelas de contexto de uma palavra-chave | novo² |
@@ -3161,11 +3170,51 @@ Ficamos estritamente na metade **permitida** da distinção do §6:
 |---|---|---|
 | `concentration` | Gini + parcela dos N maiores | concentração de propriedade/de dieta, proeminência |
 | `near_dup` | agrupamentos de quase-duplicatas por MinHash + LSH | detecção de eco / sindicação |
-| `coordination` | grafo de atores a partir de quase-duplicatas + sincronia rígida + host compartilhado | agrupamento de atores |
+| `coordination` | grafo de atores a partir de quase-duplicatas + sincronia rígida | agrupamento de atores |
 | `novelty` | parcela de shingles de palavras novos para o corpus | ponderação origina-vs-ecoa |
 
 As quatro são **puras** (sem banco de dados, sem rede), testadas por propriedades, e carregam método + ressalva.
 
+#### Como o texto quase idêntico é encontrado e com que frequência isso falha
+
+Cada artigo é cortado em sequências de cinco palavras. A sobreposição de dois artigos é o número de
+sequências que eles compartilham, dividido pelo número total de sequências diferentes dos dois
+artigos juntos. O app estima essa sobreposição a partir de 128 valores de hash por artigo, então
+todo número tem um erro. Dois artigos são unidos quando a estimativa chega a 0,5, 0,6 ou 0,7,
+conforme a visualização. O erro foi medido em 3.000 pares de textos inventados de 600 palavras para
+cada linha:
+
+| Sobreposição real | 19 de cada 20 estimativas a no máximo | Unidos com 0,5 (%) | Unidos com 0,6 (%) | Unidos com 0,7 (%) |
+|---|---|---|---|---|
+| 0 % | 0,00 | 0 | 0 | 0 |
+| 10 % | 0,05 | 0 | 0 | 0 |
+| 30 % | 0,08 | 0 | 0 | 0 |
+| 50 % | 0,09 | 49 | 1 | 0 |
+| 70 % | 0,08 | 100 | >99 | 54 |
+| 80 % | 0,07 | 100 | 100 | >99 |
+| 90 % | 0,05 | 100 | 100 | 100 |
+| 100 % | 0,00 | 100 | 100 | 100 |
+
+Perto do próprio limite, o resultado é quase um cara ou coroa: um par com sobreposição real de 70 %
+é unido com 0,7 mais ou menos metade das vezes. Artigos reais variam em tamanho e se repetem, então
+use a tabela como orientação. Alguns artigos unidos em cadeia (A com B, B com C) formam um só grupo
+mesmo que A e C sejam diferentes. Você pode repetir a medição com
+`python scripts/near_dup_error_table.py`.
+
+Pequenas edições espalhadas pelo texto reduzem depressa a sobreposição: com uma palavra em cada
+vinte alterada, restam cerca de 60 %, então uma cópia assim geralmente não é unida com 0,7. O chinês
+e o japonês são escritos sem espaços; neles, uma sequência são cinco trechos de texto entre sinais
+de pontuação, e uma cópia editada passa despercebida com mais frequência. Em hindi e bengali, as
+palavras também são cortadas nos sinais vocálicos, então as sequências são mais curtas.
+
+**Da versão 0.2.0 até esta correção, o app usava um método anterior com erros muito maiores.** No
+mesmo teste, com 0,7, ele unia 3 % dos pares com sobreposição de só 10 % e 32 % dos pares com 50 %,
+e deixava passar 11 % dos pares com 90 %. Por isso, os grupos encontrados agora podem diferir dos
+mostrados antes. Um agrupamento que você aplicou antes é mantido e sinalizado no painel, e nunca é
+desfeito automaticamente. Uma pista fixada no rascunho e um boletim salvo mantêm seu texto, com um
+aviso ao lado. Um pacote com o rastro de uma afirmação exportado por uma versão anterior continua
+passando na verificação, porque foi esse arquivo que foi assinado, mas a verificação informa que ele
+foi feito com o método anterior.
 ### A antiamplificação é **guiada pelo usuário** (o app propõe → você decide)
 
 A antiamplificação **nunca** é uma transformação silenciosa que o app executa e que você apenas
@@ -3182,7 +3231,7 @@ A antiamplificação **nunca** é uma transformação silenciosa que o app execu
 
 Este é o **painel de integridade das fontes** (Configurações → Avançado → Segurança → "Abrir o painel de integridade das fontes"):
 *Buscar coordenação* lista os atores propostos com suas evidências (texto compartilhado,
-sincronia rígida, host compartilhado); *Aplicar agrupamento* / *Expandir (reverter)* ficam à sua escolha.
+sincronia rígida); *Aplicar agrupamento* / *Expandir (reverter)* ficam à sua escolha.
 As Pistas de câmara de eco no Início trazem a mesma ação *Agrupar num só ator*.
 
 ### O perfil da fonte — dimensões medidas, **nenhuma pontuação composta**
@@ -3226,8 +3275,8 @@ visão bruta igual sempre a um clique de distância.
 
 - **Corrida armamentista / Goodhart** — todo sinal publicado é um alvo de otimização; isto é
   defesa em profundidade, nunca uma alegação de completude.
-- **Fusões indevidas prejudicam inocentes** — a detecção é de alta precisão, inclinada a
-  agrupar *de menos*, sempre com as evidências exibidas, sempre reversível.
+- **Fusões indevidas prejudicam inocentes** — a sobreposição é uma estimativa e um grupo
+  pode estar errado (veja a tabela de erros acima), por isso as evidências são sempre exibidas e um agrupamento é sempre reversível.
 - **Captura** — entregamos *mecanismos, não vereditos*; o padrão é a visão igual
   transparente; você pode sobrepor tudo.
 - **O objetivo** não é "detectar todo o lixo" (impossível, e alegá-lo seria o gesto
@@ -3365,6 +3414,7 @@ ingest an article ──► extract (baseline / opt-in spaCy) ──► KeywordM
 | Tendências | `GET /trending`, `GET /top` | Termos em alta (**razão** entre o período recente e o anterior, uma medida rotulada) e termos principais, filtráveis por janela / tipo / país |
 | Mapa | `GET /map?days=&kind=` | Principais palavras-chave **por país e por cidade** (sinal regional baseado na fonte) |
 | Indexação | `GET /status`, `POST /reindex?limit=` | Contagens de indexados/restantes; preenchimento retroativo do corpus em blocos |
+| Países ausentes | `GET /mention-places`, `POST /mention-places` | Exibido apenas quando uma importação ou uma reindexação feita por uma versão anterior à 0.7.0 deixou palavras-chave sem o país da sua fonte, ou quando uma fonte recebeu o seu país depois de os seus artigos terem sido indexados: informa quais números são afetados e os completa a partir do que está armazenado (cerca de 3 segundos por milhão de menções de palavras-chave, medidos em um disco rápido; pode ser interrompido e continuado). Também é oferecido no Início até ser dispensado, e quando uma importação termina |
 
 Filtros de `kind`: `term`, `entity`, `person`, `org`, `location`.
 

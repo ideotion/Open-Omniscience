@@ -81,7 +81,8 @@ Prefere o terminal? `cd ~/open-omniscience && ./scripts/launch.sh` faz o mesmo.
 ./install.sh --check        # health report: Python, data dir, database, LLM, launcher
 #   (same as: open-omniscience doctor)
 ./install.sh --uninstall    # remove the virtualenv + launcher; your data is kept
-                            #   (it asks separately, defaulting to NO, before deleting data)
+                            #   (it asks separately, defaulting to NO, before deleting data,
+                            #   and only offers it for a folder the app does not share with you)
 ```
 
 ---
@@ -251,8 +252,8 @@ padrão** e **não há recuperação** para uma senha perdida. Depois, o aplicat
 | `-NoPython` | Nunca instala Git/Python automaticamente; em vez disso, falha com instruções |
 | `-NoLauncher` | Não cria os atalhos da Área de Trabalho / menu Iniciar |
 | `-Check` | Relatório de saúde (o mesmo que `open-omniscience doctor`) |
-| `-Uninstall` | Remove o `.venv` + os atalhos; os dados são mantidos, salvo confirmação separada |
-| `-Yes` | Responde sim às perguntas (modo autônomo) |
+| `-Uninstall` | Remove o `.venv` + os atalhos; os dados são mantidos, a menos que você confirme duas vezes no teclado |
+| `-Yes` | Responde sim às perguntas (modo autônomo); nunca para excluir dados |
 
 Somente `analysis` está comprovado no Windows pela CI. Se o conjunto padrão mais completo não
 conseguir ser instalado, o script **volta para `analysis` e avisa** em vez de falhar
@@ -335,7 +336,7 @@ cd $HOME\Open-Omniscience
   `%LOCALAPPDATA%\Open-Omniscience\python-x64`, sem precisar de elevação, de mudança no PATH
   nem de entrada no registro. Ele fica **fora** do checkout de propósito: é um recurso da
   máquina, então sobrevive à exclusão da pasta do aplicativo (caso contrário, o `.venv` criado sobre ele
-  quebraria) e um segundo checkout com `-Path` o reaproveita. `-Uninstall` o remove. Uma divergência de hash, ou uma
+  quebraria) e um segundo checkout com `-Path` o reaproveita. `-Uninstall` o deixa no lugar e o nomeia. Uma divergência de hash, ou uma
   versão para a qual o nuget não atesta nenhum hash, é **recusada**.
 
   Se todas as etapas falharem, você recebe uma parada com a solução de um único download, e não uma compilação

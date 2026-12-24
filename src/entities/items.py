@@ -245,14 +245,14 @@ def fetch_items(
     if _kill_switch_active():
         raise AirplaneRefusal(refusal())
 
-    from src.ingest import kill_switch_engaged_since, kill_switch_epoch
+    from src.ingest import fetch_mode_changed_since, kill_switch_engaged_since, kill_switch_epoch
 
     getter = get or _default_getter
     rg = gate or RateGate(stop=should_stop)
     todo = batches(list(qids))
     total = sum(len(b) for b in todo)
     fetched = missing = refused = 0
-    stopped = airplane = False
+    stopped = airplane = mode_changed = False
     done = 0
     for batch in todo:
         if should_stop is not None and should_stop():
@@ -277,7 +277,8 @@ def fetch_items(
                 # no sentence match recognises, R298), still engaged or cleared again before the error arrived (R617, R614): not this batch's
                 # outcome. It is not counted as refused and stays pending, and the run says which stop it was. Without this, a Stop landing on the
                 # LAST batch was a plain "done" with a refused count and no note (R337).
-                airplane = True
+                airplane = not fetch_mode_changed_since(epoch)
+                mode_changed = not airplane  # row 1349: the same stop, named by its own cause
                 break
             refused += len(batch)
             done += len(batch)
@@ -299,6 +300,7 @@ def fetch_items(
         "pending": max(0, total - done),
         "stopped": stopped,
         "stopped_by_airplane_mode": airplane,
+        **({"fetch_mode_changed": True} if mode_changed else {}),
         "requests_spacing_s": POLITE_SLEEP_S,
         "method": (
             f"wbgetentities on www.wikidata.org, up to {BATCH_MAX} items per request, one "

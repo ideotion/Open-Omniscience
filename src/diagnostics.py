@@ -92,6 +92,11 @@ def _check_data_dir(r: _Report) -> Path | None:
         r.line(OK, "Data directory", str(d))
     else:
         r.line(FAIL, "Data directory", f"{d} is NOT writable")
+    from src.launch_env import refusal
+    from src.paths import LAUNCH
+
+    if (two := refusal(LAUNCH)):
+        r.line(WARN, "Recorded data folder", two)
     return d
 
 

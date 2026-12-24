@@ -350,7 +350,7 @@ def _store_not_ours(path: Path) -> str | None:
     # point, or a folder that cannot be listed). "shared_folder" alone does not: it reads the app's own
     # ``models`` as possibly the person's, which would refuse every store of a data folder chosen with
     # OO_DATA_DIR -- and the store is already confined to ``<data>/models`` above.
-    if scope.get("broad", True) and scope.get("reason") != "shared_folder":
+    if scope.get("broad", True) and scope.get("reason") not in ("shared_folder", "linked_folder"):
         return (_NOT_REMOVABLE + "the app's data folder is also a folder of your own (your home folder, a drive...), so the app does "
                 "not tell its models from yours there. Remove them by hand if you want the space back.")
     return None
@@ -425,7 +425,7 @@ def _venv_refusal(venv: Path) -> str | None:
 
         if _owned_by_app(venv):
             scope = folder_scope(data_dir())
-            if scope.get("broad", True) and scope.get("reason") != "shared_folder":
+            if scope.get("broad", True) and scope.get("reason") not in ("shared_folder", "linked_folder"):
                 return (_NOT_REMOVABLE + "the app's data folder is also a folder of your own (your home "
                         "folder, a drive...). Remove the environment by hand if you want the space back.")
     except Exception:  # noqa: BLE001 - fail closed

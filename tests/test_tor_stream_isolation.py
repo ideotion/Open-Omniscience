@@ -50,7 +50,7 @@ def _fetcher(session, proxy):
     return EthicalFetcher(min_interval_s=0.0, retry_backoff_s=0.0, session=session, proxy=proxy)
 
 
-_SOCKS = "socks5://127.0.0.1:9050"
+_SOCKS = "socks5h://127.0.0.1:9050"
 
 
 def _proxy_userinfo(proxies: dict | None) -> str | None:
@@ -108,8 +108,8 @@ def test_isolated_proxies_unit():
     f = _fetcher(_RecordingSession(), _SOCKS)
     iso = f._isolated_proxies("news.example")
     assert iso == {
-        "http": "socks5://news.example:news.example@127.0.0.1:9050",
-        "https": "socks5://news.example:news.example@127.0.0.1:9050",
+        "http": "socks5h://news.example:news.example@127.0.0.1:9050",
+        "https": "socks5h://news.example:news.example@127.0.0.1:9050",
     }
     assert f._isolated_proxies(None) is None
     # Non-SOCKS proxy -> nothing to isolate, and the bare proxy, explicitly.

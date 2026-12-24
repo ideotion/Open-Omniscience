@@ -81,7 +81,8 @@ interfaces locales antes de que salga cualquier solicitud.
 ./install.sh --check        # health report: Python, data dir, database, LLM, launcher
 #   (same as: open-omniscience doctor)
 ./install.sh --uninstall    # remove the virtualenv + launcher; your data is kept
-                            #   (it asks separately, defaulting to NO, before deleting data)
+                            #   (it asks separately, defaulting to NO, before deleting data,
+                            #   and only offers it for a folder the app does not share with you)
 ```
 
 ---
@@ -251,8 +252,8 @@ defecto** y **no hay recuperación** posible si pierde la frase de contraseña. 
 | `-NoPython` | Nunca instala Git/Python automáticamente; en su lugar falla con instrucciones |
 | `-NoLauncher` | Omite los accesos directos del Escritorio / menú Inicio |
 | `-Check` | Informe de estado (igual que `open-omniscience doctor`) |
-| `-Uninstall` | Elimina `.venv` + los lanzadores; los datos se conservan salvo confirmación aparte |
-| `-Yes` | Responde sí a las preguntas (modo desatendido) |
+| `-Uninstall` | Elimina `.venv` + los lanzadores; los datos se conservan salvo que usted confirme dos veces con el teclado |
+| `-Yes` | Responde sí a las preguntas (modo desatendido); nunca para borrar datos |
 
 Solo `analysis` está demostrado en Windows por la CI. Si el conjunto predeterminado más completo no se
 instala, el script **recurre a `analysis` y lo indica**, en lugar de fallar
@@ -335,7 +336,7 @@ cd $HOME\Open-Omniscience
   `%LOCALAPPDATA%\Open-Omniscience\python-x64`, sin necesidad de elevación de privilegios, ni de cambiar PATH,
   ni de ninguna entrada en el registro. Se ubica **fuera** del repositorio clonado a propósito: es un recurso de la
   máquina, por lo que sobrevive a la eliminación de la carpeta de la aplicación (de lo contrario, el `.venv` construido sobre él
-  dejaría de funcionar) y un segundo repositorio clonado con `-Path` lo reutiliza. `-Uninstall` lo elimina. Una discrepancia del hash, o una
+  dejaría de funcionar) y un segundo repositorio clonado con `-Path` lo reutiliza. `-Uninstall` lo deja y lo nombra. Una discrepancia del hash, o una
   versión para la que nuget no certifica ningún hash, provoca un **rechazo**.
 
   Si fallan todos los escalones, el proceso se detiene indicándole la solución con una sola descarga, no una compilación

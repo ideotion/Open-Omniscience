@@ -38,7 +38,7 @@ function sandbox(reply, gate) {
     if (reply instanceof Error) throw reply;
     return reply;
   };
-  const src = ["function _bulT(s){return s;}", extract("feedAction"), "return { feedAction };"].join("\n");
+  const src = ["function _bulT(s){return s;}", "function ooFetchModeWords(s){return s;}", "function ooFetchModeStopText(){return \"FETCH-MODE\";}", extract("feedAction"), "return { feedAction };"].join("\n");
   // R822: the gate is real here -- with it missing the action starts nothing (case at the end).
   const f = new Function("api", "toast", "loadFeedDir", "ensureOnline", src);
   return { h: f(api, (m, k) => log.toasts.push([m, k || "ok"]), () => { log.reloads++; }, gate === undefined ? async () => true : gate), log };
@@ -50,6 +50,11 @@ function sandbox(reply, gate) {
     await h.feedAction("wph-hol-ad", "verify");
     assert.deepStrictEqual(log.toasts, [[S1, "warn"]], "a refused check is a warning, never 'Checked.'");
     assert.deepStrictEqual(log.calls, ["/api/events/feeds/wph-hol-ad/verify"]);
+  }
+  {
+    const { h, log } = sandbox({ feed: "x", verdict: { status: "skipped_offline" }, skipped_offline: 1, fetch_mode_changed: true });
+    await h.feedAction("wph-hol-ad", "verify");
+    assert.deepStrictEqual(log.toasts, [["FETCH-MODE", "warn"]], "a change of the fetch mode is not called airplane mode");
   }
   {
     const { h, log } = sandbox({ feed: "x", verdict: { status: "ok", events: 3 } });

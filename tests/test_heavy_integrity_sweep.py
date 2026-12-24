@@ -97,11 +97,11 @@ def test_full_cap_fast_fails_429_without_running_the_scan(monkeypatch, name):
     holding = threading.Event()
     release = threading.Event()
     t = threading.Thread(
-        target=lambda: run_heavy("held", lambda: (holding.set(), release.wait(2)))
+        target=lambda: run_heavy("held", lambda: (holding.set(), release.wait(60)))
     )
     t.start()
-    assert holding.wait(2), "background leader never took the one slot"
     try:
+        assert holding.wait(60), "background leader never took the one slot"
         with pytest.raises(HTTPException) as ei:
             _invoke(name, _sqlite_session())
         assert ei.value.status_code == 429

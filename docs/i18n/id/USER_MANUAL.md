@@ -140,8 +140,8 @@ mengatakannya dan meminta Anda memulai ulang aplikasi; log diagnostik menyebut l
 Setelah Anda masuk, **penyiapan terpandu** satu kali di dalam aplikasi (dialog bertahap) dapat memandu Anda
 melalui pilihan pertama Anda: dimulai dengan langkah **Bahasa** dan diakhiri dengan langkah **Selesai**
 yang menyatakan bahwa aplikasi **dimulai dalam keadaan offline** dan menawarkan tombol *"Online dan mulai
-mengumpulkan"*. Beralih online selalu melewati popup persetujuan jaringan (di bawah) —
-panduan hanya mengajak Anda; ia tidak pernah tersambung dengan sendirinya. Anda dapat menjalankannya ulang kapan saja
+mengumpulkan"*. Langkah itu menampilkan daftar yang sama dengan popup persetujuan jaringan (di bawah)
+tentang apa saja yang akan dihubungi aplikasi, dan menekan tombolnya adalah persetujuan Anda; panduan tidak pernah tersambung dengan sendirinya. Anda dapat menjalankannya ulang kapan saja
 dari **Pengaturan → Umum → "Jalankan kembali panduan peluncuran pertama."**
 
 Setelah itu, aplikasi terbuka di **Beranda**, yang diawali dengan **Ringkasan** Anda — umpan berisi
@@ -657,6 +657,8 @@ dapat berdampingan sebagai **tab bernama** dalam sebuah strip di atas; masing-ma
 Baris tindakan memuat **Lampiran metode**, **Ekspor bukti bertanda tangan**, **Sintesis
 hasil** (jendela pemilihan anggota), dan proses model lokal yang diantrekan **Ringkas semua / Terjemahkan semua / Jalankan
 ekstraktor** — set yang sama dengan pencarian di atasnya.
+Jika Anda memilih satu jenis sumber di bawah **Tampilkan** pada tab Artikel, berkas yang diekspor
+baris ini hanya memuat jenis itu; proses model lokal tetap mencakup seluruh set.
 
 ### 3.2 Kumpulkan *(di Pengaturan → Lanjutan → Pengumpulan)*
 
@@ -671,13 +673,14 @@ pengatur waktu. Kontrol:
 - **Mulai / Hentikan / Kikis sekarang** — berjalan terus-menerus, berhenti, atau menjalankan satu putaran
   segera. Pil status menampilkan `running` / `running — scrape in progress` /
   `stopped` dan waktu jalan berikutnya; baris di bawahnya menampilkan rekapitulasi putaran terakhir.
-- **Interval (menit)** tidak berpengaruh selama pengumpulan berjalan terus-menerus, yang merupakan bawaan. Penggeser
-  **Kecepatan pengumpulan** menetapkan target laju unduh.
+- Penggeser **Kecepatan pengumpulan** (target laju unduh).
   Aplikasi mengukur laju unduhnya sendiri yang sebenarnya dan menaikkan atau menurunkan jumlah host
   yang dihubungi bersamaan untuk mengikuti target Anda, serta mundur secara otomatis ketika CPU, memori, atau
   satu-satunya penulis terenkripsi menjadi batasnya; kesopanan per host tidak pernah dikorbankan demi kecepatan.
   *(Tidak ada batas "sumber maksimum per putaran" — seiring waktu setiap sumber tercakup, sehingga tidak ada yang
   terabaikan.)*
+- **Interval (menit)**: jeda antara dua putaran. Hanya tampil selama pengumpulan berkelanjutan dimatikan dalam
+  pengaturan yang tersimpan; secara bawaan putaran berjalan beruntun dan nilai ini tidak berlaku.
 - **Tidak ada mode yang perlu dipilih:** umpan, perayapan terbatas, pasar, hukum, dan Wikipedia berjalan
   berdampingan. **Kedalaman perayapan** dan **Maks. halaman / sumber** membatasi perayapan, yang tidak pernah
   melewati kedalaman 2 atau 20 halaman per sumber, berapa pun yang Anda masukkan (perayap tetap berada di dalam domain
@@ -687,8 +690,8 @@ pengatur waktu. Kontrol:
   mempersempit sumber mana yang disentuh oleh satu putaran. **Pratinjau target** menunjukkan berapa banyak
   sumber yang cocok dengan pengaturan yang tersimpan (dengan rincian menurut bahasa dan jenis) *sebelum* Anda
   menjalankannya.
-- **Simpan jadwal** menyimpan pengaturan ini. **Mulai otomatis saat diluncurkan** ikut tersimpan tetapi tidak
-  berpengaruh: aplikasi selalu dimulai dalam keadaan luring, dan pengumpulan dimulai ketika Anda daring.
+- **Simpan jadwal** menyimpan pengaturan ini. Aplikasi selalu mulai dalam mode pesawat dengan pengumpulan
+  berhenti: sambungkan ke internet untuk memulainya.
 - **Periksa ulang undang-undang yang saya pantau pada setiap putaran** (aktif secara bawaan). Selama pengumpulan
   berjalan, dokumen hukum yang Anda pantau diambil lagi dari server penerbitnya ketika sudah waktunya, paling banyak
   sekali sehari untuk masing-masing dan 5 hingga 25 per putaran, tanpa klik untuk setiap halaman. Jika model AI lokal
@@ -1721,7 +1724,7 @@ menanamkan bias dan membungkam sumber yang kecil, asing, baru, atau pembangkang.
 
 - **Anti-amplifikasi (Anti-amplification) (mengusulkan → Anda yang memutuskan):** *Pindai koordinasi* menemukan
   banjir konten yang nyaris duplikat yang diterbitkan serempak di banyak sumber, beserta buktinya
-  (teks bersama, waktu, host). Secara bawaan konten itu hanya **diberi anotasi** — tidak pernah digabungkan
+  (teks bersama, waktu). Secara bawaan konten itu hanya **diberi anotasi** — tidak pernah digabungkan
   diam-diam. **Terapkan penggabungan** untuk menghitung suatu jaringan sebagai **satu suara** (dalam setiap hitungan yang
   mengukur konsensus); ia tetap ditandai, **Perluas (kembalikan)** memulihkan tampilan mentah yang setara
   secara persis. Tidak ada yang pernah digabungkan tanpa tindakan Anda. Petunjuk ruang gema di Beranda
@@ -2148,12 +2151,16 @@ dijelaskan di atas ([3.2](#32-kumpulkan-di-pengaturan--lanjutan--pengumpulan),
     kebijakan API Wikimedia meminta setiap alat menyebutkan namanya, jadi dalam mode terlindungi permintaan
     tersebut tetap membawa User-Agent milik alat itu sendiri, melalui proxy yang sama dan hanya lewat
     https. Apa pun lainnya yang diambil dari situs Wikimedia (artikel yang dikumpulkan seperti halaman
-    lainnya) mendapat User-Agent generik. Tiga hal tetap terhubung langsung bahkan dalam mode terlindungi, sebagaimana
-    disebutkan keterangan hover jendela persetujuan jaringan untuk masing-masing: penarikan kotak surat buletin,
-    penjangkaran OpenTimestamps, dan unduhan AI lokal.
+    lainnya) mendapat User-Agent generik. Dua hal tetap terhubung langsung bahkan dalam mode terlindungi, sebagaimana
+    disebutkan keterangan hover jendela persetujuan jaringan untuk masing-masing: penarikan kotak surat buletin
+    dan penjangkaran OpenTimestamps. Unduhan AI lokal juga tidak melewati proxy, sehingga aplikasi
+    menolak memulainya selama mode terlindungi aktif.
     Mode terlindungi **tidak dapat menjamin anonimitas** — Anda harus menjalankan dan memercayai proxy itu
     sendiri; mode ini menolak diaktifkan tanpa URL proxy. Proxy SOCKS seperti Tor tidak memerlukan
     pemasangan tambahan apa pun.
+    Dalam mode terlindungi, proxylah yang mencari nama setiap situs yang dicapai melaluinya; aplikasi ini sendiri tidak pernah melakukannya: alamat `socks5://` digunakan sebagai `socks5h://`, dan alamat
+    `socks4://` sebagai `socks4a://`. Dalam mode transparan, proxy tidak digunakan dan
+    komputer ini mencari nama sendiri.
   Dua tindakan yang **tidak dapat dibatalkan** berada satu bagian lebih ke bawah, di **Lanjutan →
   Copot pemasangan dan hapus**, sengaja dijauhkan dari semua yang ada di atas:
 
@@ -2168,6 +2175,9 @@ dijelaskan di atas ([3.2](#32-kumpulkan-di-pengaturan--lanjutan--pengumpulan),
     terlebih dahulu untuk memusnahkannya) dan folder aplikasi dibiarkan di tempatnya untuk dihapus secara manual. Mirip dengan
     `./install.sh --uninstall` atau ikon desktop **“Copot Open Omniscience” (“Uninstall Open Omniscience”)** yang dibuat
     pemasang di samping dua peluncur aplikasi.
+    Semua itu (dan `install.ps1 -Uninstall` di Windows) lebih dahulu menyebutkan folder tempat data Anda berada, dan
+    menawarkan penghapusannya hanya bila tidak ada isinya yang dari namanya tampak milik Anda (berkas yang Anda
+    taruh di dalam salah satu folder milik aplikasi sendiri, seperti `annotations`, akan ikut terhapus).
     Mode yang menghapus folder aplikasi hanya menghapusnya bila folder itu adalah folder pemasangan milik
     aplikasi sendiri: folder itu berisi `install.sh` aplikasi, kodenya, dan sebuah `pyproject.toml` yang menyebut
     `open-omniscience`. Meski demikian, folder itu tetap dipertahankan bila salah satu dari hal berikut benar: folder itu
@@ -2196,16 +2206,15 @@ dijelaskan di atas ([3.2](#32-kumpulkan-di-pengaturan--lanjutan--pengumpulan),
     Pencopotan tidak pernah masuk ke disk lain: apa pun di dalam folder yang dihapusnya yang berada di disk atau
     sistem berkas lain, yang merupakan titik kait (mount point), atau yang di Windows merupakan junction atau titik
     kait volume, dipertahankan tanpa disentuh, dan pratinjau serta log pencopotan menyebutkannya (0.7, baris 1289).
-    Pencopotan milik pemasang sendiri (`./install.sh --uninstall`, ikon
-    **“Copot Open Omniscience” (“Uninstall Open Omniscience”)**, dan `install.ps1 -Uninstall`) tidak pernah menghapus folder aplikasi. Pencopotan itu menghapus
-    virtualenv dan peluncurnya; `install.ps1` melakukannya tanpa bertanya terlebih dahulu, dan juga menghapus Python yang
-    diunduh pemasang untuk akun Anda, sehingga salinan lain aplikasi yang memakai Python itu berhenti berfungsi. Keduanya
-    kemudian menanyakan tentang folder data yang ditemukannya, biasanya `data` di folder aplikasi. Jika Anda setuju, semua
-    isi folder itu dihapus, termasuk berkas milik Anda, dan tidak ada yang ditimpa terlebih dahulu. Baca jalur yang
-    ditampilkannya sebelum Anda setuju. Jika Anda memilih tempat lain untuk data Anda, atau penyimpanan kolom yang
-    terpisah, data itu biasanya tetap ada dan skrip tidak menyatakannya: `install.sh` menawarkan penghapusannya hanya bila
-    `OO_DATA_DIR` ditetapkan di tempat Anda menjalankannya, dan tidak menanyakan apa pun tentang data bila virtualenv sudah
-    tidak ada. Untuk menghapus data itu, gunakan pencopotan milik aplikasi sendiri dalam mode Aman, bukan skrip itu.
+    Pencopotan milik pemasang sendiri (`./install.sh --uninstall`, ikon **“Copot Open Omniscience” (“Uninstall Open
+    Omniscience”)**, dan `install.ps1 -Uninstall`) tidak pernah menghapus folder aplikasi. Setelah satu pertanyaan,
+    pencopotan itu menghapus virtualenv dan peluncurnya. Python yang diunduh `install.ps1` untuk akun Anda tetap
+    ada, dan skrip menyebutkannya, karena salinan lain aplikasi mungkin memakainya. Penghapusan folder data hanya
+    ditawarkan dalam keadaan yang dijelaskan di atas, dan itu memerlukan dua jawaban lagi, keduanya ya
+    (`install.ps1 -Yes` tidak pernah memberikannya). Semua isi folder itu lalu dihapus, dan tidak ada yang ditimpa
+    terlebih dahulu. Skrip tidak pernah menghapus folder data lain, atau penyimpanan kolom yang disimpan di luarnya:
+    untuk menghapus data itu, gunakan pencopotan milik aplikasi sendiri dalam mode Aman. Jika skrip tidak dapat
+    menentukan di mana data Anda berada, atau drive-nya tidak tersambung, skrip tidak menghapus data apa pun.
     Apa pun di dalam folder yang dihapus skrip yang berada di disk lain, yang merupakan titik kait, yang di Windows merupakan
     junction atau titik kait volume, atau yang identitasnya tidak dapat dibaca, dipertahankan, beserta folder-folder yang
     memuatnya. Tautan dihapus sebagai tautan, tidak pernah diikuti; folder data yang merupakan tautan dipertahankan,
@@ -2289,9 +2298,9 @@ API mentah ada di `/openapi.json`.
 **Memantau suatu bidang liputan secara terus-menerus di latar belakang**
 1. **Pengaturan → Lanjutan → Pengumpulan** → buka **Lanjutan (lama)**, atur **Bahasa** dan
    **Tag / kata kunci (cocok salah satu)**, lalu tekan **Simpan jadwal**: halaman itu kemudian menunjukkan berapa banyak
-   sumber yang cocok. Pengumpulan berjalan putaran demi putaran selama Anda daring. Aplikasi selalu dimulai dalam
-   keadaan luring, jadi sambungkan lagi ke internet setiap kali aplikasi diluncurkan.
-2. Jika mau, aktifkan **Bukti & kustodi → Catat otomatis saat menelan** agar setiap tangkapan
+   sumber yang cocok.
+2. Sambungkan ke internet: pengumpulan berjalan sampai Anda menghentikannya atau memutus sambungan. Setelah aplikasi dimulai ulang, sambungkan lagi.
+3. Jika mau, aktifkan **Bukti & kustodi → Catat otomatis saat menelan** agar setiap tangkapan
    ditandatangani begitu masuk.
 
 **Menghasilkan bukti suatu artikel yang dapat dipertanggungjawabkan di pengadilan atau di depan redaktur**
@@ -2622,8 +2631,8 @@ sumber bawaan berhasil diimpor melalui Tor dalam satu putaran):
   anonimitas — Anda yang menjalankan dan memercayai proksinya; bagian aplikasi adalah merutekan
   pengambilan web-nya melaluinya dengan User-Agent generik, kecuali dalam permintaan API dan dump
   ke server Wikimedia, yang tetap menyebutkan nama alat ini (kebijakan API Wikimedia
-  memintanya). Penarikan kotak surat buletin, penjangkaran OpenTimestamps, dan
-  unduhan AI lokal tersambung secara langsung.
+  memintanya). Penarikan kotak surat buletin dan penjangkaran OpenTimestamps
+  tersambung secara langsung; unduhan AI lokal ditolak selama mode terlindungi aktif.
 
 ---
 
@@ -3014,7 +3023,7 @@ alasannya** (degradasi yang lantang); ia tidak pernah mengarang kartu.
 | **Harga ↔ narasi (Price ↔ narrative)** | konteks | korelasi scipy yang jujur (koef + p + n) | sekarang¹ |
 | **Data kedaluwarsa** | integritas data | `last_run_at` / `last_status` aturan ekstraksi pasar | sekarang |
 | **Audit diri pola konsumsi (Diet self-audit)** | konteks | `signals.concentration` (Gini + porsi 3 teratas atas sumber Anda) | sekarang |
-| **Ruang gema** | terlalu diberitakan | grafik aktor `signals.coordination` (hampir-duplikat + waktu + host) | baru |
+| **Ruang gema** | terlalu diberitakan | grafik aktor `signals.coordination` (hampir-duplikat + waktu) | baru |
 | **Sinyal tunggal** | kurang diberitakan | klaster hampir-duplikat satu sumber yang tidak bergema | baru |
 | **Kapasitas tidak masuk akal (Capacity implausible)** | selidiki | artikel/hari vs median korpus | baru |
 | **Profil emosi** | konteks | leksikon emosi atas jendela konteks suatu kata kunci | baru² |
@@ -3162,10 +3171,51 @@ Kami berada sepenuhnya di sisi yang **diizinkan** dari pembedaan §6:
 |---|---|---|
 | `concentration` | Gini + porsi N teratas | konsentrasi kepemilikan/pola konsumsi, keterkemukaan |
 | `near_dup` | klaster hampir-duplikat MinHash + LSH | deteksi gema / sindikasi |
-| `coordination` | grafik aktor dari hampir-duplikat + waktu serempak + host bersama | penggabungan aktor |
+| `coordination` | grafik aktor dari hampir-duplikat + waktu serempak | penggabungan aktor |
 | `novelty` | porsi shingle kata yang baru bagi korpus | pembobotan mengawali-vs-menggemakan |
 
 Keempatnya **murni** (tanpa DB, tanpa jaringan), diuji berbasis properti, dan membawa metode + peringatan.
+
+#### Cara teks nyaris identik ditemukan, dan seberapa sering hasilnya salah
+
+Setiap artikel dipotong menjadi rangkaian lima kata. Tumpang tindih dua artikel adalah jumlah
+rangkaian yang sama-sama dimiliki, dibagi jumlah rangkaian berbeda pada kedua artikel jika
+digabungkan. Aplikasi memperkirakan tumpang tindih ini dari 128 nilai hash per artikel, jadi setiap
+angka punya galat. Dua artikel digabung bila perkiraannya mencapai 0,5, 0,6, atau 0,7, tergantung
+tampilannya. Galat diukur pada 3.000 pasang teks rekaan 600 kata untuk setiap baris:
+
+| Tumpang tindih sebenarnya | 19 dari 20 perkiraan berselisih paling banyak | Digabung pada 0,5 (%) | Digabung pada 0,6 (%) | Digabung pada 0,7 (%) |
+|---|---|---|---|---|
+| 0 % | 0,00 | 0 | 0 | 0 |
+| 10 % | 0,05 | 0 | 0 | 0 |
+| 30 % | 0,08 | 0 | 0 | 0 |
+| 50 % | 0,09 | 49 | 1 | 0 |
+| 70 % | 0,08 | 100 | >99 | 54 |
+| 80 % | 0,07 | 100 | 100 | >99 |
+| 90 % | 0,05 | 100 | 100 | 100 |
+| 100 % | 0,00 | 100 | 100 | 100 |
+
+Di dekat ambangnya sendiri, hasilnya hampir seperti lempar koin: pasangan dengan tumpang tindih
+sebenarnya 70 % digabung pada 0,7 kira-kira separuh dari waktu. Artikel nyata berbeda panjangnya dan
+mengulang kata-katanya sendiri, jadi anggaplah tabel ini sebagai panduan. Beberapa artikel yang
+terhubung berantai (A dengan B, B dengan C) membentuk satu kelompok walaupun A dan C berbeda. Anda
+dapat mengulang pengukuran dengan `python scripts/near_dup_error_table.py`.
+
+Suntingan kecil yang tersebar di seluruh teks cepat menurunkan tumpang tindih: bila satu dari dua
+puluh kata diubah, tersisa sekitar 60 %, sehingga salinan seperti itu biasanya tidak digabung pada
+0,7. Bahasa Tionghoa dan Jepang ditulis tanpa spasi, sehingga di sana satu rangkaian adalah lima
+potongan teks di antara tanda baca, dan salinan yang disunting lebih sering terlewat. Dalam bahasa
+Hindi dan Bengali kata juga terpotong pada tanda vokal, sehingga rangkaiannya lebih pendek.
+
+**Sejak versi 0.2.0 hingga koreksi ini, aplikasi memakai metode sebelumnya dengan galat yang jauh
+lebih besar.** Dalam pengujian yang sama, pada 0,7, metode itu menggabungkan 3 % pasangan dengan
+tumpang tindih hanya 10 % dan 32 % pasangan dengan 50 %, serta melewatkan 11 % pasangan dengan 90 %.
+Karena itu kelompok yang ditemukan sekarang bisa berbeda dari yang ditampilkan sebelumnya.
+Penggabungan yang pernah Anda terapkan dipertahankan dan ditandai di meja ini, tidak pernah
+dibatalkan untuk Anda. Petunjuk yang disematkan ke draf dan buletin yang disimpan mempertahankan
+teksnya, dengan tanda di sebelahnya. Bundel jejak klaim yang diekspor versi sebelumnya tetap lolos
+verifikasi, karena berkas itulah yang ditandatangani, tetapi pemeriksaannya menyebutkan bahwa bundel
+itu dibuat dengan metode sebelumnya.
 
 ### Anti-amplifikasi **dipandu pengguna** (usulkan → Anda yang memutuskan)
 
@@ -3183,7 +3233,7 @@ Anti-amplifikasi **tidak pernah** merupakan transformasi diam-diam yang dilakuka
 
 Inilah **meja integritas sumber** (Pengaturan → Lanjutan → Keamanan → "Buka meja integritas sumber"):
 *Pindai koordinasi* mencantumkan aktor yang diusulkan beserta buktinya (teks bersama,
-waktu serempak, host bersama); *Terapkan penggabungan* / *Perluas (kembalikan)* adalah pilihan Anda.
+waktu serempak); *Terapkan penggabungan* / *Perluas (kembalikan)* adalah pilihan Anda.
 Petunjuk ruang gema di Beranda membawa tindakan *Gabungkan jadi satu aktor* yang sama.
 
 ### Profil sumber — dimensi terukur, **tanpa skor gabungan**
@@ -3227,8 +3277,8 @@ tampilan setara yang mentah selalu hanya berjarak satu klik.
 
 - **Perlombaan senjata / Goodhart** — setiap sinyal yang dipublikasikan menjadi sasaran optimasi; ini adalah
   pertahanan berlapis, tidak pernah klaim kelengkapan.
-- **Penggabungan keliru merugikan yang tidak bersalah** — deteksinya berpresisi tinggi, condong untuk
-  *kurang*-menggabungkan, selalu menampilkan bukti, selalu dapat dibatalkan.
+- **Penggabungan keliru merugikan yang tidak bersalah** — tumpang tindihnya adalah perkiraan dan
+  sebuah kelompok bisa salah (lihat tabel galat di atas), jadi bukti selalu ditampilkan dan penggabungan selalu dapat dibatalkan.
 - **Penguasaan** — kami merilis *mekanisme, bukan vonis*; bawaannya adalah tampilan setara yang
   transparan; Anda dapat mengesampingkan segalanya.
 - **Tujuannya** bukan "mendeteksi semua sampah" (mustahil, dan mengklaimnya justru merupakan langkah
@@ -3366,6 +3416,7 @@ ingest an article ──► extract (baseline / opt-in spaCy) ──► KeywordM
 | Tren | `GET /trending`, `GET /top` | Istilah yang sedang naik (**rasio** terkini-vs-sebelumnya, ukuran yang diberi label) dan istilah teratas, dapat disaring menurut jendela / jenis / negara |
 | Peta | `GET /map?days=&kind=` | Kata kunci teratas **per negara dan per kota** (sinyal wilayah berbasis sumber) |
 | Pengindeksan | `GET /status`, `POST /reindex?limit=` | Hitungan yang terindeks/tersisa; pengisian balik korpus secara bertahap |
+| Negara yang hilang | `GET /mention-places`, `POST /mention-places` | Hanya ditampilkan bila impor atau pengindeksan ulang yang dibuat oleh versi sebelum 0.7.0 meninggalkan kata kunci tanpa negara sumbernya, atau bila suatu sumber diberi negaranya setelah artikelnya diindeks: menyebutkan angka mana yang terpengaruh dan melengkapinya dari data yang tersimpan (sekitar 3 detik per satu juta penyebutan kata kunci, diukur pada disk cepat; dapat dihentikan dan dilanjutkan). Juga ditawarkan di Beranda sampai ditutup, dan saat impor selesai |
 
 Filter `kind`: `term`, `entity`, `person`, `org`, `location`.
 

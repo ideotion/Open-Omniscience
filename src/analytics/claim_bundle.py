@@ -36,6 +36,10 @@ TWO REFUSALS, each load-bearing, and one line that used to be a third:
   module imports nothing at load time beyond the standard library, so
   ``scripts/verify_claim_trail.py`` runs without the app's database stack.
 
+HOW NEAR-IDENTICAL TEXT WAS FOUND is stated in the manifest (``near_identical_method``). A bundle without it was made with
+the earlier method (0.5.0 on, until the correction), whose step 2 joins and path counts can be wrong: the check still verifies it, because
+the file is what was signed, and says so beside the result.
+
 THE KEY, stated where it travels: the signer is this install's CUSTODY key (the one that
 signs the chain-of-custody log), so a verified bundle proves which install made it -- and
 the same public key on every bundle links every recipient's copy to that install.
@@ -90,6 +94,19 @@ DISCLOSURE = (
 _METHOD = (
     "measured against the exact articles, sources and weather slices this bundle carries, "
     "on this corpus, at the moment it was written"
+)
+
+
+#: Said of a bundle that verifies but names no near-identical method: it was made before the method was corrected.
+EARLIER_NEAR_IDENTICAL = (
+    "Its near-identical text joins were made with the earlier method, which could join articles that share only a passage "
+    "and miss real copies, so its path counts may be wrong. The signature shows only that the file has not changed. For a "
+    "corrected trail, export it again."
+)
+#: Said of a bundle that verifies and names a method this version does not have (a later version's, or any text).
+OTHER_NEAR_IDENTICAL = (
+    "Its near-identical text joins were made with a method this version does not know, so its path counts may differ from "
+    "what this version would find."
 )
 
 
@@ -320,6 +337,8 @@ def _readme(ws: dict, *, generated_at: str, full_text: bool, n_articles: int,
 
 
 def _article_record(art, source_domain: str | None, *, full_text: bool) -> dict:
+    from src.utils.publish_day import shown_moment  # not at load time: see the module docstring
+
     content = art.get_content() or ""
     rec = {
         "id": int(art.id),
@@ -328,7 +347,7 @@ def _article_record(art, source_domain: str | None, *, full_text: bool) -> dict:
         "canonical_url": art.canonical_url,
         "source_id": int(art.source_id) if art.source_id is not None else None,
         "source": source_domain,
-        "published_at": art.published_at.isoformat() if art.published_at else None,
+        "published_at": shown_moment(art.published_at),
         "created_at": art.created_at.isoformat() if art.created_at else None,
         "language": art.language,
         "detected_language": art.detected_language,
@@ -458,6 +477,7 @@ def build_trail_bundle(session, ws: dict, *, full_text: bool = True, signer=None
             "full_text": bool(full_text),
             "weather_slices": len(weather),
             "disclosure": DISCLOSURE,
+            "near_identical_method": (ws.get("independence") or {}).get("near_identical_method"),
             "attribution": attribution,
             "members": members,
             "merkle_root": _merkle([m["sha256"] for m in members]),
@@ -553,9 +573,13 @@ def _read_bounded(zf: zipfile.ZipFile, name: str, cap: int, budget: list[int], d
 def verify_trail_bundle(data: bytes, *, pinned: dict | None = None) -> dict:
     """Check a trail bundle offline.
 
-    Returns ``{verified, problems, issues, signature, key_checked, identity, members}``:
+    Returns ``{verified, problems, issues, notes, near_identical, signature, key_checked, identity, members}``:
     ``problems`` are ``{code, member?, detail?}`` rows a page can word in its own language;
     ``issues`` are the same, as English lines, for the command-line verifier.
+
+    Also ``near_identical``, for a bundle that verifies (``None`` otherwise): how the trail's near-identical text was found,
+    read from the signed manifest. ``this_version``, ``earlier`` (the manifest names no method) or ``other`` (a method this
+    version does not know). ``notes`` says the last two as English lines.
 
     ``pinned`` is the signer's public identity as the recipient knows it from elsewhere;
     without it the signature is checked against the key the bundle carries, which proves
@@ -565,12 +589,16 @@ def verify_trail_bundle(data: bytes, *, pinned: dict | None = None) -> dict:
     from src.custody.signing import PublicIdentity, verify
 
     problems: list[dict] = []
+    made: dict = {}
 
     def out(identity=None, members=0, reason=None, signed_with=None):
         return {
             "verified": not problems,
             "problems": problems,
             "issues": [_issue_line(p) for p in problems],
+            "near_identical": None,
+            "notes": [],
+            **(made if not problems else {}),
             "signature": reason,
             "key_checked": "pinned" if pinned else "the key the bundle carries",
             "identity": identity,
@@ -691,7 +719,21 @@ def verify_trail_bundle(data: bytes, *, pinned: dict | None = None) -> dict:
             ok, reason = False, "the signature file or the manifest is malformed"
         if not ok:
             problems.append({"code": "signature", "detail": reason})
+        made.update(_near_identical(manifest))
     return out(identity, len(listed), reason, _signed_with(sig_doc.get("signature")))
+
+
+def _near_identical(manifest: dict) -> dict:
+    """Which near-identical method made a verified bundle's trail, and the line that says so when it is not this version's."""
+    from src.signals.near_dup import NEAR_DUP_METHOD
+
+    name = manifest.get("near_identical_method")
+    if name == NEAR_DUP_METHOD:
+        return {"near_identical": "this_version", "notes": []}
+    if name is None:
+        return {"near_identical": "earlier", "notes": [EARLIER_NEAR_IDENTICAL]}
+    # The name is the signer's own text, so it is never shown inside this app's sentence.
+    return {"near_identical": "other", "notes": [OTHER_NEAR_IDENTICAL]}
 
 
 def _signed_with(sig: object) -> dict:
