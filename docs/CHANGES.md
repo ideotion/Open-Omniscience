@@ -54,9 +54,9 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
   not encrypted. The panic wipe removes them from 0.7.0 on (row 1238), not before; to remove them yourself, close the
   app and delete the log files in its `audit` folder. The words stay in the old logs until 0.8, which rewrites past
   lines without them. Affected: 0.2.0 to 0.7.0.
-- **Moved clauses in tracked laws** (R1136): Tracked laws: when a new version only moves text around, it is recorded
-  as reordered and gets no summary or flag, so a clause that moves from one section to another (for example from
-  'prohibited' to 'permitted') is not reported as a change. 0.8 will flag such versions.
+- **Changes in tracked laws that are not listed** (R1136): a change that keeps the size of a law's text (say, one year
+  replaced by another) is left out of the lists of changes, and a version recorded by an earlier release is not
+  recognised as having only moved text. Compare the two versions in the reader to see such a change.
 - **A Secure uninstall on Windows can leave your data without saying so on screen** (row 1323): On Windows, a Secure
   uninstall can leave your data in place without telling you on screen, in one narrow case: the app runs on Python
   3.12 or later, and the uninstall has to finish with an older Python on the computer. It then refuses the erase, and
@@ -340,6 +340,10 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
   names to the proxy, whether you typed `socks5://` or `socks5h://`; Settings keeps what you typed and shows the
   address in use. An address the app cannot use is refused when you save it, with the reason in plain words, and one
   saved earlier shows the same reason and is never used.
+- **Moved clauses in tracked laws** (R1136; #2787): a new version of a law that only moves lines around is now flagged
+  wherever law changes are listed or counted ("reordered; order not compared", or "lines moved; none added or
+  removed"), and is never shown as no change. Before, a clause moved from one list to another, for example from
+  "prohibited" to "permitted", went unnoticed.
 - **Comparing two versions** (row 1280; #2787): comparing two versions of a watched Wikipedia page or a tracked law is
   bounded in time. Before, a crafted edit could hold the app for minutes (up to 197 s measured). A change past the
   bound is shown as too large to compare, never approximated. A moved section may now be listed as removed in one
