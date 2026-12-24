@@ -98,8 +98,9 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
   chose another folder for your data, set `OO_DATA_DIR` to it when you run the script.
 - **A press can be lost if the page closes at once** (row 1491): If you press airplane mode or confirm the emergency
   wipe and close the page or the browser at that very moment while the app is busy, the press can be lost: the app
-  stays online, or nothing is erased. Keep the page open until the airplane button shows as on, or until the result of
-  the wipe is shown. Stop collection is not affected. Affected: 0.2.0 to 0.7.0.
+  stays online, or nothing is erased. The airplane button changes at once, before the app has confirmed it. Keep the
+  page open until the message "Offline — every new network request is refused" appears, or until the result of the
+  wipe is shown. Stop collection is not affected. Affected: 0.2.0 to 0.7.0.
 - **Closing the app during an emergency wipe** (row 1358): An emergency wipe that takes longer than 30 seconds is cut
   short if the app is closed meanwhile with the power button, or by logging out. Files can then be left, and a library
   that is not encrypted can be left readable. Let the wipe finish before you close the app. Affected: 0.4.0 to 0.7.0.
@@ -109,19 +110,27 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
   with Ctrl-C. Affected: 0.2.0 to 0.7.0.
 - **Unencrypted copies left after encrypting a library** (rows 1390, 1497): If you encrypted a library that already
   had content, look in its data folder for older unencrypted copies: files named `pre-encrypt-….db` and
-  `pre-restore-….db`. In 0.6.0 and 0.7.0 the encryption panel's "Every store is encrypted" says too much: it covers
-  the app's own stores, not these copies, and it does not mention the `pre-restore` ones. Delete a `pre-encrypt` file
-  only when the panel shows the store it is a copy of as encrypted; its name ends with that store's file name,
-  `open_omniscience.db` for your library. Keep every `pre-restore` file made since the last import that completed and
-  whose check found no problem; you can delete the older ones. Do not delete `anchors.db` or the `keys` folder: the
+  `pre-restore-….db`, and, if you repaired or rebuilt the library before encrypting it,
+  `open_omniscience.damaged-….db` and `open_omniscience.pre-rebuild-….db`. In 0.6.0 and 0.7.0 the encryption panel's
+  "Every store is encrypted" says too much: it covers the app's own stores, not these copies, and it does not mention
+  the `pre-restore` ones. Delete a `pre-encrypt` file only when the panel shows the store it is a copy of as
+  encrypted; its name ends with that store's file name, `open_omniscience.db` for your library. If an attempt to
+  encrypt reported a failure, keep the file that attempt made. Keep every `pre-restore` file made since the last
+  import that completed and whose check found no problem; you can delete the older ones. The app itself removes older
+  `pre-restore` files, so copy one elsewhere if you may need it. Do not delete `anchors.db` or the `keys` folder: the
   app uses them, and they can also be unencrypted. The files are left in 0.2.0 to 0.7.0.
 - **Installed between 22 December and this release** (row 1384): If you installed the app from the project page
   between 22 December 2026 and this release, it says it is up to date when it is not. Run the installer again.
 - **A library kept elsewhere by hand after a Secure uninstall** (row 1499): If you set `DATABASE_URL` by hand so that
   your library is outside the data folder, the Secure uninstall does not erase it, and neither the page nor the
   uninstall log mentions it. The library file stays on the disk; if it is inside the app folder, it is deleted with
-  that folder but not overwritten first. The panic wipe (Settings) does erase it. The installer never sets this, so
-  most people are not concerned. Affected: 0.2.0 to 0.7.0.
+  that folder but not overwritten first. The panic wipe (Settings) does delete it; a library that is not encrypted is
+  overwritten in full first only from 0.6.0, and not on Windows. The installer never sets this, so most people are not
+  concerned. Affected: 0.2.0 to 0.7.0.
+- **Typed words in two other local logs** (row number to come): The sources list and topic discovery write the words
+  you type into log files in the `audit` folder of the app (`source_management_api.log`, `duckduckgo.log`), which are
+  not encrypted, with up to five older copies each. A panic wipe does not remove them. To remove them, close the app
+  and delete the log files in that folder. Affected: 0.2.0 to 0.7.0.
 - **Windows shortcuts after an uninstall** (row 1296): On Windows, the app's own uninstall (from Settings, or by
   declining the legal terms at first launch) leaves the two shortcuts the installer made, Open Omniscience on the
   Desktop and in the Start menu. They point at the removed folder and can be deleted by hand; running install.ps1
