@@ -1535,6 +1535,10 @@
     .tb-label { flex:0 0 34%; max-width:34%; min-width:0; display:flex; flex-wrap:wrap;
       align-items:baseline; column-gap:4px; }
     .tb-label .kw-term { min-width:0; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    /* rows 1307/1343: a 64-digit key wraps rather than widen the annotations panel */
+    #anno-key .anno-key-id { overflow-wrap:anywhere; }
+    #anno-key .anno-key-choice { flex-wrap:wrap; }
+    #anno-key .anno-key-choice .di-body { flex:1 0 100%; }
     .tb-label .kw-tag { min-width:0; max-width:100%; white-space:normal; overflow-wrap:anywhere; }
     .tb-bar { flex:1 1 auto; height:14px; background:var(--panel3, var(--panel2)); border-radius:7px; overflow:hidden; }
     .tb-fill { display:block; height:100%; background:var(--accent); border-radius:7px; min-width:3px; }

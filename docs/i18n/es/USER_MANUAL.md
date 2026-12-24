@@ -3083,6 +3083,7 @@ Retirar la confianza a un autor excluye sus anotaciones; eliminarlo las borra li
 |---|---|
 | `GET /api/annotations/mine` · `POST` · `DELETE /mine/{i}` | las anotaciones redactadas por usted |
 | `POST /api/annotations/export` | un paquete firmado y portable con sus anotaciones |
+| `GET /api/annotations/signing-key` · `POST /signing-key` | si la clave que firma sus anotaciones procede de una copia de seguridad, y su elección de firmar con ella o crear una nueva |
 | `POST /api/annotations/import` | verificar + almacenar un paquete importado (se rechaza si no es válido) |
 | `GET /api/annotations/authors` · `PUT /authors/trust` · `DELETE /authors/{id}` | la red de confianza |
 | `GET /api/annotations/withheld-mine` · `POST /withheld-mine` | anotaciones retenidas de una copia no firmada aquí: cuántas, y luego añadirlas marcadas como importadas o dejarlas |

@@ -20,6 +20,7 @@ from pathlib import Path
 
 import pytest
 
+from src.annotations import restored_key
 from src.api import action_token, selection_cut
 from src.database import encrypt_segments, encrypt_tool
 from src.llm import install_transport
@@ -72,7 +73,9 @@ def _page_list() -> list[str]:
 
 def _whole() -> list[str]:
     return [action_token.REFUSED, action_token.MISSING, install_transport.PAST_DEADLINE_REFUSAL, *_install_refusals(), *ENCRYPT_WHOLE,
-            selection_cut.CUT_EMPTY, selection_cut.CUT_EMPTY_UNCOUNTED]
+            selection_cut.CUT_EMPTY, selection_cut.CUT_EMPTY_UNCOUNTED,
+            restored_key.CHOICE_NEEDED, restored_key.KEY_CHANGED, restored_key.KEY_NOT_OPENED, restored_key.NOT_RECORDED,
+            restored_key.NOT_SAVED, restored_key.REFUSED_OFFLINE, restored_key.NOT_FINISHED]
 
 
 def test_the_install_refusals_are_all_found():

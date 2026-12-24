@@ -3147,6 +3147,7 @@ Retirer sa confiance à un auteur exclut ses annotations ; supprimer un auteur l
 |---|---|
 | `GET /api/annotations/mine` · `POST` · `DELETE /mine/{i}` | les annotations que vous avez rédigées |
 | `POST /api/annotations/export` | un lot signé et portable de vos annotations |
+| `GET /api/annotations/signing-key` · `POST /signing-key` | si la clé qui signe vos annotations provient d'une sauvegarde, et votre choix de signer avec elle ou d'en créer une nouvelle |
 | `POST /api/annotations/import` | vérifier + enregistrer un lot importé (refusé s'il est invalide) |
 | `GET /api/annotations/authors` · `PUT /authors/trust` · `DELETE /authors/{id}` | la toile de confiance |
 | `GET /api/annotations/withheld-mine` · `POST /withheld-mine` | annotations en attente d'une sauvegarde non signée ici : combien, puis les ajouter marquées importées, ou les laisser |

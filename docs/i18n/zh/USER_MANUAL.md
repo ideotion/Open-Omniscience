@@ -2934,6 +2934,7 @@ FUTURE_DEVELOPMENTS §6 禁止使用单一的自动化信任/质量评分（它�
 |---|---|
 | `GET /api/annotations/mine` · `POST` · `DELETE /mine/{i}` | 你撰写的注释 |
 | `POST /api/annotations/export` | 你的注释的签名、可移植包 |
+| `GET /api/annotations/signing-key` · `POST /signing-key` | 为您的注释签名的密钥是否来自备份，以及您选择用它签名还是创建新密钥 |
 | `POST /api/annotations/import` | 验证并存储导入的包（无效则拒绝） |
 | `GET /api/annotations/authors` · `PUT /authors/trust` · `DELETE /authors/{id}` | 信任网络 |
 | `GET /api/annotations/withheld-mine` · `POST /withheld-mine` | 从未在此签名的备份中暂存的注释：数量，然后带“已导入”标记加入或放弃 |

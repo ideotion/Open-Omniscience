@@ -3187,6 +3187,7 @@ Untrusting an author excludes their annotations; removing one deletes them clean
 |---|---|
 | `GET /api/annotations/mine` · `POST` · `DELETE /mine/{i}` | your authored annotations |
 | `POST /api/annotations/export` | a signed, portable bundle of your annotations |
+| `GET /api/annotations/signing-key` · `POST /signing-key` | whether the key that signs your annotations came from a backup, and your choice to sign with it or make a new one |
 | `POST /api/annotations/import` | verify + store an imported bundle (refused if invalid) |
 | `GET /api/annotations/authors` · `PUT /authors/trust` · `DELETE /authors/{id}` | the web of trust |
 | `GET /api/annotations/withheld-mine` · `POST /withheld-mine` | annotations held from a backup not signed here: how many, then add them marked imported, or let them go |

@@ -3047,6 +3047,7 @@ Wenn Sie einem Autor das Vertrauen entziehen, werden seine Anmerkungen ausgeschl
 |---|---|
 | `GET /api/annotations/mine` · `POST` · `DELETE /mine/{i}` | Ihre selbst verfassten Anmerkungen |
 | `POST /api/annotations/export` | ein signiertes, portables Paket Ihrer Anmerkungen |
+| `GET /api/annotations/signing-key` · `POST /signing-key` | ob der Schlüssel, der Ihre Anmerkungen signiert, aus einer Sicherung stammt, und Ihre Wahl, mit ihm zu signieren oder einen neuen zu erstellen |
 | `POST /api/annotations/import` | ein importiertes Paket prüfen + speichern (bei Ungültigkeit zurückgewiesen) |
 | `GET /api/annotations/authors` · `PUT /authors/trust` · `DELETE /authors/{id}` | das Web of Trust |
 | `GET /api/annotations/withheld-mine` · `POST /withheld-mine` | zurückgehaltene Anmerkungen aus einer hier nicht signierten Sicherung: wie viele, dann als importiert hinzufügen oder verwerfen |

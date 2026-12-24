@@ -2937,6 +2937,7 @@ FUTURE_DEVELOPMENTS §6 は、単一の自動化された信頼／品質スコ�
 |---|---|
 | `GET /api/annotations/mine` · `POST` · `DELETE /mine/{i}` | あなたが作成した注釈 |
 | `POST /api/annotations/export` | あなたの注釈の、署名付きで持ち運び可能なバンドル |
+| `GET /api/annotations/signing-key` · `POST /signing-key` | あなたの注釈に署名する鍵がバックアップから来たものかどうか、およびその鍵で署名するか新しい鍵を作るかの選択 |
 | `POST /api/annotations/import` | 読み込んだバンドルの検証 + 保存（無効なら拒否） |
 | `GET /api/annotations/authors` · `PUT /authors/trust` · `DELETE /authors/{id}` | 信頼の輪 |
 | `GET /api/annotations/withheld-mine` · `POST /withheld-mine` | ここで署名されていないバックアップから保留された注釈：件数、その後インポート済みの印を付けて追加するか見送る |

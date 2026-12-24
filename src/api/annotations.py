@@ -12,11 +12,12 @@ returns *who asserted what* for a source, never a consensus number.
 from __future__ import annotations
 
 import re
+from typing import Literal
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
-from src.annotations import store
+from src.annotations import restored_key, store
 from src.monitoring.secret_scrub import http_detail
 from src.safety.state_file import BUSY_DETAIL, StateFileUnavailable, set_aside_copies
 
@@ -96,6 +97,32 @@ def export() -> dict:
         return store.export_bundle()
     except StateFileUnavailable as exc:
         raise HTTPException(status_code=503, detail=BUSY_DETAIL) from exc
+    except restored_key.ChoiceNeededError as exc:
+        raise HTTPException(status_code=409, detail=http_detail(exc)) from exc
+
+
+class SigningKeyChoice(BaseModel):
+    choice: Literal["use", "new"]
+    key: str  # the public key the person was shown: another one there now changes nothing
+
+
+@router.get("/signing-key")
+def signing_key() -> dict:
+    """Row 1343: whether the key that signs your annotations came from a backup, and whether you still have to choose."""
+    return restored_key.status()
+
+
+@router.post("/signing-key")
+def choose_signing_key(body: SigningKeyChoice) -> dict:
+    """Row 1343: sign with the key that came from a backup (``use``), or make a new one (``new``). Recorded in the custody
+    log first. One that cannot be recorded, or carried out once recorded, leaves the key as it was (409; 503 when it was the
+    kill switch); in the second case a second custody entry says so."""
+    try:
+        return restored_key.choose(body.choice, body.key)
+    except restored_key.RefusedOfflineError as exc:
+        raise HTTPException(status_code=503, detail=http_detail(exc)) from exc
+    except restored_key.ChoiceRefusedError as exc:
+        raise HTTPException(status_code=409, detail=http_detail(exc)) from exc
 
 
 @router.post("/import")
