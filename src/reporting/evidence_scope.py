@@ -147,7 +147,7 @@ def _scope_deadline_refusal(exc: StatementTimeout) -> HTTPException:
         # its message is our own text (the reason and the memory figures, no query, no SQL), but http_detail reduces
         # it to the class name when the stop came mid-read, because the driver's interrupt is chained under it: an
         # unchained copy keeps the words and still passes the scrub
-        return HTTPException(status_code=503, detail=http_detail(MemoryShort(str(exc))))
+        return HTTPException(status_code=503, detail=http_detail(MemoryShort(f"{exc}. Nothing was written.")))
     return HTTPException(status_code=503, detail=SCOPE_COUNT_TIMEOUT)
 
 

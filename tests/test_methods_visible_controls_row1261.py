@@ -104,3 +104,52 @@ def test_the_case_name_cannot_add_markup_to_the_heading_and_no_mark_vanishes():
     assert _cell("__init__ 2*3*4 `x`") == "&#95;&#95;init&#95;&#95; 2&#42;3&#42;4 &#96;x&#96;"
     assert _cell("~~gone~~") == "&#126;&#126;gone&#126;&#126;"
     assert _cell("https://e.example/~user/a_b_c?x=1&y=2") == "https://e.example/~user/a_b_c?x=1&y=2", "stays copyable"
+
+
+_FLAGS = tuple("\U0001f3f4" + "".join(chr(0xE0000 + ord(c)) for c in code) + "\U000e007f"
+               for code in ("gbeng", "gbsct", "gbwls"))
+
+
+def test_drawn_signs_real_flags_and_persian_suffixes_are_not_escaped():
+    """Third read: characters a reader sees must not be printed as hidden ones."""
+    for kept in ("\u2139\ufe0f Info", "\u0642\u0627\u0644 \u06dd", "\u0601 5", "#\ufe0f\u20e3",
+                 "PDF\u200c\u0647\u0627\u06cc", "1\u200c\u0627\u0645", *_FLAGS):
+        assert _one_line(kept) == kept, ascii(kept)
+    for flag in (_FLAGS[0][:-1], "\U0001f3f4\U000e0061\U000e007f", "x" + _FLAGS[0][1:]):
+        assert "<U+E00" in _one_line(flag), "only the three real flags keep their tag characters"
+
+
+def test_runs_of_joiners_and_selectors_after_punctuation_are_shown():
+    assert _one_line("\u0436\u200d\u200c\u200db") == "\u0436\u200d<U+200C><U+200D>b", "a run could carry hidden data"
+    assert _one_line("a.\ufe00b") == "a.<U+FE00>b" and _one_line("a\u200cb") == "a<U+200C>b"
+
+
+def test_text_that_reads_as_an_escape_is_told_from_an_escape():
+    assert _one_line("a<U+202E>b") == "a<U+003C>U+202E>b" != _one_line("a\u202eb")
+    assert _one_line("a <U+ b> <b>") == "a <U+ b> <b>"
+
+
+def test_an_address_stays_exact_and_an_odd_one_is_a_plain_cell():
+    from src.reporting.methods import _address_cell
+
+    for url in ("https://en.wikipedia.org/wiki/Mercury_(planet)", "https://fr.example/Caf%C3%A9_%C3%A9?x=1&lang=fr&_t=3",
+                "http://e.example/_next/a*b~c~d[1]", "https://\u0645\u062b\u0627\u0644.example/\u0627"):
+        assert _address_cell(url) == f"<{url}>"
+    for url in ("javascript:alert(1)", "https://e.example/a b", "https://e.example/a|b", "https://e.example/\u202ex",
+                "https://e.example/><img src=x>", "https://e.example/a\\b", ""):
+        out = _address_cell(url)
+        assert not out.startswith("<") and "<" not in out, out
+
+
+def test_a_closing_run_of_hashes_an_odd_hash_and_an_empty_value_are_shown():
+    class _Art:
+        id, published_at, source, title, url = 1, None, None, "\u00a0", "https://e.example/a_b"
+        hash = "ab` | ![x](http://e.example/) \u202e"
+
+    md = build_methods_markdown([_Art()], query="q", case_name="Budget ##", notes=None, corpus_total=1,
+                                corpus_range=(None, None))
+    assert md.splitlines()[0].endswith("Budget &#35;&#35;")
+    row = next(x for x in md.splitlines() if x.startswith("| 1 |"))
+    assert "(untitled)" in row and "![" not in row and "\u202e" not in row, row
+    assert len(re.findall(r"(?<!\\)\|", row)) == 7
+    assert _code_span("") == "`(empty)`"

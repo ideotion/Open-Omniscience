@@ -1117,7 +1117,7 @@ _S5_CLASSIFIED: dict[str, dict[tuple[str, str], int]] = {
         # row 1179: a MemoryShort's message is the app's own text (the reason and the memory figures, no query, no SQL);
         # it is copied into a new, unchained MemoryShort so the driver's interrupt chained under the original is dropped,
         # and the copy still goes through http_detail (tests/test_evidence_scope_deadline_row1179.py pins the words)
-        ('_scope_deadline_refusal', 'return HTTPException(status_code=503, detail=http_detail(MemoryShort(str(exc))))'): 1,
+        ('_scope_deadline_refusal', 'return HTTPException(status_code=503, detail=http_detail(MemoryShort(f"{exc}. Nothing was written.")))'): 1,
     },
     'src/ai_layer/source_tags_job.py': {
         # outage_detail reads an exception through record_text (llm/backend.py); pinned by tests/test_outage_detail_scrub.py

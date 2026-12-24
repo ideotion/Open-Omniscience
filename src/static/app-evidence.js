@@ -107,18 +107,26 @@
     // row 1261: an invisible character a reader typed or a ring holds (a bidi override or isolate, a zero-width or format
     // character, a control character, a filler) is shown as a visible escape such as <U+202E>, so it can never reorder or
     // hide what the review shows, nor close the isolate around a word early. The rules are methods.py's _shown: a joiner is
-    // kept where it shapes letters or an emoji (never straight after ASCII), a variation selector once after a symbol, a
-    // digit or an ideograph.
+    // kept once where it shapes letters or an emoji (after ASCII only a non-joiner before an Arabic-script letter), a variation
+    // selector once after a symbol, a digit or an ideograph, a sign that is drawn, and the tag runs of the three real flags.
+    // Text that itself reads as an escape has its "<" escaped, so every escape shown is one.
     function evVisible(s) {
       // a line break or tab reads as a space, as the appendix prints it (one final break is dropped, as Python's splitlines does)
       const line = String(s == null ? "" : s).replace(/(?:\r\n|[\n\r\v\f\x1c-\x1e\x85\u2028\u2029])$/, "")
-        .replace(/\r\n|[\t\n\r\v\f\x1c-\x1e\x85\u2028\u2029]/g, " ");
+        .replace(/\r\n|[\t\n\r\v\f\x1c-\x1e\x85\u2028\u2029]/g, " ")
+        .replace(/<(?=U\+[0-9A-F]{4,6}>)/g, "<U+003C>");
       const hidden = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180f\u2065\u2800\u3164\uffa0\ufff0-\ufff8\u{16fe4}\u{1d159}\u{e0000}-\u{e0fff}]/u;
-      const takesSelector = /[0-9\p{S}\p{P}\u3005-\u3007\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\u{20000}-\u{3ffff}]/u;
+      const takesSelector = /(?![\x00-\x7f])[\p{S}\p{P}\u2139\u3005-\u3007\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\u{20000}-\u{3ffff}]|[0-9#*]/u;
+      const drawn = /[\u0600-\u0605\u06dd\u070f\u0890\u0891\u08e2\u{110bd}\u{110cd}]/u;
+      const flags = ["gbeng", "gbsct", "gbwls"].map((c) => Array.from(c, (x) => String.fromCodePoint(0xe0000 + x.charCodeAt(0))).join("") + "\u{e007f}");
+      const chars = Array.from(line), joiner = (c) => c === "\u200c" || c === "\u200d";
       let out = "", before = "";
-      for (const ch of line) {
-        const shown = (ch === "\u200c" || ch === "\u200d") ? before > "\x7f"
-          : /[\ufe00-\ufe0f\u{e0100}-\u{e01ef}]/u.test(ch) ? takesSelector.test(before) : !hidden.test(ch);
+      for (let i = 0; i < chars.length; i++) {
+        const ch = chars[i];
+        const flag = ch === "\u{1f3f4}" ? flags.find((f) => chars.slice(i + 1, i + 7).join("") === f) : "";
+        if (flag) { out += ch + flag; i += 6; before = "\u{e007f}"; continue; }
+        const shown = joiner(ch) ? !joiner(before) && (before > "\x7f" || (ch === "\u200c" && before !== "" && /^[\u0620-\u064a\u066e-\u06d3]/.test(chars[i + 1] || "")))
+          : drawn.test(ch) ? true : /[\ufe00-\ufe0f\u{e0100}-\u{e01ef}]/u.test(ch) ? takesSelector.test(before) : !hidden.test(ch);
         out += shown ? ch : "<U+" + ch.codePointAt(0).toString(16).toUpperCase().padStart(4, "0") + ">";
         before = ch;
       }
@@ -300,12 +308,12 @@
       return d.indexOf("refused: the item's dossier changed since the review") === 0 ? "dossier" : "";
     }
 
-    // Row 1135 (R1078): a search scope too large for one file is refused with its exact count, before anything is
-    // read or written. Said in the reader's language; any other failure keeps its own message. ``opts.noReview``: the
-    // methods appendix has no review step, so a changed list is said as the articles selected, not what a review showed.
     // Row 1179: the server's whole refusal when the search's count ran past the statement deadline (evidence_scope.SCOPE_COUNT_TIMEOUT).
     const _EV_COUNT_TIMEOUT = "Counting the articles this search matches took too long, so nothing was written. Narrow the search (more words, or source: for one source) and try again.";
 
+    // Row 1135 (R1078): a search scope too large for one file is refused with its exact count, before anything is
+    // read or written. Said in the reader's language; any other failure keeps its own message. ``opts.noReview``: the
+    // methods appendix has no review step, so a changed list is said as the articles selected, not what a review showed.
     function evidenceScopeRefusal(err, tf, opts) {
       const d = err && err.detail;
       const part = _evChangedPart(err);
@@ -413,12 +421,12 @@
     function imageCheckHtml(meta, t, tf) {
       const exif = (meta && meta.exif) || {}, gps = (meta && meta.gps) || {};
       const lines = [];
-      lines.push(`<b>${esc(String(meta.format || "?"))}</b> · ${esc(tf("{w} × {h} px", {w: meta.width, h: meta.height}))}`);
+      lines.push(`<b>${esc(evVisible(meta.format || "?"))}</b> · ${esc(tf("{w} × {h} px", {w: meta.width, h: meta.height}))}`);
       const taken = exif.DateTimeOriginal || exif.DateTimeDigitized || exif.DateTime;
-      lines.push(esc(taken ? tf("Date in the file: {d}", {d: String(taken)}) : t("No date in the file.")));
-      const cam = [exif.Make, exif.Model].filter(Boolean).map(String).join(" ").trim();
+      lines.push(esc(taken ? tf("Date in the file: {d}", {d: evVisible(taken)}) : t("No date in the file.")));
+      const cam = [exif.Make, exif.Model].filter(Boolean).map(evVisible).join(" ").trim();
       if (cam) lines.push(esc(tf("Camera: {c}", {c: cam})));
-      if (exif.Software) lines.push(esc(tf("Software: {s}", {s: String(exif.Software)})));
+      if (exif.Software) lines.push(esc(tf("Software: {s}", {s: evVisible(exif.Software)})));
       const lat = gpsDecimal(gps.GPSLatitude, gps.GPSLatitudeRef), lon = gpsDecimal(gps.GPSLongitude, gps.GPSLongitudeRef);
       if (lat != null && lon != null) {
         lines.push(esc(tf("Location in the file: {lat}, {lon}", {lat: lat.toFixed(5), lon: lon.toFixed(5)})));
@@ -429,7 +437,7 @@
       const keys = Object.keys(exif).sort();
       const all = keys.length
         ? `<details><summary>${esc(tf("All tags ({n})", {n: keys.length}))}</summary><table class="mini">`
-          + keys.map((k) => `<tr><td><code>${esc(k)}</code></td><td>${esc(typeof exif[k] === "object" ? JSON.stringify(exif[k]) : String(exif[k]))}</td></tr>`).join("")
+          + keys.map((k) => `<tr><td><code>${esc(evVisible(k))}</code></td><td>${esc(evVisible(typeof exif[k] === "object" ? JSON.stringify(exif[k]) : exif[k]))}</td></tr>`).join("")
           + `</table></details>`
         : "";
       return `<p>${lines.join("<br>")}</p>`

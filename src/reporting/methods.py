@@ -30,8 +30,21 @@ def _app_version() -> str:
 
 
 #: Row 1261: the zero-width non-joiner and joiner shape letters in Persian, Indic scripts and emoji, so they are kept there;
-#: straight after an ASCII character (or first) they shape nothing and could split a word unseen, so they are shown.
+#: straight after an ASCII character (or first) they shape nothing and could split a word unseen, so they are shown, and so
+#: is each further one of a run. One exception: a non-joiner between an ASCII character and an Arabic-script letter, as
+#: Persian writes a suffix on a Latin acronym or a number.
 _JOINERS = frozenset("\u200c\u200d")
+_ARABIC_LETTER = re.compile("[\u0620-\u064a\u066e-\u06d3]")
+
+#: Row 1261: format characters (category Cf) that are nevertheless drawn: the Arabic, Syriac and Kaithi number and verse signs.
+_DRAWN_SIGNS = frozenset("\u0600\u0601\u0602\u0603\u0604\u0605\u06dd\u070f\u0890\u0891\u08e2\U000110bd\U000110cd")
+
+#: Row 1261: the three flags written with tag characters (England, Scotland, Wales): the only tag runs kept.
+_TAG_FLAGS = tuple("\U0001f3f4" + "".join(chr(0xE0000 + ord(c)) for c in code) + "\U000e007f"
+                   for code in ("gbeng", "gbsct", "gbwls"))
+
+#: Row 1261: text that itself reads as one of the escapes: its ``<`` is escaped, so every ``<U+code>`` printed is an escape.
+_LOOKS_ESCAPED = re.compile(r"<(?=U\+[0-9A-F]{4,6}>)")
 
 #: Row 1261: invisible although not a control: the combining grapheme joiner, the Hangul fillers, the Khmer inherent
 #: vowels, the Mongolian free variation selectors, the blank braille cell, two blank fillers, and code points Unicode
@@ -43,15 +56,21 @@ _INVISIBLE_LETTERS = frozenset("\u034f\u115f\u1160\u17b4\u17b5\u180b\u180c\u180d
 _IDEOGRAPH = re.compile("[\u3005-\u3007\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\U00020000-\U0003ffff]")
 
 
-def _shown(ch: str, before: str) -> bool:
-    """Whether ``ch`` is printed as it is, given the character before it (``""`` at the start)."""
+def _shown(ch: str, before: str, after: str) -> bool:
+    """Whether ``ch`` is printed as it is, given the characters before and after it (``""`` at either end)."""
     code = ord(ch)
     if ch in _JOINERS:
-        return before > "\x7f"
+        if before in _JOINERS:
+            return False
+        return before > "\x7f" or (ch == "\u200c" and bool(before) and _ARABIC_LETTER.match(after) is not None)
+    if ch in _DRAWN_SIGNS:
+        return True
     if 0xFE00 <= code <= 0xFE0F or 0xE0100 <= code <= 0xE01EF:
-        # a variation selector: kept once, after a symbol, a digit or an ideograph (an emoji, a name's exact glyph)
-        return bool(before) and (before in "0123456789" or unicodedata.category(before)[0] in "SP"
-                                 or _IDEOGRAPH.match(before) is not None)
+        # a variation selector: kept once, after a symbol, a digit or an ideograph (an emoji, a name's exact glyph); of the
+        # ASCII characters only those a keycap is made of, and U+2139 (the information sign) although it counts as a letter
+        if before <= "\x7f":
+            return bool(before) and before in "0123456789#*"
+        return before == "\u2139" or unicodedata.category(before)[0] in "SP" or _IDEOGRAPH.match(before) is not None
     if ch in _INVISIBLE_LETTERS or 0xE0000 <= code <= 0xE0FFF:
         return False
     return unicodedata.category(ch) not in ("Cc", "Cf", "Cs", "Zl", "Zp")
@@ -61,10 +80,17 @@ def _visible(text: str) -> str:
     """Row 1261: ``text`` with each invisible character (a bidi override or isolate, a zero-width or format character, a
     control character, a lone surrogate, a filler) as a visible escape such as ``<U+202E>``, so text a reader typed or a
     ring holds can never reorder or hide what the published appendix shows; a tab reads as the space FTS reads it as."""
-    out, before = [], ""
-    for ch in text:
-        out.append(" " if ch == "\t" else ch if _shown(ch, before) else f"<U+{ord(ch):04X}>")
-        before = ch
+    text = _LOOKS_ESCAPED.sub("<U+003C>", text)
+    out, before, i = [], "", 0
+    while i < len(text):
+        ch = text[i]
+        flag = next((f for f in _TAG_FLAGS if text.startswith(f, i)), None) if ch == "\U0001f3f4" else None
+        if flag:
+            out.append(flag)
+            before, i = flag[-1], i + len(flag)
+            continue
+        out.append(" " if ch == "\t" else ch if _shown(ch, before, text[i + 1:i + 2]) else f"<U+{ord(ch):04X}>")
+        before, i = ch, i + 1
     return "".join(out)
 
 
@@ -73,13 +99,30 @@ _ENTITY_START = re.compile(r"&(?=#?\w+;)")
 _EDGE_UNDERSCORE = re.compile(r"(?<![^\W_])_|_(?![^\W_])")
 
 
+_PLAIN_ADDRESS = re.compile(r"https?://[^\s<>|\\`]+", re.IGNORECASE)
+
+
+def _address_cell(url: str) -> str:
+    """Row 1261: an article's address as a table cell. An ordinary web address is written ``<https://...>``, which Markdown
+    reads as exactly that address, so nothing in it is rewritten and it can be copied from the file as it is; anything else
+    (another scheme, a space, a pipe, an invisible character) is a :func:`_cell` like a title."""
+    if _PLAIN_ADDRESS.fullmatch(url) and _one_line(url) == url:
+        return f"<{url}>"
+    return _cell(url)
+
+
+def _heading(text: str) -> str:
+    """:func:`_cell` for the end of a heading line, where Markdown would drop a closing run of ``#``."""
+    return re.sub(r"#+(?=\s*$)", lambda m: "&#35;" * len(m[0]), _cell(text))
+
+
 def _cell(text: str) -> str:
-    """Row 1261: a fetched title, source name or URL as one provenance-table cell, and the case name in the heading: one
+    """Row 1261: a fetched title or source name as one provenance-table cell, and the case name in the heading: one
     line with its invisible controls shown (:func:`_one_line`), with a pipe escaped as ``\\|`` as before and, as entities, a
-    backslash (which could otherwise un-escape that pipe), raw HTML, square brackets (so a title cannot become a link or an
-    image that a viewer fetches), an ``&`` that would begin an entity, and the marks that would be read as emphasis, code or
+    backslash (which could otherwise un-escape that pipe), raw HTML, square brackets (so a title cannot become an
+    image that a viewer fetches or a link whose text hides its target; a viewer may still make a bare address clickable), an ``&`` that would begin an entity, and the marks that would be read as emphasis, code or
     strike-through and vanish (``*``, a backtick, a ``_`` at a word's edge, a ``~`` that has another). An ordinary ``&``, a
-    ``_`` inside a word and a single ``~`` stay as they are, so an ordinary URL stays copyable."""
+    ``_`` inside a word and a single ``~`` stay as they are."""
     out = _ENTITY_START.sub("&amp;", _one_line(text))
     if out.count("~") > 1:
         out = out.replace("~", "&#126;")
@@ -97,7 +140,7 @@ def _code_span(text: str) -> str:
     """``text`` as one Markdown code span that shows it as written: the fence is one backtick longer than the longest
     run inside it, and padded when the text starts or ends with a backtick or a space, since CommonMark would otherwise
     read the backtick as part of the fence or strip a space from each end."""
-    text = _one_line(text)
+    text = _one_line(text) or "(empty)"
     longest = run = 0
     for ch in text:
         run = run + 1 if ch == "`" else 0
@@ -213,12 +256,13 @@ def build_methods_markdown(
     for i, a in enumerate(articles, 1):
         pub = a.published_at.date().isoformat() if a.published_at else ""
         src = _cell(getattr(a.source, "name", "") or "")
-        title = _cell(a.title or "(untitled)")
-        url = _cell(a.url)
-        rows.append(f"| {i} | {title} | {src} | {pub} | {url} | `{a.hash}` |")
+        title = _cell(a.title or "").strip() or "(untitled)"
+        url = _address_cell(a.url or "")
+        digest = f"`{a.hash}`" if re.fullmatch("[0-9a-f]+", a.hash or "") else _cell(a.hash or "")
+        rows.append(f"| {i} | {title} | {src} | {pub} | {url} | {digest} |")
     n = len(rows)
     lines: list[str] = []
-    lines.append(f"# Methods appendix — {_cell(case_name) if case_name else 'untitled analysis'}")
+    lines.append(f"# Methods appendix — {_heading(case_name) if case_name else 'untitled analysis'}")
     lines.append("")
     lines.append(f"*Generated by Open Omniscience v{_app_version()} on {now} "
                  f"(schema `{METHODS_SCHEMA}`).*")

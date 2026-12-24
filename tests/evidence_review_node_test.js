@@ -379,3 +379,9 @@ assert.strictEqual(R.evVisible("a\u{e0100}b\ufe0f\u2800\u2065\u{e0fff}"), "a<U+E
 for (const kept of ["\u845b\u{e0100}\u57ce", "1\ufe0f\u20e3", "\u{1f3f3}\ufe0f\u200d\u{1f308}", "\u0645\u06cc\u200c\u062e"]) assert.strictEqual(R.evVisible(kept), kept);
 assert.strictEqual(R.evVisible("\u845b\u{e0100}\u{e0101}"), "\u845b\u{e0100}<U+E0101>");
 assert.strictEqual(R.evVisible("a\n\n"), "a ");
+// row 1261, third read: drawn signs, real flags and Persian suffixes stay; joiner runs and look-alike escapes do not
+const FLAG = "\u{1f3f4}\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f}";
+for (const kept of ["\u2139\ufe0f x", "\u0642 \u06dd", "#\ufe0f\u20e3", "PDF\u200c\u0647", FLAG + "\u200dx"]) assert.strictEqual(R.evVisible(kept), kept);
+assert.strictEqual(R.evVisible("\u0436\u200d\u200cb"), "\u0436\u200d<U+200C>b");
+assert.strictEqual(R.evVisible("a.\ufe00 <U+202E>"), "a.<U+FE00> <U+003C>U+202E>");
+assert.ok(R.evVisible(FLAG.slice(0, -2)).includes("<U+E0067>"));

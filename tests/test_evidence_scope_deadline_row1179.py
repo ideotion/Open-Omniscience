@@ -88,7 +88,7 @@ def test_the_memory_stop_keeps_its_own_words(key_path, monkeypatch):
     monkeypatch.setattr(evidence_scope, "search_total", short)
     with TestClient(app) as client:
         r = client.post("/api/reports/evidence", json={"query": "anything"})
-    assert r.status_code == 503 and r.json()["detail"] == said
+    assert r.status_code == 503 and r.json()["detail"] == said + ". Nothing was written."
     assert not key_path.exists()
 
 
@@ -108,7 +108,7 @@ def test_a_memory_stop_mid_read_keeps_its_own_words_too(key_path, monkeypatch):
     monkeypatch.setattr(evidence_scope, "search_total", short)
     with TestClient(app) as client:
         r = client.post("/api/reports/evidence", json={"query": "anything"})
-    assert r.status_code == 503 and r.json()["detail"] == said
+    assert r.status_code == 503 and r.json()["detail"] == said + ". Nothing was written."
     assert not key_path.exists()
 
 
@@ -133,9 +133,9 @@ def test_a_field_only_scope_past_the_deadline_is_refused(key_path, monkeypatch):
 
 
 def test_a_recount_past_the_deadline_never_names_a_lower_bound_as_the_count(monkeypatch):
-    monkeypatch.setenv("OO_READ_MEMORY_STOP", "0")
     """read 2 (A, B): articles stored between the count and the read make the read return cap + 1; if the recount
     then runs past the deadline, cap + 1 is only a lower bound, so the answer is the 503, never a 413 stating it."""
+    monkeypatch.setenv("OO_READ_MEMORY_STOP", "0")
     calls = {"n": 0}
 
     def total(db, query, **_k):
