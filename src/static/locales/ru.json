@@ -1591,6 +1591,7 @@
   "Count per region": "Посчитать по регионам",
   "Count this coordinated network as one voice (reversible, stays flagged)": "Считать эту скоординированную сеть одним голосом (обратимо, пометка сохраняется)",
   "Count this site as different again in the next dry run.": "Снова считать этот сайт другим при следующем пробном прогоне.",
+  "Counted at Home's last refresh: on a library this size, counting for each visit takes too long.": "Подсчитано при последнем обновлении главной страницы: в библиотеке такого размера подсчёт при каждом открытии занимает слишком много времени.",
   "Counted at {time}.": "Подсчёт: {time}.",
   "Counted at {t}; counting every keyword mention is slow, so it is repeated no more often than every {m} min.": "Подсчитано в {t}; подсчёт всех упоминаний ключевых слов медленный, поэтому он повторяется не чаще чем раз в {m} мин.",
   "Counted before this measure existed: count the regions again to add it.": "Подсчитано до появления этого показателя: пересчитайте регионы, чтобы добавить его.",

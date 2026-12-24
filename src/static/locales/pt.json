@@ -1591,6 +1591,7 @@
   "Count per region": "Contar por região",
   "Count this coordinated network as one voice (reversible, stays flagged)": "Contar esta rede coordenada como uma só voz (reversível, permanece sinalizada)",
   "Count this site as different again in the next dry run.": "Voltar a contar este site como diferente na próxima simulação.",
+  "Counted at Home's last refresh: on a library this size, counting for each visit takes too long.": "Contado na última atualização do Início: numa biblioteca deste tamanho, contar a cada visita demora demasiado.",
   "Counted at {time}.": "Contado em {time}.",
   "Counted at {t}; counting every keyword mention is slow, so it is repeated no more often than every {m} min.": "Contado às {t}; contar cada menção de palavras-chave é lento, por isso a contagem se repete no máximo a cada {m} min.",
   "Counted before this measure existed: count the regions again to add it.": "Contado antes de esta medida existir: conte as regiões de novo para acrescentá-la.",

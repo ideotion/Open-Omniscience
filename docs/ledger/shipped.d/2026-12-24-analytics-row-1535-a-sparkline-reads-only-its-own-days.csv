@@ -1,2 +1,0 @@
-date,area,item,status,refs,key_paths,summary
-2026-12-24,analytics,row 1535 (first part) a trend sparkline reads only its own days,shipped,PR pending,src/analytics/queries.py,"Home's trends read each word's whole history, and counted its articles, to draw a few days. They read those days now; same figures (compared on 100,000 synthetic articles)."

@@ -601,6 +601,22 @@ def _evaluate_watches_bounded(session) -> bool:
     return False
 
 
+def _read_the_weeks_once(session) -> contextlib.AbstractContextManager[None]:
+    """Row 1535: the weeks four producers and the map read are read once, for all of them, and the pages keep the answers. Given up
+    at one producer's bound, on short memory or a pinned log; the producers then read for themselves, as they did before."""
+    from src.analytics import kept_answers
+    from src.briefing.registry import _log_pin_in_force, _memory_short, _producer_deadline
+
+    until = time.monotonic() + PRODUCER_DEADLINE_S
+    with contextlib.suppress(Exception), _producer_deadline(session, PRODUCER_DEADLINE_S):
+        done = kept_answers.refresh(
+            session, should_stop=lambda: time.monotonic() > until or _memory_short() is not None or _log_pin_in_force())
+        _LOG.info("the pages' shared reading: %s", done)
+        if done["kept"]:
+            return kept_answers.for_the_cards()
+    return contextlib.nullcontext()
+
+
 def _refresh_briefing(session, on_progress=None) -> dict:
     """The body of :func:`refresh_briefing`.
 
@@ -624,10 +640,11 @@ def _refresh_briefing(session, on_progress=None) -> dict:
     # Item 32: each producer is bounded (PRODUCER_DEADLINE_S) and the log latch is asked between producers, so one producer can
     # no longer hold the write-ahead log's read mark for hours while the log fills the disk.
     timings: list[dict] = []
-    produced, stats = run_all_bounded(
-        session, on_progress=on_progress, lanes=True, memory_stop=True,
-        producer_deadline_s=PRODUCER_DEADLINE_S, log_pin_stop=True, run_last=run_last, timings=timings,
-    )
+    with _read_the_weeks_once(session):
+        produced, stats = run_all_bounded(
+            session, on_progress=on_progress, lanes=True, memory_stop=True,
+            producer_deadline_s=PRODUCER_DEADLINE_S, log_pin_stop=True, run_last=run_last, timings=timings,
+        )
     cards = [c.to_dict() for c in produced]
 
     # S2.3: a truncated run must not REPLACE a good feed with what it managed to

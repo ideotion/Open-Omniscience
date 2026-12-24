@@ -32,8 +32,12 @@ from __future__ import annotations
 
 import math
 from datetime import UTC, date, datetime, timedelta
+from typing import TYPE_CHECKING
 
 from sqlalchemy import distinct, func
+
+if TYPE_CHECKING:
+    from src.analytics.window_pass import Tallies
 
 FLOOD_CAVEAT = (
     "One source is giving an unusually large share of its recent coverage to a single "
@@ -88,11 +92,16 @@ def find_flooded_topics(
     min_recent_count: int = 5,
     max_sources: int = 120,
     max_items: int = 12,
+    tallies: Tallies | None = None,
 ) -> dict:
-    """Sources flooding a single topic vs their own history (two-proportion z-test)."""
+    """Sources flooding a single topic vs their own history (two-proportion z-test).
+
+    ``tallies``: the recent week as ``src.analytics.window_pass`` counted it for several pages at once (row 1535); without
+    it this function counts for itself. Same answer either way."""
     from sqlalchemy import and_
 
     from src.analytics.quarantine_scope import not_counted
+    from src.analytics.window_pass import articles_by_source
     from src.database.derived_views import KeywordMentionRead
     from src.database.models import Keyword, Source
     from src.database.stand_in import not_a_stand_in_article_id
@@ -109,7 +118,9 @@ def find_flooded_topics(
     r_hi = today + timedelta(days=1)
 
     # Candidate sources: enough RECENT articles (km-only, source_id index).
-    src_recent = dict(
+    if tallies is not None:
+        tallies.must_cover(today, recent_days=recent_days, flood_min_recent=min_recent_count)
+    src_recent = dict(tallies.recent_articles) if tallies is not None else dict(
         session.query(KeywordMentionRead.source_id, func.count(distinct(KeywordMentionRead.article_id)))
         .filter(
             KeywordMentionRead.observed_on >= r_start,
@@ -122,7 +133,7 @@ def find_flooded_topics(
     )
     cands = sorted(
         ((s, int(n or 0)) for s, n in src_recent.items() if int(n or 0) >= min_recent_articles),
-        key=lambda t: -t[1],
+        key=lambda t: (-t[1], t[0]),
     )[:max_sources]
 
     from src.analytics.generic_terms import GENERIC_TERM_MIN_SHARE, is_generic_by_df_ubiquity
@@ -177,7 +188,7 @@ def find_flooded_topics(
         cand_ids = [s for s, _ in cands]
         for i in range(0, len(cand_ids), 400):  # bounded IN() under the SQLite variable limit
             chunk = cand_ids[i : i + 400]
-            for sid, n in (
+            for sid, n in articles_by_source(session, chunk, b_start, r_start) if tallies is not None else (
                 session.query(
                     KeywordMentionRead.source_id, func.count(distinct(KeywordMentionRead.article_id))
                 )
@@ -192,7 +203,7 @@ def find_flooded_topics(
                 prior_count_by_source[int(sid)] = int(n or 0)
             # Only the pairs the count floor below would keep: a pair under it is skipped
             # before anything else reads it, so dropping it in SQL changes no answer.
-            for sid, kid, n in (
+            for sid, kid, n in tallies.pairs_of(chunk) if tallies is not None else (
                 session.query(
                     KeywordMentionRead.source_id,
                     KeywordMentionRead.keyword_id,
@@ -246,7 +257,7 @@ def find_flooded_topics(
             continue  # not enough baseline -> stay silent
         recent_kw = recent_kw_by_source.get(source_id, {})
         prior_kw = prior_kw_by_source.get(source_id, {})
-        for kid, a_now in recent_kw.items():
+        for kid, a_now in sorted(recent_kw.items()):
             a_now = int(a_now or 0)
             if a_now < min_recent_count:
                 continue  # too few articles for the normal approximation behind the z-test
@@ -372,6 +383,7 @@ def find_buried_topics(
     max_sources: int = 80,
     max_topics: int = 60,
     max_items: int = 12,
+    tallies: Tallies | None = None,
 ) -> dict:
     """Sources UNDER-covering a topic that is big across the rest of the corpus (the BURY
     half of manipulation-card #4).
@@ -387,6 +399,9 @@ def find_buried_topics(
     HONESTY: distinct SOURCES (not article count) measures a topic's breadth; the innocent
     twin (specialization) is stated in the caveat; the signal carries its COMPONENTS
     (z, the two shares, counts, the BH-adjusted q-value), never a blend; no score.
+
+    ``tallies``: the window as ``src.analytics.window_pass`` counted it for several pages at once (row 1535); without it
+    this function counts for itself. Same answer either way.
     """
     from src.analytics.quarantine_scope import not_counted
     from src.analytics.queries import _hidden_predicate
@@ -413,14 +428,18 @@ def find_buried_topics(
     ]
 
     # Corpus size N in the window (distinct sourced articles).
-    n_corpus = int(
+    if tallies is not None:
+        tallies.must_cover(
+            today, bury_days=window_days, bury_min_articles=min_corpus_articles, bury_min_sources=min_corpus_sources,
+            bury_max_topics=max_topics)
+    n_corpus = tallies.bury_total if tallies is not None else int(
         session.query(func.count(distinct(KeywordMentionRead.article_id))).filter(*win).scalar() or 0
     )
     if n_corpus < max(min_corpus_articles * 2, 2 * min_source_articles):
         return _empty("corpus too small in window")
 
     # Candidate sources: enough articles in the window (index scan on source_id).
-    src_tot = dict(
+    src_tot = dict(tallies.bury_articles) if tallies is not None else dict(
         session.query(KeywordMentionRead.source_id, func.count(distinct(KeywordMentionRead.article_id)))
         .filter(*win)
         .group_by(KeywordMentionRead.source_id)
@@ -428,7 +447,7 @@ def find_buried_topics(
     )
     candidates = sorted(
         ((int(s), int(n or 0)) for s, n in src_tot.items() if int(n or 0) >= min_source_articles),
-        key=lambda t: -t[1],
+        key=lambda t: (-t[1], t[0]),
     )[:max_sources]
     if not candidates:
         return _empty("no source has enough articles in the window")
@@ -440,7 +459,7 @@ def find_buried_topics(
     # The two count floors of the loop below go into the query, so only keywords that
     # can be big come back; the share floor stays in Python, where its division is.
     # Fetching every keyword of the window held one row per keyword (five objects each).
-    topic_rows = (
+    topic_rows = [(kid, n, len(by_source)) for kid, n, by_source in tallies.bury_topics] if tallies is not None else (
         session.query(
             KeywordMentionRead.keyword_id,
             func.count(distinct(KeywordMentionRead.article_id)),
@@ -458,7 +477,7 @@ def find_buried_topics(
         s_t = int(s_t or 0)
         if a_t >= min_corpus_articles and s_t >= min_corpus_sources and (a_t / n_corpus) >= min_corpus_share:
             big.append((int(kid), a_t, s_t))
-    big.sort(key=lambda t: -t[1])
+    big.sort(key=lambda t: (-t[1], t[0]))
     big = big[:max_topics]
     if not big:
         return _empty("no topic is broad enough in the window")
@@ -491,7 +510,7 @@ def find_buried_topics(
     pair: dict[tuple[int, int], int] = {}
     for i in range(0, len(cand_ids), 400):  # bounded IN() under the SQLite variable limit
         chunk = cand_ids[i : i + 400]
-        for sid, kid, a_s in (
+        for sid, kid, a_s in tallies.bury_pairs(set(chunk), set(big_ids)) if tallies is not None else (
             session.query(
                 KeywordMentionRead.source_id,
                 KeywordMentionRead.keyword_id,

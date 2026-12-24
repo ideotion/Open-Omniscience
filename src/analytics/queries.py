@@ -22,7 +22,7 @@ import os
 import time
 from collections.abc import Callable, Sequence
 from datetime import date, timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.compiler import compiles
@@ -50,6 +50,9 @@ from src.database.models import (
 from src.database.outlet import FEEDS_NOT_OUTLETS
 from src.database.stand_in import not_a_stand_in_article_id
 from src.shared_text import said
+
+if TYPE_CHECKING:
+    from src.analytics.window_pass import Tallies
 
 _LOG = logging.getLogger(__name__)
 
@@ -2565,6 +2568,30 @@ def unlocated_language_breakdown(session) -> dict[str, int]:
     return out
 
 
+#: Over this many articles left out, their mentions are filtered row by row rather than counted apart and taken off.
+_LEFT_OUT_APART_MAX = 20_000
+
+
+def _mentions_by_country(session) -> list[tuple[str | None, int]]:
+    """Keyword MENTIONS per source-country (``KeywordMentionRead.country`` is the denormalised SOURCE country), of the articles counted.
+
+    ``ix_mention_country`` alone counts every mention; the few of the articles left out (R831) are counted apart and taken off.
+    Asking of each mention whether its article is counted needs its row, which the index does not hold: one look into the largest
+    table there is per mention, 45 s for 23 million of them (row 1535).
+    """
+    from src.analytics.quarantine_scope import not_counted_article_ids
+
+    left_out = sorted(not_counted_article_ids(session))
+    every = session.query(KeywordMentionRead.country, func.count()).group_by(KeywordMentionRead.country)
+    if len(left_out) > _LEFT_OUT_APART_MAX:
+        return [(cc, int(n)) for cc, n in every.filter(not_counted(KeywordMentionRead.article_id))]
+    counts = {cc: int(n) for cc, n in every}
+    for chunk in _chunked(left_out):
+        for cc, n in every.filter(KeywordMentionRead.article_id.in_(chunk)):
+            counts[cc] = counts.get(cc, 0) - int(n)
+    return [(cc, n) for cc, n in counts.items() if n > 0]
+
+
 def source_country_counts(session) -> dict:
     """Per-country choropleth measures (ooMap), keyed by the source's catalogued
     country (ISO-2): the count of SOURCES, the ARTICLES collected from them, the
@@ -2597,15 +2624,7 @@ def source_country_counts(session) -> dict:
         .group_by(Source.country)
         .all()
     )
-    # Keyword MENTIONS per source-country -- KeywordMentionRead.country is the
-    # denormalised SOURCE country, so this is an index scan (no Article join,
-    # avoiding the keyword_mentions->articles row-decrypt cost).
-    kw_rows = (
-        session.query(KeywordMentionRead.country, func.count())
-        .filter(not_counted(KeywordMentionRead.article_id))  # R831: two index-only subqueries, no article row
-        .group_by(KeywordMentionRead.country)
-        .all()
-    )
+    kw_rows = _mentions_by_country(session)
     arts: dict[str, dict] = {}
     for cc, n, tone, tone_n in art_rows:
         arts[(cc or "").strip().lower()] = {
@@ -4125,6 +4144,37 @@ def context(
     }
 
 
+def _map_from_tallies(
+    session, tallies: Tallies, days: int | None, kind: str | None, top_per_area: int, min_mentions: int, kind_cols: Any
+) -> dict:
+    """``map_data``'s answer from counts already made: only the words that won a place are looked up."""
+    if days is None or kind is not None or min_mentions != 1:
+        raise ValueError("these counts are of every kind of word, with no floor, over a number of days")
+    tallies.must_cover(date.today(), map_days=days, map_top=top_per_area)
+    ids = sorted({kid for tops in (tallies.countries, tallies.cities) for top in tops.values() for kid, _n in top})
+    words: dict[int, tuple[str, str]] = {}
+    for i in range(0, len(ids), 500):
+        for kid, term, is_ent, ent_type in session.query(
+            Keyword.id, Keyword.term, Keyword.is_entity, Keyword.entity_type
+        ).filter(Keyword.id.in_(ids[i : i + 500])):
+            words[int(kid)] = (term, kind_cols(is_ent, ent_type))
+
+    def _top(counted: list[tuple[int, int]]) -> list[dict]:
+        return [{"term": words[kid][0], "kind": words[kid][1], "mentions": n} for kid, n in counted if kid in words]
+
+    # The live read lists the cities by their heaviest word before it sorts them by name, which decides between two of one name.
+    by_weight = sorted(tallies.cities.items(), key=lambda kv: (-kv[1][0][1], kv[1][0][0], kv[0][1] or ""))
+    return {
+        "days": days,
+        "kind": kind,
+        "countries": [{"code": c, "top": _top(t)} for c, t in sorted(tallies.countries.items())],
+        "cities": sorted(
+            ({"name": city, "country": country, "top": _top(t)} for (city, country), t in by_weight),
+            key=lambda c: c["name"] or "",
+        ),
+    }
+
+
 def map_data(
     session,
     *,
@@ -4133,8 +4183,12 @@ def map_data(
     top_per_area: int = 5,
     min_mentions: int = 1,
     budget_s: float | None = None,
+    tallies: Tallies | None = None,
 ) -> dict:
     """Top keywords per country and per city (from denormalised mention facets).
+
+    ``tallies``: the window as ``src.analytics.window_pass`` counted it for several pages at once (row 1535); without it this
+    function counts for itself. Same answer either way.
 
     ``budget_s`` (additive, 2026-10-16): two whole-slice aggregations, countries then cities, each a scan of the
     window's mentions with no index on either area column. When the countries aggregation alone has spent the
@@ -4169,7 +4223,7 @@ def map_data(
             q = q.filter(KeywordMentionRead.observed_on >= date.today() - timedelta(days=days))
         q = _apply_kind(q, kind)
         rows = (
-            q.group_by(area_col, Keyword.id).order_by(func.sum(KeywordMentionRead.count).desc()).all()
+            q.group_by(area_col, Keyword.id).order_by(func.sum(KeywordMentionRead.count).desc(), Keyword.id).all()
         )
         areas: dict[str, list] = {}
         for area, term, norm, is_ent, ent_type, m in rows:
@@ -4201,7 +4255,7 @@ def map_data(
         q = _apply_kind(q, kind)
         rows = (
             q.group_by(KeywordMentionRead.city, KeywordMentionRead.country, Keyword.id)
-            .order_by(func.sum(KeywordMentionRead.count).desc())
+            .order_by(func.sum(KeywordMentionRead.count).desc(), Keyword.id, KeywordMentionRead.country)
             .all()
         )
         out: dict[tuple, dict] = {}
@@ -4215,6 +4269,8 @@ def map_data(
                 )
         return list(out.values())
 
+    if tallies is not None:
+        return _map_from_tallies(session, tallies, days, kind, top_per_area, min_mentions, _kind_cols)
     countries = _agg(KeywordMentionRead.country)
     out: dict[str, Any] = {
         "days": days,

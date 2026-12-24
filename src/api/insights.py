@@ -3275,13 +3275,9 @@ def _filter_fingerprint() -> str:
     part: the map hides terms with them, so a cached map must not outlive a change to them. ``"?"`` when unreadable
     (a coarser key, never a failed read)."""
     try:
-        import hashlib
-        import json
+        from src.analytics.filters import settings_fingerprint
 
-        from src.analytics.filters import load_settings
-
-        raw = json.dumps(load_settings().to_dict(), sort_keys=True).encode("utf-8")
-        return hashlib.blake2s(raw, digest_size=6).hexdigest()
+        return settings_fingerprint()
     except Exception:  # noqa: BLE001 - a cache key must never fail the read
         return "?"
 
@@ -3303,10 +3299,10 @@ def insights_map(
     # runtime, so re-parsing its YAML on every request bought nothing (17 s at
     # 50,000 cities -- an endpoint-level freeze, since a `def` handler holds a
     # threadpool slot for the whole time).
+    from src.analytics import kept_answers
     from src.catalog.cities import cached_index, lookup
 
-    def _compute() -> dict:
-        data = q.map_data(db, days=days, kind=_kind(kind), top_per_area=top_per_area, budget_s=_map_live_budget_s())
+    def _placed(data: dict) -> dict:
         index = cached_index()
         placed = 0
         for city in data.get("cities", []):
@@ -3316,6 +3312,12 @@ def insights_map(
                 placed += 1
         data["cities_placed"] = placed
         return data
+
+    def _compute() -> dict:
+        return _placed(q.map_data(db, days=days, kind=_kind(kind), top_per_area=top_per_area, budget_s=_map_live_budget_s()))
+
+    if (kept := kept_answers.answer(db, "map", days=days, kind=_kind(kind), top_per_area=top_per_area)) is not None:
+        return _placed(kept)
 
     # 2026-10-16: this read had no deadline, no cache and no rollup, so every open of the map paid two scans of the
     # window's mentions (neither area column is indexed) on a held worker. It now has the statement deadline, the
@@ -4072,8 +4074,11 @@ def insights_manufactured_emergence(
     anchor (manipulation-pattern card #3). Names the STRUCTURE, never intent: born-wide
     independence is distinct SOURCES, the anchor gate suppresses genuine breaking news,
     and the false-negative caveat is stated. No score."""
+    from src.analytics import kept_answers
     from src.analytics.emergence import find_manufactured_emergence
 
+    if (kept := kept_answers.answer(db, "emergence", items=limit, recent_days=recent_days, min_sources=min_sources)) is not None:
+        return kept
     return _deadlined(
         db,
         _ckey("manufactured-emergence", recent_days=recent_days, min_sources=min_sources, limit=limit),
@@ -4094,8 +4099,11 @@ def insights_flooded_topics(
     A two-proportion z-test of the source's recent share vs its prior share — names the
     STRUCTURE, never intent; the innocent twin (volume isn't importance) is stated; no
     score. Reads the denormalised source_id, so it covers re-indexed articles."""
+    from src.analytics import kept_answers
     from src.analytics.concentration import find_flooded_topics
 
+    if (kept := kept_answers.answer(db, "flood", items=limit, recent_days=recent_days, z_min=z_min)) is not None:
+        return kept
     return _deadlined(
         db,
         _ckey("flooded-topics", recent_days=recent_days, z_min=z_min, limit=limit),

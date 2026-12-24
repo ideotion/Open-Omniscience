@@ -1591,6 +1591,7 @@
   "Count per region": "Count per region",
   "Count this coordinated network as one voice (reversible, stays flagged)": "Count this coordinated network as one voice (reversible, stays flagged)",
   "Count this site as different again in the next dry run.": "Count this site as different again in the next dry run.",
+  "Counted at Home's last refresh: on a library this size, counting for each visit takes too long.": "Counted at Home's last refresh: on a library this size, counting for each visit takes too long.",
   "Counted at {time}.": "Counted at {time}.",
   "Counted at {t}; counting every keyword mention is slow, so it is repeated no more often than every {m} min.": "Counted at {t}; counting every keyword mention is slow, so it is repeated no more often than every {m} min.",
   "Counted before this measure existed: count the regions again to add it.": "Counted before this measure existed: count the regions again to add it.",

@@ -81,6 +81,14 @@ def load_settings() -> KeywordFilter:
     )
 
 
+def settings_fingerprint() -> str:
+    """The filter settings as one short text: an answer computed under other settings may show a word these hide."""
+    import hashlib
+
+    raw = json.dumps(load_settings().to_dict(), sort_keys=True).encode("utf-8")
+    return hashlib.blake2s(raw, digest_size=6).hexdigest()
+
+
 def save_settings(updates: dict) -> KeywordFilter:
     cur = load_settings()
     if "excluded" in updates and updates["excluded"] is not None:

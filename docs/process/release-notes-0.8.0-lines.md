@@ -20,3 +20,4 @@
 - Rows 1361, 1492 and 1495: Something stuck elsewhere no longer holds up closing the app, starting it, or the answer to airplane mode, Stop and going online. A press to go online whose turn does not come within 15 seconds opens nothing, and the app says so.
 - Row 1496: Ctrl-C is now heard from the launcher's first second.
 - Row 1337 (follow-up): A press to go online whose page closes while the app is still busy opens nothing.
+- Row 1535: On a large library, the map's top words and the lists of flooded, under-covered, suddenly emerging and spreading topics now show figures instead of running out of time. Home counts them all in one reading when it refreshes, and the page says when they were counted. The world map's coverage is counted about ten times faster.
