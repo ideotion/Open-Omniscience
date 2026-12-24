@@ -76,6 +76,10 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
   never a false pass.
 - **Custody chain names in a backup** (row 1306): a backup can give its custody chains any name it likes; the name
   proves nothing about who signed them.
+- **A crafted backup can carry wrong article hashes** (row 1313): a restore accepts any text as an article's stored
+  hash. A backup made to mislead can therefore make the methods appendix print a wrong "Content SHA-256", and can make
+  a genuine text look already stored, so that it is skipped (0.2.0 on). "Record gaps" in the custody log signs such a
+  hash without checking it (0.4.0 on). No verification passes falsely. Restore only backups you trust.
 
 ### Updating from 0.6.0
 
