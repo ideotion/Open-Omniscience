@@ -266,7 +266,8 @@ def test_group_rate_prefers_the_rollup_serve_when_available(monkeypatch):
     calls = {"recent": {kw.id: 99}, "prior": {kw.id: 9}}
     seen_windows = []
 
-    def _fake_windowed_counts(_db, *, lo, hi):
+    def _fake_windowed_counts(_db, *, lo, hi, only):
+        assert only == {kw.id}  # these alone, never the whole corpus (row 1484)
         seen_windows.append((lo, hi))
         return calls["recent"] if len(seen_windows) == 1 else calls["prior"]
 

@@ -3108,11 +3108,11 @@ def trending(
     if not country:
         from src.analytics import rollup_serve
 
-        _r = rollup_serve.windowed_counts(session, lo=w_start, hi=w_end - timedelta(days=1))
-        _p = rollup_serve.windowed_counts(session, lo=b_start, hi=w_start - timedelta(days=1))
-        if _r is not None and _p is not None:
-            recent, prior, _served = _r, _p, True
-            recent_keywords = len(recent)
+        # Only what the scoring loop reads (row 1484): every keyword of both windows was a gigabyte at 700,000 articles.
+        _rows = rollup_serve.growth_counts(
+            session, lo=w_start, hi=w_end - timedelta(days=1), base_lo=b_start, base_hi=w_start - timedelta(days=1), min_recent=min_recent)
+        if _rows is not None:
+            (recent, prior, recent_keywords), _served = _rows, True
     # R623/R625: then the per-day counts kept in the database (src/analytics/day_counts.py), exact by
     # construction (the window's stale days are read live); also time-window only. Any miss -> live.
     _served_days = False
