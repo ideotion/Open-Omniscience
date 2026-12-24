@@ -1,0 +1,78 @@
+"""Row 1355: a page body is read for a limited time in all, whatever the server does with it, and a Stop ends the read."""
+
+from __future__ import annotations
+
+import gzip
+import threading
+import time
+
+import pytest
+import requests
+
+import src.ingest as ingest
+from src.ingest import EthicalFetcher, FetchFailed
+from tests.test_robots_read_bounds_row1407 import _http, site  # noqa: F401 - the loopback server
+
+
+def _drip(length: bool):
+    head = {"Content_Type": "text/html", "Content_Length": "100000" if length else None}
+    yield _http(**head)
+    for _ in range(100):
+        time.sleep(0.1)
+        yield b"x"
+
+
+def _fetch(site, page, **limits):  # noqa: F811
+    served, fetcher = site(lambda path: _http(status="404 Not Found") if path == "/robots.txt" else page())
+    for name, value in limits.items():
+        setattr(fetcher, name, value)
+    return served, fetcher
+
+
+@pytest.mark.parametrize("length", [True, False])
+def test_a_body_sent_a_byte_at_a_time_ends_at_the_limit(site, length):  # noqa: F811
+    served, fetcher = _fetch(site, lambda: _drip(length), body_deadline_s=1.0)
+    started = time.monotonic()
+    with pytest.raises(FetchFailed, match="slow or trickling"):
+        fetcher.fetch(served.base + "/page")
+    assert time.monotonic() - started < 5
+
+
+def test_a_stop_ends_the_read(site):  # noqa: F811
+    served, fetcher = _fetch(site, lambda: _drip(True))
+    timer = threading.Timer(0.7, ingest.activate_kill_switch)
+    timer.start()
+    started = time.monotonic()
+    with pytest.raises(FetchFailed) as caught:
+        fetcher.fetch(served.base + "/page")
+    timer.join()
+    assert time.monotonic() - started < 5 and str(caught.value) == ingest.KILL_SWITCH_REFUSAL
+
+
+def test_a_body_cut_short_by_the_server_is_a_failure_as_before(site):  # noqa: F811
+    served, fetcher = _fetch(site, lambda: _http(b"<p>half", Content_Type="text/html", Content_Length="5000"))
+    with pytest.raises(requests.exceptions.ChunkedEncodingError):
+        fetcher.fetch(served.base + "/page")
+
+
+@pytest.mark.parametrize("encoding", ["gzip, gzip", "gzip,deflate"])
+def test_a_body_compressed_more_than_once_is_not_read(site, encoding):  # noqa: F811
+    body = gzip.compress(gzip.compress(b"") * 100_000)
+    served, fetcher = _fetch(site, lambda: _http(body, Content_Type="text/html", Content_Encoding=encoding))
+    with pytest.raises(FetchFailed, match="compressed more than once"):
+        fetcher.fetch(served.base + "/page")
+
+
+def test_an_ordinary_page_is_read_as_before(site):  # noqa: F811
+    served, fetcher = _fetch(site, lambda: _http(gzip.compress(b"<p>hello"), Content_Type="text/html", Content_Encoding="gzip"))
+    assert fetcher.fetch(served.base + "/page").content == "<p>hello"
+
+
+def test_no_reading_thread_is_left(site):  # noqa: F811
+    served, fetcher = _fetch(site, lambda: _http(b"<p>hello", Content_Type="text/html"))
+    fetcher.fetch(served.base + "/page")
+    deadline = time.monotonic() + 3
+    while any(t.name == "oo-read-limit" for t in threading.enumerate()) and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert not any(t.name == "oo-read-limit" for t in threading.enumerate())
+    assert isinstance(fetcher, EthicalFetcher)

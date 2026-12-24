@@ -559,7 +559,9 @@ Open Omniscience targets a **single local user** on a **Qubes OS Debian AppVM**:
   left idle. Only those pools are closed: any other client's pooled connection (a plain `requests`
   session, say `src/monitoring/preflight.py`'s) stays open, and the `putrequest` refusal is the
   barrier that keeps it from sending. A request
-  whose first line was already accepted when the Stop landed finishes, as the Stop has always meant.
+  whose first line was already accepted when the Stop landed is not taken back, but the ethical fetcher stops reading its answer:
+  the body of a page, feed or robots.txt is cut off within about a quarter of a second (a proxy reached over TLS excepted, below).
+  Other clients' answers finish, as the Stop has always meant.
   **Residual, checked against the 16 socket-capable libraries the socket-importer ratchet
   (`tests/test_network_consent.py`) tracks:** this point sees only what is written through
   `http.client`. `requests`, `urllib3`, `urllib.request` (and so the OpenTimestamps calendar client,
@@ -759,7 +761,8 @@ down is a RECORD of that date and carries its own disposition table.)*
   leaves the site, where the fetch is kept to it (a crawl kept to its site, a sitemap search, the home page read for feed
   links when a source is judged, a check held to named hosts): nothing is fetched, and the refusal is not kept as the
   site's answer for other fetches; only where it led is remembered, for fetches kept to a site: for an
-  hour, or as long as an answer for the site is kept. The time a host
+  hour, or as long as an answer for the site is kept. A page or a feed is read for at most ten request timeouts in all, two minutes at
+  least (`OO_FETCH_BODY_DEADLINE`), however slowly it is sent; one compressed more than once is not read. The time a host
   takes over its response headers is bounded per read by the request timeout, not as a whole; so is the whole answer through a
   proxy that is itself reached over TLS. On Windows a host that goes silent during its answer can add one such timeout (30
   seconds by default) to the 60 seconds, and to a Stop. SSRF is checked twice: the target is resolved

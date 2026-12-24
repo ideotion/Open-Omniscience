@@ -461,19 +461,15 @@ def _declared_over(headers, limit: int) -> bool:
     return declared.isascii() and declared.isdigit() and (len(declared) > 18 or int(declared) > limit)
 
 
-def _read_within(fetcher, resp, *, max_bytes: int, seconds: float) -> bytes:
-    """The body of a streamed answer as it was sent, or :class:`_BodyOverLimit`. A Stop raises the switch's own refusal, a changed
-    fetch mode its own (row 1349; this reads below ``iter_content``, where ``_watch_bodies`` asks).
+@contextlib.contextmanager
+def _held_to_time(fetcher, resp, until: float) -> Iterator[None]:
+    """While a streamed body is read inside, a second thread shuts the connection's reading side at ``until`` (monotonic), at a Stop
+    and at a changed fetch mode. A read waits for more than the next byte (a chunk's size line, a trailer, a full piece), so looking
+    at the clock between reads is not enough. The reader sees an ordinary end or a broken transfer, and asks why afterwards.
 
-    The size is held as it arrives. The time, a Stop and a changed mode are held by a second thread that shuts the connection's reading side:
-    a read waits for more than the next byte (a chunk's size line, a trailer), so looking at the clock between reads is not enough.
     The headers have already come by then; the request's timeout, per read, is all that bounds those, and any read made through a
     proxy that is itself spoken to over TLS, whose connection cannot be shut from outside. On Windows a read that waits for a silent
     host is not woken by the shut-down either: it ends at that timeout too, and is then refused like the others."""
-    if _declared_over(resp.headers, max_bytes):
-        raise _BodyOverLimit
-    until = time.monotonic() + seconds
-    epoch = kill_switch_epoch()  # a Stop pressed and cleared again during the read is still a Stop (R614)
     done = threading.Event()
     watches = fetcher._transport_watches()  # taken here: the run is this thread's
 
@@ -488,20 +484,33 @@ def _read_within(fetcher, resp, *, max_bytes: int, seconds: float) -> bytes:
         threading.Thread(target=_watch, name="oo-read-limit", daemon=True).start()
     except RuntimeError:
         raise FetchFailed("the app could not start the thread that limits a read") from None
-    body = bytearray()
-    failed = False
     try:
-        while chunk := resp.raw.read1(65536, decode_content=False):
-            body += chunk
-            if len(body) > max_bytes:
-                raise _BodyOverLimit
-            if _KILL.is_set() or time.monotonic() > until:
-                break
-            fetcher.refuse_changed_transport()  # here too: some connections cannot be shut from outside
-    except (urllib3.exceptions.HTTPError, OSError, ValueError):
-        failed = True
+        yield
     finally:
         done.set()
+
+
+def _read_within(fetcher, resp, *, max_bytes: int, seconds: float) -> bytes:
+    """The body of a streamed answer as it was sent, or :class:`_BodyOverLimit`. A Stop raises the switch's own refusal, a changed
+    fetch mode its own (row 1349; this reads below ``iter_content``, where ``_watch_bodies`` asks). The size is held as it arrives,
+    the rest by :func:`_held_to_time`."""
+    if _declared_over(resp.headers, max_bytes):
+        raise _BodyOverLimit
+    until = time.monotonic() + seconds
+    epoch = kill_switch_epoch()  # a Stop pressed and cleared again during the read is still a Stop (R614)
+    body = bytearray()
+    failed = False
+    with _held_to_time(fetcher, resp, until):
+        try:
+            while chunk := resp.raw.read1(65536, decode_content=False):
+                body += chunk
+                if len(body) > max_bytes:
+                    raise _BodyOverLimit
+                if _KILL.is_set() or time.monotonic() > until:
+                    break
+                fetcher.refuse_changed_transport()  # here too: some connections cannot be shut from outside
+        except (urllib3.exceptions.HTTPError, OSError, ValueError):
+            failed = True
     # Asked after the loop as well: a connection shut by the watching thread reads as an ordinary end or as a broken transfer.
     if _switch_itself_engaged_since(epoch):
         raise FetchFailed(KILL_SWITCH_REFUSAL)
@@ -1340,7 +1349,7 @@ _LIVE_MAILBOX_SOCKETS_LOCK = threading.RLock()
 
 
 def _watch_bodies(fetcher: EthicalFetcher) -> None:
-    """Ask ``fetcher.refuse_changed_transport`` before every chunk of a body it reads (row 1349), a robots.txt read whole included:
+    """Ask ``fetcher.refuse_changed_transport`` before every chunk of a body it reads (row 1349):
     ``requests`` calls a response hook before it reads any of the body. Weak, so the session does not keep its fetcher alive."""
     ref = weakref.ref(fetcher)
 
@@ -2876,26 +2885,40 @@ class EthicalFetcher:
         if self._real_session and hasattr(response, "iter_content"):
             total = 0
             chunks: list[bytes] = []
-            started = self._now()
-            # 16 KiB chunks, not 64: the deadline below is checked between chunks, and a
-            # blocking read returns only when its chunk is full, so the chunk size is the
-            # granularity at which a trickling server can be caught.
-            for chunk in response.iter_content(chunk_size=16384):
-                if not chunk:
-                    continue
-                if self._now() - started > self.body_deadline_s:
-                    if hasattr(response, "close"):
-                        response.close()
-                    raise FetchFailed(
-                        f"body read exceeded {self.body_deadline_s:.0f}s for {failure_url(url)} "
-                        "(a slow or trickling response)"
-                    )
-                total += len(chunk)
-                if total > self.max_bytes:
-                    if hasattr(response, "close"):
-                        response.close()
-                    raise FetchFailed(f"response exceeds {self.max_bytes} bytes for {failure_url(url)}")
-                chunks.append(chunk)
+            started, epoch = self._now(), kill_switch_epoch()
+            streamed = isinstance(getattr(response, "raw", None), urllib3.BaseHTTPResponse)
+            if "," in (response.headers.get("Content-Encoding") or ""):  # one compression inside another grows by its square: a small answer could keep a worker busy for hours
+                response.close()
+                raise FetchFailed(f"compressed more than once, not read: {failure_url(url)}")
+            until = time.monotonic() + self.body_deadline_s
+            slow = FetchFailed(
+                f"body read exceeded {self.body_deadline_s:.0f}s for {failure_url(url)} "
+                "(a slow or trickling response)"
+            )
+            broke: requests.RequestException | None = None
+            with _held_to_time(self, response, until) if streamed else contextlib.nullcontext():
+                try:
+                    for chunk in response.iter_content(chunk_size=16384):
+                        if not chunk:
+                            continue
+                        if self._now() - started > self.body_deadline_s:
+                            response.close()
+                            raise slow
+                        total += len(chunk)
+                        if total > self.max_bytes:
+                            response.close()
+                            raise FetchFailed(f"response exceeds {self.max_bytes} bytes for {failure_url(url)}")
+                        chunks.append(chunk)
+                except requests.RequestException as exc:
+                    broke = exc
+            if streamed:  # a connection shut by the watching thread reads as an ordinary end or as a broken transfer (row 1355)
+                if _switch_itself_engaged_since(epoch):
+                    raise FetchFailed(KILL_SWITCH_REFUSAL)
+                self.refuse_changed_transport()
+                if time.monotonic() > until:
+                    raise slow
+            if broke is not None:
+                raise broke
             raw = b"".join(chunks)
             activity_monitor.fetch_bytes(total, token)  # real, app-attributed download size
             # Pick a text encoding WITHOUT touching response.apparent_encoding: on a
