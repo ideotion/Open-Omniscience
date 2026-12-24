@@ -85,7 +85,7 @@ def _erase_of_two(argv: list[str], settled) -> int:
 
     from src.launch_env import inside
     from src.safety.crypto_erase import first_page_only_notice
-    from src.safety.data_scope import named_places, named_places_left
+    from src.safety.data_scope import in_use_not_there, named_places, named_places_left
 
     folders = {"1": settled.recorded, "2": settled.default}
     print("This install has two data folders:")
@@ -123,6 +123,7 @@ def _erase_of_two(argv: list[str], settled) -> int:
     # One process for each folder: an erase closes its folder to the process that ran it.
     base_env = {k: v for k, v in os.environ.items() if k not in settled.taken}  # read again by each, with its own folder
     base_env.pop("OO_DATA_VOLUME_ID", None)
+    not_there = in_use_not_there([folders[which] for which in chosen])  # once, before the first erase takes what is there
     worst = 0
     for done, which in enumerate(chosen):
         folder = folders[which]
@@ -148,6 +149,9 @@ def _erase_of_two(argv: list[str], settled) -> int:
     if len(chosen) == 1:
         kept = folders["2" if chosen[0] == "1" else "1"]
         print(f"THE ERASE IS NOT COMPLETE: you chose one folder. The library of this install in the other one was left: {kept}")
+        worst = max(worst, 3)
+    for line in not_there:
+        print("THE ERASE IS NOT COMPLETE: " + line)
         worst = max(worst, 3)
     if (others := named_places_left(named, [folders[which] for which in chosen])):
         print(f"THE ERASE IS NOT COMPLETE: {settled.file} also names {', '.join(others)}, and this erase did not reach it.")

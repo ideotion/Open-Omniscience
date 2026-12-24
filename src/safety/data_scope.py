@@ -514,7 +514,7 @@ def named_places() -> list[tuple[str, Path | None, bool]]:
 
 def named_places_left(named: list[tuple[str, Path | None, bool]], erased: list[Path], *, before: bool = False) -> list[str]:
     """Which of ``named`` may still hold data once the folders in ``erased`` are gone, in words. What was there and has gone was
-    erased; what was not there to begin with may be on a drive that is not connected. ``before``: asked before the erase, when a place
+    erased; what was not there to begin with, or went with the folder it was in, may be on a drive that is not connected. ``before``: asked before the erase, when a place
     inside ``erased`` is still there and will go with it."""
     from src.launch_env import inside
 
@@ -531,8 +531,25 @@ def named_places_left(named: list[tuple[str, Path | None, bool]], erased: list[P
                 out.append(f"{name} ({place})")
         elif os.path.lexists(place):
             out.append(f"{name} ({place})")
-        elif not was_there and not within:
+        elif not within and not (was_there and place.parent.is_dir()):
             out.append(f"{name} ({place}, which is not there now: its drive may not be connected)")
+    return out
+
+
+def in_use_not_there(targets: list[Path]) -> list[str]:
+    """The library and the columnar store the environment names for this start (``DATABASE_URL``, ``OO_COLUMNAR_DIR``), outside
+    ``targets``, when they are not there: one sentence each. Asked before an erase, which reaches both when they are there."""
+    from src.launch_env import inside
+
+    out: list[str] = []
+    url = os.environ.get("DATABASE_URL") or ""
+    file = url[10:].split("?", 1)[0] if url.startswith("sqlite:///") else ""
+    for called, place in (("the library's file", file if not file.startswith((":memory:", "file:")) else ""),
+                          ("the folder of the analysis store", os.environ.get("OO_COLUMNAR_DIR") or "")):
+        if not place or os.path.lexists(place) or any(_same(Path(place), t) or inside(Path(place), t) for t in targets):
+            continue
+        out.append(f"{called}, {place}, was not there when this erase started. If it was never made, or you erased it before, nothing is "
+                   "left of it. If it is on a drive that is not connected, it is still on that drive.")
     return out
 
 

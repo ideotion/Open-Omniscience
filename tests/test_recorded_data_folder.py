@@ -474,13 +474,32 @@ def test_a_named_place_that_was_not_there_is_said_though_its_mount_folder_is(ins
     assert f"{mount / 'real.db'}, which is not there now" in r.stdout
 
 
-def test_a_library_in_use_that_is_not_there_is_no_success(install):
+@pytest.mark.parametrize("both", [False, True])
+@pytest.mark.parametrize("by_file", [False, True])
+@pytest.mark.parametrize("name", ["DATABASE_URL", "OO_COLUMNAR_DIR"])
+def test_a_library_or_store_in_use_that_is_not_there_is_no_success(install, both, by_file, name):
+    (install.tmp / "mnt").mkdir()
+    place = install.tmp / "mnt" / "real"
+    value = ("sqlite:///" if name == "DATABASE_URL" else "") + place.as_posix()
+    install.library(install.chosen)
     (install.default / "keys").mkdir(parents=True)
     (install.default / "keys" / "custody_ed25519.pem").write_text("k", encoding="utf-8")
-    (install.tmp / "mnt").mkdir()
-    db = install.tmp / "mnt" / "real.db"
-    r = install.panic(DATABASE_URL="sqlite:///" + db.as_posix())
-    assert r.returncode == 3 and f"the library's file, {db}, is not there now" in r.stdout, r.stdout + r.stderr
+    install.record(install.chosen)
+    if by_file:
+        with (install.app / "oo.env").open("a", encoding="utf-8") as f:
+            f.write(f"export {name}={shlex.quote(value)}\n")
+    r = install.panic(*(["--both"] if both else []), **({} if by_file else {name: value}))
+    assert r.returncode == 3 and f"{place.as_posix()}, was not there when this erase started" in r.stdout, r.stdout + r.stderr
+    assert r.stdout.count("was not there when") == 1
+
+
+def test_a_database_that_the_erase_of_both_took_is_not_said_to_be_missing(install):
+    install.library(install.chosen)
+    install.library(install.default)
+    install.record(install.chosen)
+    used = install.library(install.tmp / "used")
+    r = install.panic("--both", DATABASE_URL="sqlite:///" + used.as_posix())
+    assert r.returncode == 0 and not used.exists() and "not there" not in r.stdout, r.stdout + r.stderr
 
 
 def test_a_place_the_file_names_inside_the_erased_folder_is_not_said_to_be_left(install):

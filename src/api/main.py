@@ -5597,7 +5597,7 @@ def _panic_cli(*, force: bool, one_of_both: bool = False) -> None:
         _plain_sentence,
         plaintext_store_sentences,
     )
-    from src.safety.data_scope import named_places, stores_in
+    from src.safety.data_scope import in_use_not_there, named_places, stores_in
 
     target = data_dir_path()  # named, never made or checked: data_dir() raises when the marked drive is not there (R809)
     from src.api import _panic_precheck
@@ -5605,8 +5605,8 @@ def _panic_cli(*, force: bool, one_of_both: bool = False) -> None:
     was_there = _panic_precheck.target_was_there  # an unmarked drive that is not connected: what is erased elsewhere is never "wiped" for it
     named = named_places()
     left, notes = ([], []) if one_of_both else _library_elsewhere(target)
-    not_there = None if one_of_both else _library_not_there(target)
-    for line in [*notes, *([] if force else left)]:  # before anything is erased: what goes with it, and what it will not reach
+    not_there = [] if one_of_both else in_use_not_there([target])
+    for line in [*notes, *([] if force else [*left, *not_there])]:  # before anything is erased: what goes with it, and what it will not reach
         print(line)
     if not force:
         try:
@@ -5707,7 +5707,7 @@ def _panic_cli(*, force: bool, one_of_both: bool = False) -> None:
         sys.exit(1)  # R809: the data drive went away during the erase (its sentence leads report["limit"] above)
     if not one_of_both:
         left, _notes = _library_elsewhere(target, after=True, named=named)
-        left += [not_there] if not_there else []
+        left += not_there
     for line in left:
         print("THE ERASE IS NOT COMPLETE: " + line)
     doubt = holder == "held" or any(report.get(k) for k in (
@@ -5725,21 +5725,6 @@ def _is_unused_default(target: Path) -> bool:
     from src.paths import LAUNCH
 
     return LAUNCH.recorded is None and not LAUNCH.file_unreadable and not os.environ.get(DATA_DIR) and not target.is_symlink()
-
-
-def _library_not_there(target: Path) -> str | None:
-    """The library in use is a file outside ``target`` (``DATABASE_URL``) and is not there: said, for its drive may not be connected."""
-    from src.launch_env import inside
-    from src.safety import crypto_erase
-
-    try:
-        db = crypto_erase._resolve(None).get("main_db")
-    except Exception:  # noqa: BLE001 - the erase's own report is then all there is to go by
-        return None
-    if db is None or os.path.lexists(db) or not Path(db).name or inside(Path(db), target) or str(db).startswith((":", "file:")):
-        return None
-    return (f"the library's file, {db}, is not there now, so it was not erased. If you erased it before, nothing is left of it. If it is on "
-            "a drive that is not connected, it is still on that drive.")
 
 
 def _main_db_file() -> Path | None:
