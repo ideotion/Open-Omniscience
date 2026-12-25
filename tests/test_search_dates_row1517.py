@@ -71,3 +71,8 @@ def test_a_word_count_no_database_can_hold_is_a_400(client, name):
     r = client.get("/api/articles", params={name: str(10**30)})
     assert r.status_code == 400, (r.status_code, r.text[:200])
     assert client.get("/api/articles", params={name: "5"}).status_code == 200
+
+
+def test_a_collection_date_in_the_short_iso_form_is_read(client):
+    for value in ("20250601", "20250601T000000", "2025-06-01T10:00"):
+        assert client.get("/api/articles", params={"collected_to": value, "query": "harbour"}).status_code == 200, value

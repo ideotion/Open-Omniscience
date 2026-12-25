@@ -256,6 +256,7 @@
   "A new line segment starts wherever the unit, index base year, or seasonal adjustment changes — values across a break are not comparable and are never joined. A missing value is shown as a gap in the line, never interpolated. Periods that could not be placed on the time axis are listed separately, never positioned arbitrarily.": "单位、指数基准年或季节调整发生变化之处，就开始一段新的线段——跨越断点的数值不可比较，也从不相连。缺失的值显示为线上的空缺，从不插值。无法放到时间轴上的时期会单独列出，从不随意放置。",
   "A newer version is available.": "有较新的版本可用。",
   "A newly qualified source's older articles are read a few pages at a time.": "新近合格来源的旧文章每次读取几页。",
+  "A partly counted first week is not taken as 100: the first whole week is.": "如果第一周只统计了一部分，则不以它为 100，而以第一个完整的周为 100。",
   "A person or organisation they mention": "文章提及的人物或组织",
   "A place close to a regional border can be counted in the neighbouring region, or in none, because the outlines are simplified. Places in no region and places with no point are counted, not placed.": "由于轮廓经过简化，靠近地区边界的地点可能计入相邻地区，或不计入任何地区。不在任何地区的地点和没有坐标点的地点已计数，未定位。",
   "A place name extracted from article text, placed at a gazetteer coordinate.": "从文章文本中提取的地名，按地名词典坐标定位。",

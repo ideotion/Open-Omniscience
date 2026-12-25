@@ -256,6 +256,7 @@
   "A new line segment starts wherever the unit, index base year, or seasonal adjustment changes — values across a break are not comparable and are never joined. A missing value is shown as a gap in the line, never interpolated. Periods that could not be placed on the time axis are listed separately, never positioned arbitrarily.": "単位、指数の基準年、季節調整のいずれかが変わるところで新しい線の区間が始まります。切れ目をまたぐ値は比較できず、つなぐことはありません。欠けている値は線の途切れとして示し、補間はしません。時間軸に置けなかった期間は別に一覧にし、勝手な位置には置きません。",
   "A newer version is available.": "新しいバージョンがあります。",
   "A newly qualified source's older articles are read a few pages at a time.": "新たに適格となったソースの過去記事は、数ページずつ読み込まれます。",
+  "A partly counted first week is not taken as 100: the first whole week is.": "一部しか集計されていない最初の週は100とせず、最初の完全な週を100とします。",
   "A person or organisation they mention": "記事が言及する人物または組織",
   "A place close to a regional border can be counted in the neighbouring region, or in none, because the outlines are simplified. Places in no region and places with no point are counted, not placed.": "輪郭が簡略化されているため、地域の境界に近い場所は隣の地域で数えられるか、どこにも数えられないことがあります。どの地域にも入らない場所と点のない場所は数えますが、配置しません。",
   "A place name extracted from article text, placed at a gazetteer coordinate.": "記事本文から抽出した地名を、地名辞典の座標に配置したもの。",

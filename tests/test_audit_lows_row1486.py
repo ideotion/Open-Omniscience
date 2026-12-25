@@ -48,3 +48,14 @@ def test_a_refused_update_is_forgotten_once_that_version_runs(tmp_path, monkeypa
         (tmp_path / self_update.RESULT_FILE).write_text(json.dumps({"status": status, "ref": ref}), encoding="utf-8")
         monkeypatch.setattr(self_update, "current_version", lambda v=running: v)
         assert (self_update.last_result() is not None) is kept, (status, ref, running)
+
+
+def test_a_damaged_result_file_is_no_result_or_is_shown_as_it_is(tmp_path, monkeypatch):
+    from src.maintenance import self_update
+
+    monkeypatch.setattr("src.paths.data_dir", lambda: tmp_path)
+    f = tmp_path / self_update.RESULT_FILE
+    for text, kept in (("[" * 200_000, False), ("\xff{", False), ('{"status": "x", "log": "' + "a" * 200_000 + '"}', False),
+                       ('{"status": "dependencies_changed", "ref": "v' + "9" * 5000 + '.0.0"}', True)):
+        f.write_text(text, encoding="latin-1")
+        assert (self_update.last_result() is not None) is kept, text[:60]

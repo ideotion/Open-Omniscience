@@ -256,6 +256,7 @@
   "A new line segment starts wherever the unit, index base year, or seasonal adjustment changes — values across a break are not comparable and are never joined. A missing value is shown as a gap in the line, never interpolated. Periods that could not be placed on the time axis are listed separately, never positioned arbitrarily.": "يبدأ مقطع خط جديد حيثما تتغير الوحدة أو سنة أساس المؤشر أو التعديل الموسمي — القيم على جانبي الانقطاع غير قابلة للمقارنة ولا تُوصَل أبدًا. تظهر القيمة المفقودة فجوةً في الخط ولا تُستكمل بالاستيفاء أبدًا. الفترات التي تعذّر وضعها على محور الزمن تُدرج منفصلة ولا توضع اعتباطيًا أبدًا.",
   "A newer version is available.": "يتوفر إصدار أحدث.",
   "A newly qualified source's older articles are read a few pages at a time.": "تُقرأ المقالات القديمة لمصدر مؤهَّل حديثًا بضع صفحات في كل مرة.",
+  "A partly counted first week is not taken as 100: the first whole week is.": "لا يُؤخذ الأسبوع الأول المحسوب جزئيًا على أنه 100، بل أول أسبوع كامل.",
   "A person or organisation they mention": "شخص أو منظمة تذكرها",
   "A place close to a regional border can be counted in the neighbouring region, or in none, because the outlines are simplified. Places in no region and places with no point are counted, not placed.": "قد يُحصى مكان قريب من حدود إقليمية في المنطقة المجاورة، أو في لا منطقة، لأن الحدود مبسّطة. الأماكن خارج كل منطقة والأماكن بلا نقطة محسوبة، غير موضوعة على الخريطة.",
   "A place name extracted from article text, placed at a gazetteer coordinate.": "اسم مكان مُستخرَج من نص المقال، مُوضَع عند إحداثيات من معجم جغرافي.",

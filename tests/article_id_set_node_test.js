@@ -22,18 +22,29 @@ assert.deepStrictEqual(h.tab().ids, [1, 2, 3]);
 assert.strictEqual(h.cut(), "Showing the first 3 of 5.");
 assert.ok(extract("_anDrawArticles").includes('id="an-art-ids-cut"'));
 
-// Narrowing a cut set replaces its ids, so the line about the cut goes with them.
+// Narrowing a set reads all of it, 900 ids at a time, and the line about a cut stays: it was taken from the part kept.
 (async () => {
-  const tab = { id: "t0", kind: "ids", ids: [1, 2, 3], idsOf: 9 };
-  const nop = () => {};
-  const env = { _anArtFacetSel: { source: null, language: "fr" }, _anIds: tab.ids.slice(), _anTabs: [tab], _anActiveId: "t0",
-    _anFacetDrillIds: async () => [2], _anRenderStrip: nop, _anSaveTabs: nop, window: {}, _anFilterSummary: () => [], ooLiveHtml: nop,
-    $: nop, esc: String, loadAnalysis: nop, anParams: nop, fmtNum: String };
-  const src2 = `${extract("_anIdsCutText")}\nreturn { apply: async ${extract("anApplyArticlesFilter")}, cut: () => _anIdsCutText((s) => s) };`;
+  const nop = () => {}, ids = Array.from({ length: 2000 }, (_, i) => i + 1);
+  let asked = [], fails = false;
+  const tab = { id: "t0", kind: "ids", ids, idsOf: 6000 };
+  const env = { _anArtFacetSel: { source: null, language: "fr" }, _anIds: ids.slice(), _anTabs: [tab], _anActiveId: "t0",
+    _anRenderStrip: nop, _anSaveTabs: nop, window: {}, _anFilterSummary: () => [], ooLiveHtml: nop,
+    $: nop, esc: String, loadAnalysis: nop, anParams: nop, fmtNum: String,
+    api: async (url) => {
+      const p = new URL(url, "http://x").searchParams, got = p.get("article_ids").split(",").map(Number);
+      asked.push(got.length); if (fails && asked.length > 1) throw new Error("no");
+      assert.strictEqual(p.get("facet") + p.get("value"), "languagefr");
+      return { article_ids: got.filter((n) => n % 2) };
+    } };
+  const src2 = `${extract("_anIdsCutText")}\nconst _anFacetDrillIds = async ${extract("_anFacetDrillIds")};
+    return { apply: async ${extract("anApplyArticlesFilter")}, cut: () => _anIdsCutText((s, v) => v.shown + "/" + v.total) };`;
   const f = new Function(...Object.keys(env), src2)(...Object.values(env));
-  assert.notStrictEqual(f.cut(), "");
+  fails = true; await f.apply();
+  assert.deepStrictEqual([tab.ids.length, f.cut()], [2000, "2000/6000"], "a failed read narrows nothing");
+  fails = false; asked = []; await f.apply();
+  assert.deepStrictEqual([asked, tab.ids.length, f.cut()], [[900, 900, 200], 1000, "2000/6000"]);
   await f.apply();
-  assert.deepStrictEqual([tab.ids, f.cut()], [[2], ""]);
+  assert.strictEqual(f.cut(), "2000/6000", "narrowed twice, the part kept is the first one");
 
   // Row 1475: the Indexed view calls 100 the first whole week, a partly counted one only when there is no other.
   const base = new Function(extract("_indexBase") + "\nreturn _indexBase;")();

@@ -2999,7 +2999,7 @@ def _trend_set(
         # Only the ones a chart counts, so the number the page gives is theirs.
         named = func.json_each(json.dumps(sorted(ids))).table_valued("value")
         return "set", sorted(i for (i,) in db.query(Article.id).filter(
-            Article.id.in_(select(named.c.value)), not_a_stand_in_article(), not_counted(Article.id)))
+            Article.id.in_(select(named.c.value)), not_a_stand_in_article_id(Article.id), not_counted(Article.id)))
     # How words are read is not a filter: on its own it names no set.
     if not (any((query, source, start_date, end_date, language))
             or set(adv.to_dict()) - {"exact", "near", "lang_basis", "include_quarantined"}):

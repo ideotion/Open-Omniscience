@@ -58,6 +58,8 @@ SHA_RE = re.compile(r"^[0-9a-f]{40}\Z")
 #: How long a check stays good for an apply, seconds.
 CHECK_TTL_S = 3600
 _MAX_BODY = 2_000_000
+#: The most of the helper's result file that is read (it writes a few hundred bytes).
+_MAX_RESULT = 100_000
 
 RESULT_FILE = "update-result.json"
 #: The refusal for any ref that is not a release tag, at the apply and at the spawn (R760).
@@ -498,15 +500,16 @@ def last_result() -> dict[str, Any] | None:
 
     p = data_dir() / RESULT_FILE
     try:
-        data = json.loads(p.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        with p.open("rb") as f:
+            data = json.loads(f.read(_MAX_RESULT).decode("utf-8"))  # a longer file is not one the helper wrote: cut, it does not parse
+    except (OSError, ValueError, RecursionError):
         return None
     if not isinstance(data, dict):
         return None
     # A version refused for its changed dependencies and since installed by hand is no longer the last word (row 1486): the
     # package version moves only when the installer has run again.
     if data.get("status") == "dependencies_changed":
-        wanted, have = _vtuple(str(data.get("ref") or "")), _vtuple(current_version())
+        wanted, have = _vtuple(str(data.get("ref") or "")[:40]), _vtuple(current_version())
         if wanted and have and have >= wanted:
             return None
     return data

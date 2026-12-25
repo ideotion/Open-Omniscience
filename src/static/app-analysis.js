@@ -159,6 +159,7 @@
           id: tb.id, key: tb.key, label: tb.label, kind: tb.kind, query: tb.query || "",
           ids: tb.kind === "ids" ? (tb.ids || []).slice(0, _AN_IDS_MAX) : null,
           idsOf: tb.idsOf || 0,   // how many the set named, when that is more than a tab keeps
+          idsKept: tb.idsKept || 0,   // how many of them the tab kept, once a filter has narrowed those
           commodity: tb.commodity || null, src: tb.src || "", lang: tb.lang || "",
           from: tb.from || "", to: tb.to || "",
           // The advanced search's filters (S05-01): the whole builder state, as the API
@@ -407,7 +408,7 @@
     // precise selection). The corpus is exactly these ids, not a re-run search.
     function openAnalysisForIds(ids, label, prov, lens) {
       const all = Array.isArray(ids) ? ids : [];
-      _anSpawn({kind: "ids", ids: all.slice(0, _AN_IDS_MAX), idsOf: all.length, label: label || "",
+      _anSpawn({kind: "ids", ids: all.slice(0, _AN_IDS_MAX), idsOf: all.length, idsKept: 0, label: label || "",
                 query: "", prov: prov || null, lens: lens || null});
     }
     // Open the analysis window seeded with a query (omnibar Enter, keyword/card click).
@@ -973,6 +974,9 @@
       const caveat = indexed
         ? t("Indexed to 100 at the window start — relative movement, not absolute levels. Hover shows the real value.")
         : t("Mention counts on a shared time axis.");
+      // Row 1475: such a line does not start at 100 (ooChart's _indexBase), which the caption above would otherwise say.
+      const baseNote = indexed && (counts || []).some((s) => (s.points || []).length > 1 && s.points[0].part)
+        ? `<p class="hint muted" style="margin:4px 0 0">${esc(t("A partly counted first week is not taken as 100: the first whole week is."))}</p>` : "";
       if (_anTrend.mode === "bylang" && byLangOffered) return _drawAnTrendByLang(host, modeRow, langKeys);
       const hasPrices = (sym) => ((_anTrend.picked[sym] || {}).prices || []).length > 0;
       const priced = picks.filter(hasPrices);
@@ -981,7 +985,7 @@
       const autoNote = (_anTrend.autoIndexed && indexed && priced.length)
         ? `<p class="hint muted" style="margin:4px 0 0">${esc(t("Switched to Indexed so the commodity price can share the axis with the counts. Choose Counts to go back."))}</p>` : "";
       host.innerHTML = modeRow + suggRow + `<div id="an-trend-chart"></div>` + noNotes
-        + `<p class="card-caveat" style="margin-top:6px">${esc(caveat)}</p>` + autoNote
+        + `<p class="card-caveat" style="margin-top:6px">${esc(caveat)}</p>` + baseNote + autoNote
         + (_anTrend.mode === "counts" && priced.length ? `<p class="hint muted" style="margin:4px 0 0">${esc(t("Switch to Indexed to overlay commodity prices honestly (different units)."))}</p>` : "")
         + `<div id="an-trend-dual" style="margin-top:10px"></div>`;
       ooChart($("an-trend-chart"), list, { height: 240, indexed: indexed, zeroBase: !indexed });
@@ -1892,14 +1896,14 @@
     }
     // The drill -- ids ∩ facet -> the narrowed set, in corpus order (never a clear).
     async function _anFacetDrillIds(ids, facet, value) {
-      if (!ids.length) return ids;
-      const p = new URLSearchParams();
-      p.set("article_ids", ids.join(","));
-      p.set("facet", facet);
-      p.set("value", value);
+      const out = [];
       try {
-        const d = await api("/api/insights/corpus-facet-articles?" + p.toString());
-        return d.article_ids || [];
+        // The drill reads the first 900 ids it is given (_SQLITE_SAFE_IN_CAP), so a longer set goes in parts, all of them read.
+        for (let i = 0; i < ids.length; i += 900) {
+          const p = new URLSearchParams({article_ids: ids.slice(i, i + 900).join(","), facet, value});
+          out.push(...((await api("/api/insights/corpus-facet-articles?" + p.toString())).article_ids || []));
+        }
+        return out;
       } catch (e) { return ids; }   // a failed drill never silently empties the corpus
     }
     // Commit the staged facet selection. For an id-seeded corpus (a card's exact
@@ -1921,7 +1925,11 @@
         if (selLang) ids = await _anFacetDrillIds(ids, "language", selLang);
         _anIds = ids;
         const tb = _anTabs.find(x => x.id === _anActiveId);
-        if (tb) { tb.ids = ids.slice(); tb.idsOf = 0; tb.kind = "ids"; _anRenderStrip(); _anSaveTabs(); }
+        if (tb) {
+          // A narrowed set was still taken from the part the tab kept: the line about the cut keeps that part's size.
+          if (tb.idsOf) tb.idsKept = tb.idsKept || (tb.ids || []).length;
+          tb.ids = ids.slice(); tb.kind = "ids"; _anRenderStrip(); _anSaveTabs();
+        }
         const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
         const fs = _anFilterSummary();
         // Row 361: the note follows a language switch (ooLiveHtml); the filter values are data.
@@ -2576,8 +2584,9 @@
     // Row 1465: a chosen set longer than a tab keeps is cut, and the count line says so.
     function _anIdsCutText(tf) {
       const tb = _anTabs.find((x) => x.id === _anActiveId);
-      if (!tb || tb.kind !== "ids" || !(tb.idsOf > (tb.ids || []).length)) return "";
-      return tf("Showing the first {shown} of {total}.", {shown: fmtNum(tb.ids.length, 0), total: fmtNum(tb.idsOf, 0)});
+      const kept = tb ? tb.idsKept || (tb.ids || []).length : 0;
+      if (!tb || tb.kind !== "ids" || !(tb.idsOf > kept)) return "";
+      return tf("Showing the first {shown} of {total}.", {shown: fmtNum(kept, 0), total: fmtNum(tb.idsOf, 0)});
     }
     // Row 1055 (audit D4-4): a date range cannot hold an article with no publication date; how many matched everything else
     // is said on the count line (`undated_left_out` = {count, exact[, reason]}), never left silent. Empty without a range.
