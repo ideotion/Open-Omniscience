@@ -6,7 +6,8 @@
 
 0.7.1 is a fix release on top of 0.7.0. It adds no analysis and asks for no re-analysis. It makes uninstalling safer
 for a library kept in an unusual place, finishes what "Encrypt this corpus" covers, reads signed files, backups and
-settings more strictly, and takes typed text and newsletter senders out of the logs and of the files made to be sent.
+settings more strictly, and takes typed text out of most of the logs and newsletter senders out of the files made to
+be sent.
 
 **How to get it.** The update inside the app does not install this version, because a dependency range changed (row
 1588): if you press Update, the app stops, installs nothing and starts your version again. Do this instead. Close the
@@ -78,7 +79,8 @@ import was checked. The update check now compares commits when the version numbe
 
 - The Secure uninstall names a library kept outside the data folder before you confirm, and has a separate box, off by
   default, to erase it too (row 1499). If you also choose the overwrite of the free space, it runs before that library
-  is erased and does not cover it.
+  is erased and does not cover it. Until that overwrite has finished, the library is still there in full. To have it
+  erased sooner, choose no overwrite.
 - Uninstalling no longer deletes a library or data folder placed by hand inside the app's `.venv` folder unless you
   choose to erase your data; it is then overwritten first (rows 1506, 1547).
 - On Linux and macOS the desktop icon no longer starts the app from a settings file `oo.env` that is damaged or
