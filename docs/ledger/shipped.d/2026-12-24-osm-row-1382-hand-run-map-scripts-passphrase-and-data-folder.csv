@@ -1,2 +1,2 @@
 date,area,item,status,refs,key_paths,summary
-2026-12-24,osm,row 1382 hand-run map scripts: passphrase and data folder,shipped,PR pending,src/osm/hand_run.py; scripts/osm_ingest.py; scripts/osm_history_ingest.py; tests/test_osm_hand_run.py,Both scripts open the library with the passphrase before writing anything and use the folder recorded in oo.env unless OO_DATA_DIR is set.
+2026-12-24,osm,row 1382 hand-run map scripts: passphrase and data folder,shipped,PR #2814,src/osm/hand_run.py; scripts/osm_ingest.py; scripts/osm_history_ingest.py; tests/test_osm_hand_run.py,Both scripts open the library with the passphrase before writing anything and use the folder recorded in oo.env unless OO_DATA_DIR is set.
