@@ -2015,9 +2015,21 @@ _BOOK_ANSWER_S = 2.0
 def _link_text(link: Path) -> str | None:
     """Where ``link`` says it leads, as a full path, read from the link alone: nothing beyond it is looked at. None when it cannot be read."""
     try:
-        return os.path.join(os.path.dirname(os.path.abspath(link)), os.readlink(link))
+        text = os.readlink(link)
     except OSError:
         return None
+    if os.name == "nt":  # Windows gives a full path its long form, which no other path here has
+        text = "\\\\" + text[8:] if text.startswith("\\\\?\\UNC\\") else text.removeprefix("\\\\?\\")
+    return os.path.join(os.path.dirname(os.path.abspath(link)), text)
+
+
+def _book_place(link: str) -> tuple[str, bool]:
+    """Where ``link`` leads and whether something is there, for :func:`_in_time`. Its folder is listed too, so a drive that knows the name
+    and then does not answer is found out here, not by the search for copies."""
+    real = os.path.realpath(link)
+    with contextlib.suppress(OSError):
+        os.listdir(os.path.dirname(real))
+    return real, os.path.lexists(real)
 
 
 def _in_time(ask: Any) -> Any:
@@ -5502,9 +5514,9 @@ def _quick_crypto_erase(*, data_dir: Path | None, generation: int, missed: list[
     # and never waited for beyond :data:`_BOOK_ANSWER_S`: a drive that does not answer must not hold the erase.
     copied_dbs = list(dbs)
     if book_link is not None:
-        book = _in_time(lambda: os.path.realpath(book_link))
+        book = _in_time(lambda: _book_place(book_link))
         if book is not None:
-            copied_dbs.append(Path(book))
+            copied_dbs.append(Path(book[0]))
         else:  # not looked in: said, never skipped in silence
             _unlisted(OSError(errno.ETIMEDOUT, "no answer", os.path.dirname(book_link)))
     elif book_plain is not None:

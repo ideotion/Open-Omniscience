@@ -671,6 +671,19 @@ def _group_of(name: str) -> tuple[str, set[tuple[int, int]], bool]:
     return real, keys, uncertain
 
 
+def _leads_out_of_an_erase(name: str) -> bool:
+    """Row 1603: whether, once an erase has started, the store ``name`` belongs to is a link or lies outside what is being erased. Judged
+    from the name and the link alone: its drive may not answer, and the erase must not wait for it. False while nothing is erased."""
+    from src import paths
+
+    latched = paths._ERASED
+    if not latched:
+        return False
+    base = _base_of(name)
+    text = os.path.normcase(os.path.abspath(base))
+    return os.path.islink(base) or not any(text == e or text.startswith(e.rstrip(os.sep) + os.sep) for e in latched)
+
+
 def _foreign_fd_keys(ours: set[int]) -> set[tuple[int, int]] | None:
     """The (device, inode) of every descriptor of this process not in ``ours``; None if they cannot be listed. Lists
     ``/proc/self/fd`` or ``/dev/fd`` and ``fstat``s each: nothing is opened to find out."""
@@ -730,6 +743,7 @@ def _sweep() -> None:
             gen = _hdr_gen
             idle = _idle_names_locked()
             ours = _ours_locked()
+        idle = {k: name for k, name in idle.items() if not _leads_out_of_an_erase(name)}  # kept: a kept descriptor drops nothing
         if not idle:
             return
         foreign = _foreign_fd_keys(ours)

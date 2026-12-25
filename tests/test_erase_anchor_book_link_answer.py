@@ -100,3 +100,36 @@ def test_a_copy_beside_the_real_book_still_goes(tmp_path):
     (away / "other.txt").write_bytes(b"theirs")
     crypto_erase.quick_crypto_erase(data_dir=data, confirm=True)
     assert sorted(os.listdir(away)) == ["book.db", "other.txt"] and _gone(data)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="kept descriptors are POSIX only")
+def test_a_kept_descriptor_of_the_book_is_not_asked_about_once_an_erase_started(tmp_path, monkeypatch):
+    from src import paths
+    from src.database import connect
+
+    data, away = _data(tmp_path)
+    book, inside = away / "book.db", data / "wiki.db"
+    for f in (book, inside):
+        f.write_bytes(b"SQLite format 3\0" + b"x" * 4096)
+    names = [str(data / "anchors.db"), str(book), str(book) + "-wal"]
+    assert not any(connect._leads_out_of_an_erase(n) for n in [*names, str(inside)]), "nothing is being erased"
+    monkeypatch.setattr(paths, "_ERASED", (os.path.normcase(str(data)),))
+    assert all(connect._leads_out_of_an_erase(n) for n in names)
+    assert not connect._leads_out_of_an_erase(str(inside)) and not connect._leads_out_of_an_erase(str(inside) + "-wal")
+    asked: list[str] = []
+    real = connect._group_of
+    monkeypatch.setattr(connect, "_group_of", lambda name: asked.append(name) or real(name))
+    monkeypatch.setattr(connect, "_idle_names_locked", lambda: {(1, n): name for n, name in enumerate([*names, str(inside)])})
+    connect._sweep()
+    assert asked == [str(inside)]
+
+
+def test_the_text_of_a_link_is_read_without_the_long_form_of_windows(tmp_path, monkeypatch):
+    from tests.os_scope import scope_os
+
+    data, away = _data(tmp_path)
+    assert crypto_erase._link_text(data / "anchors.db") == str(away / "book.db")
+    assert crypto_erase._link_text(data / "keys" / "custody_ed25519.pem") is None
+    for text, plain in ((r"\\?\C:\x\book.db", r"C:\x\book.db"), (r"\\?\UNC\server\share\book.db", r"\\server\share\book.db")):
+        scope_os(monkeypatch, crypto_erase, name="nt", readlink=lambda _p, text=text: text)
+        assert crypto_erase._link_text(Path("anchors.db")).endswith(plain)
