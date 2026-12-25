@@ -323,7 +323,7 @@ def _document_text(result, *, retrieved_on: str | None = None, only_format: str 
     XML parser and would miss the same markup served from anywhere else.
 
     A REFUSED LAW FILE IS REFUSED (row 1602). Where the body's first element is the one the
-    reader reads, or the file is unsafe and its first element cannot be told, nothing is returned but the reader's reason: read as a
+    reader reads, or none can be told and the file is not sound XML, nothing is returned but the reader's reason: read as a
     web page it was stored as "ok", with the publisher's metadata in it and, for a file cut off
     on the way, with half of the law gone. Any other XML (an XHTML page, a format this app has
     no reader for) is read as a page, as before.
@@ -356,9 +356,9 @@ def _document_text(result, *, retrieved_on: str | None = None, only_format: str 
     # bytes the text decode has already destroyed, so it is recognised on the RAW bytes,
     # and the same act's bare XML by ``<dokumente`` as its first element. Unlike CLML's, a
     # refusal here does NOT fall through to the HTML path (see the except clause below).
-    from src.law.adapters.gii import first_element, looks_like_gii
+    from src.law.adapters.gii import ZIP_MAGIC, first_element, looks_like_gii
 
-    is_zip = is_zip_body(result)
+    is_zip = isinstance(raw, bytes | bytearray) and bytes(raw[:4]) == ZIP_MAGIC
     gii_body = raw if is_zip else result.content
     if gii_body is not None and looks_like_gii(gii_body):
         from src.law.adapters import AdapterRefusal
@@ -374,10 +374,10 @@ def _document_text(result, *, retrieved_on: str | None = None, only_format: str 
             # table of contents as "ok", and the day the adapter read it again that change
             # of reading would be recorded as an amendment.
             shape = "zip archive" if is_zip else "XML"
-            return None, f"gesetze-im-internet {shape} refused: {record_text(exc, limit=150)}", None
+            return None, f"no usable text: gesetze-im-internet {shape} refused: {record_text(exc, limit=150)}", None
         except Exception as exc:  # noqa: BLE001 - an adapter must never break tracking
             log_failure(_LOG, "law: gii adapter raised", exc, level=logging.WARNING)
-            return None, f"{'zip archive' if is_zip else 'XML'} could not be read by the gesetze-im-internet adapter", None
+            return None, f"no usable text: {'zip archive' if is_zip else 'XML'} could not be read by the gesetze-im-internet adapter", None
         else:
             return parsed.text, "gii", parsed
     if only_format is not None:
@@ -393,8 +393,10 @@ def _document_text(result, *, retrieved_on: str | None = None, only_format: str 
         try:
             parsed = parse_clml(body, retrieved_on=retrieved_on)
         except AdapterRefusal as exc:
-            if is_clml or (root is None and exc.reason == "unsafe xml refused"):
-                return None, f"no usable text: UK law XML refused: {record_text(exc, limit=150)}", None
+            if is_clml or (root is None and exc.reason != "not a CLML document"):
+                # An unsafe file's detail repeats names the file chose, which are no part of the reason.
+                why = exc.reason if exc.reason == "unsafe xml refused" else record_text(exc, limit=150)
+                return None, f"no usable text: {'UK law XML' if is_clml else 'XML'} refused: {why}", None
         except Exception as exc:  # noqa: BLE001 - an adapter must never break tracking
             log_failure(_LOG, "law: CLML adapter raised", exc, level=logging.WARNING)
             if is_clml:
@@ -406,12 +408,7 @@ def _document_text(result, *, retrieved_on: str | None = None, only_format: str 
 
 
 #: How much of a body is read to find its first element.
-_XML_HEAD = 20_000
-
-
-def is_zip_body(result) -> bool:
-    raw = getattr(result, "raw_content", None)
-    return isinstance(raw, bytes | bytearray) and bytes(raw[:4]) == b"PK\x03\x04"
+_XML_HEAD = 1_000_000
 
 
 def _looks_like_xml(body, *, content_type: str) -> bool:
@@ -946,21 +943,6 @@ def track_document(
                 "status": "re-extracted",
                 "chrome_bytes_removed": removed,
             }
-
-    # Row 1602: the same question for a law file. Before its reader existed, or while the reader refused it, its XML was read as a
-    # web page and that text stored. Where that reading of today's file is still the text held, the law did not change: how it is
-    # read did.
-    if parsed is not None and doc.baseline_text is not None and not is_zip_body(result) and any(
-        hashlib.sha256(page_text(result.content, legacy=old).encode("utf-8")).hexdigest() == doc.last_hash for old in (False, True)
-    ):
-        doc.baseline_text = doc.latest_text = text
-        doc.baseline_hash = doc.last_hash = h
-        doc.last_size = len(text)
-        doc.last_status = "re-read from the publisher's XML, which was read as a web page before; the document itself is unchanged"
-        session.commit()
-        _ingest_to_corpus(session, doc, extractor)
-        _record_lane(doc, None, parsed)
-        return {"document_id": doc.id, "status": "re-extracted"}
 
     # Row 814: THE PAGE'S DATE MOVED, NOT THE LAW. A portal that prints the day's date in a status line changed the hash
     # on every poll, and each poll recorded a "revision" (field data: 85 to 113 per UK act summed over instances, many of

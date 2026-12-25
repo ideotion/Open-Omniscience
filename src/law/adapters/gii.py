@@ -366,6 +366,9 @@ def looks_like_gii(body) -> bool:
     return first_element(head) == "dokumente"
 
 
+_DOCTYPE_STOP = re.compile(r"""["'\[\]>]|<!--|<\?""")
+
+
 def first_element(head: str) -> str | None:
     """The name of the first element, in lower case and without its prefix, after at most a declaration, comments and a doctype
     (with the declarations it may hold); ``None`` where no name can be read.
@@ -374,24 +377,35 @@ def first_element(head: str) -> str | None:
     moves forward, so the cost is linear in the head however it is crafted. (A pattern with
     repeated optional comment groups backtracks exponentially on a run of empty comments.)
     """
-    pos = 0
+    pos, in_doctype, in_brackets = 0, False, False
     while True:
-        while pos < len(head) and head[pos].isspace():
-            pos += 1
+        if in_doctype:  # on to the next thing that can end it, or hide its end (a quoted value, a comment, an instruction)
+            found = _DOCTYPE_STOP.search(head, pos)
+            if found is None:
+                return None
+            pos = found.start()
+        else:
+            while pos < len(head) and head[pos].isspace():
+                pos += 1
         if head.startswith("<?", pos):
-            closer = "?>"
+            closer, start = "?>", pos + 2
         elif head.startswith("<!--", pos):
-            closer = "-->"
+            closer, start = "-->", pos + 4
+        elif in_doctype and head[pos] in "\"'":
+            closer, start = head[pos], pos + 1
+        elif in_doctype:
+            if head[pos] in "[]":
+                in_brackets = head[pos] == "["
+            elif not in_brackets:
+                in_doctype = False
+            pos += 1
+            continue
         elif head[pos : pos + 9].upper() == "<!DOCTYPE":
-            closer = ">"
-            inside, ends = head.find("[", pos), head.find(">", pos)
-            if 0 <= inside < ends:  # its own declarations end with "]", and each of them with a ">"
-                pos = head.find("]", inside)
-                if pos < 0:
-                    return None
+            in_doctype, pos = True, pos + 9
+            continue
         else:
             break
-        end = head.find(closer, pos + (2 if closer != ">" else 0))
+        end = head.find(closer, start)
         if end < 0:
             return None
         pos = end + len(closer)

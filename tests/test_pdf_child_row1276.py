@@ -429,5 +429,5 @@ def test_a_law_whose_latest_fetch_was_not_fully_read_says_so():
     assert _verdict_of("no usable text extracted") == "empty"
     # Matched whole: a remote error message ending in the same words is not a reader refusal
     # (the security reads built one from a zip member name).
-    steered = "gesetze-im-internet zip archive refused: archive member unreadable: File name 'x 3 of 40 pages unreadable"
+    steered = "no usable text: gesetze-im-internet zip archive refused: archive member unreadable: File name 'x 3 of 40 pages unreadable"
     assert _verdict_of(steered) != "not_fully_read"
