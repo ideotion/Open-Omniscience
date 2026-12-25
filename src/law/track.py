@@ -441,34 +441,40 @@ def _measured(base_text: str, text: str) -> tuple[int, str, FlagResult]:
     return delta, diff, flag
 
 
-def _record_return(session, doc: LawDocument, seen: LawRevision, text: str, now: datetime) -> None:
+def _return_of(
+    session, doc: LawDocument, seen: LawRevision, text: str, now: datetime, checked_before: datetime | None
+) -> LawTextReturn | None:
     """Row 1531: the law reads again as a text already in its history. That is a change like any other, and ``law_revisions``
     cannot hold it (one row per text), so it gets a row of its own that names the two texts and copies neither.
 
-    Called before the document is moved to ``seen``: the text it leaves is the one it still holds. Added to the caller's
-    transaction, so the return and the document's new state are stored together or not at all."""
+    Called before the document is moved to ``seen``: the text it leaves is the one it still holds. The two texts are compared here
+    with nothing written yet, and the caller adds the row, so the return and the document's new state are stored together or not
+    at all. ``None``: there is no return to tell."""
     left, base_text, basis = _diff_anchor(session, doc)
     if base_text == text:
-        return
-    # Another library's copy of this law, joined to this one, may have told of this very return before this check saw it.
+        return None
+    # Another library, joined to this one, may have told of this very return: it saw it after this one's last check of the law.
     newest = (
         session.query(LawTextReturn.revision_id, LawTextReturn.observed_at).filter_by(document_id=doc.id)
         .order_by(LawTextReturn.observed_at.desc(), LawTextReturn.id.desc()).first()
     )
-    if newest is not None and newest.revision_id == seen.id and session.query(LawRevision.id).filter(
-        LawRevision.document_id == doc.id, LawRevision.observed_at > newest.observed_at
-    ).first() is None:
-        return
+    if (
+        newest is not None and newest.revision_id == seen.id
+        and checked_before is not None and _naive_utc(newest.observed_at) > _naive_utc(checked_before)
+        and session.query(LawRevision.id).filter(
+            LawRevision.document_id == doc.id, LawRevision.observed_at > newest.observed_at).first() is None
+    ):
+        return None
     delta: int | None = None
     reasons = None
     if basis != "baseline":  # what the law read just before is known; the first capture is not that text
         delta, _shown_on_demand, flag = _measured(base_text, text)
         reasons = flag.reasons_csv() if flag.flagged else None
-    session.add(LawTextReturn(
+    return LawTextReturn(
         document_id=doc.id, observed_at=now, revision_id=seen.id,
         from_revision_id=left.id if (left is not None and basis == "previous" and left.id != seen.id) else None,
         delta_bytes=delta, flag_reasons=reasons,
-    ))
+    )
 
 
 def _diff_anchor(session, doc: LawDocument) -> tuple[LawRevision | None, str, str]:
@@ -941,6 +947,11 @@ def track_document(
     # A revision with this exact text was seen before → a revert to a known version.
     seen = session.query(LawRevision).filter_by(document_id=doc.id, content_hash=h).first()
     if seen is not None:
+        # Not where the text held is a consent or error page stored before the screen above existed (row 1372): the law coming
+        # back over it was never away. Worked out before anything is written, so the comparison holds no other writer up.
+        back = None
+        if raw_html is None or notice_kind(doc.latest_text) is None:
+            back = _return_of(session, doc, seen, text, now, prior_checked_at)
         # Two checks of one law can overlap, and the slower one still holds the state from before the other stored this text: the
         # law did not go back, it was just read. One statement asks and moves the state, so only one check can say it.
         moved_here = session.execute(
@@ -953,11 +964,8 @@ def track_document(
             session.commit()
             session.refresh(doc)
             return {"document_id": doc.id, "status": "unchanged"}
-        # Not where the text held is a consent or error page stored before the screen above existed (row 1372): the law coming
-        # back over it was never away.
-        went_back = raw_html is None or notice_kind(doc.latest_text) is None
-        if went_back:
-            _record_return(session, doc, seen, text, now)
+        if back is not None:
+            session.add(back)
         doc.last_hash = h
         doc.last_size = len(text)
         doc.last_status = "reverted to a previously-seen version"
@@ -965,7 +973,8 @@ def track_document(
         doc.latest_text_revid = seen.id
         session.commit()
         _ingest_to_corpus(session, doc, extractor)
-        return {"document_id": doc.id, "status": "reverted", "went_back": went_back}
+        return {"document_id": doc.id, "status": "reverted", "went_back": back is not None,
+                "flagged": back is not None and bool(back.flag_reasons)}
 
     # Row 1372: a page that lost more than half of the stored text is more often a site in trouble than a law cut in two, and no
     # wording list covers every language. It is recorded once a second check reads the same text; until then nothing is stored

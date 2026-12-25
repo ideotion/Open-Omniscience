@@ -125,7 +125,11 @@ def test_a_check_counts_a_return_as_a_change(session):
     doc = _law(session)
     for html in (A, B):
         _read(session, doc, html)
-    assert track_watched(session, _Fetcher(A))["changed"] == 1
+    tally = track_watched(session, _Fetcher(A))
+    assert (tally["changed"], tally["flagged"]) == (1, 0)
+    _read(session, doc, BIG)
+    tally = track_watched(session, _Fetcher(A))
+    assert (tally["changed"], tally["flagged"]) == (1, 1)
 
 
 def test_every_change_reads_as_one_list(session):
@@ -187,7 +191,12 @@ def test_lists_and_counts_show_the_return_and_a_flipping_page_is_one_line(client
     s.commit()
     page = c.get(f"/api/law/documents/{doc.id}/view").text
     day = max(r["observed_at"] for r in detail["returns"])[:10]
-    assert f"<span>{day}</span>" in page.split("This text is in force from")[1][:200]
+    assert f"<span>{day}</span> <span class='muted'>dated by observation" in page.split("This text is in force from")[1][:200]
+    # Where the text it came back over was to start later, the page gives the version list's day and no "seen on this day".
+    s.query(LawRevision).filter(LawRevision.id != first.id).update({"valid_on": "2031-01-01", "valid_on_dating": "official"})
+    s.commit()
+    cell = c.get(f"/api/law/documents/{doc.id}/view").text.split("This text is in force from")[1][:200]
+    assert "<span>2031-01-01</span>" in cell and "dated by observation" not in cell
 
 
 def test_the_readers_of_changes_count_the_return(client):
@@ -371,20 +380,47 @@ def test_one_return_seen_by_two_libraries_is_one_return(tmp_path, theirs, ours, 
     assert held == after
 
 
-def test_a_return_another_library_told_of_first_is_not_recorded_again(tmp_path):
+@pytest.mark.parametrize("checked,told", [("03-01", 1), ("06-01", 2)])
+def test_a_return_another_library_told_of_first_is_not_recorded_again(tmp_path, checked, told):
     staged, working = tmp_path / "inc.db", tmp_path / "live.db"
     _backup_with_a_return(staged)
+    _set_returns(staged, ("05-01", 1))
     with _store(working)() as s:
         doc = _law(s)
         for html in (A, B):
             _read(s, doc, html)
+    _set_returns(working)
+    _exec(working, "UPDATE law_documents SET last_checked_at = ?", f"2026-{checked} 00:00:00.000000")
     _merge(staged, working)
     with _store(working)() as s:
         assert _read(s, s.query(LawDocument).one(), A) == "reverted"
+        assert s.query(LawTextReturn).count() == told
+        if told == 2:  # this library still read the other text after that day: the law went back again
+            return
         assert s.query(LawTextReturn).count() == 1
         for html in (B, A):
             _read(s, s.query(LawDocument).one(), html)
         assert s.query(LawTextReturn).count() == 3
+
+
+@pytest.mark.parametrize("read_here,theirs", [
+    ({1: "04-01"}, [("03-05", 1)]),  # a new install that read the law once, after all of it
+    ({1: "01-02", 2: "03-10"}, [("03-05", 1), ("03-07", 2), ("03-09", 1)]),
+])
+def test_a_library_that_read_a_text_later_keeps_the_returns_it_is_given(tmp_path, read_here, theirs):
+    staged, working = tmp_path / "inc.db", tmp_path / "live.db"
+    _backup_with_a_return(staged)
+    _set_returns(staged, *theirs)
+    with _store(working)() as s:
+        doc = _law(s)
+        for html in (A, B)[:len(read_here)]:
+            _read(s, doc, html)
+    for text, day in read_here.items():
+        _exec(working, "UPDATE law_revisions SET observed_at = ? WHERE id = ?", f"2026-{day} 00:00:00.000000", text)
+    _merge(staged, working)
+    held = _q(working, "SELECT substr(t.observed_at, 6, 5), r.content_hash = (SELECT content_hash FROM law_revisions WHERE id = 1)"
+                       " FROM law_text_returns t JOIN law_revisions r ON r.id = t.revision_id ORDER BY t.observed_at")
+    assert held == [(day, int(to == 1)) for day, to in theirs]
 
 
 def test_a_made_up_backup_cannot_tie_a_return_to_another_law_or_an_unreadable_day(tmp_path):

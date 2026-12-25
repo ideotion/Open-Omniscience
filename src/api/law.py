@@ -866,7 +866,10 @@ def _in_force_cell(shown, revs, _esc, again=None) -> str | None:
     if rev is None:
         return None
     if shown is None and again is not None:
-        return f"<span>{_esc(again.strftime('%Y-%m-%d'))}</span> <span class='muted'>{_esc(_DATING_WORDS['observed'])}</span>"
+        # The day the version list gives; "saw the text on this day" is said only where it is that day.
+        seen_then = again.observed_at.strftime("%Y-%m-%d") == again.valid_from
+        return f"<span>{_esc(again.valid_from)}</span>" + (
+            f" <span class='muted'>{_esc(_DATING_WORDS['observed'])}</span>" if seen_then else "")
     dating = getattr(rev, "valid_on_dating", None)
     stated = getattr(rev, "valid_on", None)
     if stated:
@@ -1250,7 +1253,7 @@ def view_law_document(
 
     backs = returns_of(db, doc.id)
     last = effective_versions(revs, backs)[-1] if revs and backs else None
-    again = last.observed_at if last is not None and last.returned and last.revision_id == doc.latest_text_revid else None
+    again = last if last is not None and last.returned and last.revision_id == doc.latest_text_revid else None
     shown, text, shown_note = _selected_version(doc, revs, version)
     # _selected_version is untyped (a revision or None); the id is read once, here.
     shown_id: int | None = getattr(shown, "id", None)
