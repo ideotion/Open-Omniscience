@@ -3627,8 +3627,8 @@
       const left = _osmGoesOn(r, c) ? 1 - (c.percent_read || 0) / 100 : 1, last = e.index_seconds || 0;
       const time = _osmDuration((e.seconds - last) * left + last, osmTf);
       // A country already read holds its disk: a second read writes only what differs, and how much that is cannot be said before.
-      const text = c && c.status === "complete" ? osmTf("Reading takes about {time} (estimate).", { time })
-        : osmTf("Reading takes about {time} and {size} of disk (estimate).", { time, size: humanBytes(e.disk_bytes * left) });
+      const text = c && c.status === "complete" ? osmTf("Reading time: {time} (estimate).", { time })
+        : osmTf("Reading time: {time}; disk needed: {size} (estimate).", { time, size: humanBytes(e.disk_bytes * left) });
       return `<span class="hint" title="${esc(t(e.method))}">${esc(text)}</span>`;
     }
     // An unfinished read goes on only in the file it began with; with another one, reading starts again.
@@ -3660,7 +3660,7 @@
     function _osmReadButtons(r, c, j, t) {
       const code = esc(JSON.stringify(r.cc));
       const btn = (label, act, kind, title) => `<button class="tiny${kind || ""}"${title ? ` title="${esc(t(title))}"` : ""} ${act}>${esc(t(label))}</button>`;
-      if (_osmReadLive(j)) return j.stopping ? "" : btn("Stop", `data-on-click="osmReadStop(${code}, this)"`, " secondary", j.what === "read" ? "What was read is kept; reading goes on from there." : "");
+      if (_osmReadLive(j)) return j.stopping ? "" : btn("Stop", `data-on-click="osmReadStop(${code}, this)"`, " secondary", j.what === "read" ? "What was read is kept; the next reading goes on from there." : "");
       if (_osmUpdating.includes(r.alpha3)) return "";
       if (r.read_after_download && !r.on_disk) return `<span class="hint">${esc(t("It is read when the download has finished."))}</span> ${btn("Do not read it", `data-on-click="osmReadStop(${code}, this)"`, " secondary")}`;
       const out = [];
@@ -3674,7 +3674,7 @@
         const d = _osmDlByCode()[r.extract.code];
         if (!d || d.status !== "error") out.push(btn("Download and read", `data-on-click="osmDownloadAndRead(${code}, this)"`, ""));
       }
-      if (c && !unfinished && c.indexes_missing) out.push(btn("Prepare the search and the map", `data-on-click="osmReadIndexes(${code}, this)"`, "", "This country is read. Its search and its map are still to be prepared from it."));
+      if (c && !unfinished && c.indexes_missing) out.push(btn("Prepare the search and the map", `data-on-click="osmReadIndexes(${code}, this)"`, "", "This country has been read. Its search and its map still have to be prepared."));
       if (first && c.removable) out.push(btn("Remove what was read", `data-on-click="osmReadClear(${code}, this)"`, " secondary", "Removes the unfinished read of this country and frees the disk it uses."));
       return out.join(" ");
     }

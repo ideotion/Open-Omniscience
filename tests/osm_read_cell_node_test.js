@@ -62,7 +62,7 @@ const buttons = (html) => [...html.matchAll(/data-on-click="(\w+)\(/g)].map((m) 
   await test("no file here: the one button downloads and reads, with the time and the disk said first", () => {
     const html = build("en")._osmPickLaneCell(ROW);
     assert(buttons(html).join() === "osmDownloadAndRead", html);
-    assert(html.includes("Reading takes about 1.5 h and 6200 B of disk (estimate)."), html);
+    assert(html.includes("Reading time: 1.5 h; disk needed: 6200 B (estimate)."), html);
     assert(html.includes("Not read yet") && html.includes('type="checkbox" checked'), html);
   });
 
@@ -72,7 +72,7 @@ const buttons = (html) => [...html.matchAll(/data-on-click="(\w+)\(/g)].map((m) 
 
   await test("a country whose size is not known says so instead of a figure", () => {
     const html = build("en")._osmPickLaneCell({ ...ROW, read_estimate: null });
-    assert(html.includes("cannot be estimated for this country") && !/about .* of disk/.test(html), html);
+    assert(html.includes("cannot be estimated for this country") && !/disk needed/.test(html), html);
   });
 
   await test("while it runs there is only Stop, the percentage, and a buildings tick that cannot be moved", () => {
@@ -85,10 +85,10 @@ const buttons = (html) => [...html.matchAll(/data-on-click="(\w+)\(/g)].map((m) 
     const lane = { AUT: { alpha3: "AUT", status: "ingesting", unfinished: true, unfinished_bytes: 100, removable: true, percent_read: 50 } };
     const html = build("en", { lane })._osmPickLaneCell({ ...ROW, on_disk: true });
     assert(buttons(html).join() === "osmReadStart,osmReadClear" && html.includes("Continue reading") && html.includes("Stopped at 50%"), html);
-    assert(html.includes("about 60 min and 3100 B of disk") && html.includes("disabled"), html);   // what is left; the choice stays
+    assert(html.includes("Reading time: 60 min; disk needed: 3100 B") && html.includes("disabled"), html);   // what is left; the choice stays
     assert(!buttons(build("en", { lane: { AUT: { ...lane.AUT, removable: false } } })._osmPickLaneCell({ ...ROW, on_disk: true })).includes("osmReadClear"), "tracked");
     const other = build("en", { lane })._osmPickLaneCell({ ...ROW, on_disk: true, file_bytes: 101 });
-    assert(other.includes("Read from the start") && other.includes("about 1.5 h"), other);
+    assert(other.includes("Read from the start") && other.includes("Reading time: 1.5 h"), other);
   });
 
   await test("a country already read is offered again only when a new read would change something", () => {
@@ -149,9 +149,9 @@ const buttons = (html) => [...html.matchAll(/data-on-click="(\w+)\(/g)].map((m) 
 
   await test("a read stopped near its end still says the time its search and map take, and a second read claims no disk", () => {
     const at = (c) => build("en", { lane: { AUT: { alpha3: "AUT", unfinished: true, unfinished_bytes: 100, percent_read: 99.6, counts: {}, ...c } } })._osmPickLaneCell({ ...ROW, on_disk: true });
-    assert(at({ status: "ingesting" }).includes("about 30 min and"), at({ status: "ingesting" }));
+    assert(at({ status: "ingesting" }).includes("Reading time: 30 min;"), at({ status: "ingesting" }));
     const again = at({ status: "complete", unfinished: false, extract_bytes: 7 });
-    assert(again.includes("Reading takes about 1.5 h (estimate).") && !again.includes("of disk"), again);
+    assert(again.includes("Reading time: 1.5 h (estimate).") && !again.includes("disk needed"), again);
   });
 
   await test("the jobs are asked for before the rows, so one that ends between the two is not missed", async () => {

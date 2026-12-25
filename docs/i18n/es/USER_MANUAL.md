@@ -1877,7 +1877,7 @@ Las **cifras** oficiales no están aquí en absoluto: son datos, así que viven 
   usted haya configurado y se rechaza en modo avión.
 - **OpenStreetMap:** elija una región del mapa (con una estimación fechada en `~GB`) y descárguela
   como una tarea del administrador de tareas reanudable y que se puede pausar (sujeta a la única ventana de consentimiento de red).
-  - **Leer un país en el mapa:** elija países en **Países de los datos del mapa** y pulse **Leer en el mapa** junto a uno cuya región ya esté descargada, o **Descargar y leer** (la descarga pide el consentimiento de red; la lectura en sí no envía nada). No se lee nada hasta que usted pulse un botón.
+  - **Leer un país y añadirlo al mapa:** elija países en **Países de los datos del mapa** y pulse **Leer y añadir al mapa** junto a uno cuya región ya esté descargada, o **Descargar y leer** (la descarga pide el consentimiento de red; la lectura en sí no envía nada). No se lee nada hasta que usted pulse un botón.
   - La fila indica, antes de empezar, cuánto tarda aproximadamente la lectura y cuánto espacio de disco necesita. Leer un país grande del archivo de todo un continente puede llevar horas. Puede seguir usando la aplicación; una importación pone la lectura en pausa.
   - **Detener** conserva lo leído, y **Continuar la lectura** sigue desde ahí, también después de reiniciar. **Eliminar lo leído** libera el espacio de disco de una primera lectura que no quiera terminar.
   - Desmarque **Edificios** para obtener datos del mapa más pequeños, sin contornos de edificios ni las direcciones guardadas en los edificios.

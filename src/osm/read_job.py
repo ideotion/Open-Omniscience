@@ -38,9 +38,9 @@ LABEL = "Reading map data"
 
 #: The sentences the page shows, each a locale key (x12). The specific words of a failure are in the log, never here.
 OUTCOME_SENTENCES = {
-    "read": "Read into the map.",
+    "read": "The country has been read into the map.",
     "removed": "The unfinished read was removed.",
-    "stopped": "Stopped. What was read is kept; reading goes on from there.",
+    "stopped": "Stopped. What was read is kept; the next reading goes on from there.",
     "clear-stopped": "Stopped before everything was removed. Press \"Remove what was read\" again to finish.",
     "disk-full": "Stopped: the disk is almost full. Free some space, then continue.",
     "not-in-order": "This file does not list its objects in the usual order, so the app cannot read it.",

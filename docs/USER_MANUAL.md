@@ -1838,7 +1838,7 @@ Official **figures** are not here at all — they are data, so they live under
   - **Read a country into the map:** choose countries under **Countries for the map data**, then press **Read into the
     map** beside one whose region is already downloaded, or **Download and read** (the download asks for the network
     consent; the reading itself sends nothing). Nothing is read until you press a button.
-  - The row says about how long the reading takes and how much disk it needs before you start. A large country out of a
+  - Before you start, the row says about how long the reading takes and how much disk it needs. A large country out of a
     whole continent's file can take hours. You can keep using the app; an import pauses it.
   - **Stop** keeps what was read, and **Continue reading** goes on from there, also after a restart. **Remove what was
     read** frees the disk of a first read you do not want to finish.

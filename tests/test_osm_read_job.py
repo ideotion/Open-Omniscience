@@ -111,7 +111,7 @@ def test_a_country_is_read_from_the_file_on_disk(lane):
     first = J.request_read("ZZ")
     assert first["started"] and first["state"] in ("queued", "running", "done")
     rec = _wait()
-    assert rec["outcome"] == "read" and rec["sentence"] == "Read into the map."
+    assert rec["outcome"] == "read" and rec["sentence"] == "The country has been read into the map."
     assert _n() == 10 and _row().status == "complete"
 
 

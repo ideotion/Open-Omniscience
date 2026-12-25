@@ -1845,7 +1845,7 @@ Os **números** oficiais não ficam aqui de jeito nenhum — eles são dados, po
 - **OpenStreetMap:** escolha uma região do mapa (com uma estimativa datada em `~GB`) e baixe-a
   como uma tarefa retomável e pausável do gerenciador de tarefas (sujeita ao único popup de consentimento de rede).
   - **Ler um país para o mapa:** escolha países em **Países dos dados do mapa** e pressione **Ler para o mapa** ao lado de um país cuja região já foi baixada, ou **Baixar e ler** (o download pede o consentimento de rede; a leitura em si não envia nada). Nada é lido até você pressionar um botão.
-  - A linha informa, antes de começar, quanto tempo aproximadamente a leitura demora e quanto espaço em disco ela precisa. Ler um país grande do arquivo de um continente inteiro pode levar horas. Você pode continuar usando o aplicativo; uma importação pausa a leitura.
+  - A linha informa, antes de começar, quanto tempo aproximadamente a leitura demora e de quanto espaço em disco ela precisa. Ler um país grande do arquivo de um continente inteiro pode levar horas. Você pode continuar usando o aplicativo; uma importação pausa a leitura.
   - **Parar** mantém o que foi lido, e **Continuar a leitura** segue a partir daí, mesmo depois de reiniciar. **Remover o que foi lido** libera o espaço em disco de uma primeira leitura que você não quer terminar.
   - Desmarque **Edifícios** para ter dados do mapa menores, sem os contornos dos edifícios nem os endereços guardados neles.
   - Um objeto que cruza uma fronteira é guardado uma única vez, com o país lido primeiro; a linha do outro país informa quantos são.
