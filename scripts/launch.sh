@@ -27,6 +27,9 @@ cd "$DIR"
 if [ -f "$DIR/oo.env" ]; then
     # shellcheck disable=SC1091
     . "$DIR/oo.env" || true
+    export OO_LAUNCH_ENV_READ=shell  # the app takes what this shell read and does not read the file again (src/launch_env.py)
+else
+    unset OO_LAUNCH_ENV_READ
 fi
 
 PORT="${OO_PORT:-8000}"
@@ -43,7 +46,7 @@ URL="${BASE}${UI_PATH}"
 OO_HELD_ENV_VARS="OO_DB_PASSPHRASE OO_KEY_PASSPHRASE"
 
 open_browser() {
-    local _drop=() _n
+    local _drop=(-u OO_LAUNCH_ENV_READ) _n  # what this shell read is the server's to know, not a terminal opened from the browser
     for _n in $OO_HELD_ENV_VARS; do _drop+=(-u "$_n"); done
     if   command -v xdg-open >/dev/null 2>&1; then env "${_drop[@]}" xdg-open "$1" >/dev/null 2>&1 || true
     elif command -v open     >/dev/null 2>&1; then env "${_drop[@]}" open "$1"     >/dev/null 2>&1 || true
@@ -793,9 +796,11 @@ SERVER_STARTED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 trap 'STOP_REQUESTED=1; record_stop INT' INT
 trap 'kill "$SERVER" 2>/dev/null || true; [ -z "$PANEL" ] || kill "$PANEL" 2>/dev/null || true' EXIT
 
-# Wait up to ~20s for the health endpoint.
-for _ in $(seq 1 40); do
+# Wait up to ~80 s for the health endpoint: a start right after a stop first waits for the old server, for up to 50 s (row 1336). It ends early when the
+# server has ended (it said "already running", or it failed).
+for _ in $(seq 1 160); do
     if curl -fsS "${BASE}/api/health" >/dev/null 2>&1; then break; fi
+    kill -0 "$SERVER" 2>/dev/null || break
     sleep 0.5
 done
 

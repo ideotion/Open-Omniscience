@@ -20,7 +20,7 @@ A small, local, network-free record (same pattern as `src.config.app_settings`):
   ```json
   {
     "schema": "oo-legal-consent-1",
-    "version": "1.0",
+    "version": "1.1",
     "accepted_at": "2026-06-20T12:34:56.789012+00:00",
     "actor": "web",
     "documents": ["mentions_legales", "cgu", "confidentialite", "charte_usage"]
@@ -29,7 +29,13 @@ A small, local, network-free record (same pattern as `src.config.app_settings`):
 - **Version awareness:** `CONSENT_DOC_VERSION` is the single knob. Bump it whenever the
   documents change substantially → `needs_acceptance()` returns `True` again and the user
   is re-prompted. **It MUST match the `Version :` field of the `docs/legal/*.md`
-  documents.**
+  documents.** Then rewrite the sentence that says what changed (`update_what` in
+  `src/legal/documents.py` and each `docs/legal/<lang>/ui.json`, and `UPDATE_NOTICE` in
+  `src/legal/consent.py`).
+- **Versions:** `1.0` (2026-07-16) is the first set. `1.1` (2026-12-24) corrects the
+  privacy policy §2 and the legal notice §6, which said the only connections were the
+  source collection the user starts: they now name the public services the app contacts
+  once online and what some functions send.
 
 ### Public API of `src.legal.consent`
 
@@ -89,6 +95,16 @@ A small, local, network-free record (same pattern as `src.config.app_settings`):
    **Still owed:** a human click-through across themes/breakpoints (no headless
    browser harness in this environment).
 
+5. **Asked again when the documents change (row 1470):** an installation whose record names
+   another version (or no longer reads) meets the legal step again before its library opens:
+   `/` answers with a redirect to `/unlock` while `update_pending()` is true. The page says
+   in one sentence what changed. **Accept** records the new version; **Not now**
+   (`POST /api/legal/consent/later`) records nothing, opens the app and asks again at the next
+   start. The first launch's **Decline** (which erases the data) is not offered there: the
+   installation already holds a library. Nothing else is touched: airplane mode, the network
+   consent and every setting stay as they were. An installation with no record at all is not
+   asked (it never met the step), as before.
+
 ## TODO — optional hard block of the server (opt-in)
 
 Today the server **starts** even if consent is pending (it only prints a notice). If a
@@ -109,6 +125,8 @@ This is intentionally **left as a documented option**, not the default, because 
 the web entrypoint could strand a desktop-launcher or `curl | bash` user with no console.
 
 ## Finalizing for release
+
+*(As of the first set; the current version is 1.1, see "Versions" above.)*
 
 1. ✅ **Done (2026-07-16).** `Version : 1.0` / `Date d'entrée en vigueur : 2026-07-16` are
    set in all four documents (French originals + all 11 translated copies), matching

@@ -1,6 +1,6 @@
 {
   "version": 3,
-  "digest": "a9659cc40cd34eba565d9ac0cc496741b4404ecb3d57a0a1027461ce19678f65",
+  "digest": "eedc2e0050b1c316ec3c5e7dfdb4c0664e48a3b1fd0f1556674b484f4dab9c00",
   "log": [
     {
       "version": 1,
@@ -235,6 +235,54 @@
       "digest": "a9659cc40cd34eba565d9ac0cc496741b4404ecb3d57a0a1027461ce19678f65",
       "kind": "same",
       "note": "Row 1117: catch_up_source_counters reads the created_at half of its range and its first-run starting id through idx_article_created_at (Source.article_count bookkeeping); no function index_article calls changed, so the rows an article gets are identical"
+    },
+    {
+      "version": 3,
+      "digest": "939caf1f1282b8d08fb6d8924ba961a58d5af30e16ce1dd584ca9590fcfbd139",
+      "kind": "same",
+      "note": "a mention's country and city are copied from its source by every writer (audit R-COUNTRY); nothing extracted from the text changes, and the golden pass now files its sources without a country so that copy is no part of the engine's output"
+    },
+    {
+      "version": 3,
+      "digest": "d791c264d0907c994fefc7d3b8f6eb12a3d194ac31e46ff2b8b106dc227c6cfb",
+      "kind": "same",
+      "note": "row 1329: which process ends when, and the list of workers a given-up pool terminates; what a worker computes for an article is untouched"
+    },
+    {
+      "version": 3,
+      "digest": "faff4adfd27489f24ee3f62b75a6edea72393c8201c42c8691434c31171c20bc",
+      "kind": "same",
+      "note": "row 1329: how a pool's worker processes are ended (one helper for the shutdown and for a given-up pool); what a worker computes for an article is untouched"
+    },
+    {
+      "version": 3,
+      "digest": "f21976690b630dd7b09436f2fb2418a0d7ac92fb5a4f61c2bd97f4623f4466f6",
+      "kind": "same",
+      "note": "row 1329: the list of a given-up pool's processes is taken after its shutdown, from the dict read before it; what a worker computes for an article is untouched"
+    },
+    {
+      "version": 3,
+      "digest": "14d3f7abfc5cda246a2ba5a5d3a498110f2e6b2fbf03de3a17e41e70f0ffc678",
+      "kind": "same",
+      "note": "row 1329: the order in which a given-up pool's processes are ended and its result pipe is closed; what a worker computes for an article is untouched"
+    },
+    {
+      "version": 3,
+      "digest": "ba67a4ff8efb47001e1f75ae89ddbf8c3b9e25c1e106d0473bc9dc04c896e029",
+      "kind": "same",
+      "note": "row 1337: a pool is refused after an emergency wipe; nothing computed changes"
+    },
+    {
+      "version": 3,
+      "digest": "27eab5cc881460fdb15555524cf8af5394a08fbf3c777df08c3bab56dcacacbc",
+      "kind": "same",
+      "note": "row 1337: a pool is refused after an emergency wipe; nothing computed changes"
+    },
+    {
+      "version": 3,
+      "digest": "eedc2e0050b1c316ec3c5e7dfdb4c0664e48a3b1fd0f1556674b484f4dab9c00",
+      "kind": "same",
+      "note": "rows 1329, 1337 and 1401 joined: worker lifecycle and the country copied from the source; what a worker computes for an article is untouched"
     }
   ]
 }

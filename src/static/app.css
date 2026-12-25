@@ -428,6 +428,7 @@
       border-bottom:1px solid var(--border);
       box-shadow:inset 3px 0 0 0 var(--caveat); font-size:12.5px; }
     .egress-bar[hidden] { display:none; }
+    #sch-interval-row[hidden] { display:none; }
     /* The numbered-files bar (Settings > Advanced > Diagnostics). `label { display:block }` and `.row`
        are author rules, and an author `display` beats the browser's `[hidden]`, so without these two
        lines the "Start at part number" box showed on a page that had built nothing (found in the
@@ -1361,6 +1362,7 @@
     .law-diff .dl.add { background:color-mix(in srgb, var(--ok) 16%, transparent); }
     .law-diff .dl.del { background:color-mix(in srgb, var(--err) 16%, transparent); }
     .law-diff .dl.ctx { color:var(--muted); }
+    .law-diff .dl.note { color:var(--muted); font-style:italic; }
     /* Most-cited sources (co-citation) */
     .cs-row { border:1px solid var(--border); border-radius:8px; margin-bottom:6px; overflow:hidden; background:var(--panel2); }
     .cs-head { position:relative; display:flex; align-items:center; gap:10px; padding:8px 12px; cursor:pointer; }
@@ -1713,7 +1715,7 @@
 
     #toast { position:fixed; right:18px; bottom:18px; display:grid; gap:8px; z-index:200; }
     .note { padding:11px 15px; border-radius:var(--radius-sm); background:var(--panel);
-      border:1px solid var(--border); box-shadow:var(--shadow); max-width:360px; font-size:14px;
+      border:1px solid var(--border); box-shadow:var(--shadow); max-width:360px; font-size:14px; overflow-wrap:anywhere;
       animation:slidein .22s ease; }
     /* The accent stripe sits on the INLINE-START side (R4): a left border drew on the
        reading END of an Arabic note. */
@@ -2229,6 +2231,13 @@
     #guide-wizard .gw-dot.on { background: var(--accent); }
     #guide-wizard .gw-dot.cur { transform: scale(1.35); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 26%, transparent); }
     #guide-wizard .gw-step { animation: gwFade .18s ease; }
+    /* The go-online buttons stay in view while the disclosure scrolls; the scroll padding keeps a focused line clear of them. */
+    #guide-wizard .gw-go-row { margin-top: 12px; padding: 10px 0; position: sticky; bottom: -16px; background: var(--panel); }
+    #guide-wizard #gw-body { scroll-padding-bottom: 84px; }
+    @media (max-height: 600px), (max-width: 700px) {
+      #guide-wizard .gw-go-row { position: static; }
+      #guide-wizard #gw-body { scroll-padding-bottom: 0; }
+    }
     #guide-wizard .gw-intro { margin:0 0 14px; padding-block:10px; padding-inline:28px 12px; border-radius:10px;
       background:var(--panel2); border:1px solid var(--border); display:flex; flex-direction:column; gap:4px; }
     #guide-wizard .gw-intro:focus { outline:none; }

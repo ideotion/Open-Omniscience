@@ -68,7 +68,7 @@ def test_the_six_lines_are_still_the_ones_this_reason_covers():
     assert rows == [
         "_afterAtStartFailure",  # row 1021: the at-start page after a failed answer, same page, same reason
         "_lockWipeFailed",  # row 1034: the lock-screen wipe lines, drawn on the same page under the same reason
-        # (_sayStartError left the list with row 1226: it now reads the start-up error back through atStartText)
+        "_sayStartError",  # row 1021: the start-up error beside the unlock form after a failed open at start
         "_waitOutTheRun",  # row 1021: the phase line while the encryption at start runs
         "dlCheck",
         "dlContinue",

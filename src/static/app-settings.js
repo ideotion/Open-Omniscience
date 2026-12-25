@@ -2063,13 +2063,21 @@
       let html = `<b>${n(tl.imported)}</b> ${esc(t("imported"))} · ${n(tl.duplicate)} ${esc(t("duplicates skipped"))} · ` +
         `${n(tl.skipped)} ${esc(t("skipped"))}`;
       if (tl.skipped_non_pdf) html += ` · ${n(tl.skipped_non_pdf)} ${esc(t("not PDF"))}`;
+      // Row 1276 (R1125): a PDF stopped by a safety limit, or with pages that could not be read, is never imported
+      // as a partial body; say how many, in the active language, and each file's reason below too (ooPdfReasonText).
+      if (tl.refused_limit) html += `<div class="muted" style="margin-top:5px">${n(tl.refused_limit)} ${esc(t("refused by a safety limit, not imported"))}</div>`;
+      if (tl.pages_unreadable) html += `<div class="muted" style="margin-top:5px">${n(tl.pages_unreadable)} ${esc(t("with pages that could not be read, not imported"))}</div>`;
       // OCR-derived documents are LOWER-TRUST (a scan Tesseract read) — flag them, never hide it.
       if (tl.ocr) html += `<div class="muted" style="margin-top:5px">${n(tl.ocr)} ${esc(t("read from a scan via OCR — may contain recognition errors; the original PDF is the source of truth"))}</div>`;
       // Surface WHY files were skipped (scanned / encrypted / mis-decoded) — honest, never hidden.
       const reasons = (tl.results || []).filter((r) => r.status === "skipped" && r.reason);
       if (reasons.length) {
         html += `<div class="muted" style="margin-top:5px">` +
-          reasons.slice(0, 8).map((r) => `${esc(r.filename || "")}: ${ooSaidHtml(r, "reason")}`).join("<br>") + `</div>`;
+          reasons.slice(0, 8).map((r) => {
+            // Row 1276 (R1125): the PDF reader's own refusals are said in the active language; any other reason stays the server's words.
+            const said = ooPdfReasonText(r.reason);
+            return `${esc(r.filename || "")}: ${said ? esc(said) : ooSaidHtml(r, "reason")}`;
+          }).join("<br>") + `</div>`;
       }
       return html;
     }
@@ -2741,7 +2749,7 @@
       // #upd-msg is drawn through ooLive from what this check holds (it and updApply take it in turn), so each line
       // follows a language switch with no second check (row 367).
       ooLive(msg, () => "");
-      if (!await ensureOnline(t("Check GitHub for a newer version of the app"))) return;
+      if (!await ensureOnline(t("Check GitHub for a newer version of the app, and for that release's date when the version numbers are the same"))) return;
       ooLive(msg, () => t("Checking…"));
       try {
         _updCheck = await api("/api/system/update/check", { method: "POST" });
@@ -2759,8 +2767,11 @@
       _updPaintInstall(_updCheck.install);
       // Tags only (R760): with no published release there is nothing to update to, said as such and never "up to date" or anything offered instead.
       if (_updCheck.no_release) { ooLive(msg, () => t("No release has been published yet, so there is nothing to update to.")); return; }
+      // Row 1384: the release's own number is not the release: an install made before the tag says so, and one nothing can place says that.
+      if (_updCheck.same_version === "unknown") { ooLive(msg, () => t("This install has the same version number as the newest release, but the app could not check whether it is exactly that release. To get the newest code, run the installer again (git pull, then install.sh or install.ps1).")); return; }
       if (!_updCheck.update_available) { ooLive(msg, () => t("You are up to date.")); return; }
-      ooLive(msg, () => t("A newer version is available."));
+      if (_updCheck.same_version === "older") ooLive(msg, () => t("This install was made before the newest release was published. It has the same version number, but it lacks the release's last changes. You can update to the release."));
+      else ooLive(msg, () => t("A newer version is available."));
       if (go) go.hidden = !(_updCheck.install && _updCheck.install.can_apply);
     }
     async function updApply() {

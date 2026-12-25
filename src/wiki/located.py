@@ -50,10 +50,12 @@ import re
 import threading
 import time
 import unicodedata
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from typing import Any
 
 from src.monitoring.secret_scrub import log_failure
+from src.utils.markup_blocks import stop_char_resync, strip_one_block, sub_anchored
 from src.wiki.pagefacts import _balanced_template, _split_top_level
 
 _LOG = logging.getLogger("wiki.located")
@@ -66,8 +68,12 @@ MAX_ANSWERS: int = 5
 SCAN_BUDGET_SECONDS: float = 1.5
 #: Texts decompressed per database round trip.
 SCAN_BATCH: int = 200
+#: What a loaded batch gets for its reading when loading it used up the budget, so the load is not thrown away.
+BATCH_READ_SECONDS: float = 0.5
 #: The longest cleaned address the locator is given. An infobox value longer than this is not an address line.
 MAX_ADDRESS_CHARS: int = 200
+#: The longest infobox value that is cleaned at all, markup and references included. A longer one is not read.
+MAX_RAW_VALUE_CHARS: int = 50_000
 
 SCOPE = "Addresses outside your OpenStreetMap countries are not located."
 
@@ -205,8 +211,6 @@ _KNOWN_UNLISTED = _names("здание", "усадьба", "жилой дом", 
 #: Templates that mark a biography with no infobox, and the sort-key magic words whose "Surname, Given" value says the same.
 _PERSON_MARKERS = _names("lifetime", "bd", "bio", "bda", "birth date and age", "death date and age")
 _SORT_KEYS = ("defaultsort:", "sortierung:", "ordenar:", "clé de tri:", "сортировка:", "デフォルトソート:", "ترتيب افتراضي:")
-#: A template name that is itself a template: unreadable, so the page fails closed.
-_UNREADABLE_TEMPLATE = re.compile(r"\{\{\s*[^\n|{}]*\{\{(?!\s*!\s*\}\})")
 #: Disambiguators that say a title names a person ("John Smith (chef)").
 _PERSON_DISAMBIGUATOR = re.compile(
     r"\((?:[^()]*\b)?(?:chef|restaurateur|business(?:man|woman|person)|entrepreneur|architect|artist|singer|actor|actress|writer|author|"
@@ -287,8 +291,17 @@ _PRIVATE_WORDS = _words(_PRIVATE_SPACED, _PRIVATE_ANYWHERE, _PRIVATE_PREFIXES)
 _ARABIC_MARKS = re.compile("[\u0640\u064b-\u0652\u0670]")
 
 
+#: A character number is written short before :func:`html.unescape` reads it.
+_LONG_CHARACTER_NUMBER = re.compile(r"&#([0-9]{4000,});?")
+
+
+def _unescape(text: str) -> str:
+    """:func:`html.unescape`, with a character number read as what it is worth."""
+    return html.unescape(_LONG_CHARACTER_NUMBER.sub(lambda m: "&#" + (m.group(1).lstrip("0")[:20] or "0") + ";", text))
+
+
 def _plain(text: str) -> str:
-    return " ".join(_ARABIC_MARKS.sub("", html.unescape(str(text))).replace("_", " ").split())
+    return " ".join(_ARABIC_MARKS.sub("", _unescape(str(text))).replace("_", " ").split())
 
 
 def names_a_home(text: str | None) -> bool:
@@ -313,16 +326,24 @@ ADDRESS_KEYS: dict[str, frozenset[str]] = {
     "bn": _names("address", "ঠিকানা"),
 }
 
-_TEMPLATE_OPEN = re.compile(r"\{\{\s*([^\n|{}]+?)\s*(?=\||\}\}|\n)")
 _COORD_OPEN = re.compile(r"\{\{\s*[Cc]oord\s*\|")
 _WRAPPERS = _names("nowrap", "nobr", "small", "smaller", "lang", "transl", "plainlist", "unbulleted list", "ubl", "hlist", "flatlist", "nbsp")
 _INNER_TEMPLATE = re.compile(r"\{\{([^{}]*)\}\}")
-_REF = re.compile(r"<ref\b[^>]*?/>|<ref\b[^>]*>.*?</ref>", re.S | re.I)
-_COMMENT = re.compile(r"<!--.*?-->", re.S)
+_REF_OPEN = re.compile(r"<ref\b", re.I)
+_REF_CLOSE = re.compile(r"</ref>", re.I)
+_COMMENT_OPEN = re.compile(r"<!--")
+_COMMENT_CLOSE = re.compile(r"-->")
 _BR = re.compile(r"<br\s*/?>", re.I)
 _TAG = re.compile(r"<[^>]+>")
 _LINK = re.compile(r"\[\[(?:[^\]|]*\|)?([^\]]*)\]\]")
-_EXTLINK = re.compile(r"\[(?:https?:)?//\S+\s*([^\]]*)\]")
+_EXTLINK_OPEN = re.compile(r"\[(?:https?:)?//")
+_NOT_BLANK = re.compile(r"\S*")
+_BLANKS = re.compile(r"\s*")
+_NAME_STOP = re.compile(r"[\n|{}]")
+_BRACE_PAIR = re.compile(r"\{(?=\{)")
+_BANG_TEMPLATE = re.compile(r"\s*!\s*\}\}")
+_TO_LINK_CLOSE = stop_char_resync("]")
+_TO_TAG_CLOSE = stop_char_resync(">")
 
 
 _INFOBOX_PREFIXES = ("infobox", "ficha de", "info/", "карточка", "基礎情報", "صندوق معلومات", "ज्ञानसन्दूक", "তথ্যছক")
@@ -342,6 +363,27 @@ def _looks_like_infobox(name: str) -> bool:
         or name in _PERSON_UNPREFIXED
         or name in _KNOWN_UNLISTED
     )
+
+
+def _template_heads(text: str) -> Iterator[tuple[int, str, int]]:
+    """``(start, name, stop)`` of every ``{{``: the name as written, and where the character that ends it is (a line end, ``|`` or a brace)."""
+    for m in _BRACE_PAIR.finditer(text):
+        begin = _BLANKS.match(text, m.start() + 2).end()  # type: ignore[union-attr]  # an empty match is a match
+        hit = _NAME_STOP.search(text, begin)
+        stop = len(text) if hit is None else hit.start()
+        yield m.start(), text[begin:stop].rstrip(), stop
+
+
+def _template_names(text: str) -> Iterator[tuple[int, str]]:
+    """``(start, name)`` of every template whose name ends at a line end, a ``|`` or the closing braces."""
+    for start, name, stop in _template_heads(text):
+        if name and (text[stop : stop + 1] in ("\n", "|") or text.startswith("}}", stop)):
+            yield start, name
+
+
+def _has_unreadable_template(text: str) -> bool:
+    """A template name that is itself a template (``{{!}}`` aside): unreadable, so the page fails closed."""
+    return any(text.startswith("{{", stop) and _BANG_TEMPLATE.match(text, stop + 2) is None for _, _, stop in _template_heads(text))
 
 
 def _fields(text: str, start: int) -> dict[str, str] | None:
@@ -364,19 +406,22 @@ def classify_page(edition: str, wikitext: str) -> tuple[str | None, str | None, 
     ``(None, None, None)`` is a page with no infobox at all.
     """
     text = wikitext or ""
-    cats = [_plain(c) for c in _CATEGORY_LINK.findall(text)]
+    named_in = _CATEGORY_LINK.findall(text)
+    if sum(map(len, named_in)) > MAX_RAW_VALUE_CHARS:
+        return "type_not_on_the_list", None, None  # category names no page has: not read, so fail closed
+    cats = [_plain(c) for c in named_in]
     if any(_PERSON_CATEGORY.search(c) for c in cats):
         return "about_a_person", None, None
     home_category = any(names_a_home(c) for c in cats)
-    if _UNREADABLE_TEMPLATE.search(text):
+    if _has_unreadable_template(text):
         # A template whose name is itself built by a template ({{Infobox {{#if:...}}}}) cannot be told apart: fail closed.
         return "type_not_on_the_list", None, None
     allowed = PLACE_TYPES.get(edition, frozenset())
     first: tuple[str, int] | None = None
     unlisted = False
     seen = False
-    for match in _TEMPLATE_OPEN.finditer(text):
-        name = _norm(match.group(1))
+    for start, written in _template_names(text):
+        name = _norm(written)
         if name in _PERSON_MARKERS or (name.startswith(_SORT_KEYS) and "," in name):
             return "about_a_person", None, None  # {{Lifetime}}, {{BD}}, a "Surname, Given" sort key: a biography without an infobox
         if _is_person_type(name) and (_looks_like_infobox(name) or name in _PERSON_UNPREFIXED):
@@ -387,7 +432,7 @@ def classify_page(edition: str, wikitext: str) -> tuple[str | None, str | None, 
         if name not in allowed:
             unlisted = True
         elif first is None:
-            first = (name, match.start())
+            first = (name, start)
     if not seen:
         return None, None, None
     if unlisted or first is None:
@@ -398,6 +443,8 @@ def classify_page(edition: str, wikitext: str) -> tuple[str | None, str | None, 
     # The extra check (R691), on the raw value as well as the cleaned one: a link target ([[Detached house|Single-family]]) or a value too
     # long to clean still counts.
     named = [(key, fields[key]) for key in _HOME_FIELDS if key in fields]
+    if sum(len(raw) for _, raw in named) > MAX_RAW_VALUE_CHARS:
+        return "type_not_on_the_list", None, None  # too long to clean, so what they say is not known: fail closed
     if home_category or names_a_home(first[0]) or any(names_a_home(raw) or names_a_home(clean_value(raw)) for _, raw in named):
         return "a_home", None, None
     if any(key != "name" and _PRIVATE_WORDS.search(_plain(raw)) for key, raw in named):
@@ -405,10 +452,67 @@ def classify_page(edition: str, wikitext: str) -> tuple[str | None, str | None, 
     return None, first[0], fields
 
 
+def _drop_refs(text: str) -> str:
+    """``<ref .../>`` and ``<ref ...>...</ref>`` as a space. A ``<ref ...>`` that nothing closes stays, for the tag step."""
+    out: list[str] = []
+    copied = pos = 0
+    closes = True
+    while (m := _REF_OPEN.search(text, pos)) is not None:
+        tag_end = text.find(">", m.end())
+        if tag_end < 0:
+            break  # no later one can end either
+        end = tag_end + 1
+        if not (tag_end > m.end() and text[tag_end - 1] == "/"):
+            close = _REF_CLOSE.search(text, end) if closes else None
+            if close is None:
+                closes = False  # nor does anything close a later one
+                pos = end
+                continue
+            end = close.end()
+        out.append(text[copied : m.start()])
+        out.append(" ")
+        copied = pos = end
+    if not out:
+        return text
+    out.append(text[copied:])
+    return "".join(out)
+
+
+def _unwrap_external_links(text: str) -> str:
+    """``[//host/path the label]`` as its label; without a label, or with the bracket inside the address, as nothing."""
+    out: list[str] = []
+    copied = pos = 0
+    while (m := _EXTLINK_OPEN.search(text, pos)) is not None:
+        address_end = _NOT_BLANK.match(text, m.end()).end()  # type: ignore[union-attr]  # an empty match is a match
+        if address_end == m.end():
+            pos = m.end()
+            continue
+        close = text.find("]", address_end)
+        if close >= 0:
+            label = text[_BLANKS.match(text, address_end).end() : close]  # type: ignore[union-attr]
+        else:
+            label = ""
+            close = text.rfind("]", m.end() + 1, address_end)
+            if close < 0:
+                break  # no later one can close either
+        out.append(text[copied : m.start()])
+        out.append(label)
+        copied = pos = close + 1
+    if not out:
+        return text
+    out.append(text[copied:])
+    return "".join(out)
+
+
 def clean_value(raw: str) -> str | None:
-    """An infobox value as plain text: references, comments and tags gone, links as their text, wrapper templates opened, others dropped."""
-    text = _COMMENT.sub(" ", raw or "")
-    text = _REF.sub(" ", text)
+    """An infobox value as plain text: references, comments and tags gone, links as their text, wrapper templates opened, others dropped.
+
+    ``None`` for a value longer than :data:`MAX_RAW_VALUE_CHARS`, before anything is read of it.
+    """
+    if len(raw or "") > MAX_RAW_VALUE_CHARS:
+        return None
+    text = strip_one_block(raw or "", _COMMENT_OPEN, _COMMENT_CLOSE)
+    text = _drop_refs(text)
     text = _BR.sub(", ", text)
     for _ in range(8):  # innermost templates first; a value nests a few deep at most
         replaced = _INNER_TEMPLATE.sub(_open_template, text)
@@ -416,11 +520,11 @@ def clean_value(raw: str) -> str | None:
             break
         text = replaced
     text = text.replace("{{", " ").replace("}}", " ")
-    text = _LINK.sub(r"\1", text)
-    text = _EXTLINK.sub(r"\1", text)
-    text = _TAG.sub(" ", text)
-    text = html.unescape(text).replace("'''", "").replace("''", "")
-    text = re.sub(r"\s*\n\s*", ", ", text)
+    text = sub_anchored(text, _LINK, r"\1", anchor="[[", resync=_TO_LINK_CLOSE)
+    text = _unwrap_external_links(text)
+    text = sub_anchored(text, _TAG, " ", anchor="<", resync=_TO_TAG_CLOSE)
+    text = _unescape(text).replace("'''", "").replace("''", "")
+    text = re.sub(r"\s+", lambda m: ", " if "\n" in m.group() else m.group(), text)
     text = re.sub(r"\s+", " ", text).strip(" ,;·")
     text = re.sub(r"\s*(,\s*)+", ", ", text)
     if not text or len(text) > MAX_ADDRESS_CHARS:
@@ -789,17 +893,24 @@ def _read(lane: Any, state: _State, todo: list[str], held: dict[str, tuple[str, 
             names = {e: (t, x) for e, t, x in lane.execute(
                 select(VersionedEntity.id, VersionedEntity.title, VersionedEntity.external_id).where(VersionedEntity.id.in_(list(hot)))
             )}
+            until = max(deadline, time.monotonic() + BATCH_READ_SECONDS)
             for rid, eid in rids.items():
                 tier, edition, version = held[hot[eid]]
                 title, external_id = names.get(eid, (None, None))
                 state.pages[hot[eid]] = _Page(edition, tier, version, title, external_id, _offer(edition, texts.get(rid) or "", title))
+                if time.monotonic() >= until:
+                    return
         if warm:
-            for wid, edition, title, page_id, text in lane.execute(
+            rows = lane.execute(
                 select(WikiWarmPage.id, WikiWarmPage.edition, WikiWarmPage.title, WikiWarmPage.page_id, WikiWarmPage.latest_text)
                 .where(WikiWarmPage.id.in_(list(warm)))
-            ):
+            ).all()
+            until = max(deadline, time.monotonic() + BATCH_READ_SECONDS)
+            for wid, edition, title, page_id, text in rows:
                 tier, _, version = held[warm[wid]]
                 state.pages[warm[wid]] = _Page(edition, tier, version, title, f"{edition}:#{page_id}", _offer(edition, text or "", title))
+                if time.monotonic() >= until:
+                    return
 
 
 def _offer(edition: str, text: str, title: str | None) -> dict[str, Any] | None:

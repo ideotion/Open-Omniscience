@@ -155,7 +155,8 @@ _VERDICT = re.compile(r"\b(fake|manipulat\w*|propaganda|disinformation|misinform
 def test_no_item_frame_carries_a_verdict_word():
     body = function_source(_JS, "patternItemText")
     frames = re.findall(r'tf\("((?:[^"\\]|\\.)*)"', body)
-    assert len(frames) == 10, "eight patterns; headline vs body names which of its two checks passed"
+    assert len(frames) == 11, ("eight patterns; headline vs body names which of its two checks passed, and a spread "
+                               "whose first day has no known order names no first source (row 1406)")
     for fr in frames:
         assert not _VERDICT.search(fr), fr
 

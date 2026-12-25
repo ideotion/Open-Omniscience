@@ -26,7 +26,7 @@ from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 
-from cryptography.exceptions import InvalidSignature
+from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import (
     Ed25519PrivateKey,
@@ -34,7 +34,8 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import (
 )
 
 from src.crypto.merkle_tree import compute_merkle_root
-from src.custody import keyfile
+from src.custody import keyfile, pem_bounds
+from src.utils.publish_day import shown_moment
 
 BUNDLE_VERSION = "oo-evidence-1"
 
@@ -98,6 +99,13 @@ def _parse_key(path: Path, raw: bytes, passphrase: bytes | None) -> tuple[Ed2551
             f"{path} is empty (a creation that was cut short). Nothing is replaced for you: delete "
             "it and a new key is made the next time one is needed."
         )
+    try:
+        pem_bounds.check_size(raw)  # row 1293: before anything parses it, in any form
+    except pem_bounds.KeyTooLarge:
+        raise EvidenceKeyError(
+            f"{path}: {pem_bounds.TOO_LARGE.format(cap=pem_bounds.ED25519_KEY_FILE_MAX)}. Nothing was replaced; move it "
+            "aside to have a new key made."
+        ) from None
     if _PEM_START in raw:
         # anywhere, not only first: OpenSSL writes a "Bag Attributes" preamble and an editor can
         # add a byte-order mark, and ``load_pem_private_key`` reads both. A wrapped blob is random
@@ -107,12 +115,19 @@ def _parse_key(path: Path, raw: bytes, passphrase: bytes | None) -> tuple[Ed2551
             # load_pem_private_key returns whatever the FILE holds. This app only ever
             # writes Ed25519 here, but a foreign key placed at this path used to be
             # returned as-is and fail later, somewhere else, as a signing error.
-            pem_key = serialization.load_pem_private_key(raw, password=None)
+            # row 1293: only the forms this app writes reach OpenSSL (src/custody/pem_bounds.py)
+            pem_key = pem_bounds.load_pem_private_key_bounded(raw, password=None)
         except TypeError:
             pem_key = None  # a PEM that is itself password-protected
-        except ValueError:
+        except pem_bounds.NotEd25519:  # row 1293: refused before its parameters are read
+            raise EvidenceKeyError(
+                f"{path} does not hold an Ed25519 private key; evidence bundles are signed with Ed25519."
+            ) from None
+        except (ValueError, UnsupportedAlgorithm):
+            # row 1199: a PKCS8 PEM naming an algorithm the library has no code for raises UnsupportedAlgorithm, which is
+            # not a ValueError and used to escape every handler as a bare 500
             pem_key = None
-            unreadable = True  # truncated, or a PEM of another kind (a public key, a certificate)
+            unreadable = True  # truncated, or a PEM of another kind (a public key, a certificate, an unknown algorithm)
         if unreadable:
             raise EvidenceKeyError(
                 f"{path} is not a readable PEM private key (damaged, cut short, or another kind of "
@@ -201,7 +216,11 @@ def _wrap_in_place(
     )
 
 
-def load_or_create_signing_key(path: Path | None = None) -> Ed25519PrivateKey:
+class SigningKeyThere(Exception):
+    """A key was found where the caller asked for a new one only (``only_new``)."""
+
+
+def load_or_create_signing_key(path: Path | None = None, *, only_new: bool = False) -> Ed25519PrivateKey:
     """Load the persistent Ed25519 signing key, creating it on first use.
 
     On a store with a passphrase held the key file is WRAPPED under it (the custody signer's wrap
@@ -209,7 +228,8 @@ def load_or_create_signing_key(path: Path | None = None) -> Ed25519PrivateKey:
     does not let its holder sign as this install. A legacy
     plaintext key is wrapped in place on its first load under a passphrase. With no passphrase
     held the file is plaintext, as before. A wrapped key that cannot be opened raises
-    :class:`EvidenceKeyError`; nothing is ever regenerated over an existing file.
+    :class:`EvidenceKeyError`; nothing is ever regenerated over an existing file. ``only_new`` (row 1332): make the key or
+    raise :class:`SigningKeyThere`, for a save whose review said that none was there.
     """
     path = path or _default_key_path()
     passphrase = _wrap_passphrase()
@@ -232,6 +252,8 @@ def load_or_create_signing_key(path: Path | None = None) -> Ed25519PrivateKey:
             raw, seen = keyfile.read_settled(path)
         else:
             return key
+    if only_new:
+        raise SigningKeyThere
     key, legacy_plaintext = _parse_key(path, raw, passphrase)
     if legacy_plaintext and passphrase is not None:
         _wrap_in_place(path, key, passphrase, seen)
@@ -357,20 +379,43 @@ def _marker_present(marker: Path) -> bool:
     return True
 
 
-def mark_key_as_restored(path: Path | None = None, *, backup_key: object = None) -> Path | None:
+def mark_key_as_restored(
+    path: Path | None = None, *, backup_key: object = None, no_pq_half: bool = False
+) -> Path | None:
     """Write the R801 marker for the evidence key at ``path``; returns it when THIS call created it, else None.
 
     Called by a restore BEFORE it places the key, so there is never a restored key without its marker. Never replaces
     a marker that is there (any one, whatever it holds). ``OSError`` other than "already there" leaves, so the restore
-    fails before it places a key it could not mark."""
+    fails before it places a key it could not mark. ``no_pq_half`` (R1142) records that the backup held no post-quantum
+    half for the key, which nothing beside the key could show later (:func:`restored_without_pq_half`). A marker left
+    beside no key describes a key that is gone: it stays, so nothing here is ever unmarked, and only that record is
+    brought up to date (a failure to do so costs a notice, never the marker)."""
     marker = restored_key_marker(path)
-    body = {"placed_by": "a restore", "backup_signing_key": str(backup_key) if backup_key else None}
+    body: dict[str, object] = {"placed_by": "a restore", "backup_signing_key": str(backup_key) if backup_key else None}
+    if no_pq_half:
+        body["no_post_quantum_half"] = True
     marker.parent.mkdir(parents=True, exist_ok=True)
     try:
         keyfile.create_new(marker, (json.dumps(body) + "\n").encode("utf-8"))
     except FileExistsError:
+        key = path or _default_key_path()
+        if not os.path.lexists(key) and restored_without_pq_half(key) is not no_pq_half:
+            keyfile.replace_in_place(
+                marker, lambda: (json.dumps(body) + "\n").encode("utf-8"), lambda _sealed: None, None, "restored-key marker"
+            )
         return None
     return marker
+
+
+def restored_without_pq_half(path: Path) -> bool:
+    """R1142 (row 1304): whether the marker beside the key at ``path`` records a restore that placed it alone because the
+    backup held no post-quantum half. False when there is no marker, or it cannot be read: only a notice hangs on this,
+    never whose the key is (that asks whether the marker is there, whatever it holds)."""
+    try:
+        body = json.loads(keyfile.read_settled(restored_key_marker(path))[0])
+    except (OSError, ValueError, RecursionError):
+        return False
+    return isinstance(body, dict) and body.get("no_post_quantum_half") is True
 
 
 def _drop_restored_marker(path: Path) -> None:
@@ -479,7 +524,7 @@ def _article_item(article) -> dict:
         "canonical_url": article.canonical_url,
         "source_id": article.source_id,
         "title": article.title,
-        "published_at": article.published_at.isoformat() if article.published_at else None,
+        "published_at": shown_moment(article.published_at),
         "stored_hash": article.hash,
         "content_sha256": content_sha256,
     }
@@ -529,7 +574,8 @@ def build_manifest(
     ``listed`` (row 1178, R1097): for an explicit id list or a dossier's joined articles (row 1188), ``{"count": n, "left_out": {...}}``: ``count`` is the number
     of listed articles the gate kept, which must be the number written (else refused, as for a scope), and
     ``left_out`` is recorded as ``manifest.left_out`` when any listed article was left out (quarantined, or from a
-    source being deleted), so the file itself says what it does not hold and why."""
+    source being deleted), so the file itself says what it does not hold and why. ``filters`` (row 1335), when the "Show"
+    choice narrowed the list, is recorded as ``manifest.filters``."""
     items = [_article_item(a) for a in articles]
     if listed is not None and not _same_count(listed.get("count"), len(items)):
         raise ScopeIncomplete("refused: an evidence bundle holds exactly the listed articles the review showed")
@@ -537,6 +583,15 @@ def build_manifest(
         scope = {**scope, "match_count": scope.get("match_count", len(items))}
         if scope.get("complete") is not True or not _same_count(scope["match_count"], len(items)):
             raise ScopeIncomplete("refused: an evidence bundle is built only from every article its scope matched")
+    # Row 1263: the app's JSON boundary rewrites country codes to their wire form (alpha-3, src/api/country_wire.py) on
+    # the way out. A bundle signed over the inside form ("fr") but sent in the wire form ("FRA") fails its own check, so
+    # every part of the manifest is put in its wire form BEFORE it is hashed and signed; the boundary then finds nothing
+    # to rewrite. Items carry no country field today; they go through too, so a future one cannot reopen this.
+    from src.api.country_wire import to_wire
+
+    items = [to_wire(it) for it in items]
+    dossier = to_wire(dossier) if dossier is not None else None
+    scope = to_wire(scope) if scope is not None else None
     leaves = [_leaf(it) for it in items]
     merkle_root = compute_merkle_root(leaves) if leaves else None
     manifest: dict = {
@@ -553,6 +608,8 @@ def build_manifest(
         manifest["scope"] = scope
     if listed is not None and any(int(v) for v in (listed.get("left_out") or {}).values()):
         manifest["left_out"] = {k: int(v) for k, v in listed["left_out"].items()}
+    if listed is not None and listed.get("filters"):
+        manifest["filters"] = dict(listed["filters"])  # row 1335: what narrowed the listed set, as the signer states it
     return manifest
 
 
@@ -589,6 +646,45 @@ def build_signed_bundle(
 def _same_count(stated: object, actual: int) -> bool:
     """A stated count equals ``actual`` only as a whole number: ``True`` or ``1.0`` is not a count (bool is an int)."""
     return type(stated) is int and stated == actual
+
+
+#: The verdict for a bundle written by a 0.6.0 build whose country codes were rewritten after signing (row 1263).
+SIGNED_BEFORE_ROW_1263 = (
+    "signature does not match as sent, but matches with its country codes in the form they were signed in: a known "
+    "fault of 0.6.0 dossier exports (row 1263), not by itself a sign of tampering; re-export and verify on 0.7.0"
+)
+
+
+def _codes_as_signed_before_row1263(payload):
+    """``payload`` with each wire-form country code (``FRA``) put back in the inside form a 0.6.0 build signed (``fr``).
+
+    The inverse of :func:`src.api.country_wire.to_wire` on the same fields; a value that is not a recognised code is
+    left as it is. Approximate: a code the wire form cannot give back (``uk`` sent as ``GBR``, ``int``) is read as the
+    usual alpha-2, so such a bundle gets the plain verdict. Used only to NAME the row 1263 fault, never to pass a bundle.
+    """
+    from src.api.country_wire import CODE_FIELDS, CODE_KEYED_FIELDS, CODE_LIST_FIELDS
+    from src.catalog.countries import country_payload_iso2
+
+    def code(v):
+        return (country_payload_iso2(v) or v) if isinstance(v, str) and len(v) == 3 and v.isascii() and v.isupper() else v
+
+    if isinstance(payload, dict):
+        out = {}
+        for k, v in payload.items():
+            if k in CODE_FIELDS and isinstance(v, str):
+                out[k] = code(v)
+            elif k in CODE_LIST_FIELDS and isinstance(v, list):
+                out[k] = [code(x) if isinstance(x, str) else
+                          ({**_codes_as_signed_before_row1263(x), "code": code(x["code"])} if isinstance(x, dict) and "code" in x
+                           else _codes_as_signed_before_row1263(x)) for x in v]
+            elif k in CODE_KEYED_FIELDS and isinstance(v, dict):
+                out[k] = {code(kk): vv for kk, vv in v.items()}
+            else:
+                out[k] = _codes_as_signed_before_row1263(v)
+        return out
+    if isinstance(payload, list):
+        return [_codes_as_signed_before_row1263(v) for v in payload]
+    return payload
 
 
 def verify_bundle(bundle: dict, *, trusted_public_key: str | None = None) -> tuple[bool, str]:
@@ -636,7 +732,24 @@ def verify_bundle(bundle: dict, *, trusted_public_key: str | None = None) -> tup
     except (KeyError, ValueError, TypeError):
         return False, "malformed signature or public key"
     except InvalidSignature:
-        return False, "signature does not match (manifest altered or wrong key)"
+        # Row 1263 (R1119): a bundle signed before the fix was signed over its country codes' inside form ("fr") and
+        # sent in their wire form ("FRA"). Checked again with the codes read back in the inside form; a match is named
+        # as that known fault, never passed: the bytes as presented are still not the bytes that were signed.
+        # Named only when the presented manifest is EXACTLY the wire form of what was signed: a code added beside its
+        # other spelling, or anything else changed, folds differently and gets the plain verdict.
+        mismatch = (False, "signature does not match (manifest altered or wrong key)")
+        try:
+            from src.api.country_wire import to_wire
+
+            as_signed = _codes_as_signed_before_row1263(manifest)
+            if to_wire(as_signed) != manifest:
+                return mismatch
+            pub.verify(bytes.fromhex(bundle["signature"]), canonical_bytes(as_signed))
+        except ImportError:  # an offline checker without the app's web layer: the plain verdict, never a traceback
+            return mismatch
+        except (InvalidSignature, KeyError, ValueError, TypeError):
+            return mismatch
+        return False, SIGNED_BEFORE_ROW_1263
 
     # 3. Row 1135 (R1078): the counts the manifest states must describe the items it carries. ``item_count`` has
     # always been written as the number of items, so a bundle made before this check still passes it (an altered

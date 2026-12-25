@@ -426,3 +426,201 @@ def test_the_restore_report_no_longer_lists_the_five_as_unmerged(tmp_path):
         assert name not in unmerged, f"{name} is still reported as unmerged"
         assert name in counts, f"{name} is not reported at all"
         assert counts[name]["new"] == 1, f"{name} did not report the row it carried"
+
+
+def _twins(s):
+    """Two watches the app lets a person save under one name, each with a firing of its own."""
+    for query, at in (("sahel", _T0), ("sahel drought", _T1)):
+        w = _watch(s, "Sahel coverage", query=query)
+        s.add(WatchMatch(watch_id=w.id, matched_at=at, n_articles=9, new_articles=4))
+
+
+def _fired(s) -> set[tuple[str, datetime]]:
+    by_id = {w.id: w.query for w in s.query(Watch)}
+    return {(by_id[m.watch_id], m.matched_at) for m in s.query(WatchMatch)}
+
+
+_EACH_ITS_OWN = {("sahel", _T0), ("sahel drought", _T1)}
+
+
+def test_two_watches_of_one_name_do_not_stop_an_import(tmp_path):
+    """The whole import stopped on "UNIQUE constraint failed: map_watches.old", into an empty library too."""
+    working = _merge(tmp_path, _twins)
+    with _corpus(working)() as s:
+        assert sorted(w.query for w in s.query(Watch)) == ["sahel", "sahel drought"]
+        assert _fired(s) == _EACH_ITS_OWN, "a firing was attached to the other watch of that name"
+
+
+def test_importing_the_two_watches_again_adds_nothing_and_reports_no_difference(tmp_path):
+    working = _merge(tmp_path, _twins)
+    counts, _ = merge_corpus(tmp_path / "inc.db", working, _BATCH_META)
+    assert counts["watches"]["new"] == 0 and counts["watch_matches"]["new"] == 0
+    assert counts["watches"]["conflict"] == 0, "each has its own query here already"
+    with _corpus(working)() as s:
+        assert s.query(Watch).count() == 2 and _fired(s) == _EACH_ITS_OWN
+
+
+def _named(working) -> tuple[list[str], set]:
+    with _corpus(working)() as s:
+        return sorted(w.query for w in s.query(Watch)), _fired(s)
+
+
+def test_the_two_watches_into_a_library_that_holds_them_too(tmp_path):
+    assert _named(_merge(tmp_path, _twins, _twins)) == (["sahel", "sahel drought"], _EACH_ITS_OWN)
+
+
+def test_a_watch_whose_name_two_local_watches_hold(tmp_path):
+    """The library that RECEIVES holds the pair. Its own query decides; with a query neither has, it is a third watch and its firings
+    are its own, never put under another watch."""
+    at = _T0 + timedelta(hours=1)
+
+    def incoming(query):
+        def add(s):
+            w = _watch(s, "Sahel coverage", query=query)
+            s.add(WatchMatch(watch_id=w.id, matched_at=at, n_articles=2, new_articles=2))
+        return add
+
+    def local(s):
+        _watch(s, "Sahel coverage", query="sahel")
+        _watch(s, "Sahel coverage", query="sahel drought")
+
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+    assert _named(_merge(tmp_path / "a", incoming("sahel drought"), local)) == (["sahel", "sahel drought"], {("sahel drought", at)})
+    other = _merge(tmp_path / "b", incoming("sahel floods"), local)
+    assert _named(other) == (["sahel", "sahel drought", "sahel floods"], {("sahel floods", at)})
+    counts, _ = merge_corpus(tmp_path / "b" / "inc.db", other, _BATCH_META)
+    assert counts["watches"]["new"] == 0 and counts["watch_matches"]["new"] == 0, "a second import adds nothing"
+
+
+def test_two_watches_of_one_name_and_one_query_stay_two_with_their_own_firings(tmp_path):
+    def alike(s):
+        for at in (_T0, _T1):
+            w = Watch(name="Sahel coverage", query="sahel", threshold=3, window_days=7, created_at=at)
+            s.add(w)
+            s.flush()
+            s.add(WatchMatch(watch_id=w.id, matched_at=at, n_articles=9, new_articles=4))
+
+    working = _merge(tmp_path, alike, lambda s: s.add(Watch(name="Sahel coverage", query="sahel", threshold=3, window_days=7)))
+    for _ in range(2):
+        with _corpus(working)() as s:
+            assert s.query(Watch).count() == 2
+            assert s.query(WatchMatch).count() == 2 and len({m.watch_id for m in s.query(WatchMatch)}) == 2
+        merge_corpus(tmp_path / "inc.db", working, _BATCH_META)
+
+
+def _saved(s, filters, *, name="Filtered search", threshold=0, fired=None):
+    w = Watch(name=name, query="", threshold=threshold, window_days=7, filters=filters)
+    s.add(w)
+    s.flush()
+    if fired:
+        s.add(WatchMatch(watch_id=w.id, matched_at=fired, n_articles=1, new_articles=1))
+
+
+def _held(working) -> list:
+    with _corpus(working)() as s:
+        return sorted((w.filters or "", w.threshold) for w in s.query(Watch))
+
+
+@pytest.mark.parametrize("incoming, local", [(("fr", "ar"), ("de",)), (("fr",), ("de", "es")), (("fr", "de"), ("de", "es"))])
+def test_saved_searches_of_one_name_that_differ_in_their_filters_all_stay(tmp_path, incoming, local):
+    """A search saved with filters only has no words, and is called "Filtered search" unless the person renames it."""
+    working = _merge(tmp_path, lambda s: [_saved(s, f) for f in incoming], lambda s: [_saved(s, f) for f in local])
+    assert _held(working) == [(f, 0) for f in sorted({*incoming, *local})]
+    merge_corpus(tmp_path / "inc.db", working, _BATCH_META)
+    assert _held(working) == [(f, 0) for f in sorted({*incoming, *local})]
+
+
+def test_a_watch_that_fires_is_never_taken_for_a_saved_search(tmp_path):
+    working = _merge(tmp_path, lambda s: (_saved(s, None, threshold=3, fired=_T0), _saved(s, None)), lambda s: _saved(s, None))
+    assert _held(working) == [("", 0), ("", 3)]
+    with _corpus(working)() as s:
+        assert s.get(Watch, s.query(WatchMatch).one().watch_id).threshold == 3
+
+
+def test_one_watch_a_side_that_differs_in_its_filters_is_reported(tmp_path):
+    working = _merge(tmp_path, lambda s: _saved(s, "fr"), lambda s: _saved(s, "de"))
+    counts, _ = merge_corpus(tmp_path / "inc.db", working, _BATCH_META)
+    assert _held(working) == [("de", 0)], "local wins, as ruled for one watch a side"
+    assert counts["watches"]["conflict"] == 1 and counts["watches"]["conflicts"][0]["filters_differ"] is True
+
+
+def test_a_saved_search_met_by_a_watch_that_fires_is_reported(tmp_path):
+    working = _merge(tmp_path, lambda s: _saved(s, None, threshold=3), lambda s: _saved(s, None))
+    counts, _ = merge_corpus(tmp_path / "inc.db", working, _BATCH_META)
+    assert counts["watches"]["conflict"] == 1 and counts["watches"]["conflicts"][0]["kind_differs"] is True
+
+
+def test_a_watch_whose_text_is_no_text_does_not_stop_the_import(tmp_path):
+    import sqlite3
+
+    def pair(s):
+        _watch(s, "Sahel coverage", query="a")
+        _watch(s, "Other", query="b")
+
+    _merge(tmp_path, pair)
+    con = sqlite3.connect(tmp_path / "inc.db")
+    con.execute("UPDATE watches SET query = CAST(x'5345ff' AS TEXT), name = 'New' WHERE name = 'Other'")
+    con.commit()
+    con.close()
+    counts, _ = merge_corpus(tmp_path / "inc.db", tmp_path / "live.db", _BATCH_META)
+    assert counts["watches"]["new"] == 1
+    con = sqlite3.connect(tmp_path / "inc.db")   # the same watch as one here, so the difference is listed
+    con.execute("UPDATE watches SET query = CAST(x'78ff' AS TEXT) WHERE name = 'Sahel coverage'")
+    con.commit()
+    con.close()
+    counts, _ = merge_corpus(tmp_path / "inc.db", tmp_path / "live.db", _BATCH_META)
+    assert counts["watches"]["conflicts"] == [{"name": "Sahel coverage", "incoming_query": "x\ufffd", "local_query": "a"}]
+
+
+def _crafted(tmp_path, column: str, rows) -> tuple[Path, Path]:
+    """A backup whose watches table no app made: ``id`` is no key and ``threshold`` has no type."""
+    import sqlite3
+
+    working = _merge(tmp_path, lambda s: _watch(s, "x"), lambda s: _saved(s, None, name="Sahel coverage"))
+    con = sqlite3.connect(tmp_path / "inc.db")
+    con.executescript(
+        "DROP TABLE watches; CREATE TABLE watches (id, name, query, " + column + ", window_days, enabled, created_at, last_evaluated_at,"
+        " last_matched_at, last_seen_ids, filters);"
+    )
+    con.executemany("INSERT INTO watches (id, name, query, threshold, window_days, enabled, created_at) VALUES (?, ?, '', ?, 7, 1, ?)", rows)
+    con.commit()
+    con.close()
+    return tmp_path / "inc.db", working
+
+
+@pytest.mark.parametrize("ids", [(1, 1), (None, 2), ("a", 2)])
+def test_a_backup_whose_watches_have_no_number_of_their_own_is_refused_in_words(tmp_path, ids):
+    from src.backup.merge import MergeError
+
+    inc, working = _crafted(tmp_path, "threshold", [(i, f"w{k}", 3, None) for k, i in enumerate(ids)])
+    with pytest.raises(MergeError, match="do not each have a number of their own"):
+        merge_corpus(inc, working, _BATCH_META)
+
+
+def test_a_backup_of_more_watches_than_a_person_makes_is_refused_in_words(tmp_path, monkeypatch):
+    from src.backup import merge
+
+    monkeypatch.setattr(merge, "_WATCHES_MAX", 1)
+    with pytest.raises(merge.MergeError, match="lists 2 watches, more than"):
+        _merge(tmp_path, _twins)
+
+
+def test_a_threshold_written_as_text_is_read_as_the_number_it_becomes(tmp_path):
+    rows = [(1, "Sahel coverage", "0", "2026-08-01 09:00:00"), (2, "Sahel coverage", "0", "2026-08-02 09:00:00")]
+    inc, working = _crafted(tmp_path, "threshold", rows)
+    for _ in range(2):
+        merge_corpus(inc, working, _BATCH_META)
+        with _corpus(working)() as s:
+            assert s.query(Watch).filter_by(name="Sahel coverage").count() == 2
+
+
+def test_an_id_map_that_cannot_choose_says_which_table_it_was(tmp_path):
+    import sqlite3
+
+    from src.backup.merge import MergeError, _build_map
+
+    con = sqlite3.connect(tmp_path / "x.db")
+    with pytest.raises(MergeError, match=r"matches two rows here \(articles\)"):
+        _build_map(con, "map_articles", "SELECT 1, 1 UNION ALL SELECT 1, 2")
+    con.close()

@@ -159,7 +159,7 @@ NOT_RECORDS: dict[str, dict[str, int]] = {
     # fixed sentences; nothing of the exception is stored, served or said (the log line goes through ``log_failure``). Row 1021
     # (R1104): _settle_library_at_start reads the same, and SQLite's error name and result code, to choose among the fixed
     # at-start refusals; it keeps nothing of the exception
-    "src/database/encrypt_tool.py": {"the caught exception 'exc' is used outside a scrubbing call": 6},
+    "src/database/encrypt_tool.py": {"the caught exception 'exc' is used outside a scrubbing call": 9},  # row 1505 adds three: a later store's refusal is said to the person only when it is one of three fixed sentences (_SAID_TO_THE_PERSON)
     "src/analytics/rollup_serve.py": {"the caught exception 'exc' is used outside a scrubbing call": 1},  # ``_library_replaced(exc)`` walks the exception's ``__cause__``/``__context__`` chain for the generation guard's class; it reads no text, stores nothing and logs nothing
     # RobotsUnavailable's own ``cause`` word, not an exception; and ``_carries_airplane_refusal(exc)`` (R620), which walks the exception's
     # ``__cause__``/``__context__``/``args``/``MaxRetryError.reason`` links for the guard's class: it reads no text, stores nothing and logs
@@ -183,6 +183,7 @@ NOT_RECORDS: dict[str, dict[str, int]] = {
         "the traceback module is imported": 1,
         "the caught exception 'exc' is used outside a scrubbing call": 2,
     },
+    "src/ingest/pdf_child.py": {"getattr reaches name, a way round the scan of the log calls": 1},  # a resource limit's name (RLIMIT_AS, RLIMIT_DATA)
     "src/ingest/fetch_release.py": {
         "getattr reaches name, a way round the scan of the log calls": 2,
         "a ** mapping handed to a log call can carry exc_info": 1,
@@ -192,7 +193,7 @@ NOT_RECORDS: dict[str, dict[str, int]] = {
     # of the exception the record carried; it stores the exception nowhere and writes the class name only
     "src/ingest/urllib3_log.py": {"sys.exc_info() reads the exception being handled": 3},
     "src/database/corpus_lease.py": {"the caught exception 'exc' is used outside a scrubbing call": 2},  # the lease-file warning names the exception CLASS only (type(exc).__name__), never its words
-    "src/safety/file_lock.py": {"the caught exception 'fault' is used outside a scrubbing call": 4},  # reads the errno of an OSError to tell a busy lock from a filesystem that cannot lock, a filesystem with no fsync from a failed one, and a folder that cannot be flushed from a failed flush (twice: the test and the errno name in the skip reason); its words are not used
+    "src/safety/file_lock.py": {"the caught exception 'fault' is used outside a scrubbing call": 5},  # reads the errno of an OSError to tell a busy lock from a filesystem that cannot lock, a filesystem with no fsync from a failed one, and a folder that cannot be flushed from a failed flush (twice: the test and the errno name in the skip reason); row 1063 reads a failed replace's Windows code to tell a held target (tried again) from any other failure (raised); its words are not used
     "src/utils/drive_flush.py": {"the caught exception 'fault' is used outside a scrubbing call": 2},  # row 1074: reads the errno of a refused F_FULLFSYNC to tell a filesystem that cannot from a failed flush (raised), and names the errno in the skip reason; its words are not used
     "src/safety/state_file.py": {"the caught exception 'fault' is used outside a scrubbing call": 1},  # rows 1028/1052/1053: reads the errno of a failed state-file read to tell unreadable bytes (EIO, moved aside) from a busy or refused file (left alone); its words are not used
     "src/backup/restore_claim.py": {"the caught exception 'fault' is used outside a scrubbing call": 1},  # row 619: hands the OSError to file_lock._contended, which reads its errno to tell another holder (busy) from a filesystem that cannot lock; its words are not used
@@ -202,7 +203,7 @@ NOT_RECORDS: dict[str, dict[str, int]] = {
     "src/wiki/lane_search.py": {"getattr reaches how, a way round the scan of the log calls": 1},
     "src/backup/runlog.py": {"getattr reaches attr, a way round the scan of the log calls": 1},
     "src/backup/folder_backup.py": {"the caught exception 'exc' is used outside a scrubbing call": 5},  # row 776: the temp file's create reads its errno and Windows code once (Windows C runtime errno, raised as _TempCreateRefused with the errno and a fixed sentence, never the words); R787: reads the errno of the OSError from placing one restored member to tell a name this system cannot hold (refused, that member only) from any other failure (raised); row 591 adds its Windows code (``getattr(exc, "winerror", None)``); row 629 reads both once, in ``_restore_copy``, and hands ``_is_name_error`` the two numbers, never the exception; and ``_place_new`` reads the errno of a failed hard link to tell a drive without hard links from any other failure (raised); its words are not used
-    "src/backup/staged_key.py": {"the caught exception 'exc' is used outside a scrubbing call": 3},  # R829 A, row 432: ``_seal_refusal``, the lock probe of a failed seal (``_held_now``) and the first read of ``disarm_staged`` (a lock is IN_USE, not "no database") read only the SQLite result code, to pick one of the module's fixed sentences; the words are read, stored and logged nowhere
+    "src/backup/staged_key.py": {"the caught exception 'exc' is used outside a scrubbing call": 4},  # R829 A, row 432: ``_seal_refusal``, the lock probe of a failed seal (``_held_now``) and the first read of ``disarm_staged`` (a lock is IN_USE, not "no database") read only the SQLite result code, to pick one of the module's fixed sentences; row 1190: ``seal_plaintext`` reads only ``SharedOpenRefused.cannot_tell`` (a bool) to pick IN_USE_HERE or NOT_PREPARED; the words are read, stored and logged nowhere
     "src/database/encrypt_segments.py": {"the caught exception 'why' is used outside a scrubbing call": 1,  # row 1081: a part the encrypt skips reads ``_Skip.reason``, one of the module's own fixed reason codes (raised from SegmentUnavailable.reason, itself a fixed code); never words
                                          "the caught exception 'exc' is used outside a scrubbing call": 1,  # re-raised as _Skip(exc.reason): SegmentUnavailable's fixed reason code only
                                          "the caught exception 'nr' is used outside a scrubbing call": 1},  # ReplacedNotRecorded carries the retired copy's name (``nr.retired``), which the encrypt then erases; its words are not used
@@ -212,6 +213,7 @@ NOT_RECORDS: dict[str, dict[str, int]] = {
                                      # filesystem that cannot lock (the run's own retry and the Delete's look); nothing of it is
                                      # kept, served or logged
                                      "the caught exception 'fault' is used outside a scrubbing call": 2},  # row 1048 (R1039): the same failure points as own_net's delete (opening the folder, the last look at the name, the unlink), said with ``strerror`` only, never the path
+    "src/api/control_lane.py": {"the caught exception 'exc' is used outside a scrubbing call": 1},  # row 1337: a control's own thread hands what the control raised to the request that waits for it (``Future.set_exception``), as anyio's shared threads do; read, stored and logged nowhere here
     "src/database/drive_pin.py": {"the caught exception 'exc' is used outside a scrubbing call": 2},  # row 390: reads whether a SQLite or DuckDB error says the connection is ALREADY closed (nothing left to close or delete) rather than not knowing (pinned); its words are stored and logged nowhere
     "src/safety/crypto_erase.py": {"the caught exception 'exc' is used outside a scrubbing call": 12},  # R798 (row 333): ``_absent`` reads the class and errno of a failed lstat or stat to tell "not there" from "could not be looked at", and ``_listing`` hands a failed listing to the R798 callback, which takes only its ``filename`` (the folder, for the report and a masked log line); its words are not used. Row 402: ``_copy_folder`` and ``_db_copies`` hand a copy folder that cannot be opened or listed through its handle to the same callback. Row 387: ``_listing`` (through the data folder's handle), ``_open_below`` and ``_fd_files`` hand a folder the walk cannot open or list to the same callback, rebuilt from its errno and path only. Row 378: ``_shaped_folder`` hands a shaped folder it cannot open or list to the same callback, rebuilt from its errno and path only. Row 380: ``_keys_walk_fd`` hands a keys folder it cannot list through its handle to the same callback, rebuilt from its errno and path only. Row 1238: ``_erase_audit_logs`` hands a log folder it cannot list through its handle to the same callback, rebuilt from its errno and path only
 }
@@ -921,7 +923,7 @@ _S5_CHAINED_RAISES: dict[str, int] = {
     "src/ai_layer/bench_batch.py": 2,
     "src/ai_layer/source_tags_job.py": 1,
     "src/ai_layer/triage_job.py": 1,
-    "src/analytics/ir_eval.py": 2,
+    "src/analytics/ir_eval.py": 3,
     "src/analytics/keyword_log_export.py": 3,
     "src/analytics/keyword_log_scan.py": 2,
     "src/analytics/watches.py": 1,
@@ -935,7 +937,7 @@ _S5_CHAINED_RAISES: dict[str, int] = {
     "src/llm/ollama.py": 11,  # +1 R671: _require_local_model wraps an unreadable /api/tags exactly as list_installed does (record_text)
     "src/llm/vllm_client.py": 7,  # +2 R688: server_kind chains the connection error when the server does not answer its /api/tags or /v1/models read
     # src/llm/vllm_lifecycle.py: 0 -- its one site (pip's unpack directory) now raises a fixed phrase "from None" and logs the detail
-    "src/reporting/evidence_scope.py": 2,  # row 1135: the query refusal moved from src/api/reporting.py; row 1214: the field-only parse refusal (both through search_query_http_error, row 1198; detail via http_detail)
+    "src/reporting/evidence_scope.py": 3,  # row 1135: the query refusal moved from src/api/reporting.py; row 1214: the field-only parse refusal; row 1223: the filtered read's query refusal (all through search_query_http_error, row 1198; detail via http_detail)
     "src/safety/crypto.py": 4,
     "src/safety/settings.py": 1,
     "src/services/duckduckgo.py": 1,

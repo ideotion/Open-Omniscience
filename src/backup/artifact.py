@@ -80,6 +80,15 @@ _STATE_FILES = (
     "calendar_feed_checks.json",
     "calendar_feed_imports.json",
 )
+#: Row 1487 (R1188): the members of ``_STATE_FILES`` that hold this computer's own choices: its connection and proxy, external
+#: discovery, public timestamping, automatic collection. A backup is foreign input, and the app reads such a file as saved
+#: settings when it has no row for them, so an import never places one (``merge.merge_side_files``).
+_SETTINGS_FILES = (
+    "app_settings.json",
+    "scheduler_settings.json",
+    "custody_settings.json",
+    "safety_settings.json",
+)
 _LOG_FILES = (
     "feed_preflight.jsonl",
     "field_test.jsonl",
@@ -927,6 +936,9 @@ def write_backup_v2(
     )
     tmp_dir = dest.parent / f".bak-build-{secrets.token_hex(6)}"
     tmp_dir.mkdir(parents=True, exist_ok=True)
+    from src.backup.stream_backup import write_owner_marker
+
+    write_owner_marker(tmp_dir)  # row 1497: a crash's leftover is offered for erasing only when it is known to be the app's
     try:
         zip_path, envelope = _build_backup_zip(
             tmp_dir, include_keys=include_keys, include_newsletters=include_newsletters
@@ -1453,10 +1465,11 @@ def seal_staged_members(staged: StagedArtifact, stage_a_timings: dict[str, float
         try:
             _seal_staged(staged.custody_path)
             _disarm_staged(staged.custody_path)
-        except staged_key.StagedSchemaRefused as exc:
+        except staged_key.StagedSchemaRefused:
             # Row 432: the custody log is refused and left out, the import goes on, in the words the merge uses when it
-            # refuses one itself (merge_custody); a damaged or unsealable one still stops the import, as before.
-            staged.custody_refused = record_text(exc)
+            # refuses one itself (merge_custody, row 1196: words that name the custody log); a damaged or unsealable one
+            # still stops the import, as before.
+            staged.custody_refused = staged_key.CUSTODY_REFUSED
             staged.custody_path.unlink(missing_ok=True)
             staged_key.forget(staged.custody_path)
             staged.custody_path = None

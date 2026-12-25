@@ -30,6 +30,9 @@ _ROOT = Path(__file__).resolve().parents[1]
 #: the signals uvicorn takes, and a handler anywhere else for either of them would take them back
 _TAKEN = {"SIGINT", "SIGTERM"}
 
+#: SIGIO is set by one module only, in a pool worker (row 1329): ignored, then the default action. uvicorn does not take it.
+_SIGIO_MODULE = "src/monitoring/parent_watch.py"
+
 #: THE ONE handler for SIGTERM outside uvicorn (0.5.1 item 41): ``src.api.database.install_stop_signal_cleanup``. It is installed BEFORE ``uvicorn.run``,
 #: so during serving uvicorn's capture has replaced it (the exemption's premise holds) and uvicorn puts it back and re-raises SIGTERM into it as it
 #: returns; the handler removes the backup route's plaintext snapshot, restores the default action and signals itself, so it never swallows the
@@ -170,7 +173,7 @@ def exemption_problems(sources: dict[str, str], pyproject: str) -> list[str]:
                 names = {c.value for c in ast.walk(loops[-1].iter) if isinstance(c, ast.Constant)} if loops else set()
                 if names != {"SIGHUP"}:
                     problems.append(f"{where}: install_signal_handlers registers {sorted(names) or 'an unknown set'}, not SIGHUP alone")
-            elif not (first & {"SIGHUP"}) and path != "src/api/main.py":
+            elif not (first & {"SIGHUP"}) and not (first == {"signal", "SIGIO"} and path == _SIGIO_MODULE) and path != "src/api/main.py":
                 problems.append(f"{where}: signal.signal with a handler this test cannot name")
     return problems
 

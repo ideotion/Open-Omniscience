@@ -1111,19 +1111,24 @@ def _keys_folder_files(live: Path) -> set[str]:
     return {p.name for p in folder.iterdir()} if folder.exists() else set()
 
 
+def _lone_ml() -> dict[str, bytes]:
+    """The half that is never whole alone: an Ed25519 custody key alone is (R1142, tests/test_custody_key_no_pq_half_row1304.py)."""
+    return {CUSTODY_ML: signing.seal_mldsa_key(*_FakeMldsa.generate_keypair(), SOURCE.encode())}
+
+
 def test_r811_a_lone_half_is_not_placed_and_the_report_says_what_it_means(tmp_path, monkeypatch):
     _pq(monkeypatch)
     _hold(monkeypatch, HERE)
-    staged, live = _stage(tmp_path, {CUSTODY_ED: _wrapped(Ed25519PrivateKey.generate(), SOURCE)}, SOURCE)
+    staged, live = _stage(tmp_path, _lone_ml(), SOURCE)
     out = merge.merge_side_files(staged)["keys"]
     assert out["lone_halves"] == 1, out
     assert out["not_placed"] == [
-        {"name": CUSTODY_ED, "reason": merge._KEY_PAIR_LONE, "reason_i18n": out["not_placed"][0]["reason_i18n"]}
+        {"name": CUSTODY_ML, "reason": merge._KEY_PAIR_LONE, "reason_i18n": out["not_placed"][0]["reason_i18n"]}
     ]
     assert out["restored"] == [] and out["kept_local"] == []
     notes = [n["note"] for n in out.get("notes", [])]
     assert len(notes) == 1 and notes[0].startswith(CUSTODY_PAIR_NOTE), notes
-    assert 'will show as "Signed by another installation"' in notes[0]
+    assert "cannot be checked here: key not restored" in notes[0] and "another installation" not in notes[0]  # R1142
     assert _keys_folder_files(live) == set(), "the restore never makes a key, nor places half of one"
 
 
@@ -1206,7 +1211,7 @@ def test_r811_the_import_report_says_what_a_missing_key_means(tmp_path, monkeypa
 
     _pq(monkeypatch)
     _hold(monkeypatch, HERE)
-    staged, _live = _stage(tmp_path, {CUSTODY_ED: _wrapped(Ed25519PrivateKey.generate(), SOURCE)}, SOURCE)
+    staged, _live = _stage(tmp_path, _lone_ml(), SOURCE)
     keys = merge.merge_side_files(staged)["keys"]
     md = render_import_report_markdown({"outcome": "ok", "side_files": {"keys": keys}})
     assert "## Signing keys not restored" in md and merge._KEY_PAIR_LONE in md

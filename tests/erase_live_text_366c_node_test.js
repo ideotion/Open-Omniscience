@@ -69,6 +69,24 @@ class El {
 const esc = (x) => String(x).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 const ESCAPED = (s) => esc(s);
 
+// Row 1288: the page's own map of why an app folder is kept, as the page declares it.
+function refusedMap(src) {
+  const at = src.indexOf("const _APP_FOLDER_REFUSED = {");
+  assert.ok(at >= 0, "_APP_FOLDER_REFUSED not found -- was it renamed?");
+  const end = src.indexOf("};", at);
+  return src.slice(at, end + 2);
+}
+function libraryMap(src) {   // row 1499
+  const at = src.indexOf("const _LIBRARY_LINES = {");
+  assert.ok(at >= 0, "_LIBRARY_LINES not found -- was it renamed?");
+  return src.slice(at, src.indexOf("};", at) + 2);
+}
+function oneLine(src, name) {   // R1208: a one-line const, as the page declares it
+  const m = src.match(new RegExp("const " + name + " = [^\\n]+"));
+  assert.ok(m, name + " not found -- was it renamed?");
+  return m[0];
+}
+
 function harness(byId) {
   const map = Object.assign({}, locale("en"));
   let lang = "en";
@@ -79,10 +97,12 @@ function harness(byId) {
   const window = { OOI18N, console: { warn() {} } };
   const document = { createElement: (tag) => new El(tag.toUpperCase()), getElementById: (id) => byId[id] || null };
   const names = ["_ooLiveWatch", "_ooLiveMark", "_ooLiveForeign", "_ooLiveDrop", "_ooLiveDraw", "_ooLiveTake", "ooLive", "ooLiveHtml",
-    "ooLiveRepaint", "_uninstallSel", "_panicScrubHtml", "_wipePageStorage", "_wipeHeaders", "panicWipe", "secureErase", "uninstallApp", "encryptCorpus"];
+    "ooLiveRepaint", "_uninstallSel", "_panicScrubHtml", "_wipePageStorage", "_wipeHeaders", "_uninstallLibraryParts", "panicWipe", "secureErase", "uninstallApp", "encryptCorpus"];
   const src = ["const _ooLiveNodes = new Set();", "let _ooLiveObs = null;", "let _panicPaint = null;", "let _panicScrubs = [];",
-    "const _atRestDoc = {};", ...names.map((n) => extractFrom(APP, n)),
-    "return { ooLiveRepaint, panicWipe, secureErase, uninstallApp, encryptCorpus };"].join("\n");
+    "const _atRestDoc = {};", refusedMap(APP), libraryMap(APP), 'let _uninstallLibPath = "";',
+    ...["_DATA_BUT_LIBRARY", "_LIBRARY_VENV", "_uninstallLibraryLeft", "_uninstallPlanUrl"].map((n) => oneLine(APP, n)), ...names.map((n) => extractFrom(APP, n)),
+    "const onUninstallMode = () => {};", "const shown = (p) => { _uninstallLibPath = p; };",
+    "return { shown, ooLiveRepaint, panicWipe, secureErase, uninstallApp, encryptCorpus };"].join("\n");
   const api = async (url) => { asked.requests.push(url); const a = answers[url.split("?")[0]]; if (a instanceof Error) throw a; return a; };
   const fns = new Function("window", "document", "console", "OOI18N", "$", "api", "ooServerText", "esc", "MutationObserver", "confirm",
     "prompt", "toast", "localStorage", "fmtNum", "humanBytes", "_fmtBytes", "_failMsg", "_terminalOverlay", "openUnifiedExport",
@@ -146,6 +166,7 @@ async function main() {
     const h = harness({ "uninstall-result": box, "uninstall-mode": { value: "minimal" } });
     h.switchTo("fr");
     h.type("UNINSTALL");
+    h.answer("/api/safety/uninstall/plan", { venv: "/app/.venv", venv_kept: null, app_folder_refused: null });
     h.answer("/api/safety/uninstall", { scheduled: true, note: "N" });
     await h.fns.uninstallApp();
     const fr = h.fr;
@@ -166,6 +187,33 @@ async function main() {
     assert.strictEqual(box.textContent, "Nothing to remove.");
     h.switchTo("fr");
     assert.strictEqual(box.textContent, h.fr["Nothing to remove."]);
+  }
+  // R1208: a wipe whose plan cannot be read, or whose library is no longer the one the box was ticked for, asks nothing and goes nowhere.
+  for (const plan of [new Error("down"), { library: { what: "erase", path: "/other.db", copies: [] } },
+    { library: { what: "not_erased", path: "/lib.db", copies: [] } }]) {
+    const box = new El("DIV");
+    const h = harness({ "uninstall-result": box, "uninstall-mode": { value: "secure" }, "uninstall-library": { checked: true } });
+    h.fns.shown("/lib.db");
+    h.answer("/api/safety/uninstall/plan", plan);
+    await h.fns.uninstallApp();
+    assert.deepStrictEqual([h.asked.confirm, h.asked.prompt], [[], []]);
+    assert.ok(!h.asked.requests.includes("/api/safety/uninstall"));
+    assert.ok(box.textContent.includes("Nothing was removed"), box.textContent);
+  }
+  // Row 1288: a plan with nothing to remove asks no confirm and says why, in the operator's language, following a switch.
+  {
+    const box = new El("DIV");
+    const h = harness({ "uninstall-result": box, "uninstall-mode": { value: "minimal" } });
+    h.switchTo("fr");
+    h.answer("/api/safety/uninstall/plan", { removable: false, venv: null, venv_kept: null, venv_link: null,
+      app_folder_refused: null, install_refused: { path: "/env/site-packages", why: "python_packages" } });
+    await h.fns.uninstallApp();
+    assert.strictEqual(h.asked.confirm.length, 0, "nothing would go: no confirm asks to go ahead");
+    assert.strictEqual(h.asked.prompt.length, 0);
+    assert.ok(box.textContent.startsWith(h.fr["Nothing will be removed."]), box.textContent);
+    assert.ok(box.textContent.includes("/env/site-packages") && box.textContent.includes("pip uninstall open-omniscience"), box.textContent);
+    h.switchTo("ja");
+    assert.ok(box.textContent.startsWith(locale("ja")["Nothing will be removed."]), "the reasons follow the switch");
   }
   // The corpus encryption message follows a switch.
   {

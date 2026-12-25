@@ -32,6 +32,7 @@ from src.database.models import Article, Base, Source
 from src.database.session import get_db
 from src.wiki import dump_index
 from tests._app_engine import app_sqlite_engine
+from tests.node_program import node_file
 
 _ROOT = Path(__file__).resolve().parent.parent
 
@@ -266,7 +267,7 @@ e.status = 422;
 e.detail = {{error: {json.dumps(QUERY_TOO_DEEP)}, code: "query_too_complex", i18n: true}};
 console.log(JSON.stringify({{refusal: _isExclusionsOnly(e), msg: _articleFailureMessage(e)}}));
 """
-    r = subprocess.run(["node", "-e", js], capture_output=True, text=True, encoding="utf-8", timeout=30)
+    r = subprocess.run(["node", node_file(js)], capture_output=True, text=True, encoding="utf-8", timeout=30)
     assert r.returncode == 0, r.stderr
     out = json.loads(r.stdout.strip())
     assert out == {"refusal": True, "msg": "T:" + QUERY_TOO_DEEP}, out

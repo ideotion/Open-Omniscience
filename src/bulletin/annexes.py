@@ -47,6 +47,7 @@ from typing import Any
 
 from src.bulletin.i18n import Translator
 from src.monitoring.secret_scrub import log_failure
+from src.utils.publish_day import shown_text
 
 _LOG = logging.getLogger(__name__)
 
@@ -262,7 +263,7 @@ def assign_refs(edition: dict) -> list[dict]:
                     "url": row.get("url"),
                     "source": (row.get("source") or {}).get("domain")
                     or (row.get("source") or {}).get("name"),
-                    "published_at": (row.get("asserted") or {}).get("published_at"),
+                    "published_at": shown_text(p) if (p := (row.get("asserted") or {}).get("published_at")) else None,
                     "cited_in": [],
                 }
             if where and where not in index[aid]["cited_in"]:
@@ -554,7 +555,7 @@ def article_markdown(
         "",
         "## " + T.t("What the source asserted"),
         "",
-        _md_kv(T, "Published", asserted.get("published_at")),
+        _md_kv(T, "Published", shown_text(p) if (p := asserted.get("published_at")) else None),
         _md_kv(T, "Byline", asserted.get("author")),
         _md_kv(T, "Declared language", asserted.get("language")),
         _md_kv(

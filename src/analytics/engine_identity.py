@@ -259,6 +259,10 @@ NOT_OUTPUT_AFFECTING: dict[str, str] = {
         "never changes one a pass writes"
     ),
     "src/services/duckduckgo.py": "imported by the services package; makes no call in a pass",
+    "src/utils/log_typed_text.py": (
+        "says a typed value in a log line by its length or its count (row 1241); services/duckduckgo.py imports it for its own log "
+        "lines and a pass calls neither, so a change here can make no indexed article stale"
+    ),
     "src/utils/logging_config.py": "log formatting only",
 }
 
@@ -266,6 +270,7 @@ NOT_OUTPUT_AFFECTING: dict[str, str] = {
 NOT_OUTPUT_AFFECTING_FILES: dict[str, str] = {
     "configs/keyword_baseline/": "baseline tags on keyword creation (see baseline.py above)",
     "audit/duckduckgo.log": "the services package's audit log, opened on import",
+    "oo.env": "where the data folder is (src/launch_env.py); it says where a pass writes, never what",
     # An editable install's own packaging records. importlib.metadata walks them when
     # this module asks for the ENGINE_DISTRIBUTIONS' versions; nothing extracts from them.
     "open_omniscience.egg-info/": "package metadata, read by importlib.metadata",

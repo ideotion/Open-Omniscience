@@ -1135,6 +1135,9 @@ class VolumeBackupManager:
                         # counter sweep, so the commit leaves it there behind the durable R22 marker.
                         counters_left_to_drain=defer_reindex(),
                     )
+                    from src.backup import own_net
+
+                    own_net.note_restore_checked(report, stopped=self._stop.is_set())  # row 1497: a queue's item is the queue's to note
                     # S6.2: an artifact that CARRIES the large public files puts them
                     # back once the corpus merge has committed -- after, because a
                     # placement is not undone by the merge aborting, and a restore that

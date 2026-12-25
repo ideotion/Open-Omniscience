@@ -82,6 +82,7 @@ from pathlib import Path
 from typing import Any
 
 from src.database import damage, library_generation, salvage
+from src.database.file_identity import places
 from src.jobs.background import BackgroundJob, Framed, JobContext, register_job
 from src.monitoring.secret_scrub import exception_text
 from src.utils.drive_flush import drive_flush
@@ -285,8 +286,10 @@ def _disarm() -> None:
 
 
 def corpus_path() -> Path | None:
+    """The library's real file. Row 1505: its name may be a link, and a switch made on the link would replace the link and leave the
+    damaged file, unencrypted if the library was, whole where it led."""
     path, _name = damage._file_paths(damage.FILE_CORPUS)
-    return path
+    return places(path)[-1] if path is not None else None
 
 
 def _salvage_target(target: Path, stamp: str) -> Path:

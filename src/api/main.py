@@ -33,8 +33,10 @@ import logging
 import mimetypes
 import os
 import re
+import sys
 import threading
 import time
+from collections.abc import Callable
 from contextlib import asynccontextmanager, suppress
 from datetime import UTC, datetime
 from importlib.metadata import PackageNotFoundError
@@ -53,7 +55,6 @@ from fastapi.responses import (
     HTMLResponse,
     PlainTextResponse,
     RedirectResponse,
-    StreamingResponse,
 )
 from fastapi.staticfiles import StaticFiles
 from prometheus_client import Counter, Gauge, Histogram, make_asgi_app
@@ -78,7 +79,6 @@ from src.api.search_filters import (
 )
 from src.api.search_refusal import refuse_query_limits, search_query_http_error
 from src.catalog.provenance import (
-    NEWSLETTER_DOMAINS,
     PROVENANCE_CLASSES,
     provenance_of,
 )
@@ -99,11 +99,13 @@ from src.monitoring.secret_scrub import (
 from src.paths import ERASED_WORDS, DataFolderErased
 from src.safety.state_file import BUSY_DETAIL as STATE_BUSY_WORDS
 from src.safety.state_file import StateFileUnavailable
-
-# Configure logging using shared config
 from src.utils.access_log import install_access_line_filter
 from src.utils.log_query_scrub import query_shape
+from src.utils.log_typed_text import text_said
 from src.utils.logging_config import setup_logging, uvicorn_log_config
+
+# Configure logging using shared config
+from src.utils.publish_day import shown_moment
 from src.utils.url_utils import fetched_host_fields, off_the_source_site
 from src.versioned.store import SWAPPING_WORDS, LaneSwapping
 
@@ -213,12 +215,72 @@ OPENING_FAILED_WORDS = "the database could not be opened: restart the app; the d
 _boot_open_stop = threading.Event()
 _boot_open_thread: threading.Thread | None = None
 
+#: Row 1285: held while the shutdown sets ``_boot_open_stop`` and while the upkeep says "started", so that line never follows the
+#: shutdown's. Nothing else goes under it: the shutdown takes it on the event loop's thread.
+_upkeep_say_lock = threading.Lock()
+
+
+class _UpkeepStopped(BaseException):  # noqa: N818 - a signal, not an error
+    """Row 1285: the shutdown began, so the startup upkeep ends at its next step instead of running (and logging) the rest while the
+    interpreter finalises. A ``BaseException``, so a step's own ``except Exception`` lets it through."""
+
+
+def _upkeep_gate() -> None:
+    """Row 1285: between two upkeep steps, end the upkeep once the shutdown began."""
+    if _boot_open_stop.is_set():
+        raise _UpkeepStopped
+
+
+def _stops_at_shutdown(upkeep: Callable[[], None]) -> Callable[[], None]:
+    """Row 1285: the upkeep ended by :func:`_upkeep_gate` says so in one line and returns, on whichever thread it runs."""
+
+    @functools.wraps(upkeep)
+    def run() -> None:
+        try:
+            upkeep()
+        except _UpkeepStopped:
+            _airplane_steps_of_a_stopped_upkeep()
+            if not sys.is_finalizing():
+                logger.info("the startup upkeep stopped at the shutdown; its remaining steps run at the next start")
+
+    return run
+
+
+def _airplane_steps_of_a_stopped_upkeep() -> None:
+    """Row 1285: the upkeep's two airplane steps, for an upkeep the shutdown stopped before it reached them, so a stop never skips an
+    airplane step: the socket guard is installed (idempotent) and, unless ``OO_NO_SCHEDULER=1`` (the processes that manage the kill
+    switch themselves), the kill switch is engaged, under the upkeep's own rule: never over an operator's crossing online since this
+    boot, never again when already engaged. Local only, no network. Never raises."""
+    try:
+        from src.ingest.airplane import install_airplane_socket_guard
+
+        install_airplane_socket_guard()
+    except Exception as exc:  # noqa: BLE001 - a shutdown-time step never raises
+        log_failure(logger, "could not install the airplane socket guard at a stopped upkeep", exc, level=logging.ERROR)
+    if os.getenv("OO_NO_SCHEDULER", "0") == "1":
+        return
+    try:
+        from src.ingest import activate_kill_switch, crossed_online_since_boot, kill_switch_active
+
+        if not kill_switch_active() and not crossed_online_since_boot():
+            activate_kill_switch()
+    except Exception as exc:  # noqa: BLE001 - a shutdown-time step never raises
+        log_failure(logger, "could not engage airplane mode at a stopped upkeep", exc, level=logging.WARNING)
+
+
 
 def _stop_background_open(timeout: float) -> threading.Thread | None:
     """For the shutdown (Opus read of #2695): ask the background open to stop at its next step and wait for it up to ``timeout``.
     Returns its thread when it is still running (the shutdown then closes the database to it), else None. Never raises."""
     try:
-        _boot_open_stop.set()
+        with _upkeep_say_lock:  # row 1285: an upkeep's "started" line is either said before this or not at all
+            _boot_open_stop.set()
+        try:
+            from src.api import boot_sequence
+
+            boot_sequence.stop()  # row 1285: the boot sequence runs no further step
+        except Exception:  # noqa: BLE001 - a shutdown step never raises  # nosec B110
+            pass
         t = _boot_open_thread
         if t is None or not t.is_alive():
             return None
@@ -226,6 +288,31 @@ def _stop_background_open(timeout: float) -> threading.Thread | None:
         return t if t.is_alive() else None
     except Exception:  # noqa: BLE001 - a shutdown step never raises
         return None
+
+
+#: Row 1285: the startup upkeep's daemon threads: the unlock's upkeep (``api/unlock._finish_unlock``), the background open that runs
+#: it after a plain or headless start (``oo-boot-open``, also waited for first, by ``_stop_background_open``) and the boot sequence
+#: the upkeep starts (``api/boot_sequence``).
+_UPKEEP_THREADS = ("oo-startup-upkeep", "oo-boot-open", "oo-boot-sequence")
+
+
+def _join_upkeep_threads(timeout: float) -> list[str]:
+    """For the shutdown (row 1285), after the stop is set: wait for the upkeep's threads to end at their next step, against ONE
+    deadline. A daemon thread still writing its log while the interpreter finalised could abort the process at exit (CPython's
+    "could not acquire lock for <stderr> at interpreter shutdown"). Returns the names still running. Never raises."""
+    left: list[str] = []
+    try:
+        deadline = time.monotonic() + max(0.0, timeout)
+        me = threading.current_thread()
+        for t in threading.enumerate():
+            if t is me or t.name not in _UPKEEP_THREADS:
+                continue
+            t.join(max(0.0, deadline - time.monotonic()))
+            if t.is_alive():
+                left.append(t.name)
+    except Exception:  # noqa: BLE001 - a shutdown step never raises  # nosec B110
+        pass
+    return left
 
 
 def _opening_gate_closed() -> bool:
@@ -480,18 +567,25 @@ def _refresh_segment_run_token(when: str) -> None:
 
 
 @_ends_the_check_wait
+@_stops_at_shutdown
 def _run_startup_upkeep() -> None:
     """The post-``init_db`` startup work (planner stats, error log, janitor, seeds,
     metrics, cache warm, airplane). Split out so the unlock path can run it in a
     background thread while the DB is already queryable. Every step is best-effort
-    and idempotent; phases are published for the unlock progress view."""
+    and idempotent; phases are published for the unlock progress view.
+
+    Row 1285: once the shutdown began, the upkeep ends at its next step (``_upkeep_gate``) and says so once. On its daemon thread it
+    used to run its remaining steps after the shutdown, each refused the database and logged with a traceback (and "started" after
+    "shut down cleanly"), and a thread writing to stderr while the interpreter finalised could abort the process at exit."""
     from src.api.startup_status import mark_phase
 
-    _arm_database_check()
+    _arm_database_check()  # first, before any stop check: once the upkeep has started, a check owed after an unclean end is written down
+    _upkeep_gate()
     # R742: stores left plaintext beside an encrypted library (an encryption whose later steps failed, before or after this fix)
     # are finished here, under the key just proven, in the background like the rest of the upkeep. A store that fails stays pending,
     # is logged by class, and the app stays usable; Settings and the doctor say which.
     _key = None
+    _upkeep_gate()
     try:
         from src.database.connect import get_passphrase
 
@@ -503,11 +597,14 @@ def _run_startup_upkeep() -> None:
             at_rest_state.finish_pending(_key)
     except Exception as exc:  # noqa: BLE001 - upkeep must never block startup
         log_failure(logger, "finishing the at-rest encryption of the other stores failed", exc, _key, level=logging.WARNING)
+    _upkeep_gate()
     _refresh_segment_run_token("start")
+    _upkeep_gate()
     mark_phase("refreshing search statistics")
     # Query-planner statistics (performance batch 2026-06-12): bounded ANALYZE
     # on first boot at a schema, PRAGMA optimize after — best-effort, never
     # blocks startup, and repeat boots are near-free.
+    _upkeep_gate()
     try:
         from src.database.maintenance import optimize_at_boot
         from src.database.session import engine as _engine
@@ -519,6 +616,7 @@ def _run_startup_upkeep() -> None:
     # init_db already bumped the epoch and marked the counters estimated (src/analytics/quarantine_transition.py),
     # so this runs here, after the store is queryable on the unlock path, rather than holding the store closed:
     # tens of seconds on a large store. Best-effort and idempotent; a failure keeps the counters marked estimated.
+    _upkeep_gate()
     try:
         from src.analytics.quarantine_transition import heal_r101_transition
         from src.database.session import engine as _r101_engine
@@ -526,6 +624,7 @@ def _run_startup_upkeep() -> None:
         heal_r101_transition(_r101_engine)
     except Exception as exc:  # noqa: BLE001 - upkeep must never block startup
         log_failure(logger, "R101 keyword counter recompute failed", exc, level=logging.WARNING)
+    _upkeep_gate()
     _say_leftover_copies()
     # The re-index BACKLOG, stated at boot (the mandatory guard on the 2026-07-29
     # option-(a) ruling). Since the merge no longer copies the incoming corpus's
@@ -533,6 +632,7 @@ def _run_startup_upkeep() -> None:
     # everywhere, but it trades a bounded staleness for an UNBOUNDED invisibility if
     # the backlog is ever lost. So it is said out loud once per boot, and a read
     # FAILURE is said too rather than passing for "nothing pending".
+    _upkeep_gate()
     try:
         from src.backup.merge import reindex_backlog
 
@@ -554,14 +654,17 @@ def _run_startup_upkeep() -> None:
         log_failure(logger, "re-index backlog check failed", exc, level=logging.WARNING)
     # R830 (row 408 PR 3): imported articles still queued for the junk screening (the app stopped before the background worker
     # reached them) are screened now, off the startup path; the worker yields to an import. OO_SCREENING_AUTOSTART=0 declines it.
+    _upkeep_gate()
     from src.analytics.screening_drain import kick_if_pending
 
     kick_if_pending()
     # Row 1085 (R1055): a confirmation of sample-checked articles the person started and did not stop resumes, off the startup path.
+    _upkeep_gate()
     from src.analytics.sample_confirm import resume_if_requested
 
     resume_if_requested()
     # Row 1093 (R1057): the search top lists are built in the background, idle only, from two minutes after this on.
+    _upkeep_gate()
     try:
         from src.database.fts_top import BUILDER as _top_lists
 
@@ -572,6 +675,7 @@ def _run_startup_upkeep() -> None:
     # R827 R7(a) / R830 stop rule (3): an import activation checked only on the tables it wrote, whose whole-file
     # check never ran (the process stopped first), is checked once here, read-only, in the background. A failure
     # names the run's safety copy as the state to return to, in the import dialog's last-run status.
+    _upkeep_gate()
     try:
         from src.backup.merge import unverified_activation
 
@@ -587,14 +691,18 @@ def _run_startup_upkeep() -> None:
         log_failure(logger, "could not start the owed whole-file check of the corpus", exc, level=logging.WARNING)
 
     # Rolling WARNING+ error log (the debug bundle's heart) — best-effort.
+    _upkeep_gate()
     try:
         from src.monitoring.errorlog import install as _install_errorlog
+        from src.monitoring.errorlog import tidy_records as _tidy_error_log
 
         _install_errorlog()
+        _tidy_error_log()
     except Exception as exc:  # noqa: BLE001 - logging must never block startup
         log_failure(logger, "could not install the error-log handler", exc, level=logging.WARNING)
     # Slow-query listener (recursive-augmentation log #3) — records statements slower
     # than OO_SLOW_QUERY_MS into a bounded ring buffer; SQL shape only, best-effort.
+    _upkeep_gate()
     try:
         from src.database.session import engine as _sq_engine
         from src.monitoring.slowquery import install as _install_slowquery
@@ -603,6 +711,7 @@ def _run_startup_upkeep() -> None:
     except Exception as exc:  # noqa: BLE001 - instrumentation must never block startup
         log_failure(logger, "could not install the slow-query listener", exc, level=logging.WARNING)
     # Reclaim staging dirs orphaned by a crashed restore (DB-reliability batch).
+    _upkeep_gate()
     try:
         from src.backup.artifact import cleanup_stale_staging
 
@@ -614,6 +723,7 @@ def _run_startup_upkeep() -> None:
     # R799 (row 338): a plaintext snapshot's private folder a crash left in the data folder (and beside the library when that sits
     # inside it) is removed, only under the conditions the sweep lists; anything else with its name start is logged, masked, and
     # left. One changed in the last minutes is left for the off-peak sweep (src/scheduler/maintenance.py), which runs it again.
+    _upkeep_gate()
     try:
         from src.api.unlock import main_db_path as _snap_db_path
         from src.database.connect import sweep_snapshot_leftovers
@@ -629,16 +739,18 @@ def _run_startup_upkeep() -> None:
     # for aged pre-restore-*.db safety-net snapshots, but an instance that
     # restarts occasionally may not accumulate much scheduler idle time before
     # the next restart -- sweep once at boot too, beside the janitor above.
+    _upkeep_gate()
     try:
         from src.backup.merge import prune_pre_restore_snapshots_by_age
 
-        _removed = prune_pre_restore_snapshots_by_age()
+        _removed = prune_pre_restore_snapshots_by_age(overwrite=False)  # row 1497: a start never waits for an overwrite
         if _removed:
             logger.info(f"pruned {len(_removed)} aged pre-restore snapshot(s)")
     except Exception as exc:  # noqa: BLE001 - the janitor must never block startup
         log_failure(logger, "pre-restore snapshot age sweep failed", exc, level=logging.WARNING)
     # Bundled initial super-groups (maintainer-ruled 2026-06-11): created only
     # where missing; the user's own curation always wins. Offline, best-effort.
+    _upkeep_gate()
     try:
         from src.analytics.supergroup_seed import seed_supergroups
 
@@ -654,6 +766,7 @@ def _run_startup_upkeep() -> None:
     # EVERY unlock, and the seed is idempotent (dedup by domain), so it fills the
     # ~3,200-source catalog once and is near-free on later boots. Data collection is
     # the heart of the project — it must have sources. Gated by OO_AUTOSEED.
+    _upkeep_gate()
     if os.getenv("OO_AUTOSEED", "1") != "0":
         from src.api.startup_status import mark_phase as _mp
 
@@ -716,6 +829,7 @@ def _run_startup_upkeep() -> None:
     # by an imported history on its own (rule 12 = b). Every change is kept in a revert
     # record. Not gated by OO_AUTOSEED: it is a reconciliation of history, not a seed;
     # OO_QUALIFICATION_AUTO_REPAIR=0 (set only by the test conftest) switches it off.
+    _upkeep_gate()
     try:
         from src.catalog.qualification_integrity import auto_repair_inversions
 
@@ -730,6 +844,7 @@ def _run_startup_upkeep() -> None:
     # The inversions that repair leaves (a verdict measured here that an imported history disagrees
     # with) are listed for an EARLY LOCAL RE-CHECK: the qualification pass takes them ahead of its
     # ordinary queue, within its own budget. Changes no verdict; local database only.
+    _upkeep_gate()
     try:
         from src.catalog.qualification_integrity import flag_inversions_for_recheck
 
@@ -738,6 +853,7 @@ def _run_startup_upkeep() -> None:
             logger.info("%d source(s) flagged for an early local re-check.", flagged["flagged"])
     except Exception as exc:  # noqa: BLE001 - an ordering hint that could not be written never blocks startup
         log_failure(logger, "could not flag qualification inversions for re-check at startup", exc, level=logging.WARNING)
+    _upkeep_gate()
     try:
         from src.api.startup_status import mark_phase as _mp
 
@@ -756,6 +872,7 @@ def _run_startup_upkeep() -> None:
     # background thread — the SAME local DB read, just moved off the user's first click.
     # Non-blocking, best-effort, zero network. Gated by OO_NO_SCHEDULER so tests/headless
     # setups (which run synchronously and manage their own state) skip the bg thread.
+    _upkeep_gate()
     if os.getenv("OO_NO_SCHEDULER", "0") != "1":
         import threading
 
@@ -766,7 +883,10 @@ def _run_startup_upkeep() -> None:
                 with session_scope() as session:  # own session: created inside the thread
                     warm_cache(session)
             except Exception as exc:  # noqa: BLE001 - a cache warm must never affect the app
-                log_failure(logger, "boot-time insights cache warm failed", exc, level=logging.WARNING)
+                if not _boot_open_stop.is_set():
+                    log_failure(logger, "boot-time insights cache warm failed", exc, level=logging.WARNING)
+                elif not sys.is_finalizing():  # row 1285: ended by the shutdown: the class only, no traceback
+                    logger.info("boot-time insights cache warm ended during the shutdown (%s)", type(exc).__name__)
 
         # The warm-up, the rollup's first build and the re-index resume run one after the other
         # in this one thread (diagnostics cause C: all three at once got the process killed).
@@ -795,6 +915,8 @@ def _run_startup_upkeep() -> None:
     # costs nothing during collection. It is installed whatever OO_NO_SCHEDULER says
     # (R646): a headless instance an operator later takes offline needs it as much as a
     # desktop one, and OO_AIRPLANE_SOCKET_GUARD=0 is the only switch that leaves it out.
+    # Row 1285: no stop check before these two steps (an upkeep stopped earlier runs them in ``_stops_at_shutdown``): a stop never
+    # skips an airplane step.
     try:
         from src.ingest.airplane import install_airplane_socket_guard
 
@@ -805,7 +927,11 @@ def _run_startup_upkeep() -> None:
     # manage the kill switch themselves, are untouched.
     if os.getenv("OO_NO_SCHEDULER", "0") != "1":
         try:
-            from src.ingest import activate_kill_switch, crossed_online_since_boot, kill_switch_active
+            from src.ingest import (
+                activate_kill_switch,
+                crossed_online_since_boot,
+                kill_switch_active,
+            )
 
             if kill_switch_active():
                 # Row 1026 (R1050): already engaged (the unlock path engages it synchronously before this upkeep). Engaging it
@@ -857,10 +983,13 @@ def _run_startup_upkeep() -> None:
 
     # The seeding above parsed each catalogue once and kept the parse for the second seed of a plaintext launch; it is not
     # kept for the life of the server (later reads parse as they always did).
+    _upkeep_gate()
     from src.ingest.seed_sources import forget_parsed_catalogues
 
     forget_parsed_catalogues()
-    logger.info(f"Open Omniscience API {APP_VERSION} started")
+    with _upkeep_say_lock:  # row 1285: never after the shutdown's "shut down cleanly"
+        _upkeep_gate()
+        logger.info(f"Open Omniscience API {APP_VERSION} started")
 
 
 @asynccontextmanager
@@ -901,6 +1030,12 @@ async def lifespan(app: FastAPI):
         log_failure(logger, "could not reset the shutdown's job refusal", exc, level=logging.WARNING)
     # Row 1076: a stop an earlier lifespan of this process set (its shutdown) never reaches this start's upkeep.
     _boot_open_stop.clear()
+    try:
+        from src.api import boot_sequence as _boot_sequence
+
+        _boot_sequence.allow()  # row 1285: likewise for the boot sequence's stop
+    except Exception as exc:  # noqa: BLE001 - never blocks a start
+        log_failure(logger, "could not reset the boot sequence's stop", exc, level=logging.WARNING)
     # Row 840: the same for the download retries' timers, which a process on its way out no longer starts.
     try:
         from src.ingest.download_retry import allow_retry_timers
@@ -932,6 +1067,16 @@ async def lifespan(app: FastAPI):
         guard_process()
     except Exception as exc:  # noqa: BLE001 - a guard that cannot be engaged never blocks startup; the boot record says so
         log_failure(logger, "could not engage the core-dump guard", exc, level=logging.DEBUG)
+    # Row 1255: the same for the api log's clean-up (row 1237), for a server that was not started by ``_serve``, before any request.
+    try:
+        from src.utils.log_query_scrub import STATE as _log_scrub_state
+
+        if _log_scrub_state.get("done") is None:
+            from src.utils.logging_config import scrub_api_log_for_server
+
+            scrub_api_log_for_server()
+    except Exception as exc:  # noqa: BLE001 - the clean-up never blocks startup; the next start tries again
+        log_failure(logger, "could not clean past search text out of the api log", exc)
     # The take of the passphrases out of the environment happens at the first import of ``connect``: it has to come before the boot
     # record reads its outcome and before any child (the kernel-log read below) inherits the environment. Importing this module opens
     # no store (a test pins it: an open here would delete the leftover ``-wal`` the boot record is about to read), so this line is the
@@ -978,15 +1123,23 @@ async def lifespan(app: FastAPI):
         # Never "stop using disposable VMs" — only how to keep the corpus.
         _persist = data_dir_persistence()
         if _persist.get("at_risk") is True:
-            logger.warning("data-dir persistence: %s", _persist.get("note"))
+            from src.utils.log_typed_scrub import PERSISTENCE_SAID
+
+            logger.warning("data-dir persistence: %s", PERSISTENCE_SAID.decode())  # row 1241: never the folder's path
         # R711: a data folder shared with other files (a home folder, a drive root...) is said at every start; both pages show
         # it too (data-volume.js), because an emergency wipe there removes only the app's own files.
         from src.paths import data_dir as _scope_dir
         from src.safety.data_scope import startup_warning
 
         _scope_note = startup_warning(_scope_dir())
+        from src.paths import LAUNCH as _launch
+        from src.utils.log_typed_scrub import LEFT_ASIDE_SAID, SCOPE_SAID
+
+        # row 1241: these lines never carry a folder's path; the pages name the folders
         if _scope_note:
-            logger.warning("data folder: %s", _scope_note)
+            logger.warning("data folder: %s", SCOPE_SAID.decode())
+        if _launch.state == "two-libraries":
+            logger.warning("data folder: %s", LEFT_ASIDE_SAID.decode())
     except Exception as exc:  # noqa: BLE001 - forensics must never block startup
         log_failure(logger, "could not stamp the session sentinel", exc, level=logging.WARNING)
 
@@ -1104,6 +1257,14 @@ async def lifespan(app: FastAPI):
     except Exception as exc:  # noqa: BLE001 - best-effort shutdown
         log_failure(logger, "Error stopping the download retries on shutdown", exc, level=logging.WARNING)
 
+    # Row 1341: a feed being read is let go now, so the scheduler's stop below does not wait for it.
+    try:
+        from src.ingest.feed_reader import stop_all as _stop_feed_readers
+
+        _stop_feed_readers()
+    except Exception as exc:  # noqa: BLE001 - best-effort shutdown
+        log_failure(logger, "Error ending the feed readers on shutdown", exc, level=logging.WARNING)
+
     # Stop the scheduler thread cleanly if it is running (no-op otherwise). A pending
     # resume is retired FIRST, so its watcher cannot start collection again on a
     # process that is going down (SCHED-1).
@@ -1114,6 +1275,10 @@ async def lifespan(app: FastAPI):
         get_scheduler().stop()
     except Exception as exc:  # noqa: BLE001 - best-effort shutdown
         log_failure(logger, "Error stopping scheduler on shutdown", exc, level=logging.WARNING)
+    try:  # again: a feed whose download was in flight above can have started a reader since
+        _stop_feed_readers()
+    except Exception as exc:  # noqa: BLE001 - best-effort shutdown
+        log_failure(logger, "Error ending the feed readers on shutdown", exc, level=logging.WARNING)
     _stop_database_check()
     try:
         from src.scheduler.offline_maintenance import stop as _stop_offline_maintenance
@@ -1174,6 +1339,15 @@ async def lifespan(app: FastAPI):
         stop_forkserver()
     except Exception as exc:  # noqa: BLE001 - best-effort shutdown
         log_failure(logger, "Error ending the re-index worker processes on shutdown", exc, level=logging.WARNING)
+    # Row 1285: the startup upkeep (an unlock's, or the background open's) and the boot sequence were told to stop with the background
+    # open (their next step does not start) and their long steps by the stops above (the check, the index build, the top lists, the
+    # repair, the jobs); they are waited for here, up to 10 s more, while the database is still open to them, so none is still logging
+    # when the interpreter finalises. Here rather than first, so those stops have already reached their steps: the wait costs nothing
+    # when no upkeep runs, and the full 10 s only when a step with no stop of its own (the cache warm-up, the rollup's first build,
+    # the first catalogue seed, the background open's init_db) is still running. One still running is closed to the database below.
+    _upkeep_left = _join_upkeep_threads(10.0)
+    if _upkeep_left:
+        logger.warning("startup upkeep still running at the shutdown disposal: %s", ", ".join(_upkeep_left))
     # A job past the deadline keeps its thread, and the disposal below would not stop it writing: the pool opens a fresh connection on
     # its next checkout. From here on the database is closed to jobs (those threads by name, any job thread, their helper threads and
     # the manual collection pass), whatever the wait found, even if the wait itself failed (R689).
@@ -1299,7 +1473,16 @@ metrics_app = make_asgi_app()
 app.mount("/metrics", metrics_app)
 
 # Rate limiter setup
-from src.api.export_slots import ExportCutLayer  # row 798, registered with the middlewares below
+from src.api.cross_site import refuse_cross_site_get
+from src.api.export_slots import (
+    ARTICLES,
+    ExportCutLayer,
+    ExportSlot,
+    HeldFile,
+    Reader,
+    export_reader,
+    export_slot,
+)  # row 798, registered with the middlewares below
 from src.api.ratelimit import limiter
 
 app.state.limiter = limiter
@@ -1409,7 +1592,9 @@ async def _host_header_guard(request: Request, call_next):
 # CSP backstop, anti-clickjacking, nosniff) to every response. The swagger docs (/docs, /redoc), when OO_API_DOCS=1 brings them
 # back, load assets from a CDN, so then (and only then) they are exempt from the strict CSP (they render no ingested content).
 _STATE_CHANGING = {"POST", "PUT", "PATCH", "DELETE"}
-from src.api import action_token as _action_token  # noqa: E402  row 1078 (R1037): the token every state-changing request carries
+from src.api import (
+    action_token as _action_token,  # noqa: E402  row 1078 (R1037): the token every state-changing request carries
+)
 
 _DEFAULT_PORTS = {"http": 80, "https": 443}
 _CSP = (
@@ -1509,6 +1694,9 @@ async def csrf_and_security_headers(request: Request, call_next):
     # same port as the Host header), refuse. Requests with no Origin/Referer (CLI,
     # same-origin server-side) pass this first check, and then need the per-start token like every other (row 1078).
     if request.method in _STATE_CHANGING:
+        from src.ingest import note_request_arrival
+
+        note_request_arrival()  # row 1337: a request to go online that then waits loses to an airplane press made meanwhile
         # A header that is PRESENT but names no host is a browser telling us it will not say where the request came
         # from: ``Origin: null`` (a sandboxed iframe, a ``file://`` page, a redirect across origins) parses to no
         # hostname, and the old test (``host is not None``) read that as "no Origin sent" and let it through. Only an
@@ -1613,6 +1801,14 @@ async def health_check():
         if _log_scrub.get("left"):
             # Row 1237 (R1111): past search text could not be removed from these api log files; said, never claimed done.
             out["api_log_query_text_left"] = list(_log_scrub["left"])
+    except Exception:  # noqa: BLE001 - health never fails on this question
+        pass
+    try:
+        from src.utils.log_typed_scrub import STATE as _typed_scrub
+
+        if _typed_scrub.get("left"):
+            # Row 1241 (R1131): past typed text could not be removed from these log files; said, never claimed done.
+            out["log_typed_text_left"] = list(_typed_scrub["left"])
     except Exception:  # noqa: BLE001 - health never fails on this question
         pass
     return out
@@ -2053,34 +2249,45 @@ def _validate_date(value: str | None, field_name: str) -> None:
             ) from None
 
 
-def _provenance_filter(session, provenance: str):
-    """A SQLAlchemy condition on Article for one content-provenance class, or None.
+def _provenance_sources(session, provenance: str) -> list[int]:
+    """The sources that decide the class ``provenance``: those of it, or for ``web`` those of every OTHER class.
 
-    Provenance is derived from the SOURCE (domain + type), so this is a source-level
-    filter -- it never reads the encrypted article rows (no codec-column-order decrypt
-    trap). ``wikipedia``/``newsletter``/``statistics`` select the sources in that class;
-    ``web`` is the catch-all (every source that is none of the above, plus source-less
-    articles, matching ``provenance_of(None) == "web"``).
+    ``provenance_of`` classifies, as it does for the label each listed article carries, so the filter and the label
+    cannot disagree (row 1335: "Cited sources", law and hazard matched no branch here, so the filter was dropped and
+    the list showed every article). The query only leaves out rows that are plainly web; it is wider than the classes
+    on purpose (any ``.local`` name, any type containing a class word, any character outside plain ASCII).
     """
-    from sqlalchemy import false, func, or_
+    from sqlalchemy import or_
 
-    from src.catalog.provenance import NEWSLETTER, STATISTICS, WEB, WIKIPEDIA
+    from src.catalog.provenance import WEB
 
-    wiki = or_(Source.domain == "wikipedia.org", Source.domain.ilike("%.wikipedia.org"))
-    news = func.lower(Source.domain).in_(sorted(NEWSLETTER_DOMAINS))
-    stats = func.lower(Source.source_type) == STATISTICS
+    maybe = or_(
+        Source.domain.ilike("%wikipedia.org%"), Source.domain.ilike("%.local%"),
+        *(Source.source_type.ilike(f"%{word}%") for word in ("statistics", "cited", "law", "legal", "ip", "hazard")),
+        Source.domain.op("GLOB")("*[^ -~]*"), Source.source_type.op("GLOB")("*[^ -~]*"),
+    )
+    classes = ((sid, provenance_of(domain, kind))
+               for sid, domain, kind in session.query(Source.id, Source.domain, Source.source_type).filter(maybe))
+    return [sid for sid, cls in classes if (cls != WEB if provenance == WEB else cls == provenance)]
 
+
+def _provenance_filter(session, provenance: str):
+    """A SQLAlchemy condition on Article for one content-provenance class.
+
+    A source-level filter: it never reads the encrypted article rows (no codec-column-order decrypt trap). ``web`` is
+    every source that is none of the other classes, plus source-less articles (``provenance_of(None) == "web"``).
+    """
+    import json
+
+    from sqlalchemy import func, or_, select
+
+    from src.catalog.provenance import WEB
+
+    # one bound JSON value, not one bind per source: the cited class alone can pass SQLite's bind limit
+    ids = select(func.json_each(json.dumps(_provenance_sources(session, provenance))).table_valued("value").c.value)
     if provenance == WEB:
-        special = [sid for (sid,) in session.query(Source.id).filter(or_(wiki, news, stats))]
-        if not special:
-            return None  # every source is web -> no narrowing
-        return or_(Article.source_id.is_(None), Article.source_id.notin_(special))
-
-    cond = {WIKIPEDIA: wiki, NEWSLETTER: news, STATISTICS: stats}.get(provenance)
-    if cond is None:
-        return None
-    ids = [sid for (sid,) in session.query(Source.id).filter(cond)]
-    return Article.source_id.in_(ids) if ids else false()
+        return or_(Article.source_id.is_(None), Article.source_id.notin_(ids))
+    return Article.source_id.in_(ids)
 
 
 def _structured_filters(
@@ -2104,9 +2311,7 @@ def _structured_filters(
     filters: list = []
 
     if provenance:
-        cond = _provenance_filter(session, provenance)
-        if cond is not None:
-            filters.append(cond)
+        filters.append(_provenance_filter(session, provenance))
 
     if source_type:
         # Slice by the raw content-provenance CHANNEL asserted on the source
@@ -3922,8 +4127,13 @@ def export_articles(  # plain def -> threadpool (S2.5): export uses limit=None, 
     ui_lang: str | None = None,
     sense: list[str] | None = Query(None),
     literal_cap: bool = True,
+    # Row 1337: with one slot, another site's page could keep the person's own export out. First, so that refusing it waits for no thread.
+    _here: None = Depends(refuse_cross_site_get),
     adv: AdvancedSearch = Depends(advanced_search_params),
+    # Row 1337: one at a time, claimed BEFORE the session (a refused request never takes a connection), and ended when its reader has gone.
+    slot: ExportSlot = Depends(export_slot(ARTICLES)),
     db: Session = Depends(get_db),
+    reader: Reader = Depends(export_reader),
 ):
     """
     Export articles in CSV or JSON format with advanced filters.
@@ -3988,6 +4198,7 @@ def export_articles(  # plain def -> threadpool (S2.5): export uses limit=None, 
     export_capped: dict = {}  # R864: filled when more articles match than the search ranks
     export_cov: dict = {}  # R1044: filled when segment files were searched
     export_exact_total: int | None = None  # row 1137 (R1080): the "Matches Total" column, empty when not known
+    reader.reads_from(db.connection().connection.driver_connection)
     ids_cut = False  # row 1137: an explicit id set longer than the export's bound
 
     if ids:
@@ -4012,6 +4223,9 @@ def export_articles(  # plain def -> threadpool (S2.5): export uses limit=None, 
             )
         }
         articles = [by_id[i] for i in id_list if i in by_id]
+        if provenance:  # row 1335: the list narrows a fixed set by the "Show" choice, so its file does too
+            articles = [a for a in articles if provenance_of(
+                a.source.domain if a.source else None, a.source.source_type if a.source else None) == provenance]
         # Row 1137 (R1080): an id set past the bound is cut (the file holds its first 1000 entries: a cap applied, unless
         # every entry past the bound repeats one already in); the file is the whole set only when nothing was cut and no
         # segment file exists (this path reads the main file only, so a set's articles in a part would be missing from
@@ -4122,7 +4336,7 @@ def export_articles(  # plain def -> threadpool (S2.5): export uses limit=None, 
         )
         cap_applied = "true" if file_capped else "false"
         matches_total = "" if export_exact_total is None else str(export_exact_total)
-        for a in articles:
+        for a in reader.each(articles):
             writer.writerow(
                 [
                     a.id,
@@ -4130,7 +4344,7 @@ def export_articles(  # plain def -> threadpool (S2.5): export uses limit=None, 
                     _c(a.url or ""),
                     _c(a.canonical_url or ""),
                     _c(a.source.name if a.source else ""),
-                    a.published_at.isoformat() if a.published_at else "",
+                    shown_moment(a.published_at) or "",
                     _c(a.language or ""),
                     _c(a.content or ""),
                     _c(a.hash or ""),
@@ -4142,12 +4356,16 @@ def export_articles(  # plain def -> threadpool (S2.5): export uses limit=None, 
             )
         from src.utils.export_envelope import envelope_headers
 
-        return StreamingResponse(
-            iter([stream.getvalue()]),
+        return HeldFile(
+            stream.getvalue().encode("utf-8"),
             media_type="text/csv",
             headers={
                 # R1080: a capped file says so in its name too.
                 "Content-Disposition": "attachment; filename=" + ("articles-capped.csv" if file_capped else "articles.csv"),
+                # Row 1259: the two columns' values on every response, so a file with no row (a filter that left none of the
+                # capped candidates) still says it, beside its name. Never a row of its own: a row reads as an article.
+                "X-OO-Cap-Applied": cap_applied,
+                "X-OO-Matches-Total": matches_total,
                 # Versioned export contract (WP2/RM-15): provenance travels as
                 # headers so the CSV body stays plain columns.
                 **envelope_headers(kind="articles", query=envelope_query),
@@ -4172,7 +4390,7 @@ def export_articles(  # plain def -> threadpool (S2.5): export uses limit=None, 
             "url": a.url,
             "canonical_url": a.canonical_url,
             "source": _source_label(a.source.name, a.source.domain) if a.source else "Unknown",
-            "published_at": a.published_at.isoformat() if a.published_at else None,
+            "published_at": shown_moment(a.published_at),
             **feed_date_fields(a.published_at, a.feed_entry_published_at),
             "language": a.language,
             "content": a.content,
@@ -4180,14 +4398,14 @@ def export_articles(  # plain def -> threadpool (S2.5): export uses limit=None, 
             # Queue item 61: where the page was fetched from, after its redirects (null when not recorded).
             "fetched_host": a.fetched_host,
         }
-        for a in articles
+        for a in reader.each(articles)
     ]
     body = envelope(kind="articles", query=envelope_query, count=len(rows), payload=rows)
     body["ordering"] = ordering
     if cap_note:
         body["candidate_cap"] = export_capped["cap"]
         body["cap_note"] = cap_note
-    return JSONResponse(content=body)
+    return HeldFile(bytes(JSONResponse(content=body).body), media_type="application/json")
 
 
 @app.get("/api/articles/{article_id}/view", response_class=HTMLResponse)
@@ -4225,6 +4443,16 @@ def view_article(request: Request, article_id: int, db: Session = Depends(get_db
     )
 
     title = _html.escape(a.title or "(untitled)")
+    # Row 1469: stored text is DATA. The page's translator (i18n.js) looks every text node up among the interface's words, so a
+    # headline, a name or a marked keyword equal to one ("confirmed", "World") was shown translated inside the article.
+    # data-i18n-dyn keeps the translator out and, unlike translate="no", leaves a browser's own page translation alone.
+    # The placeholders ("(untitled)", "(no stored body)") are the app's words and stay translatable.
+    _title_attr = " data-i18n-dyn" if a.title else ""
+    _body_attr = " data-i18n-dyn" if content.strip() else ""
+
+    def _stored(value: str) -> str:
+        return f"<span data-i18n-dyn>{_html.escape(value)}</span>"
+
     lang = _html.escape(a.language or "en")
 
     def _row(label: str, value: str | None) -> str:
@@ -4237,7 +4465,7 @@ def view_article(request: Request, article_id: int, db: Session = Depends(get_db
         (
             f"<span title='{_html.escape(a.source.name)}'>{_html.escape(a.source.domain)}</span>"
             if _looks_like_bare_qid(a.source.name) and a.source.domain
-            else _html.escape(a.source.name)
+            else _stored(a.source.name)
         )
         if a.source
         else None
@@ -4317,7 +4545,7 @@ def view_article(request: Request, article_id: int, db: Session = Depends(get_db
             )
             if _oldid:
                 _bits.append(
-                    f"<a href='{_html.escape(_oldid)}' target='_blank' rel='noopener'>"
+                    f"<a class='ext' href='{_html.escape(_oldid)}' target='_blank' rel='noopener'>"
                     "view this revision ↗</a>"
                 )
         # THE WAY IN to the local history -- offered ONLY when this machine actually
@@ -4350,7 +4578,7 @@ def view_article(request: Request, article_id: int, db: Session = Depends(get_db
         [
             _row("Source", src_name),
             _row("Published", published),
-            _row("Author", _html.escape(a.author) if a.author else None),
+            _row("Author", _stored(a.author) if a.author else None),
             _row("Language", lang if a.language else None),
             version_row,
         ]
@@ -4404,7 +4632,7 @@ def view_article(request: Request, article_id: int, db: Session = Depends(get_db
                 _row(
                     "Places in text",
                     " · ".join(
-                        f"{_html.escape(loc['name'])}"
+                        _stored(loc["name"])
                         + (f" <span class='muted'>({_html.escape(loc.get('country') or '')})</span>" if loc.get("country") else "")
                         for loc in locs
                     ),
@@ -4428,7 +4656,7 @@ def view_article(request: Request, article_id: int, db: Session = Depends(get_db
                 _row(
                     "People in text",
                     " · ".join(
-                        f"{_html.escape(p['name'])}"
+                        _stored(p["name"])
                         + (f" <span class='muted'>×{p['mentions']}</span>" if p["mentions"] > 1 else "")
                         for p in ents["people"]
                     ),
@@ -4439,7 +4667,7 @@ def view_article(request: Request, article_id: int, db: Session = Depends(get_db
                 _row(
                     "Organizations in text",
                     " · ".join(
-                        f"{_html.escape(o['name'])}"
+                        _stored(o["name"])
                         + (f" <span class='muted'>×{o['mentions']}</span>" if o["mentions"] > 1 else "")
                         for o in ents["organizations"]
                     ),
@@ -4510,7 +4738,7 @@ def view_article(request: Request, article_id: int, db: Session = Depends(get_db
         for _r in _ai_store.keywords_for_article(db, a.id):
             _ai_by_kind.setdefault(_r.kind or "keyword", []).append(_r.term)
         _ai_rows = "".join(
-            _row(_html.escape(k), ", ".join(_html.escape(x) for x in v))
+            _row(_html.escape(k), ", ".join(_stored(x) for x in v))
             for k, v in _ai_by_kind.items()
             if v
         )
@@ -4582,7 +4810,7 @@ def view_article(request: Request, article_id: int, db: Session = Depends(get_db
             else "<span class='muted'>only here</span>"
         )
         cite_items.append(
-            f"<li><a class='ext' href='{_html.escape(safe_ln)}' rel='noopener noreferrer'>{label}</a>"
+            f"<li><a class='ext' href='{_html.escape(safe_ln)}' rel='noopener noreferrer' data-i18n-dyn>{label}</a>"
             f"<span class='muted'> · {host}</span> {shared}"
             + (marks_html(paper_marks[pos]) if pos in paper_marks else "")
             + "</li>"
@@ -4636,12 +4864,12 @@ def view_article(request: Request, article_id: int, db: Session = Depends(get_db
         ) or None
         source_profile_rows = "".join(
             [
-                _row("Name", _html.escape(src.name) if src.name else None),
+                _row("Name", _stored(src.name) if src.name else None),
                 _row("Domain", f"<code>{_html.escape(src.domain)}</code>" if src.domain else None),
                 _row("Place", _place),
                 _row("Type", _html.escape(src.source_type) if src.source_type else None),
                 _row("Language", _html.escape(src.language) if src.language else None),
-                _row("Tags", _html.escape(src.tags) if src.tags else None),
+                _row("Tags", _stored(src.tags) if src.tags else None),
                 _row("In your corpus", f"{src_footprint:,} article(s) collected from this source"),
             ]
         )
@@ -4672,7 +4900,7 @@ def view_article(request: Request, article_id: int, db: Session = Depends(get_db
             f"<b>{_html.escape(t['date'])}</b> <span class='muted'>· {_html.escape(t['precision'])}</span> "
             f"<span style='color:{col};font-weight:600'>· {_html.escape(t['status'])}</span>"
             + (
-                f"<div class='muted' style='font-size:13px;margin-top:2px'>“…{snip}…”</div>"
+                f"<div class='muted' style='font-size:13px;margin-top:2px' data-i18n-dyn>“…{snip}…”</div>"
                 if snip
                 else ""
             )
@@ -4763,7 +4991,7 @@ def view_article(request: Request, article_id: int, db: Session = Depends(get_db
                 }
                 items = "".join(
                     f'<li><a href="/api/articles/{rid}/view">'
-                    f'{_html.escape(_rel_titles.get(rid) or "(untitled)")}</a>'
+                    f'{_stored(_rel_titles[rid]) if _rel_titles.get(rid) else "(untitled)"}</a>'
                     f' <span class="muted">— {shared} shared keyword{"s" if shared != 1 else ""}</span></li>'
                     for rid, shared in ranked
                 )
@@ -4789,7 +5017,7 @@ def view_article(request: Request, article_id: int, db: Session = Depends(get_db
 
     # Inline "1 voice" near-dup badge (maintainer-ruled): flag when THIS article is
     # one of several NEAR-IDENTICAL copies in the corpus (= effectively one voice, not
-    # independent confirmation). Bounded + honest: a high-precision MinHash check over
+    # independent confirmation). Bounded + honest: an exact comparison over
     # this article's most keyword-related neighbours (near-dups share many keywords),
     # never a corpus-wide scan here. The ≈N pill is a number (language-neutral); the
     # caption is a keyed string so i18n.js translates it to the UI language.
@@ -4799,7 +5027,7 @@ def view_article(request: Request, article_id: int, db: Session = Depends(get_db
     # block above). The ranking/candidate step is an id+count-only projection over
     # keyword_mentions (no Article join, so no per-candidate row decrypt just to count
     # shared keywords); only the resulting short-list of candidates is then resolved to
-    # full Article rows for the MinHash comparison, which -- unlike the ranking step --
+    # full Article rows for the text comparison, which -- unlike the ranking step --
     # genuinely needs body text and cannot be done as counts alone. The candidate cap is
     # 12 (down from an earlier 40): a true near-duplicate shares nearly ALL of an
     # article's extracted keywords, so it is reliably within the top handful by shared-
@@ -4846,7 +5074,7 @@ def view_article(request: Request, article_id: int, db: Session = Depends(get_db
             source_of = {str(a.id): a.source_id}
             for c in db.query(Article).filter(Article.id.in_(_cand)).all():
                 docs[str(c.id)] = (c.title or "") + "\n" + strip_known(c.get_content() or "")
-                titles[str(c.id)] = c.title or "(untitled)"
+                titles[str(c.id)] = c.title or ""
                 source_of[str(c.id)] = c.source_id
             # Field test 2026-11-14 row 67: text a source repeats on half or more of its recent pages is its
             # template, and twelve unrelated pages of one site read as copies of each other on it. Each PAIR is
@@ -4867,7 +5095,7 @@ def view_article(request: Request, article_id: int, db: Session = Depends(get_db
             if mine:
                 others = [m for m in mine.members if m != str(a.id)][:8]
                 lis = "".join(
-                    f'<li><a href="/api/articles/{m}/view">{_html.escape(titles.get(m, "(untitled)"))}</a></li>'
+                    f'<li><a href="/api/articles/{m}/view">{_stored(titles[m]) if titles.get(m) else "(untitled)"}</a></li>'
                     for m in others
                 )
                 dup_badge = (
@@ -4887,8 +5115,8 @@ def view_article(request: Request, article_id: int, db: Session = Depends(get_db
     # visible anyway. The HISTORY link is the attribution: a wiki article has no
     # byline, and its authors ARE its edit history.
     #
-    # Both links carry ``class="ext"``, which is what puts them through this page's
-    # own external-link confirm (invariant #7). Their SHAPE under invariant #6 (a
+    # Both links carry ``class="ext"``. This page's own external-link confirm (invariant
+    # #7) asks for every link to another host, with the class or without. Their SHAPE under invariant #6 (a
     # local preview page first) is explicitly NOT this slice's to decide -- the
     # brief's section 6 lists it among what this slice may not settle -- so they match
     # the "view this revision" link the reader already had.
@@ -4991,7 +5219,7 @@ def view_article(request: Request, article_id: int, db: Session = Depends(get_db
        main region, and the footer is the page's contentinfo, so every part sits in a landmark. -->
   <header><div class="crumb"><span class="dot"></span> Open Omniscience · offline stored copy</div></header>
   <main>
-  <h1>{title}</h1>
+  <h1{_title_attr}>{title}</h1>
   <nav class="rtabs" role="tablist" aria-label="Article views">
     <button class="rtab active" data-rtab="read" role="tab" aria-selected="true" tabindex="0">Read</button>
     <button class="rtab" data-rtab="summary" role="tab" aria-selected="false" tabindex="-1">Summary</button>
@@ -5008,7 +5236,7 @@ def view_article(request: Request, article_id: int, db: Session = Depends(get_db
     <div class="meta">{meta_rows}</div>
     {dup_badge}
     {licence_block}
-    <article>{paras}</article>
+    <article{_body_attr}>{paras}</article>
     {dates_section}
   </section>
   <section class="rpane" id="rp-summary" role="tabpanel" aria-label="Summary" data-lazy="summary" hidden></section>
@@ -5087,7 +5315,7 @@ def list_sources(
     above records — shipping a second parameter that does it would be repeating
     it on the same route.
     """
-    logger.info("List sources request (limit=%s offset=%s fields=%s)", limit, offset, fields)
+    logger.info("List sources request (limit=%s offset=%s fields=%s)", limit, offset, text_said(fields))
     want: list[str] | None = None
     if fields is not None:
         want = [f.strip() for f in fields.split(",") if f.strip()]
@@ -5275,7 +5503,18 @@ async def get_doc(slug: str, lang: str | None = None) -> PlainTextResponse:
 
 # Root endpoint to serve index.html
 @app.get("/", response_class=HTMLResponse)
-async def read_root():
+async def read_root(request: Request):
+    # Row 1470: the legal documents changed since this installation accepted them. The page that shows them (/unlock) says what
+    # changed first, then comes back here with the query kept; "Not now" there ends the asking until the next start.
+    from src.legal.consent import update_pending
+
+    if update_pending():
+        query = request.url.query
+        return RedirectResponse(url="/unlock" + (f"?{query}" if query else ""), status_code=307, headers=_NO_STORE)
+    return _index_page()
+
+
+def _index_page() -> HTMLResponse:
     index_path = Path(__file__).parent.parent / "static" / "index.html"
     if index_path.exists():
         with open(index_path, encoding="utf-8") as f:
@@ -5303,7 +5542,7 @@ async def read_investigate():
     page = Path(__file__).parent.parent / "static" / "investigate.html"
     if page.exists():
         return HTMLResponse(content=page.read_text(encoding="utf-8"), status_code=200)
-    return await read_root()
+    return _index_page()
 
 
 # The Task Manager opens in its OWN browser tab (top-bar #tm-open), so it can stay
@@ -5315,7 +5554,7 @@ async def read_tasks():
     page = Path(__file__).parent.parent / "static" / "taskmanager.html"
     if page.exists():
         return HTMLResponse(content=page.read_text(encoding="utf-8"), status_code=200)
-    return await read_root()
+    return _index_page()
 
 
 def install_signal_handlers() -> list[str]:
@@ -5396,7 +5635,9 @@ def main() -> None:
             "Usage: open-omniscience [serve|doctor|panic|terms|accept-terms|migrate-countries] [--ephemeral]\n"
             "  serve        (default) run the local web app at http://127.0.0.1:8000\n"
             "  doctor       print a health-check report (Python, data, db, LLM, launcher)\n"
-            "  panic        irreversibly wipe the local data dir (asks to confirm)\n"
+            "  panic        irreversibly wipe the app's data folder, the one the app itself uses (asks to confirm)\n"
+            "               --yes  no question;  --both  erase both data folders when there are two\n"
+            "               (in a script give both: --yes --both)\n"
             "  migrate-countries  move the store's country codes to alpha-3 (app CLOSED; --estimate reads only)\n"
             "  terms        show the legal documents to accept (docs/legal/) and the consent status\n"
             "  accept-terms record explicit acceptance of the legal documents (asks to confirm)\n"
@@ -5410,7 +5651,7 @@ def main() -> None:
         _accept_terms_cli(force=("--yes" in argv or "-y" in argv))
         return
     if argv and argv[0] == "panic":
-        _panic_cli(force=("--yes" in argv or "-y" in argv))
+        _panic_cli(force=("--yes" in argv or "-y" in argv), one_of_both="--one-of-both" in argv)
         return
     if argv and argv[0] == "migrate-countries":
         from src.backup.country_migration import main as _migrate_countries
@@ -5422,9 +5663,10 @@ def main() -> None:
     _serve()
 
 
-def _panic_cli(*, force: bool) -> None:
+def _panic_cli(*, force: bool, one_of_both: bool = False) -> None:
     """Wipe the data dir from the CLI (confirmed unless --yes). R809: a marked data drive that is not there is a failure, said
-    as one, with exit status 2 (1 when it went away during the erase); never a traceback and never "wiped"."""
+    as one, with exit status 2 (1 when it went away during the erase); never a traceback and never "wiped". An erase that was not
+    agreed to ends with 2; one that found nothing to erase, may be incomplete, or left a library of this install, says so and ends with 3."""
     import sys
 
     from src.paths import data_dir_path
@@ -5433,9 +5675,19 @@ def _panic_cli(*, force: bool) -> None:
         CORPUS_ENCRYPTION,
         _plain_sentence,
         plaintext_store_sentences,
+        separate_store_sentences,
     )
+    from src.safety.data_scope import in_use_not_there, named_places, stores_in
 
     target = data_dir_path()  # named, never made or checked: data_dir() raises when the marked drive is not there (R809)
+    from src.api import _panic_precheck
+
+    was_there = _panic_precheck.target_was_there  # an unmarked drive that is not connected: what is erased elsewhere is never "wiped" for it
+    named = named_places()
+    left, notes = ([], []) if one_of_both else _library_elsewhere(target)
+    not_there = [] if one_of_both else in_use_not_there([target])
+    for line in [*notes, *([] if force else [*left, *not_there])]:  # before anything is erased: what goes with it, and what it will not reach
+        print(line)
     if not force:
         try:
             main_db = crypto_erase._resolve(None).get("main_db")
@@ -5444,10 +5696,15 @@ def _panic_cli(*, force: bool) -> None:
         notice = crypto_erase.first_page_only_notice(main_db, check=True)  # row 610: before the question, never only after
         if notice:
             print(notice)
-        ans = input(f"Irreversibly wipe the app's data under {target}, and the app's log files? Type 'wipe' to confirm: ")
+        try:
+            ans = input(f"Irreversibly wipe the app's data under {target}, and the app's log files? Type 'wipe' to confirm: ")
+        except (EOFError, KeyboardInterrupt, UnicodeDecodeError):
+            print("\nERASE FAILED: nothing was erased, because nobody confirmed it. Run this in a terminal, or add --yes.")
+            sys.exit(2)
         if ans.strip().lower() != "wipe":
-            print("Aborted.")
-            return
+            print("Aborted. Nothing was erased.")
+            sys.exit(2)
+    main_db = _main_db_file()
     # R818 (a): said as the body rewrite of an unencrypted main database starts; information only, nothing to answer.
     crypto_erase.plain_rewrite_notice = lambda: print(crypto_erase.plain_notice_now, flush=True)
     report = panic_wipe(confirm=True)
@@ -5464,14 +5721,34 @@ def _panic_cli(*, force: bool) -> None:
             print(line)
         if report.get("plaintext_store"):
             print(_plain_sentence(report.get("encrypted_corpus")))  # R815 (3) / R819: plaintext, or could not be determined
+        for line in separate_store_sentences(report):
+            print(line)
         sys.exit(2)
-    if not report.get("drive_lost"):  # R809: a drive that went away is never "wiped"; its sentence leads report["limit"] below
+    nothing = not report.get("files_wiped") and not report.get("plaintext_store") and not report.get("separate_stores") and not report.get("drive_lost")
+    # a database outside the folder that was erased is what the erase was for: the folder not being there is then no failure
+    # (only the unused default folder: a recorded or named one that is not there may be on a drive that is not connected)
+    there = was_there or (main_db is not None and not os.path.lexists(main_db) and _is_unused_default(target))
+    kept_db = main_db is not None and not report.get("drive_lost") and os.path.lexists(main_db)
+    if kept_db:
+        print(f"ERASE FAILED: the library's file is still there: {main_db}. Close every program that uses it and run this again.")
+        print(f"Other files erased: {report['files_wiped']} of {report['files_seen']} under {report['data_dir']}.")
+    elif not there and not report.get("drive_lost"):
+        print(f"ERASE FAILED: {target} is not there now, so nothing in it was erased. If you erased it before, nothing is left in it. "
+              "If it is on a drive that is not connected, your data is still on that drive.")
+        print(f"Files erased outside it: {report['files_wiped']}.")
+    elif nothing:
+        seen = report.get("files_seen") or 0
+        print("ERASE FAILED: " + (f"none of the {seen} files under {report['data_dir']} was erased." if seen else
+                                  f"nothing of this app's data was found under {report['data_dir']}, so nothing there was erased."))
+    elif not report.get("drive_lost"):  # R809: a drive that went away is never "wiped"; its sentence leads report["limit"] below
         print(f"Wiped {report['files_wiped']}/{report['files_seen']} files under {report['data_dir']}.")
     if (logs_line := crypto_erase.audit_logs_sentence(report)):
         print(logs_line)  # row 1238 (R1112): the log folder, and by name what is still there
     if report.get("corpus_encryption") in CORPUS_ENCRYPTION:
         print(CORPUS_ENCRYPTION[report["corpus_encryption"]])  # R819 (4): encrypted, not encrypted, or could not be determined
     for line in plaintext_store_sentences(report):  # R815 (2): the plaintext main database outside the folder, never in "Wiped"
+        print(line)
+    for line in separate_store_sentences(report):  # row 1610: the other databases that were not encrypted, one line each
         print(line)
     if report.get("scope") == "app-only":
         # R711: a folder the app does not own keeps everything that is not the app's, and the folder itself.
@@ -5503,6 +5780,11 @@ def _panic_cli(*, force: bool) -> None:
         # R798: the files in a folder the erase could not list were never checked.
         print(f"THE ERASE MAY BE INCOMPLETE: it could not list {report['unlisted_folders']} of the folders it was to erase, so it "
               "could not check the files in them. Make those folders readable (the app log names them), then run the wipe again.")
+    if report.get("mounts_left"):
+        # Row 1326: mounted inside the data folder from another place: not removed, and named.
+        print("THE ERASE MAY BE INCOMPLETE: these are mounted inside the data folder from another place, so they were not "
+              "removed, and only files known by the app's own names were erased in them: " + ", ".join(ascii(p) for p in report["mounts_left"][:20])
+              + (f" and {len(report['mounts_left']) - 20} more" if len(report["mounts_left"]) > 20 else ""))
     if report.get("scope") == "data-folder" and report.get("removed") is False and not report.get("folder_back") and not report.get("drive_lost"):
         print("The data folder itself could not be removed, so something may be left in it: check it and remove it by hand.")
     if report.get("folder_back"):
@@ -5512,6 +5794,86 @@ def _panic_cli(*, force: bool) -> None:
     print(report["limit"])
     if report.get("drive_lost"):
         sys.exit(1)  # R809: the data drive went away during the erase (its sentence leads report["limit"] above)
+    if not one_of_both:
+        left, _notes = _library_elsewhere(target, after=True, named=named)
+        left += not_there
+    for line in left:
+        print("THE ERASE IS NOT COMPLETE: " + line)
+    # row 1610: a database kept apart that was not overwritten in full and deleted (its own line above says why)
+    short = any(st.get("state") != "overwritten" or st.get("reason") or not st.get("deleted") for st in report.get("separate_stores") or [])
+    if short:
+        print("THE ERASE MAY BE INCOMPLETE: a database kept apart from the library, named above, was not overwritten in full and deleted.")
+    doubt = short or holder == "held" or any(report.get(k) for k in (
+        "partially_overwritten", "not_overwritten", "unlisted_folders", "mounts_left", "folder_back"))
+    if report.get("scope") == "data-folder" and not nothing and not kept_db and stores_in(target) != []:
+        doubt = True
+        print(f"THE ERASE IS NOT COMPLETE: files of the app are still in {target}.")
+    if nothing or kept_db or left or doubt or not there:
+        sys.exit(3)
+
+
+def _is_unused_default(target: Path) -> bool:
+    """``target`` is this install's default data folder, and neither ``oo.env`` nor the environment names a folder."""
+    from src.launch_env import DATA_DIR
+    from src.paths import LAUNCH
+
+    return LAUNCH.recorded is None and not LAUNCH.file_unreadable and not os.environ.get(DATA_DIR) and not target.is_symlink()
+
+
+def _main_db_file() -> Path | None:
+    """The main database's file, when there is one before the erase; None when that cannot be told."""
+    from src.safety import crypto_erase
+
+    try:
+        found = crypto_erase._resolve(None).get("main_db")
+        return Path(found) if found is not None and os.path.lexists(found) else None
+    except Exception:  # noqa: BLE001 - the erase's own report is then all there is to go by
+        return None
+
+
+def _library_elsewhere(target: Path, *, after: bool = False, named: list | None = None) -> tuple[list[str], list[str]]:
+    """What an erase of ``target`` leaves on this install, in the folder it records or in the default one: ``(left, notes)``.
+    ``left``: a library, keys or another store, which makes the erase not complete. ``notes``: what is only good to know. ``after``:
+    asked again once the erase ran, when a folder inside ``target`` has gone with it; ``named`` is then what
+    :func:`src.safety.data_scope.named_places` answered before it. Named only, never erased."""
+    from src.launch_env import holds_library, inside, may_hold_library, same_folder
+    from src.paths import APP_DIRNAME, LAUNCH
+    from src.safety.data_scope import (
+        folder_scope,
+        named_places,
+        named_places_left,
+        owned_names,
+        stores_in,
+    )
+
+    left: list[str] = []
+    notes: list[str] = []
+    if LAUNCH.file_unreadable:
+        left.append(f"{LAUNCH.file} records where this install keeps its data and could not be read, so it is not known whether "
+                    f"{target} is that folder.")
+    for folder, called in ((LAUNCH.recorded, f"the data folder recorded in {LAUNCH.file}"), (LAUNCH.default, "the default data folder")):
+        if folder is None or same_folder(folder, target):
+            continue
+        within = inside(folder, target) and not folder_scope(target)["broad"]  # a shared folder is never erased whole
+        stores = stores_in(folder)
+        if within and not after:
+            if folder.is_dir():
+                notes.append(f"{folder}, {called}, is inside {target} and is erased with it.")
+        elif stores:
+            what = "is also a library" if holds_library(folder) else "are also keys, databases, notes or copies of the app"
+            left.append(f"there {what} in {folder}, {called}, and this erase does not touch it.")
+        elif stores is None or (folder == LAUNCH.recorded and not within and may_hold_library(folder, LAUNCH.drive_id)):
+            left.append(f"{folder}, {called}, could not be looked into (its drive may not be connected), so a library there may be left.")
+        elif not after and owned_names(folder):
+            notes.append(f"{folder}, {called}, holds no library. The app's small files there, such as its error list, are not erased: "
+                         "add --both to erase them too.")
+    if (others := named_places_left(named_places() if named is None else named, [target], before=not after)):
+        left.append(f"{LAUNCH.file} also names {', '.join(others)}, which this start does not use, and this erase does not touch it.")
+    if "XDG_DATA_HOME" in LAUNCH.left_aside:
+        for _name, place in LAUNCH.elsewhere:
+            if place.name == APP_DIRNAME and not same_folder(place, target) and stores_in(place) != []:
+                left.append(f"there is also data of the app in {place}, where scripts/launch.sh keeps it, and this erase does not touch it.")
+    return left, notes
 
 
 def _terms_cli() -> None:
@@ -5520,7 +5882,11 @@ def _terms_cli() -> None:
 
     print(notice_text())
     status = consent_status()
-    if status["required"]:
+    if status["update"] and status["accepted_version"]:
+        old, new = status["accepted_version"], status["current_version"]
+        print(f"Statut : version {old} acceptée le {status['accepted_at']} ; version {new} pas encore acceptée. / "
+              f"Status: version {old} accepted; version {new} not accepted yet.")
+    elif status["required"]:
         print("Statut : NON accepté sur cette machine. / Status: NOT accepted on this machine.")
     else:
         print(
@@ -5565,10 +5931,11 @@ def _run_ephemeral(argv: list[str]) -> None:
     import tempfile
 
     tmp = tempfile.mkdtemp(prefix="oo-ephemeral-")
+    # a process that is this program again: the passphrases taken out of this environment at start are handed over by name
+    from src.launch_env import without_data_location
     from src.monitoring.secret_scrub import taken_environment
 
-    # a process that is this program again: the passphrases taken out of this environment at start are handed over by name
-    env = {**os.environ, **taken_environment(), "OO_DATA_DIR": tmp, "OO_EPHEMERAL": "0"}
+    env = {**without_data_location(os.environ), **taken_environment(), "OO_DATA_DIR": tmp, "OO_EPHEMERAL": "0"}
     print(f"Ephemeral mode: data in {tmp} (wiped on exit). Ctrl-C to stop.")
     try:
         subprocess.run([sys.executable, "-m", "src.api.main", *(argv or ["serve"])], env=env)
@@ -5659,6 +6026,21 @@ def _serve() -> None:
     except Exception as exc:  # noqa: BLE001 - a guard that cannot be engaged never blocks startup; the boot record says so
         log_failure(logger, "could not engage the core-dump guard", exc, level=logging.DEBUG)
 
+    # Row 1336: whose session this folder's records belong to, before anything below writes to it. uvicorn runs the whole start before it tries the port, so a second
+    # launch used to close the running session's records, find the port taken and stamp them "clean", which hid a later crash. The same address again, and
+    # answering: say so and end, status 0 (the launcher opens the browser on the running one). Another address is a second server, which R176 allows.
+    host = os.getenv("OO_HOST", "127.0.0.1")
+    port = int(os.getenv("OO_PORT", "8000"))
+    from src.monitoring.forensics import claim_session
+
+    try:
+        running = claim_session(host, port, say=lambda text: print(text, flush=True))
+    except KeyboardInterrupt:  # Ctrl-C while it waits for the other one: nothing has been started
+        raise SystemExit(130) from None
+    if running is not None:
+        print(f"Open Omniscience is already running at http://{host}:{port} (process {running['pid']}). Nothing was started.")
+        return
+
     # The boot reading of the -wal, before anything opens the store (since row 1076 the lifespan's background open does, after the server
     # starts): that connection makes a new -wal or deletes the leftover one, so a later reading would describe this process and not the
     # previous end.
@@ -5697,10 +6079,14 @@ def _serve() -> None:
         from src.safety.data_scope import startup_warning
 
         _scope_note = startup_warning(_scope_dir())
-        if _scope_note:
-            import sys as _sys
+        from src.launch_env import notice as _folder_notice
+        from src.paths import LAUNCH as _launch
 
-            print(f"WARNING: {_scope_note}", file=_sys.stderr)
+        for _note in (_scope_note, _folder_notice(_launch)):
+            if _note:
+                import sys as _sys
+
+                print(f"WARNING: {_note}", file=_sys.stderr)
     except Exception:  # noqa: BLE001 - a notice must never break startup
         pass
 
@@ -5708,11 +6094,18 @@ def _serve() -> None:
     # boot answer nothing for its whole ``init_db`` (12 s at 10k articles, 55 s at 100k), and the lifespan did the same work again
     # (``run_deferred_startup``: ``init_db``, then the catalogue seeding under OO_AUTOSEED). The lifespan now runs it in a background
     # thread for a real launch, and the opening gate answers meanwhile.
+    # Row 1237 (R1111) via row 1255: past search text out of api.log here, in the server's own start path, never at import (the
+    # lifespan does it for a server started another way).
+    try:
+        from src.utils.logging_config import scrub_api_log_for_server
+
+        scrub_api_log_for_server()
+    except Exception as exc:  # noqa: BLE001 - the clean-up never blocks startup; the next start tries again
+        log_failure(logger, "could not clean past search text out of the api log", exc)
+
     global _BOOT_IN_BACKGROUND
     _BOOT_IN_BACKGROUND = True
 
-    host = os.getenv("OO_HOST", "127.0.0.1")
-    port = int(os.getenv("OO_PORT", "8000"))
     if host not in ("127.0.0.1", "localhost", "::1"):
         # Row 1068 (R1029): said plainly. The API never checks who is asking, so a bind beyond loopback hands the whole app to the network.
         logger.warning(
@@ -5756,6 +6149,10 @@ def _serve() -> None:
 
         note_fatal_exception(exc)
         raise
+    finally:
+        from src.api import control_lane
+
+        control_lane.finish_wipes(lambda text: print(text, flush=True))  # row 1337
 
 
 # Row 1119: memory snapshots name the route TEMPLATE a request thread is serving (never a value of the request). Here,

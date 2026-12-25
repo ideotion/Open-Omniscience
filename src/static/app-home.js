@@ -640,6 +640,7 @@
       if (typeof loadLibraryChangeNotice === "function") loadLibraryChangeNotice("home");
       // Row 1028: a state file of the user's own that could not be read and was kept aside (named until moved or deleted).
       loadSetAsideNotice();
+      if (typeof loadMentionPlaces === "function") loadMentionPlaces("home");
       loadHomeAlerts();
       loadHomeTrends();
       // Each panel decides its OWN visibility (it hides when it has nothing), and the
@@ -2146,7 +2147,7 @@
       if (c.type === "echo_chamber" && sig.signature) {
         collapseBtn = sig.collapse_applied
           ? `<button class="secondary tiny" data-on-click="cardCollapse(${esc(JSON.stringify(sig.signature))}, false)">Expand (revert)</button>`
-          : `<button class="secondary tiny" data-on-click="cardCollapse(${esc(JSON.stringify(sig.signature))}, true)" title="Count this coordinated network as one voice (reversible, stays flagged)">Collapse to one actor</button>`;
+          : `<button class="secondary tiny" data-on-click="cardCollapse(${esc(JSON.stringify(sig.signature))}, true, ${esc(JSON.stringify(c.near_identical_method || ""))})" title="Count this coordinated network as one voice (reversible, stays flagged)">Collapse to one actor</button>`;
       }
       // Weather-corroboration cards (if-this-then-SUGGEST, 2026-06-12): the
       // bounded Open-Meteo fetch happens ONLY from this button, behind the one
@@ -2173,7 +2174,8 @@
       // seeing this?" sentence stayed English under a translated method); math values
       // are numbers/symbols (language-neutral).
       const _whyRows = (c.trigger && c.trigger.math || []).map(r =>
-        `<tr><td>${esc(t(r.label))}</td><td class="why-val">${esc(r.value)}</td></tr>`).join("");
+        // Row 1248: a row may carry a constant hint, the label's hover (what the figure counts and what it leaves out).
+        `<tr><td${r.hint ? ` title="${esc(t(r.hint))}"` : ""}>${esc(t(r.label))}</td><td class="why-val">${esc(r.value)}</td></tr>`).join("");
       const _whyPlain = (c.trigger && c.trigger.plain) ? `<p class="why-plain">${esc(t(c.trigger.plain))}</p>` : "";
       const methodBlock = c.method ? `<div class="mc">${ooLabelHtml(`<b>${esc(t("Method"))}</b>`, esc(cardText(c, "method")))}</div>` : "";
       const mathBlock = _whyRows
@@ -2369,10 +2371,16 @@
         + `title="Opens the local preview first — what your database knows about this link">`
         + `${esc(label)}</a>`;
     }
+    // No preview to show: the plain confirm, never an unasked opening (#7, row 1330).
+    function _openAfterConfirm(url) {
+      const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((x) => x);
+      if (confirm(t("Open this external link in your browser?") + "\n\n" + url + "\n\n"
+        + t("This leaves the app and contacts an outside server."))) window.open(url, "_blank", "noopener");
+    }
     async function openLinkPreview(url) {
       const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((x) => x);
       const dlg = $("link-preview"), body = $("lp-body"), out = $("lp-out");
-      if (!dlg) { window.open(url, "_blank", "noopener"); return false; }
+      if (!dlg) { _openAfterConfirm(url); return false; }
       // Held (row 367): every line below is drawn again in the new language if it changes while the preview is open.
       ooLive(body, () => t("Loading…")); out.innerHTML = "";
       dlg.showModal();
@@ -2435,7 +2443,7 @@
       const ask = tf("Send the place {lat}, {lon} (rounded to 0.1 degree) and the dates to {host}",
         {lat: r1(lat), lon: r1(lon), host: OO_WEATHER_HOST});
       if (typeof ensureOnline !== "function") return false;  // fails closed: no popup, nothing sent
-      // Only these two options reach the popup (never skipDialog). ensureOnline asks the confirmation itself
+      // Only these two options reach the popup (never shownIn). ensureOnline asks the confirmation itself
       // when it finds the app already online, on the one read that decided there was no popup.
       const shadow = opts.shadow ? String(opts.shadow) : "";
       return !!(await ensureOnline(ask, {shadow: shadow, confirmIfOnline: shadow ? ask + "\n\n" + shadow : ask}));
@@ -2504,7 +2512,7 @@
     function renderWeatherContext(box, d, sig) {
       const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((x) => x);
       if (!d || !d.ok) {
-        const verdict = d ? `${_wxVerdictLabel(d.verdict, t)} — ${d.verdict_note || ""}` : "";
+        const verdict = d ? `${_wxVerdictLabel(d.verdict, t)} — ${ooFetchModeWords(d.verdict_note || "")}` : "";
         box.innerHTML = `<div class="note err"><b>${esc(t("Weather fetch refused:"))}</b> <span>${esc(verdict)}</span></div>`;
         return;
       }
@@ -2573,6 +2581,7 @@
             <div class="di-body">
               <div class="di-title">${esc(cardTitle(c))}</div>
               <div class="hint" style="margin-top:2px">${esc(cardText(c, "summary"))}</div>
+              ${(it.notes || []).map(s => `<div class="card-caveat">${esc(s)}</div>`).join("")}
               <textarea placeholder="Your note (ships in the export)…" data-on-change="saveDraftItemNote(${esc(JSON.stringify(c.id))}, this.value)">${esc(it.note||"")}</textarea>
             </div>
             <button class="ghost tiny" data-on-click="removeDraftItem(${esc(JSON.stringify(c.id))})">Remove</button>
@@ -2611,10 +2620,10 @@
     // ===================================================================== //
     //  SOURCE INTEGRITY & ANTI-AMPLIFICATION (§6) — propose → you dispose     //
     // ===================================================================== //
-    async function cardCollapse(signature, apply) {
+    async function cardCollapse(signature, apply, method) {
       try {
         await api("/api/integrity/collapse/" + (apply ? "apply" : "revert"),
-          {method:"POST", body: JSON.stringify({signature})});
+          {method:"POST", body: JSON.stringify({signature, near_identical_method: method})});
         toast(apply ? "Collapsed to one actor (reversible)." : "Expanded — raw equal view restored.");
         await refreshBriefing();            // counts that measure consensus now reflect the choice
       } catch (e) { toast(_failMsg("Could not update collapse: {error}", e), "err"); }
@@ -2627,26 +2636,38 @@
       box.innerHTML = '<div class="muted">Scanning recent corpus for coordination…</div>';
       try {
         const d = await api("/api/integrity/actors");
+        const tf = (window.OOI18N && OOI18N.tf) ? OOI18N.tf : ((s, v) => s.replace("{n}", () => v.n));
+        // Collapses kept from the earlier near-identical method that no group found now matches.
+        const sayKept = () => {
+          const old = d.applied_earlier_unmatched;
+          if (!old) return;
+          const p = document.createElement("p");
+          p.className = "hint";
+          box.firstElementChild.after(p);
+          ooLive(p, () => tf("Collapses applied with the earlier method that match no group found now: {n}. They are kept, and change no count unless such a group is found again. “Reset all” removes them, and every other collapse too.", {n: old}));
+        };
         if (!d.actors || !d.actors.length) {
-          box.innerHTML = '<div class="muted">No coordinated near-duplicate clusters found in the recent window.</div>'; return;
+          box.innerHTML = '<div class="muted">No coordinated near-duplicate clusters found in the recent window.</div>'; sayKept(); return;
         }
         box.innerHTML = `<p class="hint">${ooSaidHtml(d, "caveat")}</p>` + d.actors.map(a => {
           const members = a.sources.map(esc).join(", ");
           const btn = a.applied
             ? `<button class="secondary tiny" data-on-click="collapseAction(${esc(JSON.stringify(a.signature))}, false)">Expand (revert)</button>`
-            : `<button class="secondary tiny" data-on-click="collapseAction(${esc(JSON.stringify(a.signature))}, true)">Apply collapse</button>`;
+            : `<button class="secondary tiny" data-on-click="collapseAction(${esc(JSON.stringify(a.signature))}, true, ${esc(JSON.stringify(d.near_identical_method))})">Apply collapse</button>`;
           const flag = a.applied ? '<span class="pill ok">collapsed</span> ' : '<span class="pill warn">annotated only</span> ';
           return `<div class="panel" style="background:var(--panel2); margin-top:8px">
             ${flag}<b>${a.size} sources</b> · ${a.shared_stories} shared story(ies)
-            ${a.shared_hosts && a.shared_hosts.length ? "· host "+esc(a.shared_hosts[0]) : ""}
             ${a.median_span_hours!=null ? "· ~"+a.median_span_hours+"h span" : ""}
             <div class="hint" style="margin-top:4px">${members}</div>
+            ${a.applied_earlier_method ? `<div class="hint" style="margin-top:4px">${esc(d.earlier_method_note)}</div>` : ""}
+            ${a.order_note ? `<div class="hint" style="margin-top:4px">${esc(_orderNoteText(a.order_note))}</div>` : ""}
             <div class="acts" style="margin-top:6px">${btn}</div></div>`;
         }).join("");
+        sayKept();
       } catch (e) { box.innerHTML = '<div class="muted">Could not scan: ' + esc(e.message) + '</div>'; }
     }
-    async function collapseAction(sig, apply) {
-      try { await api("/api/integrity/collapse/" + (apply?"apply":"revert"), {method:"POST", body: JSON.stringify({signature: sig})});
+    async function collapseAction(sig, apply, method) {
+      try { await api("/api/integrity/collapse/" + (apply?"apply":"revert"), {method:"POST", body: JSON.stringify({signature: sig, near_identical_method: method})});
         loadActors(); } catch (e) { toast(e.message, "err"); }
     }
     async function revertAllCollapse() {
@@ -2654,6 +2675,16 @@
       catch (e) { toast(e.message, "err"); }
     }
 
+    // The articles left out of the novelty mean because a same-day article without a time could have come first, and why.
+    function _orderTf() {
+      return (window.OOI18N && OOI18N.tf) ? OOI18N.tf : ((x, v) => x.replace(/\{(\w+)\}/g, (m, k) => (k in v ? v[k] : m)));
+    }
+    function _orderNoteText(note) { const tf = _orderTf(); return tf(note.template, note.vars); }
+    function _profileOrderNote(nv) {
+      const tf = _orderTf();
+      return (nv.n_order_unknown ? `<br>${esc(tf("Articles left out because their order within a day is not known: {n}.", {n: nv.n_order_unknown}))}` : "")
+        + (nv.order_note ? `<div class="hint">${esc(_orderNoteText(nv.order_note))}</div>` : "");
+    }
     async function loadProfile() {
       const src = $("prof-source").value.trim(); if (!src) return;
       const out = $("profile-out");
@@ -2668,7 +2699,7 @@
         out.innerHTML =
           `<p class="hint"><b>No composite score</b> — these are independent measured dimensions you weigh yourself.</p>` +
           dim("Coordination", co.is_member ? `Member of ${co.actors.length} detected actor(s).` : "No coordination detected.", co.method, co.caveat) +
-          dim("Novelty (originates vs echoes)", nv.mean_ratio==null ? "Not enough data." : `Mean novelty <b>${nv.mean_ratio}</b> over ${nv.n} articles.`, nv.method, nv.caveat) +
+          dim("Novelty (originates vs echoes)", (nv.mean_ratio==null ? "Not enough data." : `Mean novelty <b>${nv.mean_ratio}</b> over ${nv.n} articles.`) + _profileOrderNote(nv), nv.method, nv.caveat) +
           dim("Output capacity", `${oc.articles} articles · ~${oc.per_day}/day (corpus median ${oc.corpus_median_per_day}/day).`, oc.method, oc.caveat) +
           dim("Transparency", `${tr.country?ooCountryCell(tr.country):"?"} · ${tr.language?ooLangCell(tr.language):"?"} · ownership: ${(tr.ownership_tags||[]).map(esc).join(", ")||"—"} · leaning: ${(tr.leaning_tags||[]).map(esc).join(", ")||"—"}`, tr.method, tr.caveat) +
           dim("Track record", `${rec.total_articles} articles in your corpus.`, rec.method, rec.caveat);
@@ -2826,10 +2857,14 @@
       try {
         const bundle = JSON.parse(await file.text());
         const r = await api("/api/annotations/import", {method:"POST", body: JSON.stringify({bundle})});
-        toast(`Imported ${r.annotations} annotation(s) from ${r.author_name}.`);
+        toast(`Imported ${r.annotations} annotation(s) from ${r.author_id} · ${r.author_name}`);
         loadAuthors();
       } catch (e) { toast(_failMsg("Import failed: {error}", e), "err"); }
       finally { input.value = ""; }
+    }
+    // An imported author: the whole of their key, then the name they gave themselves.
+    function _annoNamed(name, id) {
+      return `<code translate="no" dir="ltr" style="overflow-wrap:anywhere">${esc(id || "")}</code> · <bdi translate="no" style="overflow-wrap:anywhere">${esc(name || "")}</bdi>`;
     }
     // R800 / row 339: trust decisions that arrived in a backup another installation signed are withheld. One row per
     // signing key names the key and the count and asks; nothing is applied until the person clicks "Import them", and
@@ -2844,7 +2879,7 @@
         const ids = esc(JSON.stringify((g.authors || []).map(a => String(a.author_id))));
         return `<div class="draft-item withheld-trust" role="group"><div class="di-body">
           <p>${esc(tf("Trust decisions signed with a key this installation did not make were not applied (count: {count}). Import them too?", {count: n}))}</p>
-          <p translate="no" dir="auto">${esc((g.authors || []).map(a => String(a.author_name || a.author_id || "")).join(", "))}</p>
+          ${(g.authors || []).map(a => `<p>${_annoNamed(a.author_name, a.author_id)}</p>`).join("")}
           <p class="hint">${esc(t("Its signing key:"))} <code dir="ltr">${esc(key)}</code></p>
           <p class="hint">${esc(t("Its signature shows the backup is unchanged since it was signed, not who signed it. Import them only if you know that installation is yours or someone you trust."))}</p></div>
           <button class="ghost tiny" data-autofocus data-on-click="answerWithheldTrust(${sig}, ${n}, false, ${ids})">${esc(t("No"))}</button>
@@ -2870,8 +2905,8 @@
         try { withheld = _withheldTrustHtml((await api("/api/annotations/withheld-trust")).groups); } catch (_e) { withheld = ""; }
         if (!d.authors || !d.authors.length) { box.innerHTML = '<div class="muted">No imported authors yet.</div>'; return; }
         box.innerHTML = withheld + d.authors.map(a =>
-          `<div class="draft-item"><div class="di-body"><b>${esc(a.author_name||a.author_id.slice(0,12))}</b>
-            <span class="hint">· ${a.annotations} annotation(s) · ${esc(a.author_id.slice(0,16))}…</span></div>
+          `<div class="draft-item"><div class="di-body">${_annoNamed(a.author_name, a.author_id)}
+            <span class="hint">· ${a.annotations} annotation(s)</span></div>
             <label class="switch" style="margin-top:0"><input type="checkbox" ${a.trusted?"checked":""}
               data-on-change="trustAuthor(${esc(JSON.stringify(a.author_id))}, this.checked)"> trust</label>
             <button class="ghost tiny" data-on-click="removeAuthor(${esc(JSON.stringify(a.author_id))})">Remove</button></div>`).join("");
@@ -2889,6 +2924,11 @@
       try { await api("/api/annotations/authors/" + encodeURIComponent(id), {method:"DELETE"}); loadAuthors(); }
       catch (e) { toast(e.message, "err"); }
     }
+    // Who asserted a claim. Yours is the server's word (`yours`); an imported author is always shown with their key.
+    function _annoAsserter(a) {
+      if (a.yours === true) return esc(_annoT("you")) + (a.imported === true ? " (" + esc(_annoT("marked imported")) + ")" : "");
+      return _annoNamed(a.author, a.author_id);
+    }
     async function lookupAnnotations() {
       const target = $("anno-lookup").value.trim(); if (!target) return;
       const box = $("anno-aggregate");
@@ -2896,9 +2936,9 @@
         const d = await api("/api/annotations/for?target=" + encodeURIComponent(target));
         if (!d.total_assertions) { box.innerHTML = '<div class="muted">No annotations for that source (from you or trusted authors).</div>'; return; }
         box.innerHTML = `<p class="hint">${ooSaidHtml(d, "caveat")}</p>` +
-          (d.dissent_kinds.length ? `<p class="hint"><b>Dissent on:</b> ${d.dissent_kinds.map(esc).join(", ")}</p>` : "") +
-          d.claims.map(c => `<div class="draft-item"><div class="di-body"><span class="chip">${esc(c.kind)}</span> <b>${esc(c.value)}</b>
-            <div class="hint">asserted by: ${c.asserted_by.map(a=>esc(a.author) + (a.imported === true ? " (" + esc(_annoT("marked imported")) + ")" : "")).join(", ")}</div></div></div>`).join("");
+          (d.dissent_kinds.length ? `<p class="hint"><b>Dissent on:</b> ${d.dissent_kinds.map((k) => esc(k || "—")).join(", ")}</p>` : "") +
+          d.claims.map(c => `<div class="draft-item"><div class="di-body"><span class="chip">${esc(c.kind || "—")}</span> <b translate="no" style="overflow-wrap:anywhere">${esc(c.value || "—")}</b>
+            <div class="hint">asserted by: ${c.asserted_by.map((a) => "<div>" + _annoAsserter(a) + "</div>").join("")}</div></div></div>`).join("");
       } catch (e) { box.innerHTML = '<div class="muted">' + esc(e.message) + '</div>'; }
     }
 

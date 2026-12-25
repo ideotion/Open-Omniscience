@@ -46,9 +46,11 @@ import re
 from datetime import UTC, datetime
 from typing import Any
 
+from src.briefing.card import earlier_method_notes
 from src.bulletin.i18n import Translator
 from src.catalog.countries import country_display_code
 from src.catalog.languages import language_display_code
+from src.utils.publish_day import shown_text
 
 _AI_LABEL = "AI-derived — unreliable"
 
@@ -679,7 +681,11 @@ def _section_groups(section: dict, T: Translator) -> list[tuple[str, list[tuple[
         delta = r.get("delta_bytes")
         if delta is not None:
             bits.append(T.f("{n} bytes changed", n=_fmt(delta)))
-        if r.get("flagged"):
+        if r.get("reorder") == "reordered":
+            bits.append(T.t("reordered; order not compared"))  # R1136, never "no change"
+        elif r.get("reorder") == "moved":
+            bits.append(T.t("lines moved; none added or removed"))
+        elif r.get("flagged"):
             bits.append(T.t("flagged as large"))
         changes.append((str(r.get("title") or "—"), " · ".join(bits)))
     for r in section.get("wiki_examples") or []:
@@ -708,6 +714,13 @@ def _section_groups(section: dict, T: Translator) -> list[tuple[str, list[tuple[
             (
                 T.t("Law revisions"),
                 T.f(
+                    "{n} ({flagged} flagged as large, {reordered} with lines only moved or reordered)",
+                    n=_fmt(section["law_revisions"]),
+                    flagged=_fmt(section.get("law_revisions_flagged")),
+                    reordered=_fmt(section.get("law_revisions_reordered")),
+                )
+                if section.get("law_revisions_reordered")
+                else T.f(
                     "{n} ({flagged} flagged as large)",
                     n=_fmt(section["law_revisions"]),
                     flagged=_fmt(section.get("law_revisions_flagged")),
@@ -875,7 +888,7 @@ def _article_lines(row: dict, T: Translator) -> list[str]:
 
     stated = [str(src.get("name") or src.get("domain") or T.t("unknown source"))]
     if asserted.get("published_at"):
-        stated.append(str(asserted["published_at"])[:16])
+        stated.append(shown_text(asserted["published_at"])[:16])
     if asserted.get("author"):
         stated.append(T.f("by {author}", author=asserted["author"]))
     # Q306's display step: the language CODE a reader sees is 639-2/T here as on every
@@ -951,6 +964,8 @@ def _cards_blocks(section: dict, T: Translator) -> list[tuple[str | None, str, l
                 # it stands and kept out of the coverage denominator rather than counted
                 # as a missing translation no catalog entry could ever supply.
                 lines += [T.data(str(card["summary"])), ""]
+            for said in earlier_method_notes(entry.get("type"), card):
+                lines += [f"> {T.t(said)}", ""]
             pairs = card.get("signal_pairs")
             if pairs:
                 # The LABEL translates, the VALUE does not. Translating the composed line

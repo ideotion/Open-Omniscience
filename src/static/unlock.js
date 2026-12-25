@@ -51,6 +51,9 @@
 
     // ---- First-launch legal step (chrome strings come from the endpoint) ---- //
     let _legalLang = "en", _legalVersion = "", _legalWord = "UNINSTALL", _legalDeclineToken = "", _legalRefused = "";
+    // Row 1470: true while the page asks an installation that accepted an EARLIER version of the documents. It then says what
+    // changed, offers "Not now", and never the first launch's decline: that one erases the library, and here there is one.
+    let _legalUpdate = false;
     function escHtml(s) {
       return String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
     }
@@ -106,8 +109,18 @@
       flushPara(); closeList(); closeQuote();
       return html;
     }
-    async function showLegalStep(code) {
+    async function legalUpdatePending() {
+      try { return !!(await (await fetch("/api/legal/consent")).json()).update; } catch (e) { return false; }
+    }
+    function legalUpdateDone() {
+      const card = document.querySelector(".card"); if (card) card.classList.remove("wide");
+      $("view-legal").classList.add("hidden");
+      _legalUpdate = false;
+      boot(true);
+    }
+    async function showLegalStep(code, update) {
       _legalLang = code;
+      _legalUpdate = !!update;
       try {
         const data = await (await fetch("/api/legal/documents?lang=" + encodeURIComponent(code))).json();
         _legalVersion = data.version || "";
@@ -117,6 +130,14 @@
         _legalRefused = ui.decline_refused || "";
         $("lg-heading").textContent = ui.heading || "Legal documents";
         $("lg-intro").textContent = ui.intro || "";
+        if (_legalUpdate) {
+          $("lg-heading").textContent = ui.update_heading || "The legal documents have changed";
+          $("lg-intro").textContent = "";
+          $("lg-update-what").textContent = ui.update_what || "";
+          $("lg-update-same").textContent = ui.update_same || "";
+          $("lg-update").classList.remove("hidden");
+        }
+        if (ui.update_later_btn) $("lg-later").textContent = ui.update_later_btn;  // else the page's own words stay
         $("lg-draft").textContent = ui.draft_note || "";
         const trans = $("lg-trans");
         if (data.is_translation) { trans.textContent = ui.translation_note || ""; trans.classList.remove("hidden"); }
@@ -127,7 +148,7 @@
         $("lg-download").textContent = ui.download_btn || "Download the documents";
         $("lg-decline-warn").textContent = ui.decline_warn || "";
         $("lg-decline-type").textContent = ui.decline_type || "To confirm, type UNINSTALL:";
-        $("lg-decline-confirm").textContent = ui.decline_confirm_btn || "Uninstall and delete everything";
+        $("lg-decline-confirm").textContent = ui.decline_confirm_btn || "Uninstall and erase the app's data";
         $("lg-decline-cancel").textContent = ui.decline_cancel_btn || "Cancel";
         const docs = (data.documents || []).map((d, i) =>
           (i ? '<div class="doc-sep"></div>' : "") + renderLegalMarkdown(d.markdown || "")).join("");
@@ -136,8 +157,10 @@
         $("lg-msg").textContent = (e && e.message) || "Could not load the legal documents.";
       }
       const card = document.querySelector(".card"); if (card) card.classList.add("wide");
+      $("lg-later").classList.toggle("hidden", !_legalUpdate);
+      $("lg-decline").classList.toggle("hidden", _legalUpdate);
       $("view-legal").classList.remove("hidden");
-      $("lg-docs").focus();
+      (_legalUpdate ? $("lg-update") : $("lg-docs")).focus();  // a screen reader starts at what changed, not past it
     }
     function legalToPassphrase() {
       const card = document.querySelector(".card"); if (card) card.classList.remove("wide");
@@ -311,6 +334,8 @@
         ? t("This action is accepted only from the app's own page; reload the page and try again.")
         : tfl(key, { error: (e && e.message) || "" });
     }
+    // Row 1499: locked, the app has not opened the library, so it cannot confirm one kept elsewhere; said before the question (and in unlock.html, at Decline)
+    const _LIBRARY_ELSEWHERE = "If your library file is kept outside the data folder (by a DATABASE_URL set by hand, or a link), it is NOT erased here. To erase it too, unlock the app and use its own uninstall, which has a box for it.";
     const _BROWSER_LINE = "Your browser's own history and cache are outside the app's reach: its history keeps the addresses of the pages you opened here, searches included, and versions up to 0.6.0 also let its cache keep the articles you read. Clear them in your browser (Clear browsing data: browsing history and cached files).";
     // The SAME predicate as the app's own result panel (app-backup.js panicWipe, `clean`): every field it reads is read here
     // (tests/test_wipe_while_locked_row1034.py keeps the two lists equal), so this screen never calls a result clean that the
@@ -328,13 +353,14 @@
       const segShort = Math.max(n(seg.partially_overwritten) + n(seg.not_overwritten) + n(seg.left),
         (seg.corpus === "not_overwritten" || seg.corpus === "partially_overwritten") ? 1 : 0);
       const shapedN = Object.keys(shaped).filter((f) => n(shaped[f]) > 0).reduce((a, f) => a + n(shaped[f]), 0);
-      return (r.other_holder || "unknown") === "none" && n(r.unlisted_folders) === 0 && n(r.partially_overwritten) === 0
+      return (r.other_holder || "unknown") === "none" && n(r.unlisted_folders) === 0 && !(Array.isArray(r.mounts_left) && r.mounts_left.length) && n(r.partially_overwritten) === 0
         && n(r.not_overwritten) === 0 && !back && !notRemoved && r.keys_link !== true
         && !((r.not_removed || []).length > 0 || n(r.keys_left) > 0) && !shapedN
         && !(Array.isArray(r.hf_token_left) && r.hf_token_left.length) && !n(lf.left) && !n(lf.refused) && !n(lf.keys)
         && r.drive_absent !== true && r.drive_lost !== true && r.encrypted_corpus === true
         && r.corpus_encryption !== "encrypted_key_left" && r.at_rest_record !== "left"
         && !(sum(r.copies_partially_overwritten) + sum(r.copies_not_overwritten)) && !segShort
+        && !(Array.isArray(r.separate_stores) && r.separate_stores.length)  // row 1610: a database that was not encrypted
         && !(r.audit_logs && Array.isArray(r.audit_logs.left) && r.audit_logs.left.length)  // row 1238: a log file still there
         && !(r.audit_logs && Array.isArray(r.audit_logs.removed_not_overwritten) && r.audit_logs.removed_not_overwritten.length);
     }
@@ -342,6 +368,7 @@
       const clean = _eraseClean(r);
       const driveAbsent = r.drive_absent === true;
       const lines = [t(driveAbsent ? "erase failed" : clean ? "crypto-erased" : "erase may be incomplete")];
+      if (r.offline === true && !clean) lines.push(t("Offline — every new network request is refused. One in-flight request may finish."));
       if (driveAbsent) {
         lines.push(t(r.drive_unidentified === true
           ? "The data drive could not be identified. Nothing on it was checked or erased. The data on that drive still exists."
@@ -371,6 +398,10 @@
           + (left.length ? " " + t("These are still in it, so the erase of the logs is not complete: remove them by hand.") + " " + names(left) : "")
           + (kept.length ? " " + t("Not the app’s, left untouched:") + " " + names(kept) : ""));
       }
+      // Row 1326: what is mounted inside the data folder from another place, left alone and named (at most 20, then how many more)
+      const mountsLeft = Array.isArray(r.mounts_left) ? r.mounts_left.map(String) : [];
+      if (mountsLeft.length) lines.push(t("These are mounted inside the data folder from another place, so the erase did not remove them. It erased in them only files it knows by the app’s own names: check them by hand.") + " \u2066" + mountsLeft.slice(0, 20).join(", ") + "\u2069"
+        + (mountsLeft.length > 20 ? " " + tfl("+ {n} more (not shown)", { n: String(mountsLeft.length - 20) }) : ""));
       if (r.drive_lost === true) lines.push(t("The data drive disconnected during the erase: it was only partially erased, and what was left on it could not be checked."));
       const enc = {
         encrypted: "The main database was encrypted, and its key was destroyed.",
@@ -391,17 +422,18 @@
         not_overwritten: "The unencrypted main database was not overwritten.",
         first_page: "The unencrypted main database had its first page overwritten.",
       })[ps.state] : null;
+      const storeReason = {
+        absent: "It was no longer there.",
+        unidentified: "It could not be identified, so nothing there was touched.",
+        changed: "Another file was at its place, so nothing there was touched.",
+        drive: "The data drive changed or went away during the erase, so it was not rewritten.",
+        reserve: "The overwrite stopped to leave free space on a nearly full disk.",
+        write_failed: "A write to it failed.",
+        stopped: "The overwrite was stopped before it finished.",
+        pool: "The app's own connection to it could not be confirmed closed.",
+      };
       if (psState) {
-        const psReason = {
-          absent: "It was no longer there.",
-          unidentified: "It could not be identified, so nothing there was touched.",
-          changed: "Another file was at its place, so nothing there was touched.",
-          drive: "The data drive changed or went away during the erase, so it was not rewritten.",
-          reserve: "The overwrite stopped to leave free space on a nearly full disk.",
-          write_failed: "A write to it failed.",
-          stopped: "The overwrite was stopped before it finished.",
-          pool: "The app's own connection to it could not be confirmed closed.",
-        }[ps.reason];
+        const psReason = storeReason[ps.reason];
         lines.push([t(psState)].concat(ps.state === "first_page" ? [t("The rest was not overwritten.")] : [])
           .concat(psReason ? [t(psReason)] : [])
           .concat(ps.touched === true ? [t(ps.deleted === true ? "It was deleted." : "It could not be deleted: remove it by hand.")] : [])
@@ -412,6 +444,22 @@
           ? "The main database was not encrypted, so no key was destroyed: old pages of it may remain on the disk after the overwrite and delete. Full-disk encryption is the remedy."
           : "The main database could not be confirmed as encrypted, so this erase cannot promise it is unreadable: old pages of it may remain on the disk after the overwrite and delete. Full-disk encryption is the remedy."));
       }
+      // Row 1610: each database kept apart from the library (the custody log, a lane) that was not encrypted, or not shown to be: one line per store.
+      const separate = Array.isArray(r.separate_stores) ? r.separate_stores.filter((s) => s && typeof s === "object") : [];
+      for (const s of separate) {
+        const state = {
+          overwritten: "It was overwritten in full.",
+          partially_overwritten: "It was only partially overwritten.",
+          first_page: "Its first page was overwritten.",
+        }[s.state] || "It was not overwritten.";
+        lines.push([tfl(s.form === "plain" ? "{store}: this database was not encrypted." : "{store}: this database could not be confirmed as encrypted.",
+          { store: "\u2066" + String(s.store) + "\u2069" }), t(state)]
+          .concat(s.state === "first_page" ? [t("The rest was not overwritten.")] : [])
+          .concat(storeReason[s.reason] ? [t(storeReason[s.reason])] : [])
+          .concat(s.touched === true ? [t(s.deleted === true ? "It was deleted." : "It could not be deleted: remove it by hand.")] : [])
+          .join(" "));
+      }
+      if (separate.length) lines.push(t("Old pages of these databases may remain on the disk after the overwrite and delete. Full-disk encryption is the remedy."));
       if (clean) lines.push(t("The corpus key is destroyed — the encrypted store is now permanently unrecoverable."));
       if (r.limit) lines.push(String(r.limit));
       const holder = r.other_holder || "unknown";
@@ -432,13 +480,21 @@
       if (prompt(t("To confirm, type WIPE in capitals:")) !== "WIPE") { $("lw-msg").textContent = t("Panic wipe cancelled."); return; }
       btn.disabled = true; $("lw-msg").textContent = "";
       _lockWipePageStorage();
+      // Row 1610: the answer comes only once every unencrypted database is overwritten in full, so the page says that it is running.
+      const box = $("lw-result");
+      box.textContent = t("The erase is running. It can take several minutes when a database is not encrypted. Closing this page does not stop it; quitting the app does.");
       try {
         const r = await post("/api/safety/panic", { confirm: true }, await _actionHeaders());
         _lockWipePageStorage();
         const lines = _lockPanicLines(r);
-        const box = $("lw-result"); box.textContent = "";
+        box.textContent = "";
         for (const l of lines) { const p = document.createElement("p"); p.textContent = l; box.appendChild(p); }
-      } catch (e) { _lockWipeFailed("Panic wipe failed: {error}", e); btn.disabled = false; }
+      } catch (e) {
+        box.textContent = "";
+        _lockWipeFailed("Panic wipe failed: {error}", e); btn.disabled = false;
+        // Row 1337: 500 is an erase that failed after it was accepted, and the app went offline before it began; a refusal (4xx) changed nothing.
+        if (e && e.status === 500) $("lw-msg").textContent += " " + t("Offline — every new network request is refused. One in-flight request may finish.");
+      }
     }
     async function lockUninstall(btn) {
       const mode = ($("lw-mode") || {}).value || "minimal";
@@ -450,9 +506,13 @@
           t("Cancel = continue WITHOUT a backup"));
         if (backFirst) { $("lw-msg").textContent = t("A backup needs the passphrase: unlock first, then use Uninstall in Settings."); return; }
       }
-      let msg = t("UNINSTALL: remove the virtualenv and desktop launchers, then stop the server.");
-      if (removeFolder) msg += "\n" + t("Also delete the app folder.");
-      if (wipeData) msg += "\n" + t("Also WIPE your data and keys — IRREVERSIBLE.") + "\n\n" + t(_BROWSER_LINE);
+      // Row 1288: no plan here: the virtualenv goes only from the app's own install folder
+      let msg = t("UNINSTALL: remove the desktop launchers and the virtualenv if it is the app's own, then stop the server.");
+      // Row 1288: no preview here, and the server keeps a folder that is not the app's own install: say only what it will do
+      if (removeFolder) msg += "\n" + t("The app folder is deleted only if it is the app's own install folder.");
+      if (wipeData) msg += "\n" + t("Also WIPE your data and keys — IRREVERSIBLE.") + "\n\n" +
+        t(_LIBRARY_ELSEWHERE) +
+        "\n\n" + t(_BROWSER_LINE);
       else msg += "\n" + t("Your data is KEPT.");
       msg += "\n\n" + t("The exact folders cannot be listed while the app is locked.");  // the app lists them; locked, the preview is refused
       if (!confirm(msg + "\n\n" + t("Continue?"))) return;
@@ -477,12 +537,9 @@
       const s = String(msg || "");
       const tf = (window.OOI18N && OOI18N.tf) ? OOI18N.tf
         : ((x, v) => x.replace(/\{(\w+)\}/g, (m, k) => (v && v[k] != null) ? String(v[k]) : m));
-      const store = (lab) => (lab === "Corpus" || lab === "Custody log") ? t(lab) : lab;
-      const room = /^Not enough free space to encrypt the store "(.+?)" at this start: it needs about (\S+ \S+) \(two copies of the store and its write-ahead log\), only (\S+ \S+) free on its drive\. Nothing was changed for this store\.(?: Unfinished copies left beside it by an earlier encryption take (\S+ \S+) of that drive; you can delete them under Import, Safety copies\.)?(?: Unencrypted pre-encrypt copies of it, kept by an earlier encryption, take (\S+ \S+) of that drive; delete them yourself from the folder that holds it once you no longer need them\.)?$/.exec(s);
-      // Row 1225 (src/database/encrypt_tool.py ROOM_LEFTOVERS): the room an earlier run's unfinished copies and its snapshots take is said after it, each its own key
-      if (room) return tf("Not enough free space to encrypt the store “{store}” at this start: it needs about {needed} (two copies of the store and its write-ahead log), only {free} free on its drive. Nothing was changed for this store.", { store: store(room[1]), needed: room[2], free: room[3] })
-        + (room[4] ? " " + tf("Unfinished copies left beside it by an earlier encryption take {size} of that drive; you can delete them under Import, Safety copies.", { size: room[4] }) : "")
-        + (room[5] ? " " + tf("Unencrypted pre-encrypt copies of it, kept by an earlier encryption, take {size} of that drive; delete them yourself from the folder that holds it once you no longer need them.", { size: room[5] }) : "");
+      const store = (lab) => (lab === "Corpus" || lab === "Custody log" || lab === "Anchor book") ? t(lab) : lab;
+      const room = /^Not enough free space to encrypt the store "(.+?)" at this start: it needs about (\S+ \S+) \(two copies of the store and its write-ahead log\), only (\S+ \S+) free on its drive\. Nothing was changed for this store\.$/.exec(s);
+      if (room) return tf("Not enough free space to encrypt the store “{store}” at this start: it needs about {needed} (two copies of the store and its write-ahead log), only {free} free on its drive. Nothing was changed for this store.", { store: store(room[1]), needed: room[2], free: room[3] });
       const quiet = /^(.+?) was not encrypted at this start: the app could not prove that nothing else in it had the file open, so it stays as it is$/.exec(s);
       if (quiet) return tf("{name} was not encrypted at this start: the app could not prove that nothing else in it had the file open, so it stays as it is", { name: "\u2068" + quiet[1] + "\u2069" });
       const notRead = /^The store "(.+?)" was not encrypted at this start: whether its drive has the free space it needs could not be checked \((.+?)\)\. Nothing was changed for this store\.$/.exec(s);
@@ -510,16 +567,23 @@
     async function _sayStartError() {
       try {
         const st = await (await fetch("/api/system/startup-status")).json();
-        if (st && st.state === "error" && st.error) $("msg").textContent = atStartText(String(st.error));  // row 1226: its parts too
+        if (st && st.state === "error" && st.error) $("msg").textContent = t(String(st.error));
       } catch (_e) { /* nothing to add */ }
     }
 
-    async function boot() {
+    async function boot(legalAnswered) {
       try {
         const s = await (await fetch("/api/system/lock-state")).json();
         if (s.state === "fresh") { showLanguageStep(); return; }  // first launch: language first
+        // Row 1470: the documents changed since they were accepted here. Asked before the library opens, except while an
+        // encryption already runs (that one is waited for, and "/" asks afterwards).
+        if (!legalAnswered && !s.encrypting && await legalUpdatePending()) {
+          await showLegalStep((window.OOI18N && OOI18N.current) ? OOI18N.current() : "en", true);
+          return;
+        }
         // Row 1021 (R1062): a plaintext library this start was asked to encrypt; nothing is open until the answer
         if (s.state === "encrypt-at-start" && s.encrypting) { await _afterAtStartFailure(""); return; }  // the run goes on: wait it out
+        if (s.state === "encrypt-at-start") $("as-other-name").classList.toggle("hidden", !s.other_names);  // row 1505 (3)
         if (s.state === "encrypt-at-start") { $("view-at-start").classList.remove("hidden"); $("as-pw1").focus(); return; }
         if (s.state !== "locked") {
           // Row 1076: an unlocked store is opened in the background at start, and the app sends "/" here meanwhile. Show the
@@ -527,6 +591,7 @@
           let st = null;
           try { st = await (await fetch("/api/system/startup-status")).json(); } catch (e) { st = null; }
           if (st && !st.queryable && (st.state === "running" || st.state === "error")) { waitReadyThenEnter(false, true); return; }
+          if (legalAnswered) { location.replace("/" + location.search); return; }  // it is open already, and "/" sent us here
         }
         const view = s.state === "locked" ? "view-unlock" : "view-open";
         // R821: "encrypted" only on this installation's record naming this very file; a header alone only looks encrypted
@@ -761,7 +826,7 @@
       $("view-at-start").classList.add("hidden");
       let st = null;
       try { st = await (await fetch("/api/system/startup-status")).json(); } catch (_e) { st = null; }
-      const said = words || (st && st.state === "error" && st.error ? atStartText(String(st.error)) : "");
+      const said = words || (st && st.state === "error" && st.error ? t(String(st.error)) : "");
       if (s.state === "locked") {
         $("msg").textContent = said;
         $("view-unlock").classList.remove("hidden");
@@ -825,7 +890,19 @@
         const r = await post("/api/system/encrypt-at-start",
           { passphrase: $("as-pw1").value, confirm: $("as-pw2").value, consent: true }, await _actionHeaders());
         // the run is over: never "encrypting" beside what it left
-        if (r && r.partial) { $("prep-phase").textContent = t("opening the database"); await sayBeforeEntering(t(partialWords)); }
+        const named = Object.values((r && r.reports) || {}).some((x) => x && x.other_names > 0);  // row 1505 (3): said again
+        const keyLeft = "A signing key could not be encrypted and is still stored in plain form. It still works, and the app tries again at the next unlock.";
+        const keysLeft = (((r && r.reports) || {})["signing keys"] || {}).left || [];  // row 1497: a key that is still in plain form
+        if (r && (r.partial || named || keysLeft.length)) {
+          $("prep-phase").textContent = t("opening the database");
+          // row 1505: a store whose link leads nowhere is not finished by waiting; the server's fixed words say what to do
+          const why = ["One of the app's database files is a link that does not lead to an ordinary file, so that database was not encrypted or changed. Put the real file in place of the link, with the app closed, then try again.",
+            "A database file, or a link to it, was replaced while the app was encrypting it, so it was not encrypted. Try again when nothing else is changing the app's files.",
+            "A database file, or a link to it, was replaced while the app was encrypting it, so it was not encrypted. Its write-ahead log was already removed, so the unencrypted copy made just before (pre-encrypt-…) is the complete copy. Try again when nothing else is changing the app's files."]
+            .filter((w) => String(r.partial || "").includes(w)).map((w) => t(w));
+          if (keysLeft.length || String(r.partial || "").includes(keyLeft)) why.push(t(keyLeft));
+          await sayBeforeEntering([r.partial ? t(partialWords) : "", ...why, named ? t("Another name on this disk (a hard link) still leads to the unencrypted file of one of your databases. Delete that other name yourself.") : ""].filter(Boolean).join(" "));
+        }
       });
     };
     const doAtStartSkip = (btn) => go(btn, async () => {
@@ -857,7 +934,13 @@
       if (id === "lg-accept") {
         const b = ev.target; b.disabled = true; $("lg-msg").textContent = "";
         post("/api/legal/consent", { version: _legalVersion })
-          .then(() => legalToHistory())
+          .then(() => { if (_legalUpdate) legalUpdateDone(); else legalToHistory(); })
+          .catch((e) => { $("lg-msg").textContent = e.message; b.disabled = false; });
+      }
+      if (id === "lg-later") {
+        const b = ev.target; b.disabled = true; $("lg-msg").textContent = "";
+        post("/api/legal/consent/later", {})
+          .then(() => legalUpdateDone())
           .catch((e) => { $("lg-msg").textContent = e.message; b.disabled = false; });
       }
       if (id === "lg-decline") { $("lg-decline-panel").classList.remove("hidden"); $("lg-decline-input").focus(); }
@@ -869,7 +952,11 @@
         const b = ev.target; b.disabled = true; $("lg-msg").textContent = "";
         post("/api/legal/decline", { confirm: true, word: $("lg-decline-input").value.trim() },
           { "X-OO-Action-Token": _legalDeclineToken })
-          .then((r) => showUninstalling((r && r.note) || "Uninstalling — you can close this window."))
+          // row 1290: what the uninstall removes and keeps, said in the page's language (the keyed sentences, as the lock-screen
+          // uninstall says them), the English note only when there are none
+          .then((r) => showUninstalling((r && Array.isArray(r.note_parts) && r.note_parts.length
+            ? r.note_parts.concat(Array.isArray(r.overwrite_limit_parts) ? r.overwrite_limit_parts : [])
+              .map((p) => tfl(p.i18n, p.vars || {})).join(" ") : (r && r.note)) || "Uninstalling — you can close this window."))
           .catch((e) => { $("lg-msg").textContent = (e.status === 403 && _legalRefused) || e.message; b.disabled = false; });
       }
     });

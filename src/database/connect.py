@@ -178,7 +178,8 @@ def _note_open(p: Path, keyed: bool) -> None:
 def last_open_of(ident: tuple[int, int]) -> str | None:
     """How this process last opened the file with this (device, inode): ``"keyed"``, ``"plain"``, or None (not since the last pool
     disposal, or the evidence could not be taken). A plain membership read, no descriptor test: for the at-rest record's
-    bookkeeping right after an open, never for the erase (which asks :func:`opened_with_key`)."""
+    bookkeeping right after an open, and for the uninstall to tell the library by its identity (row 1499); never as the erase's
+    evidence of encryption (which asks :func:`opened_with_key`)."""
     with _lock:
         if ident in _opened_with_key:
             return "keyed"
@@ -670,6 +671,20 @@ def _group_of(name: str) -> tuple[str, set[tuple[int, int]], bool]:
     return real, keys, uncertain
 
 
+def _leads_out_of_an_erase(name: str) -> bool:
+    """Row 1603: whether, once an erase has started, the store ``name`` belongs to is a link or lies outside what is being erased. Judged
+    from the name and the link alone: its drive may not answer, and the erase must not wait for it. False while nothing is erased."""
+    from src import paths
+
+    latched = paths._ERASED
+    if not latched:
+        return False
+    base = _base_of(name)
+    text = os.path.normcase(os.path.abspath(base))
+    # The name first: one outside is never looked at, not even as a link.
+    return not any(text == e or text.startswith(e.rstrip(os.sep) + os.sep) for e in latched) or os.path.islink(base)
+
+
 def _foreign_fd_keys(ours: set[int]) -> set[tuple[int, int]] | None:
     """The (device, inode) of every descriptor of this process not in ``ours``; None if they cannot be listed. Lists
     ``/proc/self/fd`` or ``/dev/fd`` and ``fstat``s each: nothing is opened to find out."""
@@ -728,9 +743,10 @@ def _sweep() -> None:
                 return
             gen = _hdr_gen
             idle = _idle_names_locked()
+            names = [_hdr_names.get(k, "") for k in _hdr_fds]
             ours = _ours_locked()
-        if not idle:
-            return
+        if not idle or any(_leads_out_of_an_erase(name) for name in names):
+            return  # row 1603: the steps below ask every descriptor of ours. All are kept then, and a kept descriptor drops nothing
         foreign = _foreign_fd_keys(ours)
         if foreign is None:
             return  # cannot tell: keep them all (a kept descriptor drops nothing)
@@ -1675,8 +1691,11 @@ _hosted_depth = threading.local()
 #: is always a VERIFIED hosting (a second open of the same file may then skip the reads: no standard-library connection
 #: was beside the first, and none has opened since, the audit hook refusing them).
 _HOSTING_OPENS = threading.Lock()
-#: Files whose count in ``_HOSTED`` was left by a refused open whose close failed (the connection stays open, the marking
-#: kept): that hosting was never verified, so the next hosted open of the file reads the descriptors again.
+#: Files a refused hosted open marked as never verified (row 1190: set before its close is tried, unless the file was
+#: already hosted and verified, and set then too if that close fails, only to err on the refusing side: the file is then
+#: refused until every count, its first holder's included, is gone),
+#: or that a refused open's name led to instead (from the refusal until that connection closes, unless the file was already
+#: hosted and verified). A count reaching zero takes the mark away; until then the next hosted open of the file checks again.
 _UNVERIFIED: set[_Ident] = set()
 #: Releases, queued first and applied by whoever holds ``_HOSTED_LOCK`` next: a close can run inside garbage collection
 #: (a finalizer) while another thread holds the lock, and a release applied late only refuses a little longer.
@@ -1860,7 +1879,13 @@ def open_hosted(path: Path | str, opener: Any) -> Any:
     The marking ends once the connection's close has succeeded (:class:`~src.database.sqlcipher_hosted.HostedConnection`:
     its own ``close``, or the close its ``__del__`` makes when it is collected unclosed, which runs before the handle is
     freed); a close that fails keeps it, so the file stays refused rather than shared. The proof is per process: another
-    process's connection is not this hazard, its locks are seen."""
+    process's connection is not this hazard, its locks are seen.
+    Stated limit (row 1190): a second open of a file already hosted skips the descriptor reads, and its only check that it
+    opened the file that was checked is that the name leads to it again once the open is done; a rename away and back
+    during that open is not seen (the files hosted are the app's own private working copies, which nothing renames
+    meanwhile). On a volume without inode numbers a file is known by its real path (``_Ident``), so a rename there changes
+    its identity: a file renamed while hosted is no longer refused under its new name, and another file put in place under
+    the same name during an open is not seen by the end-of-open check."""
     from src.database.sqlcipher_hosted import HostedConnection
 
     ident = _file_ident(path)
@@ -1889,7 +1914,13 @@ def open_hosted(path: Path | str, opener: Any) -> Any:
                     raise SharedOpenRefused()
             conn = opener(HostedConnection)
             conn._oo_release = release  # from here every successful close releases it, collected or not
-            if _file_ident(path) != ident:
+            now = _file_ident(path)
+            if now != ident:
+                if now is not None:
+                    # Row 1190: the connection may be on THAT file, never checked and never marked: marked as soon as the
+                    # open returns (never verified), so no new standard-library open lands beside it while the refusal
+                    # closes the connection; that close (or a later one, if it fails) releases both files.
+                    _mark_swapped(conn, now, release)
                 raise SharedOpenRefused()  # the name led to another file by the end of the open: that one was never checked
             if not already:
                 seen = _descriptors_on(ident)
@@ -1901,15 +1932,61 @@ def open_hosted(path: Path | str, opener: Any) -> Any:
             if conn is None:
                 release()
             else:
+                # Row 1190: a file not verified before this open is marked as never verified BEFORE the close is tried, so
+                # a failed close, or an interrupt landing in the close, cannot leave this never-checked marking read as
+                # checked (before, only an ``Exception`` from the close marked it, after the fact). A close that releases
+                # takes the mark away with the count (``_drain_releases_locked``). Stated limit: an interrupt landing in the
+                # few steps between entering this handler and the mark (the lock's setup, the ``add``) still leaves it
+                # unmarked; closing that would take signal masking. A file already hosted and verified keeps its standing:
+                # the connection beside its holder is a sqlcipher3 one, which leaves that verification true (unless its close
+                # fails, below, which marks it only to err on the refusing side).
+                if not already:
+                    with _hosted_locked():
+                        _UNVERIFIED.add(ident)
                 try:
                     conn.close()
-                except Exception:  # noqa: BLE001 - still open: left marked; the connection's __del__ releases after its close
-                    with _hosted_locked():
-                        _UNVERIFIED.add(ident)  # never verified: the next hosted open of the file checks again
+                except BaseException as close_exc:  # still open: its __del__ releases after its close
+                    if already:  # errs on the refusing side: refused until every count, the holder's too, is gone
+                        with _hosted_locked():
+                            _UNVERIFIED.add(ident)
+                    if not isinstance(close_exc, Exception):
+                        raise  # an interrupt goes on in place of the refusal (which stays its __context__)
                 else:
                     release()  # closed (whether or not its release was attached yet); once only
             raise
     return conn
+
+
+def _mark_swapped(conn: Any, swapped: _Ident, release: Any) -> None:
+    """Row 1190: a hosted open whose name led to ANOTHER file (``swapped``) by the end of the open is refused; until its
+    connection has closed, that file is marked as hosted (and as never verified, unless it was already hosted and verified),
+    and the connection's successful close (its own, or the one its ``__del__`` makes) releases both files, each once. Stated limits: ``swapped`` is where the name led just
+    after the open, the best this process can tell of the file the driver opened (a name that then led nowhere marks
+    nothing); a standard-library connection ALREADY on that file is not seen, only new opens of it are refused (and the
+    refusal's close of the sqlcipher3 connection, which has run no statement, happens beside it and drops this process's
+    POSIX locks on that file, that connection's included); and an
+    asynchronous interrupt inside the locked section below can leave the file counted with nothing to give it back (refused
+    until the app restarts) or marked unverified at a count of zero (one extra descriptor read): the refusing side, both.
+    A swapped file already hosted and verified keeps that standing even when the refusal's close fails and this count is
+    never given back: while any count stands the audit hook refuses every standard-library open of it, so no such connection
+    joins the sqlcipher3 ones (the original file is marked again in that case only to err on the refusing side)."""
+    once = threading.Lock()
+    taken: list[bool] = []  # set AFTER the count is taken (the other order could give back another holder's count)
+
+    def release_both() -> None:
+        release()
+        if taken and once.acquire(blocking=False):
+            _release_hosted(swapped)
+
+    conn._oo_release = release_both  # first: from here any successful close gives back whatever was taken
+    with _hosted_locked():
+        _drain_releases_locked()
+        # A file not hosted yet is marked as never verified; one already counted keeps its own standing (a verified
+        # hosting means no standard-library connection was on it, and none has opened since).
+        if _HOSTED.get(swapped, 0) == 0:
+            _UNVERIFIED.add(swapped)
+        _HOSTED[swapped] = _HOSTED.get(swapped, 0) + 1
+        taken.append(True)
 
 
 def refuse_keyless_attach_beside_standard(conn: Any, path: Path | str) -> None:
@@ -1917,7 +1994,11 @@ def refuse_keyless_attach_beside_standard(conn: Any, path: Path | str) -> None:
     :class:`SharedOpenRefused` while another descriptor of this process is on it (a standard-library connection holding it:
     two SQLite libraries on one file). Before a standard-library connection ATTACHes it, refuse while a sqlcipher3 one
     hosts it (the audit hook sees no ATTACH). The ATTACHed file is not marked as hosted: these are an import's own staged
-    members, which no standard-library connection opens while they are attached (stated limit)."""
+    members, which nothing else of the app opens while they are attached keyless (stated limit). Row 1190: the one open
+    beside an attached staged copy, the integrity walk that runs beside a merge (``merge._quick_check_alongside``), reads
+    a staged CORPUS, which is always sealed (keyed) before the merge attaches it, so it never meets a keyless ATTACH.
+    Stated limit, safe side: on the sqlcipher3 side every other descriptor on the file counts, another sqlcipher3
+    connection's too, so a plaintext file a hosted connection holds is refused rather than attached beside it."""
     refusal = keyless_attach_refusal(conn, path)
     if refusal is not None:
         raise refusal
@@ -2654,6 +2735,34 @@ def reencrypt_plain_to(src_plain: Path | str, dest: Path | str, key: str) -> Pat
     return dest_p
 
 
+def reencrypt_leftover_copy(src_plain: Path, dest: Path, key: str) -> Path:
+    """Row 1497: :func:`reencrypt_plain_to` for a leftover COPY of a database, which no connection of the app uses, without another plaintext
+    copy. sqlcipher3 opens it read-only and ``immutable``: no lock is taken, no side file is made, nothing is written; and through
+    :func:`open_hosted`, so a descriptor of this process on it refuses, and so does every standard-library open of it meanwhile. A write
+    by another process is seen by the caller, which hashes the file before and after."""
+    if not have_driver():  # pragma: no cover - core dependency
+        raise DatabaseLockedError("sqlcipher3 driver unavailable")
+    from sqlcipher3 import dbapi2 as sqc
+
+    from src.monitoring.secret_scrub import passphrase_bytes
+
+    _guard_the_key()
+    passphrase_bytes(key)
+    dest.unlink(missing_ok=True)
+    uri = _read_only_uri(src_plain.resolve()) + "&immutable=1"
+    with sqlite_opening():  # R789: sqlcipher3 opens are not audited
+        conn = open_hosted(src_plain, lambda factory: sqc.connect(uri, uri=True, timeout=2.0, factory=factory))  # no key
+    try:
+        conn.execute("PRAGMA temp_store = MEMORY")  # a sorter or temp table spilled to disk would be plaintext
+        conn.execute(f"ATTACH DATABASE ? AS enc KEY '{_sql_literal_escape(key)}'", (str(dest),))
+        _match_source_pragmas(conn, "enc")
+        _export(conn, "enc")
+        conn.execute("DETACH DATABASE enc")
+    finally:
+        conn.close()
+    return dest
+
+
 #: Row 1021 (R1062): said when the direct export could not prove that no standard-library connection has the store open. No path.
 NOT_PROVEN_QUIET = (
     "{name} was not encrypted at this start: the app could not prove that nothing else in it had the file open, so it stays "
@@ -2689,50 +2798,7 @@ def _wal_has_frames(p: Path) -> bool:
         return False
 
 
-class HeldExport:
-    """Row 1224: the start-time export's sqlcipher3 connection on the library, kept open with the library's exclusive SQLite lock from
-    before the export until the swap (or :meth:`release`), so that no other program can read or change the library between the end of
-    the export and the swap (R1105's stated limit, closed). While it is open the hosting of row 1019 refuses every standard-library
-    connect() of the store, and a standard-library close of the file would drop this connection's POSIX locks, so the caller reads
-    the library only through :attr:`conn` meanwhile."""
-
-    def __init__(self, conn: Any, path: Path, ids: set[tuple[int, int]]) -> None:
-        self.conn = conn
-        self.path = path
-        self.ids = ids
-        self.own_fds: frozenset[str] | None = None
-        self.swapped = False
-        self.open = True
-
-    def others_hold(self) -> bool:
-        """Whether a descriptor of this process other than this connection's own is on the store (an ATTACH by a standard-library
-        connection, which the hosting does not refuse). True where that cannot be told on a POSIX system; False on Windows, where
-        the descriptor look is not available (the hosting is the guard there, as for :func:`reencrypt_direct`)."""
-        from src import sqlite_opens
-
-        if os.name == "nt":
-            return False
-        if self.own_fds is None:
-            return True
-        return sqlite_opens._held_by_a_descriptor(self.ids, ignore=self.own_fds)
-
-    def release(self) -> None:
-        """Close the connection, letting go of the lock (on Windows just before the swap: a file SQLite holds open cannot be replaced
-        there). After the swap a failed close changes nothing that was done, so it is logged, never raised."""
-        if not self.open:
-            return
-        self.open = False
-        if not self.swapped:
-            self.conn.close()
-            return
-        try:
-            self.conn.close()
-        except Exception:  # noqa: BLE001 - the swap is made; a close of the replaced file's connection undoes nothing
-            _LOG.warning("the export's connection on the replaced plaintext file did not close cleanly")
-
-
-@contextlib.contextmanager
-def held_direct_export(src_plain: Path | str, dest: Path | str, key: str) -> Iterator[HeldExport]:
+def reencrypt_direct(src_plain: Path | str, dest: Path | str, key: str) -> Path:
     """Row 1021 (R1062): :func:`reencrypt_plain_to` without the private copy, for the encryption at the next start. sqlcipher3 reads
     the live plaintext store itself, which row 1020 forbids while a standard-library connection may have it open (the two libraries
     do not see each other's POSIX locks). So this runs only while :mod:`src.sqlite_opens` proves that no standard-library connection
@@ -2742,14 +2808,7 @@ def held_direct_export(src_plain: Path | str, dest: Path | str, key: str) -> Ite
     is shut out by the store's exclusive SQLite lock, held for the whole export (:class:`NotExclusive` when it cannot be taken).
     The store is opened ``mode=rw`` (a vanished store is an error, never a new file; the exclusive lock needs it) and no row is
     written. A ``-wal`` holding frames is refused (R1062 as amended 2026-12-19: the caller folds a leftover log first, with the
-    standard library), so sqlcipher3 never recovers or folds a log into the live plaintext file.
-
-    Row 1224: the connection is kept open, with its exclusive lock, for the caller's block (yielded as a :class:`HeldExport`): the
-    caller verifies and swaps inside it. Stated limit (reads A2 and S1b of #2775): the lock is POSIX's, so it holds only while nothing
-    else in this process opens and closes the store: a standard-library connection that ATTACHes it and lets it go again inside the
-    hold drops the lock unseen (no part of the app does; :func:`attach` refuses a hosted store), and from then on only the size and
-    time look guards the swap. Leaving the block closes it; then, unless the caller marked the swap as made, the descriptor
-    look is taken again (an ATTACH refuses, :class:`NotProvenQuiet`)."""
+    standard library), so sqlcipher3 never recovers or folds a log into the live plaintext file."""
     if not have_driver():  # pragma: no cover - core dependency
         raise DatabaseLockedError("sqlcipher3 driver unavailable")
     from sqlcipher3 import dbapi2 as sqc
@@ -2761,7 +2820,6 @@ def held_direct_export(src_plain: Path | str, dest: Path | str, key: str) -> Ite
     passphrase_bytes(key)
     src_p, dest_p = Path(src_plain), Path(dest)
     with sqlite_opens.refusing(src_p) as proven:
-        ids = sqlite_opens._store_ids(src_p)
         if not proven:
             raise NotProvenQuiet(sentence.said(NOT_PROVEN_QUIET, name=src_p.name))
         from src.paths import refuse_if_erased
@@ -2783,7 +2841,6 @@ def held_direct_export(src_plain: Path | str, dest: Path | str, key: str) -> Ite
                 conn = open_hosted(src_p, lambda factory: sqc.connect(uri, uri=True, timeout=2.0, factory=factory))  # no key
         except SharedOpenRefused:
             raise NotProvenQuiet(sentence.said(NOT_PROVEN_QUIET, name=src_p.name)) from None
-        held = HeldExport(conn, src_p, ids)
         try:
             # Security read S1 of #2744 (R1062 as amended, condition 5): the proof above sees this process only. The store's
             # EXCLUSIVE SQLite lock, taken before the first read and kept until the close (locking_mode EXCLUSIVE keeps it past the
@@ -2805,36 +2862,19 @@ def held_direct_export(src_plain: Path | str, dest: Path | str, key: str) -> Ite
             # process (an ATTACH by one is seen only after the export, as stated below). Pinned by test_a_log_left_in_the_gap_is_kept_and_the_export_refused.
             if _wal_has_frames(src_p):
                 raise WalNotEmpty(sentence.said(NOT_PROVEN_QUIET, name=src_p.name))
-            # Row 1224: this connection's own descriptors on the store, taken under its lock, before the first page is read; any other
-            # one :meth:`HeldExport.others_hold` finds later is a connection of this process the hosting did not refuse (an ATTACH)
-            held.own_fds = sqlite_opens.descriptors_on(ids)
-            # Reads A and S1 of #2775: that list is every descriptor of this process on the store, so an ATTACH made between the proof
-            # and here would pass as the export's own. SQLite opens a file once per connection: a second descriptor on one file is
-            # another connection, refused as the hosting refuses it.
-            if held.own_fds is not None and not sqlite_opens.one_per_file(held.own_fds):
-                raise NotProvenQuiet(sentence.said(NOT_PROVEN_QUIET, name=src_p.name))
             conn.execute("PRAGMA temp_store = MEMORY")  # a sorter or temp table spilled to disk would be plaintext
             conn.execute(f"ATTACH DATABASE ? AS enc KEY '{_sql_literal_escape(key)}'", (str(dest_p),))
             _match_source_pragmas(conn, "enc")
             _export(conn, "enc")
             conn.execute("DETACH DATABASE enc")
-            yield held
         finally:
-            held.release()
-        if held.swapped:  # the store's name is on the encrypted copy now: nothing below could undo that
-            return
+            conn.close()
         # Security read S1 of #2744: the hold above refuses ``sqlite3.connect`` only; an ATTACH of the store from another
         # standard-library connection raises no audit event. The descriptor look is taken again once sqlcipher3 has closed it:
         # a descriptor on the store now refuses (the caller removes the encrypted copy). No live path ATTACHes the library.
         if sqlite_opens._held_by_a_descriptor(sqlite_opens._store_ids(src_p)):
             raise NotProvenQuiet(sentence.said(NOT_PROVEN_QUIET, name=src_p.name))
-
-
-def reencrypt_direct(src_plain: Path | str, dest: Path | str, key: str) -> Path:
-    """Row 1021 (R1062): :func:`held_direct_export` with the lock let go of as soon as the export is written."""
-    with held_direct_export(src_plain, dest, key):
-        pass
-    return Path(dest)
+    return dest_p
 
 
 def _overwrite_private(work: Path, ident: tuple[int, int] | None, held: int | None, *, in_data: bool = False) -> None:

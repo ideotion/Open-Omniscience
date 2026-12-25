@@ -105,18 +105,17 @@ def test_the_bundled_interpreter_never_lands_inside_the_checkout(ps1: str) -> No
     )
 
 
-def test_uninstall_reclaims_the_out_of_tree_interpreter(ps1: str) -> None:
+def test_uninstall_names_the_out_of_tree_interpreter_and_leaves_it(ps1: str) -> None:
     """Moving it out of the checkout means removing the checkout no longer reclaims it.
 
-    Sixty-odd MB of orphan otherwise, in a folder the user never chose. Both sites
-    read the same function so the two paths cannot spell it differently.
+    Another copy of the app on the account uses the same one, so the uninstall cannot show that it is its own to remove
+    (row 1334): it leaves it, and names it. Both sites read the same function so the two paths cannot spell it differently.
     """
     start = ps1.index("if ($Uninstall) {")
     end = ps1.index("if ($Check) {", start)
     section = ps1[start:end]
-    assert "Get-VendoredRoot" in section, (
-        "uninstall must remove the interpreter it installed outside the checkout"
-    )
+    assert "Get-VendoredRoot" in section, "uninstall must name the interpreter it installed outside the checkout"
+    assert "-Path $vendoredRoot" not in section, "and never remove it"
     assert ps1.count("function Get-VendoredRoot") == 1, "one implementation, not two"
 
 
@@ -237,12 +236,13 @@ def test_extras_fallback_is_the_set_windows_ci_actually_installs(ps1: str):
 def test_uninstall_never_deletes_data_without_confirmation(ps1: str):
     """Data loss is irreversible here: there is no passphrase recovery."""
     block = ps1.split("if ($Uninstall)", 1)[1].split("if ($Check)", 1)[0]
-    removals = [line for line in block.splitlines() if "Remove-Item" in line and "dataPath" in line]
+    # Row 1305: the data folder goes through the bounded removal (never across a junction or a volume).
+    removals = [line for line in block.splitlines() if "Remove-OoBounded" in line and "$data.path" in line]
     assert removals, "expected the data folder removal to be present"
-    confirm = block.split("Confirm-Action", 1)
-    assert len(confirm) == 2, "the data deletion must sit behind Confirm-Action"
-    # The confirmation must default to NO.
-    assert "-DefaultYes $false" in confirm[1].split("Remove-Item", 1)[0]
+    # Row 1325: a question of its own, which -Yes never answers, asked twice.
+    confirm = block.split("Confirm-DataDeletion")
+    assert len(confirm) == 3, "the data deletion must sit behind Confirm-DataDeletion, twice"
+    assert "-Path $data.path" not in confirm[0] + confirm[1], "the data folder is removed only after both"
 
 
 def test_confirm_defaults_to_no_when_non_interactive(ps1: str):

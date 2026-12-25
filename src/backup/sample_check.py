@@ -100,8 +100,8 @@ EXCLUDED: dict[str, dict[str, str]] = {
         "keyword_id": "row id of another table: compared as the keyword's normalized term instead",
         "created_at": "write timestamp",
         "observed_on": "written by the carry from the local article (merge._carry_derived_rows)",
-        "country": "written by the carry from the local article",
-        "city": "written by the carry as NULL, as a re-index writes it",
+        "country": "written by the carry from the local source (or the local article, when the source has none)",
+        "city": "written by the carry from the local source",
         "language": "written by the carry from the local article",
         "source_id": "written by the carry from the local source",
         "extractor": "written by the carry as 'baseline', as a re-index writes it",
@@ -352,7 +352,7 @@ class Scratch:
                 art = s.get(Article, int(article["id"]))
                 if art is None:
                     raise SampleRefused("scratch_insert")
-                index_article(s, art, extractor=self.extractor, country=art.country, commit=False)
+                index_article(s, art, extractor=self.extractor, commit=False)
                 s.flush()
                 raw = s.connection().connection.dbapi_connection
                 assert raw is not None

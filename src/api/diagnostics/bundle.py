@@ -36,6 +36,8 @@ from src.api import diagnostics_slots as _slots
 from src.api.country_wire import CountryWireResponse as JSONResponse
 from src.api.country_wire import to_wire
 from src.api.cross_site import refuse_cross_site_get
+from src.api.shared_file_route import masked_text
+from src.briefing.typed_text import FILES_STILL_NAME
 from src.database.country_form import order_key
 from src.database.derived_views import KeywordMentionRead
 from src.database.maintenance import (
@@ -54,6 +56,7 @@ from src.monitoring.secret_scrub import UNREADABLE_TEXT as _UNREADABLE_TEXT
 from src.monitoring.secret_scrub import http_detail, log_failure
 from src.monitoring.secret_scrub import record_text as _record_text
 from src.monitoring.secret_scrub import scrubbed_value as _scrubbed_value
+from src.monitoring.shared_file_mask import SharedFileMask
 from src.paths import diagnostics_dir as _all_diagnostics_dir
 from src.utils.export_envelope import app_version, envelope
 
@@ -505,11 +508,13 @@ def debug_bundle(
             "groups": [
                 {"enabled": None if r[0] is None else bool(r[0]), "status": r[1], "has_feed": bool(r[2]),
                  "last_attempt": r[3] or "never attempted",
-                 "feed_checked": r[4] is not None, "last_http_status": (int(r[4]) or None) if r[4] is not None else None,
+                 "feed_checked": r[4] is not None, "last_http_status": int(r[4]) if r[4] is not None and int(r[4]) > 0 else None,
+                 "answered_not_read": r[4] is not None and int(r[4]) < 0,
                  "sources": int(r[5])}
                 for r in rows
             ],
-            "method": "sources with no stored article (quarantined ones count as stored), grouped; at most 200 groups",
+            "method": "sources with no stored article (quarantined ones count as stored), grouped; at most 200 groups; "
+                      "answered_not_read = the feed answered and the app could not read it or stopped at its own limit",
             # R1046 (row 1090): this count reads the main part of the library only; with several parts a source whose
             # articles all sit in another part is counted here, so the section says which parts it read.
             "covers": "main part only (the library is stored in several parts)" if _library_split() else "whole library",
@@ -831,7 +836,22 @@ def _all_diag_member_max_bytes() -> int:
 _MEMBER_SPOOL_MAX = 4 * 1024 * 1024
 
 
-def _write_member(zf, name: str, value) -> int:
+def _masked_bytes(value, mask: SharedFileMask | None) -> bytes:
+    """:func:`_member_bytes`, with what no file made to be sent carries left out (row 1370, ``src/monitoring/shared_file_mask.py``)."""
+    if mask is not None and isinstance(value, (dict, list)):
+        return _member_bytes(mask.value(to_wire(value)))
+    payload = _member_bytes(value)
+    if mask is None:
+        return payload
+    try:
+        held = json.loads(payload)
+    except ValueError:
+        return mask.text(payload.decode("utf-8", errors="replace")).encode("utf-8")
+    said = mask.value(held)
+    return payload if said is held else _member_bytes(said) if isinstance(said, (dict, list)) else json.dumps(said, ensure_ascii=False).encode("utf-8")
+
+
+def _write_member(zf, name: str, value, mask: SharedFileMask | None = None) -> int:
     """Write one archive member, STREAMING a streamed body instead of materialising it.
 
     Field diagnostics 2026-09-11 (B2). The old path was
@@ -850,7 +870,7 @@ def _write_member(zf, name: str, value) -> int:
 
     body_iter = getattr(value, "body_iterator", None)
     if body_iter is None:
-        payload = _member_bytes(value)
+        payload = _masked_bytes(value, mask)
         if cap and len(payload) > cap:
             return _write_member_omission(zf, name, len(payload), cap)
         zf.writestr(name, payload)
@@ -3124,6 +3144,7 @@ def _all_diagnostics_manifest(
             "Deliberate exclusions are listed in 'excluded' with reasons. "
             "Generated only on click; nothing is transmitted by the app."
         ),
+        "still_names": FILES_STILL_NAME,
     }
 
 
@@ -3264,6 +3285,11 @@ def _write_all_diagnostics_zip(
     # rebuilt per reading perturbs the very thing it reads (measured 5/5).
     _rss = _RssProbe()
     tail_names = {m[0] for m in tail}
+    mask = SharedFileMask.of(db)   # one for the whole archive, so a publisher left out has the same number in every member
+
+    def say(file: str, words: str) -> None:
+        zf.writestr(file, mask.text(words))
+
     scans_ended_early_iso: str | None = None
     scans_ended_mono: float | None = None
     try:
@@ -3366,9 +3392,9 @@ def _write_all_diagnostics_zip(
             try:
                 if skipped_reason is not None:
                     outcome = "skipped-budget"
-                    zf.writestr(
+                    say(
                         name + ".skipped-budget.txt",
-                        (f"{name} was NOT collected: {skipped_reason}.\n").encode(),
+                        f"{name} was NOT collected: {skipped_reason}.\n",
                     )
                 elif declined_reason is not None:
                     # DECLINED BEFORE IT RUNS, which is the whole point: the cost this
@@ -3394,7 +3420,7 @@ def _write_all_diagnostics_zip(
                             "profile to collect it.\n"
                         )
                     )
-                    zf.writestr(name + ".declined.txt", body.encode())
+                    say(name + ".declined.txt", body)
                 elif db is not None and _member_touches_db(fn):
                     deadline_used, budget_cut = _scan_deadline(
                         _all_diag_db_member_deadline_s(), is_scan_member, elapsed_s, budget_s
@@ -3423,7 +3449,7 @@ def _write_all_diagnostics_zip(
                     # (field diagnostics 2026-09-11, B2 second half) -- see
                     # _write_member for why the old `writestr(_member_bytes(...))`
                     # cost three copies of the largest member.
-                    nbytes = _write_member(zf, name, value)
+                    nbytes = _write_member(zf, name, value, mask)
                     if isinstance(value, dict) and isinstance(value.get("bundle_note"), str):
                         bundle_note = value["bundle_note"]
                 elif outcome == "skipped-deadline":
@@ -3438,11 +3464,11 @@ def _write_all_diagnostics_zip(
                         "wall-clock deadline"
                         + (f" (the time the scan budget had left: {_plan.STATUS_BUDGET_REACHED})" if budget_cut else "")
                         + " and was abandoned (non-DB member): the thread reading it was not stopped and can still be running"
-                    ).encode()
-                    zf.writestr(name + ".skipped-deadline.txt", marker)
+                    )
+                    say(name + ".skipped-deadline.txt", marker)
             except StatementTimeout as exc:
                 outcome = "skipped-deadline"
-                zf.writestr(name + ".skipped-deadline.txt", _all_diag_err_str(exc) + _budget_marker_note(budget_cut, deadline_used))
+                say(name + ".skipped-deadline.txt", _all_diag_err_str(exc) + _budget_marker_note(budget_cut, deadline_used))
             except Exception as exc:  # noqa: BLE001 - one failing member must not abort the bundle
                 # A member that calls its route function answers a deadline or a memory stop as
                 # an HTTPException(503) CHAINED to the typed abort: that is the same "skipped"
@@ -3450,17 +3476,17 @@ def _write_all_diagnostics_zip(
                 cause = exc.__cause__ if isinstance(exc, HTTPException) else None
                 if isinstance(cause, StatementTimeout):
                     outcome = "skipped-deadline"
-                    zf.writestr(name + ".skipped-deadline.txt", _all_diag_err_str(cause) + _budget_marker_note(budget_cut, deadline_used))
+                    say(name + ".skipped-deadline.txt", _all_diag_err_str(cause) + _budget_marker_note(budget_cut, deadline_used))
                 elif any(klass.__name__ == "HeavyPaused" for klass in type(exc).__mro__):
                     # A scan the write-ahead-log guard stood aside from on purpose (matched by class name through the MRO, as
                     # insights._raise_if_heavy_paused does, so this file does not import heavy.py). Nothing failed: a pin is
                     # exactly when an operator takes a bundle, and counting the guard working as an error would misread it.
                     outcome = "skipped-paused"
-                    zf.writestr(name + ".skipped-paused.txt", _all_diag_err_str(exc))
+                    say(name + ".skipped-paused.txt", _all_diag_err_str(exc))
                 else:
                     outcome = "error"
                     err = _all_diag_err_str(exc)
-                    zf.writestr(name + ".error.txt", err)
+                    say(name + ".error.txt", err)
 
             wall_s = round(_mono() - started_t, 3)
             rss_after = _rss.kb()
@@ -3635,7 +3661,7 @@ def _write_all_diagnostics_zip(
         mode=mode, phases=phases, machine=machine, thorough_budget_s=thorough_budget_s,
         scan_costs=scan_costs, scan_basis=scan_basis,
     )
-    zf.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2))
+    zf.writestr("manifest.json", json.dumps(mask.value({**manifest, **mask.manifest()}), ensure_ascii=False, indent=2))
     # Fold the durable journal into the finished archive as bundle-journal.jsonl -- the
     # sidecar on disk has done its job (any hard-kill forensics happen from the sidecar
     # ITSELF, before this point is ever reached); the caller removes the sidecar file.
@@ -3643,7 +3669,7 @@ def _write_all_diagnostics_zip(
     own_exists = journal_path is not None and pathlib.Path(journal_path).exists()
     if own_exists or previous_text:
         own_text = pathlib.Path(journal_path).read_text(encoding="utf-8") if own_exists else ""
-        zf.writestr("bundle-journal.jsonl", previous_text + own_text)
+        zf.writestr("bundle-journal.jsonl", masked_text(previous_text + own_text, "bundle-journal.jsonl", mask))
     if progress is not None:
         progress(total, total, "done")
     return results

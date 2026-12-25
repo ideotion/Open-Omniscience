@@ -26,6 +26,7 @@ import pytest
 from src.backup import merge as merge_mod
 from src.backup import swap_wait
 from src.backup.merge import MergeError, check_memory_for_encrypted_merge
+from tests.node_program import node_file
 
 _ROOT = Path(__file__).resolve().parents[1]
 _LOCALES = _ROOT / "src" / "static" / "locales"
@@ -126,7 +127,7 @@ def _page_reads(sentence: str) -> tuple[str, dict]:
         function_source(js, "ooServerText"),
         "process.stdout.write(JSON.stringify(ooServerText(" + json.dumps(sentence) + ")));",
     ])
-    proc = subprocess.run(["node", "-e", prog], capture_output=True, text=True, encoding="utf-8", check=False)
+    proc = subprocess.run(["node", node_file(prog)], capture_output=True, text=True, encoding="utf-8", check=False)
     assert proc.returncode == 0, proc.stderr
     out = json.loads(proc.stdout)
     frame, _, rest = out.partition(">")

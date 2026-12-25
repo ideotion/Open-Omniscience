@@ -204,7 +204,9 @@ def gated_store(tmp_path):
 
 def _every_caller_form(session):
     """Each exclude_quarantined=True call shape in src (the guard below lists the call sites)."""
-    from src.database.fts import MAX_CANDIDATES, search_ids, search_total
+    from sqlalchemy import text
+
+    from src.database.fts import MAX_CANDIDATES, matches_sql, search_ids, search_total
 
     out = {}
     for q in _CALLER_QUERIES:
@@ -212,6 +214,8 @@ def _every_caller_form(session):
         out[("search_ids+cap", q)] = search_ids(session, q, MAX_CANDIDATES + 1, exclude_quarantined=True)  # llm synthesis
         out[("search_ids:3", q)] = search_ids(session, q, 3, exclude_quarantined=True)  # a cap that cuts the matches
         out[("search_total", q)] = search_total(session, q, exclude_quarantined=True)  # omnibar, insights, watches
+        every = matches_sql(q, exclude_quarantined=True)  # rows 1139/1142: commodity correlation, framing's total
+        out[("matches_sql", q)] = None if every is None else sorted(r[0] for r in session.execute(text(every[0]), every[1]))
     return out
 
 
@@ -239,7 +243,10 @@ def test_every_exclude_quarantined_caller_goes_through_search_ids_or_search_tota
 
     root = Path(__file__).resolve().parent.parent / "src"
     # _field_only_sql and title_prefix_ids carry gates of their own (on articles a0, on the title index), unchanged here.
-    allowed = {"search_ids", "search_total", "title_prefix_ids", "_ranked_sql", "_field_only_ids", "_field_only_sql", "search_everywhere"}
+    allowed = {
+        "search_ids", "search_total", "matches_sql", "title_prefix_ids", "_ranked_sql", "_field_only_ids", "_field_only_sql",
+        "search_everywhere",
+    }
     seen = set()
     for f in root.rglob("*.py"):
         tree = ast.parse(f.read_text(encoding="utf-8"))

@@ -228,7 +228,8 @@ def _jsonl(rows) -> bytes:
 #: with now run through the streaming ones. A deliberate change to the report's content (a new field, a README
 #: sentence) changes these; then take them again from the code as it was BEFORE that change plus the change alone.
 _MAIN_MEMBERS = {
-    "manifest.json": (5303, "ecda3824e75800c97e06256429aeb9d00fad73c5de72c773c1e683e203b1b40b"),
+    # that code's manifest plus ``still_names`` (row 1234), ``left_out`` and ``newsletters_checked`` (row 1370) (without them: 5303, ecda3824e758...)
+    "manifest.json": (5722, "98b052c4c038e0091524a91114b6ade3f76ccc7c88a5a1831c563d3f1befed1b"),
     "per_language_health.json": (5843, "5a835e396d4bd7f82dc4bcaaf5d527fdb45261eb463db91b1e05e4753a3dea74"),
     "per_source_keywords.jsonl": (45914, "11dd6eacfe57292c61f9da72c3c2523a2656b968a50a4e936afcb8fe798745a8"),
     "per_source_summary.jsonl": (30942, "b7db7a6789e8567bb8df0472fba41f599f531c45bdabfb36db09e85581e75f70"),

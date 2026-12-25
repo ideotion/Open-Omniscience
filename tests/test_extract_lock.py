@@ -29,8 +29,8 @@ of the ``with`` block (a lambda or a thread target created under the lock and ru
 rebinding of the lock name to something that does not lock (the runtime tests catch that one). Nor do they
 see a third-party library that reaches libxml2 by itself: feedparser asks for the libxml2 SAX driver first
 (``feedparser.api.PREFERRED_XML_PARSERS == ["drv_libxml2"]``) and uses it wherever the libxml2 Python
-bindings import (a system or distro Python; a pip venv has no ``drv_libxml2``), in every collector worker and
-outside the lock. So "nothing else in ``src/`` can reach libxml2" is a statement about the app's own imports.
+bindings import (a system or distro Python; a pip venv has no ``drv_libxml2``), in the feed reader's own
+process since row 1341. So "nothing else in ``src/`` can reach libxml2" is a statement about the app's own imports.
 
 A regression must FAIL here, not hang the run: the autouse fixture below turns a lock a previous test
 left held (a deadlocked or leaked holder) into a failure of the next test within a second.

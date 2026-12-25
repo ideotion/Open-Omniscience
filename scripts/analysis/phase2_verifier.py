@@ -6,9 +6,14 @@ Verifies all extracted references against the filesystem and other sources.
 
 import json
 import os
+import sys
+from pathlib import Path
 from urllib.parse import urlparse
 
 import requests
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from src.ingest import NoSavedLoginSession  # noqa: E402
 
 
 class ReferenceVerifier:
@@ -84,14 +89,14 @@ class ReferenceVerifier:
 
             # Try HEAD request first
             try:
-                response = requests.head(url, timeout=timeout, allow_redirects=True)
+                response = NoSavedLoginSession().head(url, timeout=timeout, allow_redirects=True)
                 if response.status_code < 400:
                     return True, f"Reachable ({response.status_code})"
             except requests.HeadRequest:
                 pass
 
             # Try GET if HEAD fails
-            response = requests.get(url, timeout=timeout, stream=True)
+            response = NoSavedLoginSession().get(url, timeout=timeout, stream=True)
             response.close()
             if response.status_code < 400:
                 return True, f"Reachable ({response.status_code})"

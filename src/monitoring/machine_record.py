@@ -16,9 +16,11 @@ so a member that is declined or fails still leaves them in the archive. Nothing 
 
 THE FEED PARSER'S XML DRIVER (R179, 2026-10-17, ``feed_xml``): feedparser asks ``xml.sax.make_parser`` for
 libxml2's SAX driver (``drv_libxml2``) first, and where the libxml2 Python bindings import (a distro Python, or
-a venv with system site packages) that driver parses feeds outside the extraction lock; a pip venv has no such
-module and feedparser falls through to Python's expat. How many installs have the bindings is not known, so the
-record says which of the three it is on THIS process, read without touching the driver (see ``_feed_xml``).
+a venv with system site packages) that driver parses feeds; a pip venv has no such module and feedparser falls through to Python's
+expat. How many installs have the bindings is not known, so the record says what THIS process sees, read without
+touching the driver (see ``_feed_xml``). Feeds are parsed in the feed reader's own process since row 1341, so ``loaded``
+is no longer expected here. The reader sees only the folder feedparser is installed in, so ``found_not_loaded`` does not
+say that feeds are parsed with that driver.
 
 WHAT IT DOES NOT CARRY, and why. The Wikipedia transport (proxy, pool or direct) is a property of
 each hour of the lane, so it rides ``wiki-lane-history.json`` per hour and has no second copy here.
@@ -229,13 +231,12 @@ _DRIVER_STATES = (_DRIVER_LOADED, _DRIVER_ABSENT, _DRIVER_FOUND_NOT_LOADED)
 
 
 def _feed_xml() -> dict[str, Any]:
-    """Which XML driver feedparser uses in this process: ``preferred`` (feedparser's own list) and
+    """What this process sees of the XML driver feedparser asks for first: ``preferred`` (feedparser's own list) and
     ``drv_libxml2`` as ``loaded`` / ``absent`` / ``found_not_loaded``.
 
     READ WITHOUT TOUCHING THE DRIVER. ``xml.sax.make_parser`` imports ``drv_libxml2`` and feedparser's call
-    is the only one in this app's own code (a library that calls ``make_parser`` would load it too), and a
-    failed import is not kept, so the module being in ``sys.modules`` means a feed parse of this process
-    used libxml2's driver (INFERRED from that, not a count of parses).
+    runs in the feed reader's own process (row 1341), and a failed import is not kept, so the module being in
+    ``sys.modules`` means something else in this process called ``make_parser`` (INFERRED from that, not a count of parses).
     ``absent`` means no module of that name is on the import path, so feedparser parses with expat
     (a ``None`` placed in ``sys.modules`` for that name also reads ``absent``, but ``make_parser`` re-raises
     for it and the parse fails: nothing in this app writes that entry, and a reader of this record should know).

@@ -78,6 +78,7 @@
       try { if (typeof conflictRepaint === "function") conflictRepaint(); } catch (_e) {}
       // Row 553: the library-change notice (Home and Diagnostics), from the payload it last read.
       try { if (typeof libraryChangeRepaint === "function") libraryChangeRepaint(); } catch (_e) {}
+      try { if (typeof mentionPlacesRepaint === "function") mentionPlacesRepaint(); } catch (_e) {}
       // S08-02 S2: the KPI bars (Settings > Diagnostics) redraw from the snapshot they were drawn from; never read again.
       try { if (typeof kpiBarsRepaint === "function") kpiBarsRepaint(); } catch (_e) {}
       // Row 364: every node drawn through ooLive/ooLiveHtml (app-core.js) redraws from the render it keeps; never fetches.
@@ -123,7 +124,9 @@
       // redraw from what they last showed (a doctor reading, a saved on/off) and never
       // fetch; each returns at once if it has never been drawn.
       try { if (typeof _renderAtRest === "function") _renderAtRest(); } catch (_e) {}
+      try { if (typeof _unencryptedPanel === "function") _unencryptedPanel(); } catch (_e) {}
       try { if (typeof _paintDiscoveryResult === "function") _paintDiscoveryResult(); } catch (_e) {}
+      try { if (typeof _paintProxyInUse === "function") _paintProxyInUse(); } catch (_e) {}
       // Settings → Advanced → Quality gates is the same class (click-through S3): its
       // headline, scope sentence, admission rows, floor notes and backlog line are t()
       // and tf() frames welded to measured numbers at render time, so after a switch
@@ -420,8 +423,10 @@
       try { if (typeof repaintOoMapDetailFromCache === "function") repaintOoMapDetailFromCache(); } catch (_e) {}
       try { if (typeof repaintStatAgenciesFromCache === "function") repaintStatAgenciesFromCache(); } catch (_e) {}
       try { if (typeof repaintFeedDirFromCache === "function") repaintFeedDirFromCache(); } catch (_e) {}
-      // Re-translate the airplane button's JS-managed (data-i18n-dyn) title.
-      try { if (_netOnline !== null && typeof _paintNetwork === "function") _paintNetwork(_netOnline); } catch (_e) {}
+      // Re-translate the airplane button's JS-managed (data-i18n-dyn) title. Only once the server has said which state it is:
+      // before that _netOnline is the page's starting value, and painting it said "online" over an app that starts offline.
+      try { if (_netStateKnown && typeof _paintNetwork === "function") _paintNetwork(_netOnline); } catch (_e) {}
+      try { if (!_netStateKnown && typeof _askFirstNetState === "function") _askFirstNetState(); } catch (_e) {}
       // Re-render the AI prompt editor (remark 13): its labels are auto-translated by the
       // DOM walker, but re-running loadLlmPrompts refreshes the JS-built bits + the
       // effective-prompt placeholders if the panel is open.
@@ -944,6 +949,12 @@
     (function _hydrateFloorCleared() {
       if (typeof floorClearedCheck !== "function") return;
       Promise.resolve(window.OOI18N && OOI18N.ready).then(floorClearedCheck, floorClearedCheck);
+    })();
+
+    // Row 1487: the one-time notice of settings an earlier import may have brought in from a backup, once the strings are in.
+    (function _hydrateAdoptedSettings() {
+      if (typeof adoptedSettingsCheck !== "function") return;
+      Promise.resolve(window.OOI18N && OOI18N.ready).then(adoptedSettingsCheck, adoptedSettingsCheck);
     })();
 
     // Q725's wizard, reached BOTH ways the ruling asks for. The Settings button is

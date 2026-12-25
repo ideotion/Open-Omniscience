@@ -65,15 +65,7 @@ def _burst_count(new_revs: list[dict], rev: dict) -> int:
 
 def _refuse_if_stopped(session: Session, epoch: int) -> None:
     """Roll back and raise the switch's own refusal when a Stop touched this page's window (R617, R614): see :func:`update_page`."""
-    from src.ingest import kill_switch_engaged_since
-
-    if kill_switch_engaged_since(epoch):
-        from src.ingest.fetch_verdict import KILL_SWITCH_REFUSAL
-        from src.safety.fetcher import NetworkBlocked
-
-        session.rollback()
-        raise NetworkBlocked(KILL_SWITCH_REFUSAL)
-    # R772(a): the same for a transport change inside the page's window. The enrichment fetches fail open, so a text, diff or score
+    # R772(a): a transport change inside the page's window, asked first so it is named as one. The enrichment fetches fail open, so a text, diff or score
     # fetch the change stopped would otherwise be stored as missing and ``last_revid`` moved past it; the page is asked again next time.
     from src.safety.transport_watch import current_run
 
@@ -82,6 +74,14 @@ def _refuse_if_stopped(session: Session, epoch: int) -> None:
     if reason is not None:
         session.rollback()
         raise TransportStopped(reason)
+    from src.ingest import kill_switch_engaged_since
+
+    if kill_switch_engaged_since(epoch):
+        from src.ingest.fetch_verdict import KILL_SWITCH_REFUSAL
+        from src.safety.fetcher import NetworkBlocked
+
+        session.rollback()
+        raise NetworkBlocked(KILL_SWITCH_REFUSAL)
 
 
 def update_page(

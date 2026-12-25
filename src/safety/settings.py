@@ -13,11 +13,12 @@ Copyright (C) 2026 Ideotion. GPL-3.0-or-later.
     journalist from their real IP. The one exception is the Wikimedia hosts the app's Wikipedia,
     Wikidata and dump clients call, which still receive the tool's own User-Agent through the proxy
     because their API policy asks for it (R657; ``DESCRIPTIVE_AGENT_HOSTS`` in ``src.safety.fetcher``). Source protection is itself a journalistic duty; it is
-    opt-in and never the silent default. The recommended scheme is ``socks5h`` (not
-    ``socks5``) — the trailing "h" means the PROXY resolves the hostname (the curl/PySocks
-    convention), so DNS queries never reach the local/ISP resolver either; a plain
-    ``socks5``/``socks4`` proxy still works but resolves locally (see
-    ``src.ingest._is_remote_resolving_proxy``, 2026-07-24 throughput brief C8).
+    opt-in and never the silent default. Site names are looked up by the PROXY, never on
+    this computer, whatever proxy address was typed (row 1327): ``socks5`` is used as
+    ``socks5h`` and ``socks4`` as ``socks4a`` (the curl/PySocks spelling of "the proxy
+    resolves"), and an http(s) proxy is handed names already. The stored address stays as it
+    was typed; the page shows the one in use beside it (``proxies_in_use`` in
+    ``src.safety.fetcher``). In transparent mode the proxy is not used.
 
 Environment overrides (for ephemeral/headless use): ``OO_FETCH_MODE``, ``OO_HTTP_PROXY``,
 ``OO_HTTP_PROXIES`` (comma-separated pool, see ``http_proxies`` below).
@@ -30,7 +31,8 @@ import logging
 import os
 from dataclasses import asdict, dataclass, field
 
-from src.monitoring.secret_scrub import record_text
+from src.monitoring.secret_scrub import hold_proxy_secrets, record_text
+from src.safety import proxy_address
 from src.safety.file_lock import atomic_replace
 
 _LOG = logging.getLogger(__name__)
@@ -42,6 +44,11 @@ GENERIC_USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 F
 
 class SafetySettingsError(ValueError):
     """Raised when a safety settings update carries an invalid value."""
+
+
+class ProxyAddressError(SafetySettingsError):
+    """The proxy address cannot be used. Its words are one of ``proxy_address.PROBLEMS``: fixed, a key of every locale file, and
+    quoting nothing, so the answer carries them as they are."""
 
 
 class _DamagedSettings(SafetySettingsError):
@@ -58,8 +65,7 @@ class SafetySettings:
     # bridges), so raising collect_parallelism (C9) doesn't hit a single Tor
     # client's own circuit ceiling. TAKES PRECEDENCE over http_proxy when
     # non-empty (see make_fetcher). ALL-TOR OR REFUSED: every entry must be a
-    # SOCKS proxy (socks5h/socks4a recommended, same DNS-leak reasoning as
-    # http_proxy above) -- save_settings refuses the WHOLE update if even one
+    # SOCKS proxy -- save_settings refuses the WHOLE update if even one
     # entry is not SOCKS (never a silent per-host downgrade). The app never
     # spawns these processes; the operator runs and trusts them.
     http_proxies: list[str] = field(default_factory=list)
@@ -243,7 +249,19 @@ def _settings_from(raw: dict | None) -> SafetySettings:
     env_discovery = os.getenv("OO_DISCOVERY_EXTERNAL")
     if env_discovery is not None:
         s.discovery_external_enabled = env_discovery.strip().lower() in ("1", "true", "yes")
+    # The system's own proxy variables too: transparent mode's requests go through them, and an address there can hold a password.
+    system = (v for k, v in os.environ.items() if k.lower() in _SYSTEM_PROXY_NAMES)
+    _hold_secrets(s.http_proxy, *s.http_proxies, *system)
     return s
+
+
+#: The system's proxy variables, in lower case: the network library reads them in any case.
+_SYSTEM_PROXY_NAMES = frozenset({"http_proxy", "https_proxy", "all_proxy"})
+
+
+def _hold_secrets(*addresses: str) -> None:
+    """From here on no record the app writes keeps the password of these proxy addresses, whatever shape they have."""
+    hold_proxy_secrets(*(secret for address in addresses for secret in proxy_address.secrets_of(address)))
 
 
 def save_settings(updates: dict) -> SafetySettings:
@@ -269,13 +287,12 @@ def save_settings(updates: dict) -> SafetySettings:
         if mode not in VALID_MODES:
             raise SafetySettingsError(f"fetch_mode must be one of {VALID_MODES}")
         current.fetch_mode = mode
-    if "http_proxy" in updates and updates["http_proxy"] is not None:
-        current.http_proxy = str(updates["http_proxy"]).strip()
     if "http_proxies" in updates and updates["http_proxies"] is not None:
         pool_raw = updates["http_proxies"]
         if not isinstance(pool_raw, list) or not all(isinstance(p, str) for p in pool_raw):
             raise SafetySettingsError("http_proxies must be a list of proxy URL strings")
         pool = _clean_proxy_list(pool_raw)
+        _hold_secrets(*pool)
         if pool:
             try:
                 validate_socks_pool(pool)
@@ -285,6 +302,15 @@ def save_settings(updates: dict) -> SafetySettings:
                 # a silent per-host downgrade to clearnet.
                 raise SafetySettingsError(record_text(exc)) from exc
         current.http_proxies = pool
+    if "http_proxy" in updates and updates["http_proxy"] is not None:
+        typed = str(updates["http_proxy"]).strip()
+        _hold_secrets(typed)
+        why = proxy_address.problem_text(typed)
+        # The page sends the field with every save: a stored address that cannot be used must not keep the mode from being left.
+        # Nor does it matter while a pool is set, which is used in its place.
+        if why and (typed != current.http_proxy or (current.is_protected and not current.http_proxies)):
+            raise ProxyAddressError(why)
+        current.http_proxy = typed
     if "discovery_external_enabled" in updates and updates["discovery_external_enabled"] is not None:
         current.discovery_external_enabled = bool(updates["discovery_external_enabled"])
     if current.is_protected and not current.http_proxy and not current.http_proxies:
@@ -300,15 +326,16 @@ def save_settings(updates: dict) -> SafetySettings:
 
         kv_set_json(_KV_KEY, payload)
     current.stopped_ai_installs = []  # type: ignore[attr-defined]
-    if not was_protected and _effective_protected():  # the mode in force, which an OO_FETCH_MODE override decides
-        # R765: protected mode is written first, THEN any AI install still downloading over a direct connection is stopped.
-        current.stopped_ai_installs = _stop_ai_installs()  # type: ignore[attr-defined]
-    elif was_transport != _effective_transport():
-        # R772: switched OFF, or another proxy while protected mode stays on. Every download approved under the old transport sees
-        # it at its next boundary and is held; none goes on over another transport without the operator's click.
+    turned_on = not was_protected and _effective_protected()
+    if turned_on or was_transport != _effective_transport():
+        # R772, row 1349: the mode or the proxy changed. Every job and download running under the old one sees it at its next boundary,
+        # and none goes on over another transport without the operator's click.
         from src.safety.transport_watch import bump
 
         bump()
+    if turned_on:  # the mode in force, which an OO_FETCH_MODE override decides
+        # R765: protected mode is written first, THEN any AI install still downloading over a direct connection is stopped.
+        current.stopped_ai_installs = _stop_ai_installs()  # type: ignore[attr-defined]
     return current
 
 

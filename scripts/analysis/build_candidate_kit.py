@@ -76,7 +76,7 @@ TEST_FILES = (
 # from requirements.lock so the kit installs exactly what the repository tested with.
 KIT_PACKAGES = (
     "requests", "urllib3", "certifi", "charset-normalizer", "idna", "PyYAML", "feedparser",
-    "sgmllib3k", "py3langid", "numpy", "bleach", "webencodings", "cryptography", "cffi",
+    "sgmllib3k", "psutil", "py3langid", "numpy", "bleach", "webencodings", "cryptography", "cffi",
     "pycparser", "pytest", "pluggy", "iniconfig", "packaging", "pygments",
 )
 SRC_SKIP_PARTS = frozenset({"static", "__pycache__"})   # any path component under src/

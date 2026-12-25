@@ -43,6 +43,7 @@ function build(stubs, lens, sp) {
     (lens ? "const _anApplyLens = " + lens + ";\n" : "") +
     (sp ? "const searchParams = " + sp + ";\n" : "") +
     extract("_reportReading") + "\n" +
+    extract("_reportFilters") + "\n" + extract("_withFilters") + "\n" +
     extract("_reportScope") + "\nreturn _reportScope;";
   return new Function(src)();
 }
@@ -67,9 +68,10 @@ assert.strictEqual(unlabelled.case_name, null,
   "with nothing to name it, the bundle carries no case name rather than a made-up one");
 assert.deepStrictEqual(unlabelled.article_ids, [9]);
 
-// --- a query-defined corpus is unchanged --------------------------------------- //
+// --- a query-defined corpus: the query, and (row 1223) the filters beside it ---------- //
 const q = build({})(new URLSearchParams("query=lithium+mining&source=x"));
-assert.deepStrictEqual(q, Object.assign({query: "lithium mining", case_name: "lithium mining"}, READ));
+assert.deepStrictEqual(q, Object.assign({query: "lithium mining", case_name: "lithium mining"}, READ, {filters: {source: "x"}}),
+  "row 1223: the source filter rides with the query (row 1180 sent the query alone and the file held every source)");
 assert.ok(!("article_ids" in q));
 
 // --- the Search tab's own call shapes keep working exactly ---------------------- //
@@ -108,5 +110,56 @@ assert.strictEqual(build({})(new URLSearchParams("article_ids=,,")), null,
 assert.deepStrictEqual(
   build({"an-query": "x"})(new URLSearchParams("article_ids=5,bad,7")).article_ids, [5, 7],
   "unparsable entries are dropped, the real ids still travel");
+
+// --- row 1223 (R1091): the filters beside the query travel with it, so the file holds the set the reader saw ----- //
+const SPF = "() => new URLSearchParams('query=cobalt&source=Reuters&language=fr&start_date=2024-01-01&end_date=2024-03-31')";
+assert.deepStrictEqual(build({q: "cobalt"}, null, SPF)(undefined),
+  Object.assign({query: "cobalt", case_name: "cobalt"}, READ,
+    {filters: {source: "Reuters", language: "fr", start_date: "2024-01-01", end_date: "2024-03-31"}}),
+  "the Search tab's source, language and dates are carried, under the names /api/articles reads");
+const an = build({})(new URLSearchParams("query=cobalt&langs=fr,de&lang_basis=asserted&sources=3,7&countries=FR" +
+  "&regions=Europe&collected_from=2024-01-01&collected_to=2024-02-01&words_min=100&words_max=900&sentiment=negative" +
+  "&mentions_from=2023-01-01&mentions_to=2023-12-31&include_quarantined=true&sort_by=date&sort_dir=asc&near=4"));
+assert.deepStrictEqual(an.filters, {langs: "fr,de", lang_basis: "asserted", sources: "3,7", countries: "FR",
+  regions: "Europe", collected_from: "2024-01-01", collected_to: "2024-02-01", words_min: 100, words_max: 900,
+  sentiment: "negative", mentions_from: "2023-01-01", mentions_to: "2023-12-31", include_quarantined: true},
+  "the analysis window's advanced set is carried whole (include-quarantined too, for the server to refuse)");
+assert.ok(!("sort_by" in an.filters) && !("near" in an.filters), "order and the reading are not filters");
+assert.ok(!("filters" in build({})(new URLSearchParams("query=cobalt&source=&language= "))),
+  "an empty filter is no filter: the scope carries none");
+assert.strictEqual(build({})(new URLSearchParams("query=x&words_min=abc")).filters.words_min, "abc",
+  "a value that is not a number goes to the server to refuse, never silently dropped");
+assert.ok(!("filters" in build({"an-query": "x"})(new URLSearchParams("article_ids=4&source=Reuters"))),
+  "an id set is exported as listed: no filter rides with it");
+// row 1335: but the "Show" choice narrows both kinds of scope, as it narrows the list
+assert.deepStrictEqual(build({"an-query": "x"})(new URLSearchParams("article_ids=4&source=Reuters&provenance=cited")),
+  {article_ids: [4], case_name: "x", filters: {provenance: "cited"}});
+assert.deepStrictEqual(build({})(new URLSearchParams("query=x&provenance=wikipedia")).filters, {provenance: "wikipedia"});
+{
+  const run = (kind) => new Function("const _anProvenance = " + JSON.stringify(kind) + ";\n" +
+    "function anParams() { return new URLSearchParams('query=x&langs=fr'); }\n" + extract("anExportParams") +
+    "\nreturn anExportParams().toString();")();
+  assert.strictEqual(run("cited"), "query=x&langs=fr&provenance=cited");
+  assert.strictEqual(run(""), "query=x&langs=fr", "All adds nothing");
+  // the choice is named beside the buttons, hidden under All, and drawn through ooLive so a language switch redraws it
+  const paint = (kind) => new Function("const _anProvenance = " + JSON.stringify(kind) + ", el = {}, window = {};\n" +
+    "function $(id) { return id === 'an-export-show' ? el : null; }\n" +
+    "function ooLive(e, render) { e.live = render; }\nfunction ooLabelText(l, v) { return l + ': ' + v; }\n" +
+    extract("_anShowKinds") + "\n" + extract("_anPaintExportShow") + "\n_anPaintExportShow(); return el;")();
+  assert.deepStrictEqual([paint("cited").hidden, paint("cited").live()], [false, "Show: Cited sources"]);
+  assert.deepStrictEqual([paint("").hidden, paint("").live()], [true, ""]);
+}
+
+// --- the keys sent are every filter the analysis window's builder can set (read o1): a filter added there later and
+// not here would make the file wider than the view, which the server cannot see --- //
+{
+  const ANA = require("fs").readFileSync(require("path").join(__dirname, "..", "src", "static", "app-analysis.js"), "utf-8");
+  const m = /const ADV_KEYS = (\[[^\]]*\]);/.exec(ANA);
+  assert.ok(m, "ADV_KEYS not found in app-analysis.js -- was it renamed?");
+  const adv = new Function("return " + m[1])().filter((k) => k !== "exact" && k !== "near");
+  const sent = build({})(new URLSearchParams("query=x&" + adv.map((k) => k + "=" + (k.startsWith("words") ? "1" : "true")).join("&"))).filters;
+  assert.deepStrictEqual(Object.keys(sent).sort(), adv.slice().sort(),
+    "every advanced-search filter (ADV_KEYS but the reading's exact and near) is sent with an export");
+}
 
 console.log("report_scope_node_test: all assertions passed");

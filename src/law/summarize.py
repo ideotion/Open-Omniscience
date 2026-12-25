@@ -27,6 +27,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from src.database.models import LawDocument, LawRevision, LawRevisionSummary
+from src.law.track import COUNTED_DIFF_NOTE, MOVED_REASON, REORDER_ONLY_DIFF, law_flag_reasons
 from src.llm.ollama import DEFAULT_MODEL, LLMError, LLMUnavailable, OllamaClient
 from src.monitoring.secret_scrub import log_failure, record_text
 from src.wiki.languages import UI_LOCALE_CODES
@@ -72,12 +73,27 @@ def _active_model() -> str:
 
 def _build_prompt(doc: LawDocument, revision: LawRevision) -> str:
     """The user-turn prompt: the change's own diff, grounded and bounded."""
-    diff_lines = (revision.diff or "").splitlines()[:_MAX_DIFF_LINES_FOR_PROMPT]
+    all_lines = (revision.diff or "").splitlines()
+    # A counted diff (row 1278) carries '#' note lines: they are the app's own words, not the
+    # amendment, so they leave the diff and one plain sentence tells the model how it was made.
+    counted = bool(all_lines) and all_lines[0] == COUNTED_DIFF_NOTE
+    diff_lines = [ln for ln in all_lines if not ln.startswith("#")][:_MAX_DIFF_LINES_FOR_PROMPT]
     title = doc.title or doc.jurisdiction or "this document"
+    how = (
+        "These changes were found by counting lines, not by aligning the texts: their order "
+        "does not show where they sit, and a passage that only moved is not included.\n"
+        if counted else ""
+    )
+    if MOVED_REASON in law_flag_reasons(revision.flag_reasons, revision.diff):
+        # R1136: an aligned move shows each moved line removed and added; said, so the model
+        # does not read it as a repeal and re-enactment.
+        how += ("In this version no line was added or removed: the same lines only moved. A moved "
+                "line is shown removed where it was and added where it now is; the list below may "
+                "be cut, so a line's other half may not appear.\n")
     return (
         f"Document: {title}\n"
         f"Jurisdiction: {(doc.jurisdiction or '').upper()}\n\n"
-        "Diff of this amendment (+ added / - removed):\n" + "\n".join(diff_lines)
+        + how + "Diff of this amendment (+ added / - removed):\n" + "\n".join(diff_lines)
     )
 
 
@@ -100,6 +116,10 @@ def summarize_revision(
     """
     if not (revision.diff or "").strip():
         return {"status": "no_diff", "detail": "this revision has no recorded change to summarize"}
+    if not any(ln[:1] in "+-" for ln in (revision.diff or "").splitlines()):
+        # A counted diff of a text that was only reordered (row 1278) holds notes and no line:
+        # there is no change to put to the model, and asking would invite an invented one.
+        return {"status": "no_diff", "detail": "this revision only reordered the text; no line was added or removed"}
     client = client or OllamaClient()
     try:
         if not client.is_available():
@@ -140,6 +160,9 @@ def pending_ai_summaries(
         .where(
             LawRevision.diff.is_not(None),
             LawRevision.diff != "",
+            # A reorder-only counted diff has no line to summarise (row 1278): it would be
+            # refused on every pass and hold a slot of this oldest-first list forever.
+            LawRevision.diff != REORDER_ONLY_DIFF,
             LawDocument.language.in_(sorted(UI_LOCALE_CODES)),
             LawRevision.id.not_in(already),
         )

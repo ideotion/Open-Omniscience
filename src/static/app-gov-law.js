@@ -943,6 +943,20 @@
     }
 
     let _lawStatus = null;
+    // The coverage line: only the stored counts of /api/law/status, named by jurisdiction code. Empty when they
+    // could not be read, never a number from fixed text.
+    function _lawCoverageLine(s, tf) {
+      const codes = Object.entries(s.jurisdictions || {}).map(([cc, n]) => `${ooCountryCell(cc)} ${esc(fmtNum(n, 0))}`);
+      const head = tf("Law documents in the list: {documents} · jurisdictions: {jurisdictions} · with a copy stored: {baselined}",
+        { documents: fmtNum(s.documents, 0), jurisdictions: fmtNum(codes.length, 0), baselined: fmtNum(s.tracked, 0) });
+      return codes.length ? `${esc(head)} · <span dir="ltr" data-i18n-dyn>${codes.join(" · ")}</span>` : esc(head);
+    }
+    function _renderLawCoverage(s) {
+      const host = $("law-coverage"); if (!host) return;
+      if (!s) { ooLiveHtml(host, () => ""); return; }
+      const tf = (window.OOI18N && OOI18N.tf) ? OOI18N.tf : ((x, v) => x.replace(/\{(\w+)\}/g, (m, k) => v[k]));
+      ooLiveHtml(host, () => _lawCoverageLine(s, tf));
+    }
     async function loadLaw() {
       try {
         const s = await api("/api/law/status");
@@ -954,7 +968,8 @@
           `<div class="stat"><div class="n">${s.changes}</div><div class="k">changes</div></div>` +
           `<div class="stat"><div class="n">${s.flagged}</div><div class="k">flagged</div></div>` +
           `<div class="stat"><div class="n">${jur.length}</div><div class="k">jurisdictions</div></div>`;
-      } catch (e) { _lawStatus = null; $("law-status").innerHTML = '<div class="muted">Status unavailable.</div>'; }
+        _renderLawCoverage(s);
+      } catch (e) { _lawStatus = null; $("law-status").innerHTML = '<div class="muted">Status unavailable.</div>'; _renderLawCoverage(null); }
       loadLawChanges(); loadLawDocs();
     }
     // Field report 2026-07-17 (S2c): the law tracker is 2 clicks deep from the
@@ -991,6 +1006,9 @@
       const lines = diff.split("\n").slice(0, max);
       const more = diff.split("\n").length > max ? `<div class="dl ctx">… (diff truncated)</div>` : "";
       return `<div class="law-diff">` + lines.map(ln => {
+        // A counted diff's own notes (row 1278) show translated (ooLawDiffNote, app-core.js).
+        const note = (typeof ooLawDiffNote === "function") ? ooLawDiffNote(ln) : null;
+        if (note !== null) return `<div class="dl note">${esc(note)}</div>`;
         const c = ln[0] === "+" ? "add" : (ln[0] === "-" ? "del" : "ctx");
         return `<div class="dl ${c}">${esc(ln)}</div>`;
       }).join("") + more + `</div>`;
@@ -1012,7 +1030,8 @@
     // The category labels are capitalised on purpose: the walker translates ANY text
     // node equal to a key, and a bare "legislation" key would also translate a corpus
     // keyword spelled that way on a surface that does not opt out (LESSONS 2026-09-16).
-    const _LAW_FLAG_LABEL = { large_removal: "large removal", large_addition: "large addition" };
+    // R1136: a revision that only reordered the text is flagged; its 0-byte delta never reads as "no change".
+    const _LAW_FLAG_LABEL = { large_removal: "large removal", large_addition: "large addition", reordered: "reordered; order not compared", moved: "lines moved; none added or removed" };
     const _LAW_CATEGORY_LABEL = { legislation: "Legislation", ip: "Intellectual property" };
     function _lawCodeLabel(map, code) {
       const tr = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
@@ -1097,7 +1116,7 @@
     // table but never surfaced loudly -- classify it (verdict, from the API) into
     // a small coloured badge, keeping the REAL message on hover (never invented).
     const _LAW_VERDICT_PILL = {
-      never_checked: "", robots_blocked: "warn", robots_unread: "warn", error: "warn", empty: "warn",
+      never_checked: "", robots_blocked: "warn", robots_unread: "warn", error: "warn", empty: "warn", not_fully_read: "warn",
       changed: "ok", reverted: "", baselined: "ok", unchanged: "", other: "",
       re_extracted: "ok",
       // A deferral (R406, Q1013 = a) is neither a warning nor a success: the host's own Crawl-delay put the check off.
@@ -1121,14 +1140,21 @@
         error: tr("fetch error"), empty: tr("no usable text"), changed: tr("changed"),
         reverted: tr("reverted"), baselined: tr("baselined"), unchanged: tr("unchanged"),
         other: tr("other"), re_extracted: tr("re-read by us"), deferred: tr("deferred"),
+        // Row 1276 (R1126): the latest fetch could not be fully read; nothing was stored from it.
+        not_fully_read: tr("latest fetch not fully read; last good copy kept"),
       };
       return labels[verdict] || verdict;
     }
     function lawVerdictBadge(x) {
       const tr = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
       const cls = _LAW_VERDICT_PILL[x.verdict] || "";
-      const label = lawVerdictLabel(x.verdict, x.robots_host);
-      const hover = x.last_status ? esc(x.last_status) : tr("Never fetched yet.");
+      let label = lawVerdictLabel(x.verdict, x.robots_host);
+      // R1126: when the latest fetch could not be fully read, say when, so a stale law never looks freshly checked.
+      // With no baseline there is no earlier copy to keep: say so rather than claim one.
+      if (x.verdict === "not_fully_read" && !x.has_baseline) label = tr("latest fetch not fully read; nothing stored yet");
+      if (x.verdict === "not_fully_read" && x.last_checked_at) label += ` (${fmtAgo(x.last_checked_at)})`;
+      const said = (typeof ooPdfReasonText === "function") ? ooPdfReasonText(x.last_status) : null;
+      const hover = said ? esc(said) : (x.last_status ? esc(x.last_status) : tr("Never fetched yet."));
       return `<span class="pill ${cls}" title="${hover}">${esc(label)}</span>`;
     }
     let _lawDocsById = {};
@@ -1181,6 +1207,7 @@
         const rtag = r.track_result && r.track_result.robots;
         // Held, and the robots words are put into words at each draw, so the whole line follows a switch.
         ooLive(msg, () => {
+          if (r.track_result && r.track_result.fetch_mode_changed) return `${t("Added.")} ${ooFetchModeStopText()}`;
           const robotsWords = rtag === "blocked" ? lawVerdictLabel("robots_blocked", r.robots_host)
             : rtag === "unread" ? lawVerdictLabel("robots_unread", r.robots_host) : "";
           return `${t("Added.")} ${t("Status:")} ${robotsWords || r.last_status || r.track_result.status}`;
@@ -1235,12 +1262,14 @@
         // clause a pass where every host deferred would read "Tracked 0 law(s) ... 0 errors" and say nothing about why.
         const dfr = r.deferred || 0;
         const dfrClause = dfr ? _govTf("{n} deferred (the host's own Crawl-delay)", {n: dfr}) : "";
-        if (off && off >= r.documents) toast(_govT("Airplane mode is on: nothing was fetched. Click the plane in the top bar to go online, then try again.") + (dfrClause ? " " + dfrClause : ""), "warn");
+        const modeChanged = !!r.fetch_mode_changed;
+        if (off && off >= r.documents && modeChanged) toast(ooFetchModeStopText() + (dfrClause ? " " + dfrClause : ""), "warn");
+        else if (off && off >= r.documents) toast(_govT("Airplane mode is on: nothing was fetched. Click the plane in the top bar to go online, then try again.") + (dfrClause ? " " + dfrClause : ""), "warn");
         else {
           // Row 283: a robots refusal still sits inside `errors` (like `skipped_offline`, the old field is unchanged); it is
           // taken out here and named, because nothing was requested and nothing failed.
           const rb = r.robots_blocked || 0, ru = r.robots_unread || 0;
-          const extra = [off ? _govTf("{n} not fetched (airplane mode)", {n: off}) : "",
+          const extra = [off ? (modeChanged ? _govTf("{n} not fetched (the fetch mode changed or could not be read)", {n: off}) : _govTf("{n} not fetched (airplane mode)", {n: off})) : "",
             rb ? _govTf("{n} blocked by the site's robots.txt", {n: rb}) : "",
             ru ? _govTf("{n} not fetched: the site's robots.txt could not be read", {n: ru}) : "",
             dfrClause].filter(Boolean).join(", ");

@@ -15,6 +15,7 @@ import subprocess
 import pytest
 
 from tests.js_source_helper import function_body, function_source, read_static
+from tests.node_program import node_file
 
 _ANALYSIS = read_static("app-analysis.js")
 _KEY = "oo.an.tabs.v1"
@@ -39,7 +40,7 @@ def _run(hist: object, start: dict, then: str) -> dict:
         then,
         "process.stdout.write(JSON.stringify(store));",
     ])
-    out = subprocess.run([node, "-e", prog], capture_output=True, text=True, timeout=30, check=True)
+    out = subprocess.run([node, node_file(prog)], capture_output=True, text=True, timeout=30, check=True)
     return json.loads(out.stdout)
 
 

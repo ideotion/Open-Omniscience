@@ -585,6 +585,34 @@ class _StatColumns:
         return {m: robust_stats(values[m]) for m in _METRICS}
 
 
+def collect_article_columns(
+    session: Session, *, should_pause: Callable[[], bool] | None = None,
+) -> _StatColumns:
+    """The unscoped :func:`collect_article_stats` held as :class:`_StatColumns` (row 1115).
+
+    WHY. The qualification cohort (``source_audit.frozen_cohort``) read the whole corpus as a list of
+    ``ArticleStat``, about 640 bytes an article with its metrics dict, URL and row: some 1.2 GB at the
+    1.88 M articles of the 2026-12-16 field diagnostics, on a machine of 1 to 4.8 GB that was killed
+    out of memory. Here the articles are streamed (:func:`iter_article_stats`) and kept as 52 bytes
+    an article, and the keyword counts are read a page at a time rather than as one dict for the
+    whole corpus. Read back, every stat is the one the list held, in the same order, except
+    ``url`` (``None``), which no cohort statistic reads.
+
+    WHOLE HISTORY ONLY. A ``since`` window is not offered: the list form's windowed statement is
+    answered through ``idx_article_created_at``, so its rows come in ``created_at`` order, and a
+    stream in id order could break a per-source language tie the other way (read B on #2717,
+    reproduced on a store whose ``created_at`` does not rise with id, as a merged backup leaves it).
+
+    ``should_pause`` keeps the list form's contract: consulted every ``_PAUSE_CHECK_EVERY``
+    articles, and :class:`ScanPaused` is raised here, never a partial result returned."""
+    out = _StatColumns()
+    for seen, st in enumerate(iter_article_stats(session), start=1):
+        if should_pause is not None and seen % _PAUSE_CHECK_EVERY == 0 and should_pause():
+            raise ScanPaused(f"paused after {seen} rows")
+        out.append(st)
+    return out
+
+
 def robust_stats(values: Sequence[float | None]) -> dict:
     """Median + MAD + p10/p50/p90/p99 + n over the non-None values. Robust (heavy-tailed
     distributions) — never mean/σ. Empty -> honest zeros with n=0."""
@@ -1730,6 +1758,10 @@ def _write_report_members(
         if check is not None:
             check()
 
+    from src.monitoring.shared_file_mask import SharedFileMask
+
+    mask = SharedFileMask.of(session)   # row 1370: newsletter senders and subjects, and paths under a home folder, are left out
+
     def tick() -> None:
         if check is not None:
             check()
@@ -1826,7 +1858,7 @@ def _write_report_members(
     n_outliers = n_pathological = 0
     member = parts.open("keyword_outliers.jsonl")
     for rec in iter_outliers(stats, baselines, floor=floor):
-        member.write(json.dumps(rec, ensure_ascii=False).encode("utf-8") + b"\n")
+        member.write(json.dumps(mask.row(rec), ensure_ascii=False).encode("utf-8") + b"\n")
         yield
         n_outliers += 1
         if n_outliers % _CHECK_EVERY == 0:
@@ -1912,7 +1944,7 @@ def _write_report_members(
     for rec in iter_sample_records(
         session, sample_methods, newsletter_ids, include_newsletter_text=include_newsletter_text, check=check,
     ):
-        member.write(json.dumps(rec, ensure_ascii=False).encode("utf-8") + b"\n")
+        member.write(json.dumps(mask.row(rec), ensure_ascii=False).encode("utf-8") + b"\n")
         yield
         sample_marks.append((rec["selection_method"], bool(rec["pre_label"])))
         if rec["source_id"] is not None:
@@ -1944,7 +1976,7 @@ def _write_report_members(
         if done % _CHECK_EVERY == 0:
             tick()
         src = sources.get(sid)
-        keywords_member.write(json.dumps({
+        keywords_member.write(json.dumps(mask.row({
             "source_id": sid,
             "domain": src.domain if src is not None else None,
             # ids above the shipped catalogue differ between instances; domain + feed_key joins them (a kept
@@ -1961,7 +1993,7 @@ def _write_report_members(
             "furniture_share": furniture_shares.get(sid, 0.0),
             "flagged_furniture": sid in flagged_sources,
             "fingerprint_sampled": fingerprint_sampled.get(sid, False),
-        }, ensure_ascii=False).encode("utf-8") + b"\n")
+        }), ensure_ascii=False).encode("utf-8") + b"\n")
         yield
     parts.close("per_source_keywords.jsonl")
     yield
@@ -1975,7 +2007,7 @@ def _write_report_members(
         # dominant outlier kind = the most common flagged dimension for this source
         dim_counts = outlier_dims.get(sid, {})
         dominant = max(dim_counts, key=lambda k: dim_counts[k]) if dim_counts else None
-        summary_member.write(json.dumps({
+        summary_member.write(json.dumps(mask.row({
             "source_id": sid,
             "domain": src.domain if src is not None else None,
             # ids above the shipped catalogue differ between instances; domain + feed_key joins them (a kept
@@ -2027,7 +2059,7 @@ def _write_report_members(
                 {"article_id": aid_, "selection_method": methods}
                 for aid_, methods in sampled_by_source.get(sid, [])
             ],
-        }, ensure_ascii=False).encode("utf-8") + b"\n")
+        }), ensure_ascii=False).encode("utf-8") + b"\n")
         yield
     parts.close("per_source_summary.jsonl")
     yield
@@ -2066,8 +2098,14 @@ def _write_report_members(
                      "to assess zh/ja/th." if unseg else None),
         }
 
+    from src.briefing.typed_text import (
+        FILES_STILL_NAME,  # here: src.briefing's package imports the analytics
+    )
+
     manifest = {
         "schema": SCHEMA,
+        "still_names": FILES_STILL_NAME,
+        **mask.manifest(),
         "generated_at": generated_at,
         "temporary": True,
         "provenance": "deduced · not a verdict · propose, never auto-apply · EXPORT-ONLY, no writes",

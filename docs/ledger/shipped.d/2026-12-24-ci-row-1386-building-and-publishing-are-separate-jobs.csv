@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-24,ci,Row 1386: building and publishing are separate jobs,shipped,PR #2807,.github/workflows/offline-bundle.yml; .github/workflows/release.yml; tests/test_release_notes_generator.py; tests/test_release_workflow.py,The release workflow builds in one job and publishes in another

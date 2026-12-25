@@ -283,9 +283,9 @@ def run_pass(fixture: dict | None = None) -> dict[str, dict[str, list]]:
             try:
                 ids: dict[str, int] = {}
                 for so in fx["sources"]:
-                    src_row = Source(
-                        name=so["name"], domain=so["domain"], language=so.get("language"), country=so.get("country")
-                    )
+                    # Without its country: a mention's country is a copy of its source's (store.mention_country), not something
+                    # extracted from the text, so it is no part of the engine's output (tests/test_mention_places.py holds the copy).
+                    src_row = Source(name=so["name"], domain=so["domain"], language=so.get("language"))
                     s.add(src_row)
                     s.flush()
                     ids[so["name"]] = src_row.id

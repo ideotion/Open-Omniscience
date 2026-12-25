@@ -29,6 +29,7 @@ from fastapi.testclient import TestClient
 from src.database.session import get_db
 from src.reporting import dossier_evidence as DE
 from src.reporting import evidence as ev
+from tests.node_program import node_file
 from tests.test_dossier_seed import ZED, ZED_PLACE, db, lanes, rings, seeded  # noqa: F401 - fixtures
 
 FORBIDDEN_KEY_PARTS = ("score", "rating", "ranking", "grade")
@@ -214,8 +215,8 @@ def test_a_whole_degree_coordinate_survives_the_browsers_save_and_still_verifies
     if node is None:
         pytest.skip("node is not installed")
     # What app-evidence.js does when it saves: JSON.stringify(bundle, null, 2) of the parsed answer.
-    saved = subprocess.run([node, "-e", "let s='';process.stdin.on('data',c=>s+=c).on('end',()=>"
-                            "process.stdout.write(JSON.stringify(JSON.parse(s),null,2)))"],
+    saved = subprocess.run([node, node_file("let s='';process.stdin.on('data',c=>s+=c).on('end',()=>"
+                            "process.stdout.write(JSON.stringify(JSON.parse(s),null,2)))")],
                            input=json.dumps(bundle), capture_output=True, text=True, encoding="utf-8", check=True).stdout
     ok, reason = ev.verify_bundle(json.loads(saved))
     assert ok is True, reason
@@ -357,3 +358,117 @@ def test_a_dossier_swap_that_keeps_the_counts_is_refused_by_the_reviewed_set_row
         for k in ("a1", "a2"):
             db.get(Article, seeded[k]).quarantined = False
         db.commit()
+
+
+# --------------------------------------------------------------------------- row 1263: the bundle as the real app sends it
+@pytest.fixture
+def app_client(db, key_path):  # noqa: F811 - the imported fixture
+    """The app itself, so its JSON boundary (main.py's default_response_class, which rewrites country codes) is in the path."""
+    from src.api.main import app
+
+    app.dependency_overrides[get_db] = lambda: db
+    try:
+        yield TestClient(app)
+    finally:
+        app.dependency_overrides.pop(get_db, None)
+
+
+def _a_country_item(db):  # noqa: F811
+    """ZED made a country item, so recognised codes sit both in its places and in the item's own country."""
+    from src.database.models import Place
+
+    db.query(Place).filter(Place.id == ZED_PLACE).update({"country": "fr"})
+    db.add(Place(id="relation/2202162", qid=ZED, kind="country", name="France", country="fr", country_alpha3="FRA"))
+    db.commit()
+
+
+def test_a_dossier_naming_real_countries_verifies_as_the_app_sends_it_row1263(app_client, db, seeded, lanes):  # noqa: F811
+    _a_country_item(db)
+    r = app_client.post("/api/reports/evidence", json={"dossier_qid": ZED})
+    assert r.status_code == 200, r.text
+    bundle = r.json()
+    d = bundle["manifest"]["dossier"]
+    places = next(x for x in d["rails"] if x["key"] == "places")["places"]
+    # The item's own country names its forms (iso2/iso3), which the boundary never rewrites; a place's code is rewritten.
+    assert d["country"] == {"iso2": "fr", "iso3": "FRA"}
+    assert {p["country"] for p in places} == {"FRA"}, "codes travel in their wire form"
+    assert ev.verify_bundle(bundle)[0] is True, "signed over the bytes it is sent in"
+    assert ev.verify_bundle(json.loads(json.dumps(bundle)))[0] is True
+    pinned = app_client.post("/api/reports/evidence/verify", json={"bundle": bundle, "trusted_public_key": bundle["public_key"]})
+    assert pinned.json()["verified"] is True
+
+
+def test_a_bundle_signed_the_0_6_0_way_is_named_as_that_fault_not_as_altered_row1263(db, seeded, lanes, key_path):  # noqa: F811
+    from src.api.country_wire import to_wire
+    from src.reporting.evidence_scope import iter_articles
+
+    _a_country_item(db)
+    sel = DE.dossier_selection(db, ZED, "en")
+    key = ev.load_or_create_signing_key()
+    old = ev.build_manifest(iter_articles(db, sel.article_ids), dossier=sel.block)
+    old["dossier"] = sel.block  # what 0.6.0 signed: the inside form ("fr")
+    sent = to_wire(ev.sign_manifest(old, key))  # what its response sent: the wire form ("FRA")
+    assert {p["country"] for r in sent["manifest"]["dossier"]["rails"] if r["key"] == "places" for p in r["places"]} == {"FRA"}
+    ok, reason = ev.verify_bundle(sent)
+    assert ok is False and reason == ev.SIGNED_BEFORE_ROW_1263
+    tampered = copy.deepcopy(sent)
+    tampered["manifest"]["dossier"]["articles_total"] += 1
+    assert ev.verify_bundle(tampered) == (False, "signature does not match (manifest altered or wrong key)")
+    # An injected value beside its other spelling (review of 89ec34be7): the plain verdict, never the named fault.
+    forged = added_spelling(key)
+    assert ev.verify_bundle(forged) == (False, "signature does not match (manifest altered or wrong key)")
+
+
+def added_spelling(key):
+    """Signed {"fr": 2}, presented {"FRA": 999, "fr": 2}: the inverse folds the injected key away; never named as the fault."""
+    old = ev.build_manifest([])
+    old["dossier"] = {"jurisdictions": {"fr": 2}}  # signed the 0.6.0 way, in the inside form
+    signed = ev.sign_manifest(old, key)
+    signed["manifest"] = {**signed["manifest"], "dossier": {"jurisdictions": {"FRA": 999, "fr": 2}}}
+    return signed
+
+
+def test_an_offline_checker_without_the_web_layer_gives_the_plain_verdict_row1263(db, seeded, lanes, key_path, monkeypatch):  # noqa: F811
+    import sys
+
+    bundle = ev.sign_manifest(ev.build_manifest([]), ev.load_or_create_signing_key())
+    bundle["manifest"]["case_name"] = "changed"
+    monkeypatch.setitem(sys.modules, "src.api.country_wire", None)  # as if fastapi were not installed
+    assert ev.verify_bundle(bundle) == (False, "signature does not match (manifest altered or wrong key)")
+
+
+def test_a_dossier_whose_own_content_changed_since_the_review_is_refused_row1319(client, db, seeded, lanes, key_path):  # noqa: F811
+    """Row 1319: the dossier's block (names, totals, places) is signed beside its articles; a place that changed after the
+    review, with the same articles, was signed unseen. Now refused (409, no key made), and the fresh review saves."""
+    from src.database.models import Place
+    from src.reporting import evidence_scope as es
+
+    body = {"dossier_qid": ZED, "lang": "en"}
+
+    def expected(p: dict) -> dict:
+        return {k: p[k] for k in ("articles", "left_out", "ids_sha256", "dossier_sha256")}
+
+    plan = client.post("/api/reports/evidence/plan", json=body).json()
+    assert client.post("/api/reports/evidence/plan", json=body).json()["dossier_sha256"] == plan["dossier_sha256"]
+    db.get(Place, ZED_PLACE).kind = "village"
+    db.commit()
+    r = client.post("/api/reports/evidence", json={**body, "expected": expected(plan)})
+    assert r.status_code == 409 and r.json()["detail"] == es.DOSSIER_CHANGED, r.text
+    assert not key_path.exists()
+    fresh = client.post("/api/reports/evidence/plan", json=body).json()
+    assert fresh["ids_sha256"] == plan["ids_sha256"], "the same articles"
+    ok = client.post("/api/reports/evidence", json={**body, "expected": expected(fresh)})
+    assert ok.status_code == 200 and es.dossier_sha256(ok.json()["manifest"]["dossier"]) == fresh["dossier_sha256"]
+    bad = client.post("/api/reports/evidence", json={**body, "expected": {**expected(fresh), "dossier_sha256": "x"}})
+    assert bad.status_code == 422
+
+
+def test_a_reviewed_dossier_naming_real_countries_is_saved_by_the_app_row1319(app_client, db, seeded, lanes):  # noqa: F811
+    """The review's digest is taken before the app rewrites country codes for sending, and so is the save's: the two agree."""
+    _a_country_item(db)
+    body = {"dossier_qid": ZED, "lang": "en"}
+    plan = app_client.post("/api/reports/evidence/plan", json=body).json()
+    expected = {k: plan[k] for k in ("articles", "left_out", "ids_sha256", "dossier_sha256")}
+    r = app_client.post("/api/reports/evidence", json={**body, "expected": expected})
+    assert r.status_code == 200, r.text
+    assert ev.verify_bundle(r.json())[0] is True

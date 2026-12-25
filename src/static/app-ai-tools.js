@@ -1046,6 +1046,33 @@
       return out;
     }
 
+    // Row 1223 (R1091): the filters the request carries beside its query (the Search tab's source, language and dates;
+    // the analysis window's advanced set), sent with a search scope so the file holds the set the reader looked at and
+    // its manifest names them. The names are /api/articles' own parameters; the server refuses one it does not know,
+    // so a filter is never dropped on the way and the file never wider than the view. null when none is set.
+    function _reportFilters(p) {
+      const KEYS = ["source", "language", "start_date", "end_date", "langs", "lang_basis", "sources",
+        "countries", "regions", "collected_from", "collected_to", "words_min", "words_max", "sentiment",
+        "mentions_from", "mentions_to", "include_quarantined", "provenance"];
+      const q = new URLSearchParams(p || "");
+      const out = {};
+      for (const k of KEYS) {
+        const v = (q.get(k) || "").trim();
+        if (!v) continue;
+        if (k === "words_min" || k === "words_max") {
+          const n = Number(v);
+          out[k] = Number.isFinite(n) ? n : v;      // a non-number is the server's to refuse, never silently dropped
+        } else if (k === "include_quarantined") {
+          if (v === "true" || v === "1") out[k] = true;
+        } else out[k] = v;
+      }
+      return Object.keys(out).length ? out : null;
+    }
+    function _withFilters(scope, p) {
+      const f = _reportFilters(p);
+      return f ? Object.assign(scope, {filters: f}) : scope;
+    }
+
     function _reportScope(arg) {
       if (arg && typeof arg.get === "function") {          // URLSearchParams
         const ids = (arg.get("article_ids") || "")
@@ -1054,16 +1081,18 @@
           // An id set has no query to name it, so the corpus's own visible label is
           // the honest case name -- never a fabricated one, and never the id list.
           const lab = ($("an-query") ? $("an-query").textContent : "").replace(/[“”"]/g, "").trim();
-          return {article_ids: ids, case_name: lab || null};
+          // Row 1335: the "Show" choice narrows a listed set in the list, so it travels with it; no other filter does.
+          const show = (arg.get("provenance") || "").trim();
+          return Object.assign({article_ids: ids, case_name: lab || null}, show ? {filters: {provenance: show}} : {});
         }
         const q = (arg.get("query") || "").trim();
-        return q ? Object.assign({query: q, case_name: q}, _reportReading(arg)) : null;
+        return q ? _withFilters(Object.assign({query: q, case_name: q}, _reportReading(arg)), arg) : null;
       }
       const q = (arg != null ? String(arg) : ($("q") ? $("q").value : "")).trim();
       if (!q) return null;
       // the Search tab's own request: its query and its advanced reading, through the same lens
       const p = (arg == null && typeof searchParams === "function") ? searchParams() : new URLSearchParams({query: q});
-      return Object.assign({query: q, case_name: q}, _reportReading(p));
+      return _withFilters(Object.assign({query: q, case_name: q}, _reportReading(p)), p);
     }
 
     async function exportMethods(scope) {
@@ -2861,11 +2890,15 @@
         (id.ml_dsa_pub ? ` · ${esc(id.ml_dsa_variant)} pub ${trunc(id.ml_dsa_pub)}` : "") + `</div>` +
         // An unreadable settings store is not an unset one: the switches below then show defaults, not the saved choice.
         (s.store_unreadable ? `<div class="card-caveat" style="margin-top:4px">${esc(_custT(CUST_STORE_UNREADABLE))}</div>` : "") +
+        // R1142 (row 1304): the mark on a custody key a restore placed without a post-quantum half.
+        (s.restored_without_pq_half ? `<div class="card-caveat" style="margin-top:4px">${esc(tf(CUST_NO_PQ_HALF, { name: "custody_ed25519.pem" }))}</div>` : "") +
         // R717: the reason nothing post-quantum is signed here, and the fix, in plain words beside the switch.
         (s.pqc_enabled && !s.pqc_available
           ? `<div class="card-caveat" style="margin-top:4px">${esc(_custT(CUST_PQC_LIBRARY_MISSING))}</div>` : "");
     }
 
+    const CUST_NO_PQ_HALF = "{name} was restored without a post-quantum half, because the backup holds none. What it signs is " +
+      "signed without a post-quantum half (Ed25519 only, not quantum-resistant) until this installation adds one.";
     const CUST_PQC_LIBRARY_MISSING = "Post-quantum signing is on, but the post-quantum library is not installed here. A custody log " +
       "already signed with a post-quantum key signs nothing new until it is: new entries wait, and are signed, marked as late, once it is " +
       "installed (the 'pqc' extra). Nothing else in the app is held up. To stop using post-quantum signing, install the library " +

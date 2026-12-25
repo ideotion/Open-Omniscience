@@ -307,8 +307,23 @@ def _clear_network_kill_switch():
     clear_kill_switch()
     _reset_crossed_online_for_tests()
     yield
-    clear_kill_switch()
-    _reset_crossed_online_for_tests()
+    # Row 1337: a wipe ends the child processes on a thread of its own, once more after its answer, and lets no new one start in this process:
+    # let the first finish here rather than in the next test, and take the second back.
+    lanes = sys.modules.get("src.api.control_lane")
+    if not hasattr(lanes, "_AT_ONCE"):  # another thread is importing it at this moment
+        lanes = None
+    try:
+        if lanes is not None:
+            deadline = time.monotonic() + 15
+            while lanes._AT_ONCE.busy() and time.monotonic() < deadline:
+                time.sleep(0.01)
+            assert not lanes._AT_ONCE.busy(), "a control job of this test is still running"
+    finally:  # a job that never ends fails its own test, not every one after it
+        children = sys.modules.get("src.safety.children")
+        if children is not None:
+            children._NO_MORE.clear()
+        clear_kill_switch()
+        _reset_crossed_online_for_tests()
 
 
 def _open_serving_gate(main: object) -> None:
@@ -380,6 +395,17 @@ def _no_background_open(main: object) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _no_proxy_password_held_over():
+    """A proxy address one test gives the settings stays held for the life of the process, as it should in the app; the next test starts
+    with none, so what it reads as held is its own."""
+    yield
+    scrub = sys.modules.get("src.monitoring.secret_scrub")
+    if scrub is not None and scrub._PROXY_HELD:
+        scrub._PROXY_HELD = ()
+        scrub.forget_held()
+
+
+@pytest.fixture(autouse=True)
 def _no_feed_read_held_over():
     """Row 454: a feed read in one test (``pipeline._note_feed_read``) is the evidence that lets a no-answer failure in the NEXT test
     advance its back-off. Cleared per test, so each test says for itself whether the network was seen working."""
@@ -429,6 +455,9 @@ def _erase_latch_reset():
     from src import paths
 
     paths._reset_erased_for_tests()
+    reader = sys.modules.get("src.ingest.feed_reader")
+    if reader is not None:
+        reader._REFUSING = False  # a wipe that failed on the way leaves feeds refused until a restart
 
 
 @pytest.fixture(autouse=True)
@@ -466,6 +495,21 @@ def _restore_claim_reset():
     claim = _sys.modules.get("src.backup.restore_claim")
     if claim is not None:
         claim._reset_for_tests()
+
+
+@pytest.fixture(autouse=True)
+def _upkeep_stop_reset():
+    """Row 1285: a lifespan's shutdown stops the startup upkeep and the boot sequence for the rest of the process (a real process
+    starts no upkeep after its shutdown). A test that runs either outside a lifespan starts with neither stopped."""
+    import sys as _sys
+
+    main_mod = _sys.modules.get("src.api.main")
+    if main_mod is not None:
+        main_mod._boot_open_stop.clear()
+    seq = _sys.modules.get("src.api.boot_sequence")
+    if seq is not None:
+        seq.allow()
+    yield
 
 
 #: Row 592: the suite's own store and the lock-safe reader, resolved at the first test's setup (before any fixture of it runs), never
@@ -1469,6 +1513,9 @@ def pytest_configure_node(node):
 
 
 def pytest_configure(config):
+    config.addinivalue_line(  # row 1281
+        "markers", "allow_real_egress(reason): exempt a test from the outside-connection guard; the reason is required"
+    )
     _repeat_for(config)  # row 1102: a bad OO_TEST_REPEAT stops the run before anything is collected
     config.pluginmanager.register(_SuiteDbGuard(), "oo-suite-db-guard")
     if os.environ.get("GITHUB_ACTIONS") == "true":
@@ -1659,3 +1706,31 @@ def watcher_popen(monkeypatch):
 
     monkeypatch.setattr(_u.subprocess, "Popen", _popen)
     return seen
+
+
+# Row 1281: no test may connect outside this machine (tests/real_egress_guard.py says what is allowed and why).
+from tests import real_egress_guard as _real_egress_guard  # noqa: E402
+
+_real_egress_guard.install()
+
+
+@pytest.fixture(autouse=True)
+def _no_real_connection_outside_this_machine(request):
+    marker = request.node.get_closest_marker(_real_egress_guard.MARKER)
+    if marker is not None and not str(marker.kwargs.get("reason", "")).strip():
+        pytest.fail(f"@pytest.mark.{_real_egress_guard.MARKER} needs reason=\"...\"", pytrace=False)
+    left = _real_egress_guard.begin(request.node.nodeid, allowed=marker is not None)
+    if left:
+        pytest.fail("a thread or fixture of an earlier test connected outside this machine before this test began: " + _real_egress_guard.describe(left), pytrace=False)
+    yield
+    hits = _real_egress_guard.end()
+    if hits:
+        pytest.fail("connected outside this machine: " + _real_egress_guard.describe(hits), pytrace=False)
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _no_real_connection_after_the_last_test():
+    yield
+    left = _real_egress_guard.leftover()
+    if left:
+        pytest.fail("connected outside this machine after the last test: " + _real_egress_guard.describe(left), pytrace=False)

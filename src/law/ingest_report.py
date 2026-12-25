@@ -73,6 +73,7 @@ from __future__ import annotations
 from sqlalchemy.orm import Session
 
 from src.database.models import Article, LawDocument, LawRevision
+from src.law.track import COUNTED_DIFF_NOTE, COUNTED_NOTES, law_reorder_kind
 from src.monitoring.secret_scrub import record_text
 from src.services.boilerplate import BOILERPLATE_STRIP_VERSION
 
@@ -193,19 +194,26 @@ def law_ingest_report(session: Session) -> dict:
             latest_small_diff = None
             if n_small:
                 newest = (
-                    session.query(LawRevision.delta_bytes, LawRevision.diff, LawRevision.observed_at)
+                    session.query(LawRevision.delta_bytes, LawRevision.diff, LawRevision.observed_at,
+                                  LawRevision.flag_reasons)
                     .filter(LawRevision.document_id == d.id)
                     .filter(small)
                     .order_by(LawRevision.id.desc())
                     .first()
                 )
                 if newest is not None:
-                    diff_text = newest.diff or ""
+                    # A counted diff's notes (row 1278) are the app's words, not the change.
+                    diff_text = "\n".join(ln for ln in (newest.diff or "").splitlines() if ln not in COUNTED_NOTES)
                     latest_small_diff = {
                         "delta_bytes": newest.delta_bytes,
                         "observed_at": newest.observed_at.isoformat() if newest.observed_at else None,
                         "diff_excerpt": diff_text[:_SMALL_DIFF_EXCERPT_CHARS],
                         "diff_truncated": len(diff_text) > _SMALL_DIFF_EXCERPT_CHARS,
+                        # Counted rather than aligned (row 1278): the excerpt lacks the notes.
+                        "diff_counted": (newest.diff or "").startswith(COUNTED_DIFF_NOTE),
+                        # R1136: "reordered" (counted, notes only), "moved" (aligned) or None,
+                        # so an empty excerpt never reads as an empty change.
+                        "reorder": law_reorder_kind(newest.flag_reasons, newest.diff),
                     }
             per_document.append(
                 {
@@ -263,7 +271,9 @@ def law_ingest_report(session: Session) -> dict:
             "those measured against the previous revision whose length moved by at most "
             "`small_revision_chars` characters (a first capture is never one), and "
             "`latest_small_revision` quotes the newest one's stored diff (capped) so a "
-            "reader can see what changed without fetching the page."
+            "reader can see what changed without fetching the page; `diff_counted` says the "
+            "diff was counted rather than aligned, and its notes are left out of the excerpt, "
+            "so an empty excerpt with `diff_counted` means the text was only reordered."
         ),
         "caveat": (
             "Chrome residue is NOT evidence that the strip stage did not run: the strip "
@@ -274,7 +284,7 @@ def law_ingest_report(session: Session) -> dict:
             "documents still to heal: the next unchanged poll records `unchanged`, so a "
             "fully healed install shows few or none. Whether a given document ever healed "
             "is not recorded anywhere. A `verdict` of error, deferred, robots_blocked, robots_unread, "
-            "empty or never_checked says its last check stored no fresh body, so it is a "
+            "empty, not_fully_read or never_checked says its last check stored no fresh body, so it is a "
             "CANDIDATE for still holding pre-strip text, never proof: a document that healed "
             "long ago and fails today reads the same. A small revision is not a "
             "verdict either: a real amendment can move a text by a byte, and a page whose "

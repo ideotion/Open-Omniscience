@@ -260,7 +260,7 @@ def doctor() -> dict:
     from src.versioned.lanes import all_lanes
 
     # R742: the per-lane lines read the SAME files the at-rest status (and ``encrypt_all``) reads, so the panel can never show
-    # "every store is encrypted" above a lane line that says otherwise. Without a SQLite corpus there is no list: the registry's
+    # "encrypted" above a lane line that says otherwise. Without a SQLite corpus there is no list: the registry's
     # names under the data folder, as before.
     rows = dict(at_rest_state.stores())
     at_rest = at_rest_state.status()
@@ -307,14 +307,16 @@ def doctor() -> dict:
             "looks_encrypted": at_rest["looks_encrypted"],  # R821: header only, never counted as encrypted
             "plaintext_snapshots": at_rest["plaintext_snapshots"],
             "export_leftovers": at_rest.get("export_leftovers", []),  # row 1048: names only
+            "other_names": at_rest.get("other_names", []),  # row 1505: unencrypted stores with a second name (a hard link)
         },
         "corpus": _corpus_line(),
         "custody_log": _line("custody", data_dir() / "custody_log.db"),
+        "anchor_book": _line("anchors", data_dir() / "anchors.db"),
         "lanes": lanes,
         "signing_keys": {
             "files": key_files,
             "note": "wrapped with scrypt+AES-GCM when a passphrase is held (a key written before is "
-            "wrapped in place, the same key, the first time it loads under one); "
+            "wrapped in place, the same key, by the encryption, at the next unlock, or the first time it loads under one); "
             "plaintext 0600 otherwise",
         },
         "threat_model": "At-rest encryption protects a seized or copied file. "
@@ -367,7 +369,7 @@ def _alone_with_the_library() -> Iterator[None]:
 FINISH_NEEDS_THE_SAME_PASSPHRASE = "type the passphrase the library is already encrypted with to finish the other stores"
 #: Row 153: the retry's answers when nothing is pending, each true at the state it names (fixed words, keyed in every locale; the
 #: Settings panel names the stores, which these words cannot carry and still be translated).
-NOTHING_LEFT = "every store is already encrypted"
+NOTHING_LEFT = "there is nothing left for this button to encrypt"  # row 1390: never "every store"
 NOTHING_LEFT_BUT_UNCHECKED = (
     "A store could not be checked right now (in use, being encrypted, or a read error), so it may still be unencrypted. Try again "
     "in a moment; Settings names it."
@@ -381,7 +383,7 @@ NOTHING_LEFT_BUT_NOT_THIS_KEY = (
 def _nothing_left_words(st: dict) -> str:
     """The 409 of a retry with nothing pending: a store not checked to its end first (busy, a read error after its header, a swap in
     progress: a moment later may differ, and a store whose header could not be read may be plaintext), then a store under another
-    passphrase, else every store is encrypted. Never "every store is already encrypted" while one of the first two holds."""
+    passphrase, else nothing is left. Never "nothing left" while one of the first two holds."""
     if st.get("busy") or (st.get("key_held") and st.get("unchecked")) or st.get("looks_encrypted"):
         # R821: a store that only LOOKS encrypted (the library among them) is not checked either, never "already encrypted"
         return NOTHING_LEFT_BUT_UNCHECKED
@@ -503,6 +505,7 @@ def _at_start_offer() -> dict:
     from src.database import at_rest_state, encrypt_at_start
     from src.database.connect import is_encrypted_file
     from src.database.encrypt_tool import _disk_free, _library_has_parts, _store_label
+    from src.database.file_identity import places
 
     out: dict = {"offered": False, "requested": encrypt_at_start.requested_on_disk()}
     main = main_db_path()
@@ -513,7 +516,7 @@ def _at_start_offer() -> dict:
         return {**out, "why": "parts"}
     short = None
     for name, path in at_rest_state.stores(main):
-        p = Path(path)
+        p = places(Path(path))[-1]  # row 1505: the copies are made beside the real file
         try:
             if not p.is_file() or p.stat().st_size == 0 or is_encrypted_file(p) is not False:
                 continue
@@ -575,9 +578,6 @@ AT_START_ENCRYPTED_NOT_OPENED = (
 )
 #: Row 1021: "Start without encrypting" removed the request but the app could not open the (still unencrypted) library.
 AT_START_NOT_OPENED = "The app could not open the library. Restart the app."
-#: Row 1226: said instead of AT_START_NOT_OPENED after a refusal whose own words end "opens as usual", so the page is never told
-#: that the library opens and then that it did not, as if the two were the same moment.
-AT_START_NOT_OPENED_AFTER_ALL = "But the app could not open the library after all. Restart the app."
 
 
 def _close_until_restart(encrypted: bool, words: str) -> None:
@@ -636,14 +636,11 @@ def _open_after_the_answer(*, encrypted: bool, said_first: str = "") -> None:
             "a country-form migration of this store started and did not finish, so it cannot be opened yet. Close "
             "everything that has the store open and run `open-omniscience migrate-countries` in a terminal: it "
             "resumes where it stopped, and it names the verified safety copy taken before the run began."
-        ) if waits_for_migration else (
-            AT_START_ENCRYPTED_NOT_OPENED if encrypted else AT_START_NOT_OPENED_AFTER_ALL if said_first else AT_START_NOT_OPENED
-        )
-        said = f"{said_first} {words}" if said_first else words
-        # row 1226: the start-up status carries the whole of it, the refusal first, as the answering page is told (a page that
-        # reloads during the run, or the unlock form after an encrypted open failed, reads it back)
-        _close_until_restart(encrypted, said)
-        raise HTTPException(status_code=409 if waits_for_migration else 500, detail=said) from None
+        ) if waits_for_migration else (AT_START_ENCRYPTED_NOT_OPENED if encrypted else AT_START_NOT_OPENED)
+        _close_until_restart(encrypted, words)
+        raise HTTPException(
+            status_code=409 if waits_for_migration else 500, detail=f"{said_first} {words}" if said_first else words
+        ) from None
     app_main._boot_open_state = "open"
 
 
@@ -877,7 +874,7 @@ def data_location_set(body: DataLocationBody) -> dict:
     out = persist(body.path)
     if not out.get("saved"):
         raise HTTPException(status_code=400, detail=out.get("reason", "could not save"))
-    _LOG.info("data location recorded: %s", out.get("path"))
+    _LOG.info("data location recorded")
     return out
 
 
@@ -885,12 +882,23 @@ def data_location_set(body: DataLocationBody) -> dict:
 def data_volume_state() -> dict:
     """The data-drive watchdog's phase (R86): ``ok`` · ``reconnect`` · ``shutdown`` ·
     ``restarting`` · ``closing``, with the seconds left in a countdown. Needs no database."""
-    from src.paths import data_dir
+    from src.paths import LAUNCH, data_dir
     from src.safety.data_volume import MONITOR
 
     # R711: whether the data folder is shared with other files, for the notice both pages show at start (data-volume.js). Read
     # once per folder and process: it is a fact about where the operator put the data, and this endpoint is polled.
-    return {**MONITOR.snapshot(), "data_folder_scope": _data_folder_scope(str(data_dir()))}
+    # ``other_data_folder``: another folder is recorded and was not opened. Its name, like every path, is not said here: /data-folders.
+    return {**MONITOR.snapshot(), "data_folder_scope": _data_folder_scope(str(data_dir())), "other_data_folder": LAUNCH.state == "two-libraries"}
+
+
+@router.get("/data-folders")
+def data_folders() -> dict:
+    """The folder whose library is open, and the recorded one that was not opened, or None. Not served while locked: a path carries
+    the account's name. Reads what the start settled; opens and changes nothing."""
+    from src.paths import LAUNCH, data_dir_path
+
+    other = LAUNCH.recorded if LAUNCH.state == "two-libraries" else None
+    return {"opened": str(data_dir_path()), "recorded_not_opened": str(other) if other else None}
 
 
 @functools.lru_cache(maxsize=4)
@@ -945,6 +953,8 @@ def lock_state() -> dict:
         "encrypt_at_start": state == "encrypt-at-start",
         # Row 1021: and whether that encryption is running now (the page waits for it to end, never offers the answers again)
         "encrypting": encrypting and state == "encrypt-at-start",
+        # Row 1505 (3): one of the stores to encrypt has a second name on the disk, which keeps the unencrypted file (yes or no only)
+        "other_names": state == "encrypt-at-start" and not encrypting and bool(at_rest_state.other_names()),
         "plaintext_mode": plaintext_mode(),
         "driver": have_driver(),
         # Threat model, stated wherever the lock surfaces (CLAUDE.md ruling):

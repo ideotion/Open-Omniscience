@@ -30,7 +30,12 @@ def main() -> int:
     from src.api.unlock import main_db_path
     from src.database.connect import is_encrypted_file
     from src.database.encrypt_tool import EncryptPartial, EncryptToolError, encrypt_all
+    from src.launch_env import refusal
+    from src.paths import LAUNCH
 
+    if (which := refusal(LAUNCH)):
+        print(which, file=sys.stderr)
+        return 1
     p = main_db_path()
     if p is None:
         print("non-SQLite backend: nothing to encrypt here")
@@ -64,9 +69,11 @@ def main() -> int:
     print("temporary files that hold it, until it restarts. While it runs, use Settings -> Safety ->")
     print("'Encrypt this corpus', which closes them.")
     print("This encrypts your corpus and custody log IN PLACE (SQLCipher 4).")
+    print("This also encrypts the custody log's local anchor book and the app's signing keys.")
     print("There is NO recovery and NO decryption alternative if the passphrase")
-    print("is lost. A plaintext snapshot is kept as your escape hatch -- delete")
-    print("it once you have unlocked successfully.")
+    print("is lost. An unencrypted copy of each database is kept beside it in case something")
+    print("goes wrong: once a database opens with your passphrase, erase its copy from the list")
+    print("of unencrypted files in Settings -> Advanced -> Safety.")
     if input("Type 'encrypt' to continue: ").strip() != "encrypt":
         print("aborted -- nothing was changed")
         return 1
@@ -87,6 +94,10 @@ def main() -> int:
         return 1
     for store, rep in reports.items():
         print(f"  {store}: {rep}")
+    if (reports.get("signing keys") or {}).get("left"):
+        from src.custody.wrap_keys import KEYS_LEFT
+
+        print(KEYS_LEFT)
     print("Done. Start the app and unlock with your passphrase")
     print("(or set OO_DB_PASSPHRASE for scripted runs).")
     return 0

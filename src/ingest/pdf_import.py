@@ -30,6 +30,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import os
+import re
 from datetime import UTC, datetime
 
 from sqlalchemy.exc import IntegrityError
@@ -87,7 +88,7 @@ def ingest_pdf_bytes(
     # OCR-fallback ON: a born-digital PDF uses its exact text layer; a SCANNED one
     # falls back to OCR when the [ocr] extra + tesseract are present (else an honest
     # skip). reason == "ocr" flags the LOWER-TRUST, OCR-derived provenance.
-    text, reason = extract_pdf_text(data, ocr=True)
+    text, reason = extract_pdf_text(data, ocr=True, fetched=False)
     if not text or len(text) < _MIN_TEXT:
         return {
             "status": "skipped",
@@ -153,14 +154,25 @@ def _empty_tally() -> dict:
         "ocr": 0,  # of the imported, how many came via OCR (lower-trust, may mis-read)
         "duplicate": 0,
         "skipped": 0,
+        # Of the skipped (row 1276, R1125): refused by a safety limit (time, memory, size, a page's
+        # font map), and refused because some pages could not be read. Neither stores anything.
+        "refused_limit": 0,
+        "pages_unreadable": 0,
         "results": [],
     }
 
 
 def _tally_one(tally: dict, res: dict) -> None:
+    from src.ingest.pdf import REASON_PAGES_UNREADABLE, REASON_SAFETY_LIMIT
+
     tally[res["status"]] = tally.get(res["status"], 0) + 1
     if res.get("method") == "ocr":
         tally["ocr"] = tally.get("ocr", 0) + 1
+    reason = str(res.get("reason") or "") if res.get("status") == "skipped" else ""
+    if re.fullmatch(re.escape(REASON_SAFETY_LIMIT) + r" \([a-z' ]+\)", reason):
+        tally["refused_limit"] = tally.get("refused_limit", 0) + 1
+    elif re.fullmatch(r"\d+ of \d+ " + re.escape(REASON_PAGES_UNREADABLE), reason):
+        tally["pages_unreadable"] = tally.get("pages_unreadable", 0) + 1
     tally["results"].append(res)
 
 
@@ -173,9 +185,14 @@ def ingest_pdf_blobs(session: Session, blobs, *, extractor=None, source=None) ->
         from src.analytics.extract import BaselineExtractor
 
         extractor = BaselineExtractor()
+    from src.safety.children import WIPED, may_start
+
     tally = _empty_tally()
     for filename, data in blobs:
         tally["received"] += 1
+        if not may_start():  # an emergency wipe (row 1337): the rest are not read
+            _tally_one(tally, {"status": "skipped", "filename": filename, "reason": WIPED})
+            continue
         try:
             res = ingest_pdf_bytes(
                 session, filename=filename, data=data, extractor=extractor, source=source
@@ -196,10 +213,15 @@ def ingest_pdf_files(session: Session, paths, *, extractor=None, source=None) ->
         from src.analytics.extract import BaselineExtractor
 
         extractor = BaselineExtractor()
+    from src.safety.children import WIPED, may_start
+
     tally = _empty_tally()
     for path in paths:
         filename = os.path.basename(str(path))
         tally["received"] += 1
+        if not may_start():  # an emergency wipe (row 1337): the rest are not read
+            _tally_one(tally, {"status": "skipped", "filename": filename, "reason": WIPED})
+            continue
         try:
             with open(path, "rb") as fh:
                 data = fh.read()

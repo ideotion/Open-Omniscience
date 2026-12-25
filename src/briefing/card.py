@@ -29,6 +29,8 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
+from src.signals.near_dup import NEAR_DUP_METHOD
+
 # Editorial buckets a card can be sorted into. The triad behind them
 # (convergence → overtold, divergence → investigate/debunk, absence → undertold)
 # is the engine; these are its surfaced labels. Order = display order on Home.
@@ -78,6 +80,34 @@ _BANNED_FIELD_FRAGMENTS: tuple[str, ...] = (
 _BANNED_FIELD_NAMES: frozenset[str] = frozenset(
     {"score", "rating", "rank", "trust", "confidence", "probability", "likelihood"}
 )
+
+
+#: The card types built on near-identical text (``src.signals.near_dup``).
+NEAR_IDENTICAL_CARD_TYPES: frozenset[str] = frozenset({
+    "echo_chamber", "lonely_signal", "model_legislation", "story_lineage", "recycled_claim", "copypasta",
+    "disputed_chronology",
+})
+#: Said beside a STORED card (a pinned draft item, a saved bulletin edition) made before the method was corrected. The
+#: stored text is the person's record: it is kept as it was saved and marked, never rewritten.
+EARLIER_NEAR_IDENTICAL_CARD = (
+    "Built with the earlier near-identical text method, which could join articles that share only a passage and miss real "
+    "copies. The text is kept as it was saved: check the sources."
+)
+EARLIER_SHARED_HOST = "The host it names as shared was one source's own website."
+
+
+def earlier_method_notes(card_type: object, card: dict) -> list[str]:
+    """What to say beside a stored card that the earlier near-identical method made; empty for every other card.
+
+    A card records its method since the correction (``Card.near_identical_method``), so one of these types without it is
+    older. Both notes are whole fixed sentences, translated by exact key. A stored file can hold any JSON: whatever is
+    not such a card gets no note, and never an error."""
+    if not isinstance(card, dict) or not isinstance(card_type, str) or card_type not in NEAR_IDENTICAL_CARD_TYPES:
+        return []
+    if card.get("near_identical_method"):
+        return []
+    named_host = card_type == "echo_chamber" and "sharing host" in str(card.get("summary") or "")
+    return [EARLIER_NEAR_IDENTICAL_CARD, *([EARLIER_SHARED_HOST] if named_host else [])]
 
 
 class CardSchemaError(TypeError):
@@ -280,7 +310,9 @@ class Card:
                       (enforced in ``__post_init__``).
       * ``trigger`` — optional "Why am I seeing this?" audit trail (evidence-
                       tiered cards, maintainer-ruled 2026-06-10):
-                      ``{"plain": str, "math": [{"label": str, "value": str}]}``.
+                      ``{"plain": str, "math": [{"label": str, "value": str}]}``;
+                      a row may add ``"hint"``, a constant sentence shown as
+                      the label's hover (row 1248).
                       ``plain`` is ONE constant plain-language sentence per card
                       type (no jargon, no embedded data — so the i18n engine can
                       translate it exactly); each ``math`` row is a constant
@@ -333,8 +365,13 @@ class Card:
     # section, which is the honesty problem the Bulletin's card section states about
     # itself. Empty for a card built outside the registry (a test, a direct call).
     produced_by: str = ""
+    # How near-identical text was found, for the card types built on it (set below, never by a producer). It is what
+    # tells a stored copy of a card made before the method was corrected from one made since.
+    near_identical_method: str = ""
 
     def __post_init__(self) -> None:
+        if self.type in NEAR_IDENTICAL_CARD_TYPES and not self.near_identical_method:
+            self.near_identical_method = NEAR_DUP_METHOD
         if self.bucket not in BUCKETS:
             raise ValueError(f"unknown bucket {self.bucket!r}; use one of {BUCKETS}")
         # The runtime half of the no-score ban. assert_no_score_fields (import time)
@@ -449,6 +486,7 @@ class Card:
             "dismissible": self.dismissible,
             "recipe": self.recipe,
             "trigger": self.trigger,
+            **({"near_identical_method": self.near_identical_method} if self.near_identical_method else {}),
         }
 
 

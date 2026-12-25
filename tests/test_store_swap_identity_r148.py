@@ -300,6 +300,8 @@ def _all_encrypted(data: Path, key: str, lane_key: str | None = None) -> None:
     _encrypt_file(main, key)
     _plain_table(data / "custody_log.db")
     _encrypt_file(data / "custody_log.db", key)
+    _plain_table(data / "anchors.db")
+    _encrypt_file(data / "anchors.db", key)
     for spec in all_lanes():
         lp = data / spec.filename
         _plain_table(lp)
@@ -495,13 +497,13 @@ def test_every_new_sentence_is_keyed_in_every_locale_and_the_page_uses_the_state
 
 
 def test_the_retry_409_names_a_busy_store_and_a_store_under_another_passphrase(data, monkeypatch):
-    """With nothing pending, the retry's 409 says why, true at the state it names: never "every store is already encrypted" over a
+    """With nothing pending, the retry's 409 says why, true at the state it names: never "nothing left" over a
     store that is in use or does not open with this passphrase."""
     words = unlock_mod._nothing_left_words
     assert words({"busy": ["custody"], "not_this_key": ["lane:wiki"]}) == unlock_mod.NOTHING_LEFT_BUT_UNCHECKED
     assert words({"busy": [], "not_this_key": ["lane:wiki"]}) == unlock_mod.NOTHING_LEFT_BUT_NOT_THIS_KEY
-    assert words({"busy": [], "not_this_key": []}) == unlock_mod.NOTHING_LEFT == "every store is already encrypted"
-    # an encrypted store whose check did not run to its end (a read error after its header) is not "every store is encrypted"
+    assert words({"busy": [], "not_this_key": []}) == unlock_mod.NOTHING_LEFT == "there is nothing left for this button to encrypt"
+    # an encrypted store whose check did not run to its end (a read error after its header) is not "nothing left"
     unchecked = {"busy": [], "not_this_key": [], "key_held": True, "unchecked": ["custody"]}
     assert words(unchecked) == unlock_mod.NOTHING_LEFT_BUT_UNCHECKED
     assert words({**unchecked, "key_held": False}) == unlock_mod.NOTHING_LEFT, "locked: the headers alone answer"

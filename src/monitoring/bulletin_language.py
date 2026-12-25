@@ -743,7 +743,10 @@ def bulletin_language_report(*, edition: dict | None = None, langs: tuple[str, .
     if record is None:
         record = sample_edition()
         source = "synthetic sample (no persisted edition found)"
-    out = language_report(record, langs=langs)
+    from src.briefing.typed_text import edition_without_typed_text
+
+    # Row 1234: the report quotes some of the edition's sentences and is made to be sent, so the person's own words stay out of it.
+    out = language_report(edition_without_typed_text(record), langs=langs)
     out["measured"] = source
     return out
 

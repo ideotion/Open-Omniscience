@@ -170,6 +170,8 @@ def test_no_new_socket_importers():
 # library is still refused while offline -- but it is refused by the net beneath,
 # not by anyone having thought about it. This ratchet is the thinking.
 _SOCKET_CAPABLE_MODULES = (
+    # The app's own session class (row 1534): a requests.Session, so whoever imports it can reach the network as with ``requests``.
+    "src.ingest.NoSavedLoginSession",
     "requests", "httpx", "urllib.request", "urllib3", "http.client", "aiohttp",
     "websockets", "ftplib", "smtplib", "imaplib", "poplib", "telnetlib",
     "socket", "opentimestamps", "paramiko", "pycurl",
@@ -190,6 +192,9 @@ _ALLOWED_SOCKET_IMPORTERS: dict[str, str] = {
     "src/llm/loopback.py":
         "R767: THE loopback rule for the local AI; its one connect is a port probe whose every answer is "
         "checked loopback on the socket (loopback_only), and its httpx transport only adds that scope",
+    "src/ingest/pdf_child.py":
+        "row 1276 (R1125): imports socket only to REPLACE every socket, lookup and connect with a refusal "
+        "before pypdf is imported, in the child process that reads a PDF; it opens nothing",
     "src/ingest/airplane.py":
         "IS the socket guard -- it patches getaddrinfo/create_connection/connect, "
         "so importing socket and http.client is the mechanism, not a bypass",

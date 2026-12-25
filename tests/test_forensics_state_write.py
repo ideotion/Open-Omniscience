@@ -15,6 +15,7 @@ CHILD PROCESS that dies with ``os._exit(9)`` at a named point (an exception woul
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import subprocess
@@ -83,9 +84,35 @@ def _killed_write(tmp_path: Path, where: str, limit: int = 0) -> None:
     assert proc.returncode == 9, f"the child must die at {where}, not finish or fail: {proc.returncode} {proc.stderr[-400:]!r}"
 
 
-def test_the_sentinel_is_the_same_bytes_the_replaced_writer_made(tmp_path):
-    import json
+def _written_by_an_earlier_version(state: dict) -> None:
+    """The same swap without the lock ``_write_state`` takes since row 1336: a server of an earlier version on the same folder."""
+    file_lock.atomic_replace(forensics._state_path(), json.dumps(state, indent=1), fsync=False)
 
+
+def test_two_writers_take_turns(tmp_path, monkeypatch):
+    """Row 1336: the look at whose sentinel it is and the swap are one step, so a second writer starts when the first has swapped."""
+    first, second = dict(_NEW, who="first"), dict(_NEW, who="second")
+    real_replace = os.replace
+    others: list[threading.Thread] = []
+    seen: list[object] = []
+
+    def replace(src, dst):
+        if not others:
+            others.append(threading.Thread(target=forensics._write_state, args=(second,)))
+            others[0].start()
+            others[0].join(0.3)
+            seen.append(forensics._read_state())
+        return real_replace(src, dst)
+
+    scope_os(monkeypatch, file_lock, replace=replace)
+    forensics._write_state(first)
+    others[0].join(30)
+    assert seen == [None], "the second writer waits for the first"
+    assert forensics._read_state() == second
+    assert _parts(tmp_path) == []
+
+
+def test_the_sentinel_is_the_same_bytes_the_replaced_writer_made(tmp_path):
     forensics._write_state(_NEW)
     assert _state(tmp_path).read_text(encoding="utf-8") == json.dumps(_NEW, indent=1)
     assert forensics._read_state() == _NEW
@@ -103,7 +130,7 @@ def test_a_second_writer_in_another_thread_does_not_cost_the_first_its_swap(tmp_
     def replace(src, dst):
         if not ran:
             ran.append(1)
-            other = threading.Thread(target=forensics._write_state, args=(second,))
+            other = threading.Thread(target=_written_by_an_earlier_version, args=(second,))
             other.start()
             other.join()
             assert forensics._read_state() == second, "the second writer's swap landed first"
@@ -160,7 +187,7 @@ def test_a_writer_that_is_half_way_through_its_copy_cannot_tear_the_sentinel_ano
     half_way = threading.Thread(target=forensics._write_state, args=(second,), name="half-way")
     half_way.start()
     assert half_written.wait(30)
-    forensics._write_state(first)  # a whole write, start to swap, while the other is half-way
+    _written_by_an_earlier_version(first)  # a whole write, start to swap, while the other is half-way
     assert forensics._read_state() == first
     release.set()
     half_way.join(30)

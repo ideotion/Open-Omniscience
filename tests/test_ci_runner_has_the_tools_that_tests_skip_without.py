@@ -50,6 +50,10 @@ _ELSEWHERE = {
 }
 #: Probed by tests, deliberately not required of a runner, each with why.
 _EXEMPT = {
+    "open-omniscience": (
+        "tests/test_recorded_data_folder.py starts the app through its own console script on Windows, as the launcher does; it fails, never skips, "
+        "when the installed app has no such command"
+    ),
     "original-awk": (
         "the ``test`` job installs it with its own apt step, whose ``command -v original-awk`` makes a failed install a red job; ``core-only`` does not "
         "install it and the test that names it skips there by design"
@@ -57,6 +61,12 @@ _EXEMPT = {
     "unshare": (
         "tests/test_file_lock.py runs one sweep in an unprivileged child pid namespace (R287 L1); ubuntu-24.04 runners block unprivileged user namespaces "
         "with AppArmor, so that test skips there by design and its probe runs ``unshare ... true`` before relying on it"
+    ),
+    "mount": (
+        "tests/test_uninstall_device_boundary_row1289.py mounts a real tmpfs or bind mount only as root on Linux; CI runs the suite as a normal user, "
+        "so those tests skip there by design. The other-device and holds-the-wiped-folder cases also run simulated on the POSIX legs (a stat prelude in "
+        "the watcher, a scoped stat in the planner); the watcher's mount-table, holds-the-wiped-folder, link-to-another-disk and by-handle-around "
+        "cases run only where a root run can mount"
     ),
     "flock": "tests/test_launcher_records_race.py asserts flock is ABSENT from a filtered PATH to test the launcher's no-flock path; it is not a skip gate",
     "ollama": (

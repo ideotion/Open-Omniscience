@@ -37,6 +37,7 @@ import contextvars
 import errno
 import functools
 import glob
+import hashlib
 import heapq
 import json
 import logging
@@ -56,7 +57,13 @@ from itertools import groupby, islice
 from pathlib import Path, PurePosixPath
 from typing import Any, NoReturn
 
-from src.backup.artifact import _LOG_FILES, _STATE_FILES, StagedArtifact, member_segment_is_safe
+from src.backup.artifact import (
+    _LOG_FILES,
+    _SETTINGS_FILES,
+    _STATE_FILES,
+    StagedArtifact,
+    member_segment_is_safe,
+)
 from src.backup.fetch_history import resolve_trust_fetch_history
 from src.database import stmt_phases as _stmt_phases
 from src.database.fts import index_articles, rebuild_index
@@ -842,7 +849,7 @@ def swap_in_corpus(working: Path, target: Path, *, check: Callable[[], None] | N
             # forgetting fails closed: the new file is recorded again at its next keyed read).
             from src.database import at_rest_state
 
-            at_rest_state.forget("corpus", target)
+            at_rest_state.forget("corpus", at_rest_state.library_name(target))
 
 
 def _flush_live_corpus_parent(target: Path) -> None:
@@ -2444,6 +2451,122 @@ _WINDOWED_STEPS: dict[str, str] = {
     "conflict_events": "constraint",  # uq_conflict_event (dataset, version, event_id) + OR IGNORE
 }
 
+#: The column each windowed step slices on (``_insert_tracked``'s ``src_key``). Two link tables have no ``id`` and slice on
+#: ``article_id``. Kept beside :data:`_WINDOWED_STEPS` so the preflight below reads the same keys the windows use.
+_WINDOW_KEYS: dict[str, str] = {
+    step: ("article_id" if step in ("article_keyword_association", "article_keywords") else "id") for step in _WINDOWED_STEPS
+}
+
+
+_INT64_MIN = -(2**63)
+
+
+def _window_table_columns(table: str) -> tuple[str, ...]:
+    """The columns this build's model gives a windowed table, lower-cased (rows 1195 and 1200)."""
+    from src.database.models import Base
+
+    return tuple(str(c.name).lower() for c in Base.metadata.tables[table].columns)
+
+
+#: Windowed tables whose step looks for them itself and merges nothing when the backup has none (row 1149,
+#: ``_merge_conflict_events``): the preflight leaves their absence to that step and checks them only when present.
+_WINDOW_TABLES_A_STEP_MAY_LACK = frozenset({"conflict_events"})
+
+
+#: What SQLite's plan says of a statement that sorts its rows first.
+_SORTS = "USE TEMP B-TREE"
+
+
+def _key_walk(con: sqlite3.Connection, table: str, key: str) -> str | None:
+    """Row 1552: the clause that makes a read of ``inc.<table>`` walk ``key`` in order (``NOT INDEXED``: the table itself, whose
+    order is its row id's; ``INDEXED BY``: an index that starts with ``key``), or ``None`` when nothing holds that order.
+
+    The structure decides, never the plan SQLite would choose for itself: that one also follows the sizes stored at the last
+    ``ANALYZE`` (``sqlite_stat1``), and where two indexes of a table were measured at different times it reads another index
+    whole and sorts it, although the key is there. A sound backup was refused for that, and each window would have sorted the
+    whole table."""
+    indexes = _q(con, f'PRAGMA inc.index_list("{table}")')
+    # A key that is the row id has no index of its own. A WITHOUT ROWID table always lists one ("pk"), which is named below: SQLCipher's
+    # SQLite reads its other indexes under NOT INDEXED all the same.
+    if not any(origin == "pk" for _seq, _name, _unique, origin, _partial in indexes):
+        plan = " ".join(
+            str(r[3]) for r in _q(con, f'EXPLAIN QUERY PLAN SELECT "{key}" FROM inc."{table}" NOT INDEXED ORDER BY "{key}" LIMIT 1')  # noqa: S608  # nosec B608 # table and key from the app's own fixed map, never input
+        )
+        if _SORTS not in plan:
+            return "NOT INDEXED"
+    # A partial index holds some of the rows only; an index under another collation, or on an expression, has another order.
+    for _seq, name, _unique, _origin, partial in indexes:
+        quoted = str(name).replace('"', '""')
+        columns = [] if partial else _q(con, f'PRAGMA inc.index_xinfo("{quoted}")')
+        if columns and str(columns[0][2]).lower() == key and str(columns[0][4]).upper() == "BINARY":
+            # Asked once more with the index named: a forged file can still make it useless (its column under another collation,
+            # or the word "unordered" in the stored sizes, which SQLite obeys).
+            walk = f'INDEXED BY "{quoted}"'
+            plan = " ".join(
+                str(r[3]) for r in _q(con, f'EXPLAIN QUERY PLAN SELECT "{key}" FROM inc."{table}" {walk} WHERE "{key}" > 0 ORDER BY "{key}" LIMIT 1')  # noqa: S608  # nosec B608 # as above; the index's own name is quoted
+            )
+            if _SORTS not in plan:
+                return walk
+    return None
+
+
+def _refuse_unwindowable_keys(con: sqlite3.Connection) -> None:
+    """Refuse, before the merge writes anything, a staged table whose window key holds a value that is not a whole number
+    (row 1184).
+
+    The windows slice the key's range in whole numbers: a text or a blob sorts above every number in SQLite, so the
+    range read (``int(MAX(...))``) failed part-way through the merge with a driver's error, and a text that reads as a
+    number would sit outside every window and never be carried. A real at either end of the range would make the range
+    itself whatever size the file says, and the smallest whole number would put the window's floor below it. The app
+    writes whole numbers only, from 1 up, so such a backup is not the app's: the whole import is refused, in fixed words
+    naming the table and the column, and no row is skipped. A lone ``MIN`` or ``MAX`` reads one end of the key's own
+    index (or of the table, for a rowid key), so the check costs two seeks per table, never a scan. A range of whole
+    numbers that is merely sparse still passes: how many windows it takes is not this check's subject.
+    """
+    for table, key in _WINDOW_KEYS.items():
+        # SQLite finds a table by its name ignoring ASCII case, as the steps' own statements do, so SQLite is asked.
+        if not _q(con, "SELECT 1 FROM inc.sqlite_master WHERE type = 'table' AND name = ? COLLATE NOCASE", (table,)):
+            if table in _WINDOW_TABLES_A_STEP_MAY_LACK:
+                continue  # its step reads the table's absence itself and carries nothing (row 1149's conflict tables)
+            # Row 1195: the schema upgrade before the merge makes every table this build has, so a staged corpus still
+            # without one is not the app's; the step would fail on it part-way with a driver's "no such table".
+            raise MergeError(sentence.said(
+                "the backup's corpus has no table {table}, which this app always makes; it was not read",
+                table=table,
+            ))
+        # Rows 1195 and 1200: every column this build's model gives the table, which is every column the merge's steps
+        # can read from it (the upgrade before the merge makes them all). A missing one failed part-way with a driver's
+        # "no such column", and a missing key read as the text of its own name (SQLite's double-quoted string fallback).
+        have = {str(c[1]).lower() for c in _q(con, f'PRAGMA inc.table_info("{table}")')}
+        for column in _window_table_columns(table):
+            if column not in have:
+                raise MergeError(sentence.said(
+                    "the backup's corpus table {table} has no column {column}, which this app always makes; it was not read",
+                    table=table,
+                    column=column,
+                ))
+        # The windows walk the key in order (``_keyset_hi``): without an index on it (a forged table that drops its
+        # primary key) every window would scan and sort the whole table, quadratic in its rows.
+        walk = _key_walk(con, table, key)
+        if walk is None:
+            raise MergeError(sentence.said(
+                "the backup's corpus table {table} has no index on {column}, which this app always makes; it was not read",
+                table=table,
+                column=key,
+            ))
+        # One aggregate per statement: SQLite seeks for a lone MIN or MAX and scans the table for the two together. Both ends are read
+        # where the windows will read (``walk``): a forged index can hold other values than its table.
+        lo, lo_value = _q(con, f'SELECT typeof(MIN("{key}")), MIN("{key}") FROM inc."{table}" {walk}')[0]  # noqa: S608  # nosec B608 # table and key from the app's own fixed map above, never input
+        hi = _q(con, f'SELECT typeof(MAX("{key}")) FROM inc."{table}" {walk}')[0][0]  # noqa: S608  # nosec B608 # table and key from the app's own fixed map above, never input
+        # The smallest whole number is refused too: the window's exclusive floor (MIN - 1) would not be a whole number.
+        if lo not in ("integer", "null") or hi not in ("integer", "null") or lo_value == _INT64_MIN:
+            raise MergeError(sentence.said(
+                "the backup's corpus table {table} holds a row whose {column} is not a whole number; it was not read",
+                table=table,
+                column=key,
+            ))
+
+
 #: Corpus-proportional steps left UNWINDOWED, and why. Each would need a
 #: ``_materialise_rep`` collapse added first -- which is a change to dedup
 #: semantics, not a bounding change, so it is not smuggled in under a performance
@@ -2967,7 +3090,8 @@ def _avg_row_bytes(con: sqlite3.Connection, src: str, lo: int, hi: int, key: str
     # CAST to BLOB so LENGTH counts BYTES: on TEXT it would count characters, and
     # a corpus is not ASCII -- every non-Latin script would be under-counted, i.e.
     # the window would be widest exactly where rows are biggest.
-    expr = " + ".join(f'LENGTH(CAST(COALESCE("{c}", \'\') AS BLOB))' for c in cols)
+    # the names are the backup's own (any column it carries, not only the model's): quoted, never pasted in
+    expr = " + ".join(f"LENGTH(CAST(COALESCE({_ident(c)}, '') AS BLOB))" for c in cols)
     per = max(1, _MERGE_SAMPLE_ROWS // 3)
     span = max(1, hi - lo)
     total, seen = 0.0, 0
@@ -3093,6 +3217,23 @@ def _insert_window(
     return int(n)
 
 
+def _keyset_hi(con: sqlite3.Connection, src: str, key: str, lo: int, hi_max: int, rows: int, walk: str) -> int | None:
+    """Row 1193: the upper bound of a window that starts above ``lo`` and holds ``rows`` rows of ``inc.<src>``: the key of
+    the ``rows``-th row past ``lo`` (KEYSET), so a gap in the keys costs nothing. ``None`` when fewer rows remain, i.e.
+    one window to ``hi_max`` holds them all. The keys are whole numbers (``_refuse_unwindowable_keys``); a real between
+    two of them is carried by rounding the bound up, and the bound always moves forward. One walk of ``rows`` entries in the
+    key's own order, said in the statement by ``walk`` (:func:`_key_walk`, asked once per step); ``src`` and ``key`` come from the
+    app's own fixed maps."""
+    found = _q(
+        con,
+        f'SELECT "{key}" FROM inc."{src}" {walk} WHERE "{key}" > ? ORDER BY "{key}" LIMIT 1 OFFSET ?',  # noqa: S608  # nosec B608 # table/key names from the app's OWN fixed maps, never input; the index's own name is quoted
+        (lo, rows - 1),
+    )
+    if not found:
+        return None
+    return min(hi_max, max(lo + 1, math.ceil(found[0][0])))
+
+
 def _insert_tracked(
     con: sqlite3.Connection,
     batch_id: int,
@@ -3125,8 +3266,9 @@ def _insert_tracked(
     all of an article's rows together, which is if anything the more natural
     grain.
 
-    The slice is as many ids as fit ``_MERGE_WINDOW_BYTES`` of source data, from
-    a sampled average row size -- NOT a fixed row count. Rows differ in size by
+    The slice is as many rows as fit ``_MERGE_WINDOW_BYTES`` of source data, from
+    a sampled average row size -- NOT a fixed row count -- and it ends at the key of
+    the last of those rows (keyset, row 1193), so a gap in the keys costs nothing. Rows differ in size by
     orders of magnitude (this corpus holds articles from 1 KB to 412 KB), and
     the cost is bytes, so a fixed row count means a bound that silently means
     something different on every corpus.
@@ -3193,19 +3335,27 @@ def _insert_tracked(
             )
         )
 
+    if _WINDOW_KEYS.get(src) != src_key:  # the preflight (row 1184) checked the keys in _WINDOW_KEYS, and only those
+        raise ValueError(sentence.said("{src!r} windows on a key the preflight does not check", src=sentence.judged(src)))
     sql = insert_sql.replace(_WINDOW_MARK, f' AND i."{src_key}" > ? AND i."{src_key}" <= ?')
     # MIN as well as MAX: SQLite rowids may be negative if a row was inserted
     # with an explicit id, and starting at 0 would silently skip every such row.
     # The floor is exclusive, hence -1.
-    row = _q(con, f'SELECT COALESCE(MIN("{src_key}"), 1) - 1, COALESCE(MAX("{src_key}"), 0) FROM inc."{src}"')[0]  # noqa: S608  # nosec B608 # table/column names come from the app's OWN fixed schema maps (design doc D3), never input; src_key is regex-validated above
-    lo_min, hi_max = int(row[0]), int(row[1])
+    # One aggregate per statement (row 1184's reads): SQLite seeks for a lone MIN or MAX, and scans the table for the two together.
+    walk = _key_walk(con, src, src_key) or ""  # never None here: the preflight refuses such a table
+    lo_min = int(_q(con, f'SELECT COALESCE(MIN("{src_key}"), 1) - 1 FROM inc."{src}" {walk}')[0][0])  # noqa: S608  # nosec B608 # table/column names come from the app's OWN fixed schema maps (design doc D3), never input; src_key is regex-validated above
+    hi_max = int(_q(con, f'SELECT COALESCE(MAX("{src_key}"), 0) FROM inc."{src}" {walk}')[0][0])  # noqa: S608  # nosec B608 # as above
     step = _window_ids_for(con, src, lo_min, hi_max, src_key)
-    if hi_max - lo_min <= step:
-        return _insert_window(con, batch_id, table, sql, (lo_min, hi_max))
+    # Row 1193: a window ends at the key of the step-th row past its floor (KEYSET, ``_keyset_hi``), never at floor + step.
+    # On a dense unique key the two are the same window; on a sparse one (a forged 1 and 2**62) the arithmetic span made
+    # one empty window per step ids, an effectively endless loop, where the keyset makes one window per step ROWS.
+    if hi_max - lo_min <= step or _keyset_hi(con, src, src_key, lo_min, hi_max, step + 1, walk) is None:
+        return _insert_window(con, batch_id, table, sql, (lo_min, hi_max))  # one window holds every row
 
     total, lo = 0, lo_min
     while lo < hi_max:
-        hi = min(lo + step, hi_max)
+        hi = _keyset_hi(con, src, src_key, lo, hi_max, step, walk)
+        hi = hi_max if hi is None else hi  # never ``or``: a bound of 0 is a bound
         total += _insert_window(con, batch_id, table, sql, (lo, hi))
         # Commit the window, then reopen. The step's progress-handler watcher
         # (see _step_watch) still owns stop-and-tick INSIDE each statement; this
@@ -3455,7 +3605,18 @@ def _build_map(con: sqlite3.Connection, name: str, select_old_new: str) -> None:
     """Create temp mapping table ``name(old -> new)`` from a SELECT old, new."""
     con.execute(f'DROP TABLE IF EXISTS temp."{name}"')
     con.execute(f'CREATE TEMP TABLE "{name}" (old INTEGER PRIMARY KEY, new INTEGER NOT NULL)')
-    con.execute(f'INSERT INTO temp."{name}" (old, new) {select_old_new}')  # noqa: S608
+    try:
+        con.execute(f'INSERT INTO temp."{name}" (old, new) {select_old_new}')  # noqa: S608
+    except Exception:
+        if not _q(con, f"SELECT old FROM (SELECT NULL AS old, NULL AS new UNION ALL {select_old_new}) GROUP BY old HAVING COUNT(*) > 1 LIMIT 1"):  # noqa: S608  # nosec B608 # as above
+            raise
+        # Every other map matches on a key both schemas keep unique, so this is a store whose unique index is gone, not a user's data.
+        raise MergeError(
+            sentence.said(
+                "one row of the backup matches two rows here ({table}), so it cannot be said which it is; nothing was imported",
+                table=sentence.judged(name.removeprefix("map_")),
+            )
+        ) from None
 
 
 # --------------------------------------------------------------------------- #
@@ -3669,6 +3830,8 @@ def merge_corpus(
                 con.execute(f"PRAGMA inc.cache_size=-{int(cache_mb) * 1024}")
         # The source joins key on (domain, feed_key): ``_merge_sources`` registers the incoming keys as a SQL function
         # (``oo_inc_feed_key``, derived by the ONE feed normaliser) before its first statement.
+        # Row 1184: a window key that is not a whole number refuses the import here, before the batch row or any step writes.
+        _refuse_unwindowable_keys(con)
         con.execute("BEGIN IMMEDIATE")
         results: dict[str, DomainResult] = {}
 
@@ -4159,6 +4322,12 @@ def _merge_steps() -> tuple[tuple[str, Callable[..., None]], ...]:
     )
 
 
+#: ASCII-only case fold, as SQLite folds identifiers (``str.lower`` also folds non-ASCII).
+_ASCII_LOWER = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
+#: Handled tables whose handler looks them up ignoring ASCII case (``_has_table_nocase``).
+_NOCASE_HANDLED = frozenset({"conflict_datasets", "conflict_events"})
+
+
 def _unmerged_tables(con: sqlite3.Connection) -> tuple[dict[str, int], list[str]]:
     """Tables present in the incoming corpus that no handler covered.
 
@@ -4177,6 +4346,12 @@ def _unmerged_tables(con: sqlite3.Connection) -> tuple[dict[str, int], list[str]
         "AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'article_fts%'",
     ):
         if name in _MERGE_HANDLED or name in _MERGE_IGNORED:
+            continue
+        # Row 1206: the conflict handler finds its tables as SQLite resolves names, ignoring
+        # ASCII case, so a table stored as ``Conflict_Events`` is carried and must not also be
+        # listed here. Only those two: every other handler checks for its table by exact case
+        # and skips a differently-cased one, which therefore still belongs in this report.
+        if name.translate(_ASCII_LOWER) in _NOCASE_HANDLED:
             continue
         if not _SAFE_TABLE_NAME.fullmatch(name):
             rejected.append(name)
@@ -5582,8 +5757,9 @@ def _adopt_article_metadata(con) -> dict:
         + ", ".join(sets) + " FROM temp.oo_adopt_window w WHERE w.mid = ?1) WHERE m.id = ?1"
     )
 
-    row = _q(con, "SELECT COALESCE(MIN(id), 1) - 1, COALESCE(MAX(id), 0) FROM inc.articles")[0]
-    lo_min, hi_max = int(row[0]), int(row[1])
+    # Two statements: a lone MIN or MAX is an index seek, the two in one statement scan the whole table (row 1209).
+    lo_min = int(_q(con, "SELECT COALESCE(MIN(id), 1) - 1 FROM inc.articles")[0][0])
+    hi_max = int(_q(con, "SELECT COALESCE(MAX(id), 0) FROM inc.articles")[0][0])
     step = _window_ids_for(con, "articles", lo_min, hi_max)
 
     by_group: dict[str, int] = {}
@@ -5628,12 +5804,16 @@ def _adopt_article_metadata(con) -> dict:
     # it should know they are trading a small saving, not breaking a contract.
     # The temp table is dropped on the way out; after a failure it is left for the connection's close (or the next call's
     # DROP) rather than dropped in a ``finally`` whose own error could mask the merge's.
-    if hi_max - lo_min <= step:
+    # Row 1193 (its security read): the same keyset windows as _insert_tracked, so a forged sparse id range (1 and 2**62)
+    # takes one window per step rows here too, never one empty window per step ids.
+    walk = _key_walk(con, "articles", "id") or ""
+    if hi_max - lo_min <= step or _keyset_hi(con, "articles", "id", lo_min, hi_max, step + 1, walk) is None:
         _one(lo_min, hi_max)
     else:
         lo = lo_min
         while lo < hi_max:
-            hi = min(lo + step, hi_max)
+            hi = _keyset_hi(con, "articles", "id", lo, hi_max, step, walk)
+            hi = hi_max if hi is None else hi  # never ``or``: a bound of 0 is a bound
             _one(lo, hi)
             con.execute("COMMIT")
             con.execute("BEGIN IMMEDIATE")
@@ -6125,7 +6305,9 @@ def _ensure_carry_tables(con: sqlite3.Connection) -> None:
         " kw INTEGER NOT NULL DEFAULT 0, www INTEGER NOT NULL DEFAULT 0, www_inputs TEXT,"
         " key_lang TEXT NOT NULL DEFAULT '',"
         # Row 1085: the other engine whose stamp a passing SAMPLE let this half carry (NULL: carried the ordinary way), and the group.
-        " kw_seen TEXT, www_seen TEXT, sample_lang TEXT)"
+        " kw_seen TEXT, www_seen TEXT, sample_lang TEXT,"
+        # The mentions' city, from the local source's metadata (``country`` above is that source's too).
+        " city TEXT)"
     )
     # Row 1085: the sample groups that passed, per half, with the counts each article's mark records.
     con.execute(
@@ -6190,12 +6372,13 @@ def _has_column(con: sqlite3.Connection, schema: str, table: str, column: str) -
 
 def _inc_has_leading_index(con: sqlite3.Connection, table: str, column: str) -> bool:
     """Does the INCOMING table have a full (non-partial) index whose first column is
-    ``column``? ``table`` is always a module literal below, never input."""
-    for row in con.execute(f'PRAGMA inc.index_list("{table}")'):  # noqa: S608  module-local literal table names
+    ``column``? ``table`` is always a module literal below, never input; an index's NAME is the backup's own, so it is
+    quoted, never pasted in (a name holding ``"`` would otherwise ask about another index, or fail)."""
+    for row in con.execute(f"PRAGMA inc.index_list({_ident(table)})"):  # noqa: S608  module-local literal table names
         name, partial = row[1], row[4] if len(row) > 4 else 0
         if partial:
             continue
-        cols = [r[2] for r in con.execute(f'PRAGMA inc.index_info("{name}")')]
+        cols = [r[2] for r in con.execute(f"PRAGMA inc.index_info({_ident(name)})")]  # noqa: S608  # nosec B608 # quoted by _ident
         if cols and cols[0] == column:
             return True
     return False
@@ -6815,9 +6998,8 @@ def _plan_derived_carry(con, batch_id, results) -> None:
 
     from src.analytics.engine_identity import date_part, index_inputs_digest, www_inputs_digest
     from src.analytics.managed import normalize_lang
-    from src.analytics.store import _self_name_forms
+    from src.analytics.store import _self_name_forms, city_text, mention_country
     from src.backup.country_codes import canonical_country, store_form_of
-    from src.catalog.countries import normalize_country
     from src.database.country_form import CountryCode
 
     # The staged articles are read in this store's form (the step before the carry decided it, ``_cc``). The stamp's
@@ -6860,16 +7042,20 @@ def _plan_derived_carry(con, batch_id, results) -> None:
                              tuple(r[12] for r in rows))
         }
         src_ids = tuple({int(r[3]) for r in rows if r[3] is not None})
-        local_src: dict[int, tuple] = {}
+        local_src: dict[int, tuple] = {}  # incoming source id -> (local id, name, domain, country as stored, city)
         if src_ids:
             smarks = ",".join("?" * len(src_ids))
-            for old, new, name, domain in _q(
+            for old, new, name, domain, src_country, city in _q(
                 con,
-                "SELECT ms.old, m.id, m.name, m.domain FROM temp.map_sources ms"  # noqa: S608  # nosec B608 # only placeholders are interpolated
-                f" JOIN sources m ON m.id = ms.new WHERE ms.old IN ({smarks})",
+                # The country and the city as bytes: a stored value that is not UTF-8 would stop the whole import where it is read.
+                "SELECT ms.old, m.id, m.name, m.domain,"  # noqa: S608  # nosec B608 # only placeholders are interpolated
+                " CASE WHEN typeof(m.country) = 'text' THEN CAST(m.country AS BLOB) END,"
+                " (SELECT CAST(sm.city AS BLOB) FROM main.source_metadata sm WHERE sm.source_id = m.id AND typeof(sm.city) = 'text')"
+                " FROM temp.map_sources ms"
+                f" JOIN main.sources m ON m.id = ms.new WHERE ms.old IN ({smarks})",
                 src_ids,
             ):
-                local_src[int(old)] = (int(new), name, domain)
+                local_src[int(old)] = (int(new), name, domain, _utf8_or_none(src_country), city_text(_utf8_or_none(city)))
         planned = []
         for (aid, kw_inputs, www_inputs, sid, title, content, compressed, lang, detected,
              published, created, country, ahash) in rows:
@@ -6944,21 +7130,20 @@ def _plan_derived_carry(con, batch_id, results) -> None:
             known = (lang or "").strip() or (detected or "").strip() or None
             planned.append((
                 int(aid), src[0], kw_inputs if kw_ok else None, date_part(published or created),
-                # A re-index passes the ARTICLE's country and no city
-                # (src.analytics.store.reindex_articles), so that is what a carried mention
-                # carries -- not whatever the exporter's ingest denormalised from its source.
-                _carried_country(normalize_country(country), form, canonical_country),
+                # What a re-index here writes (src.analytics.store.index_article): the LOCAL source's country (the
+                # article's own when it has none) and city, never the exporter's own mention rows.
+                _carried_country(mention_country(to_python(src[3], None), country), form, canonical_country),
                 normalize_lang(known) or None,
                 int(kw_ok), int(www_ok), www_inputs if www_ok else None,
                 # The value index_article hands the keyword resolution (known_lang): the
                 # stripped tag or detection, NOT its normalised form -- "-en" normalises to
                 # "" yet is a language, and keyword_language_takes treats the two apart.
                 known or "",
-                kw_seen if kw_ok else None, www_seen if www_ok else None, sample_lang,
+                kw_seen if kw_ok else None, www_seen if www_ok else None, sample_lang, src[4],
             ))
         con.executemany(
             "INSERT INTO temp.carry_plan (old, source_id, inputs, observed_on, country, language, kw, www, www_inputs, key_lang,"
-            " kw_seen, www_seen, sample_lang) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " kw_seen, www_seen, sample_lang, city) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             planned,
         )
 
@@ -7005,15 +7190,15 @@ def _plan_derived_carry(con, batch_id, results) -> None:
         "entity_upgrade",
         "SELECT im.article_id FROM temp.carry_plan cp"
         " CROSS JOIN inc.keyword_mentions im ON im.article_id = cp.old"
-        " JOIN temp.carry_kw ck ON ck.old = im.keyword_id AND ck.lang = cp.key_lang"
-        " JOIN keywords k ON k.id = ck.new"
+        " CROSS JOIN temp.carry_kw ck ON ck.old = im.keyword_id AND ck.lang = cp.key_lang"
+        " CROSS JOIN keywords k ON k.id = ck.new"
         " WHERE cp.kw = 1 AND ck.inc_entity = 1 AND COALESCE(k.is_entity, 0) = 0",
     )
     _refuse(
         "keyword_collision",
         "SELECT im.article_id FROM temp.carry_plan cp"
         " CROSS JOIN inc.keyword_mentions im ON im.article_id = cp.old"
-        " JOIN temp.carry_kw ck ON ck.old = im.keyword_id AND ck.lang = cp.key_lang"
+        " CROSS JOIN temp.carry_kw ck ON ck.old = im.keyword_id AND ck.lang = cp.key_lang"
         " WHERE cp.kw = 1"
         " GROUP BY im.article_id, ck.new HAVING COUNT(*) > 1",
     )
@@ -7037,18 +7222,18 @@ def _plan_derived_carry(con, batch_id, results) -> None:
     con.execute(
         "UPDATE temp.carry_plan SET top_keyword_count = ("
         " SELECT MAX(im.count) FROM inc.keyword_mentions im"
-        " JOIN temp.carry_kw ck ON ck.old = im.keyword_id AND ck.lang = carry_plan.key_lang"
+        " CROSS JOIN temp.carry_kw ck ON ck.old = im.keyword_id AND ck.lang = carry_plan.key_lang"
         " WHERE im.article_id = carry_plan.old AND im.count > 0"
         " AND ck.new NOT IN (SELECT new FROM temp.carry_hidden)) WHERE kw = 1"
     )
     con.execute(
         "UPDATE temp.carry_plan SET"
         " top_keyword_tied_n = (SELECT COUNT(*) FROM inc.keyword_mentions im"
-        "  JOIN temp.carry_kw ck ON ck.old = im.keyword_id AND ck.lang = carry_plan.key_lang"
+        "  CROSS JOIN temp.carry_kw ck ON ck.old = im.keyword_id AND ck.lang = carry_plan.key_lang"
         "  WHERE im.article_id = carry_plan.old AND im.count = carry_plan.top_keyword_count"
         "  AND ck.new NOT IN (SELECT new FROM temp.carry_hidden)),"
         " top_keyword_id = (SELECT MIN(ck.new) FROM inc.keyword_mentions im"
-        "  JOIN temp.carry_kw ck ON ck.old = im.keyword_id AND ck.lang = carry_plan.key_lang"
+        "  CROSS JOIN temp.carry_kw ck ON ck.old = im.keyword_id AND ck.lang = carry_plan.key_lang"
         "  WHERE im.article_id = carry_plan.old AND im.count = carry_plan.top_keyword_count"
         "  AND ck.new NOT IN (SELECT new FROM temp.carry_hidden))"
         " WHERE kw = 1 AND top_keyword_count IS NOT NULL"
@@ -7140,13 +7325,13 @@ def _carry_derived_rows(con, batch_id, results) -> dict:
         "CREATE TEMP TABLE carry_ids (old INTEGER PRIMARY KEY, new INTEGER NOT NULL,"
         " source_id INTEGER, inputs TEXT, observed_on TEXT, country TEXT,"
         " language TEXT, kw INTEGER NOT NULL, www INTEGER NOT NULL, www_inputs TEXT,"
-        " key_lang TEXT NOT NULL, kw_seen TEXT, www_seen TEXT, sample_lang TEXT)"
+        " key_lang TEXT NOT NULL, kw_seen TEXT, www_seen TEXT, sample_lang TEXT, city TEXT)"
     )
     con.execute(
         "INSERT INTO temp.carry_ids (old, new, source_id, inputs, observed_on, country, language, kw, www, www_inputs, key_lang,"
-        " kw_seen, www_seen, sample_lang)"
+        " kw_seen, www_seen, sample_lang, city)"
         " SELECT cp.old, ma.new, cp.source_id, cp.inputs, cp.observed_on, cp.country,"
-        " cp.language, cp.kw, cp.www, cp.www_inputs, cp.key_lang, cp.kw_seen, cp.www_seen, cp.sample_lang FROM temp.carry_plan cp"
+        " cp.language, cp.kw, cp.www, cp.www_inputs, cp.key_lang, cp.kw_seen, cp.www_seen, cp.sample_lang, cp.city FROM temp.carry_plan cp"
         " JOIN temp.map_articles ma ON ma.old = cp.old"
         " JOIN merged_rows r ON r.batch_id = ? AND r.table_name = 'articles' AND r.row_id = ma.new",
         (batch_id,),
@@ -7183,19 +7368,25 @@ def _carry_derived_rows(con, batch_id, results) -> dict:
             "CREATE TEMP TABLE carry_win (old INTEGER PRIMARY KEY, new INTEGER NOT NULL,"
             " source_id INTEGER, inputs TEXT, observed_on TEXT, country TEXT,"
             " language TEXT, kw INTEGER NOT NULL, www INTEGER NOT NULL, www_inputs TEXT,"
-            " key_lang TEXT NOT NULL, kw_seen TEXT, www_seen TEXT, sample_lang TEXT)"
+            " key_lang TEXT NOT NULL, kw_seen TEXT, www_seen TEXT, sample_lang TEXT, city TEXT)"
         )
         con.execute(
             "INSERT INTO temp.carry_win SELECT * FROM temp.carry_ids WHERE old >= ? AND old <= ?",
             (lo, hi),
         )
-        # CROSS JOIN, here and in every carry statement driven by the plan: SQLite's
-        # spelling for "keep this join order". The staged copy has no planner statistics,
-        # so SQLite cannot know the window holds 2,000 articles and the incoming mention
-        # table ~100 M rows -- and on the fixture it chose to SCAN the mention table and
-        # probe the window, which at field scale is a full pass over every incoming mention
-        # PER WINDOW. The plan now drives from the window and reads only its articles'
-        # rows, through the index on article_id (EXPLAIN QUERY PLAN, checked).
+        # CROSS JOIN before EVERY table, here and in every statement that joins the plan or a
+        # window to the incoming mentions and carry_kw: SQLite's spelling for "keep this join
+        # order". The temp tables have no planner statistics, and the staged copy usually DOES
+        # (a backup is a copy of a library that has run ``ANALYZE``), so the planner prices the
+        # two sides on different terms, and either gap, left unpinned, has been seen to go wrong:
+        #   * window -> mentions unpinned: it SCANNED the mention table and probed the
+        #     window, a full pass over every incoming mention PER WINDOW;
+        #   * mentions -> carry_kw unpinned (row 1381): for each article it walked EVERY
+        #     incoming keyword of the article's language and probed the mentions by
+        #     (keyword, article), so an import cost articles x keywords.
+        # The order is window -> its articles' mentions, by the index on article_id -> each
+        # mention's keyword, by carry_kw's key. The rows are the same in any order
+        # (tests/test_carry_join_order_row1381.py pins the plans with statistics present).
         # "Sorted bulk" (R24's words): keyword-major order, so the unique
         # (keyword_id, article_id) index takes runs of neighbouring entries instead of a
         # scatter across the whole B-tree.
@@ -7203,9 +7394,9 @@ def _carry_derived_rows(con, batch_id, results) -> dict:
             "INSERT INTO main.keyword_mentions (keyword_id, article_id, count, first_offset,"
             " observed_on, country, city, language, source_id, extractor, created_at)"
             " SELECT ck.new, w.new, im.count, im.first_offset, w.observed_on, w.country,"
-            " NULL, w.language, w.source_id, 'baseline', ?"
+            " w.city, w.language, w.source_id, 'baseline', ?"
             " FROM temp.carry_win w CROSS JOIN inc.keyword_mentions im ON im.article_id = w.old"
-            " JOIN temp.carry_kw ck ON ck.old = im.keyword_id AND ck.lang = w.key_lang"
+            " CROSS JOIN temp.carry_kw ck ON ck.old = im.keyword_id AND ck.lang = w.key_lang"
             " WHERE w.kw = 1"
             " ORDER BY ck.new, w.new",
             (now,),
@@ -7241,7 +7432,7 @@ def _carry_derived_rows(con, batch_id, results) -> dict:
             "INSERT INTO temp.carry_delta (kid, m, a) SELECT ck.new, SUM(im.count), COUNT(*)"
             " FROM temp.carry_win w"
             " CROSS JOIN inc.keyword_mentions im ON im.article_id = w.old"
-            " JOIN temp.carry_kw ck ON ck.old = im.keyword_id AND ck.lang = w.key_lang WHERE w.kw = 1"
+            " CROSS JOIN temp.carry_kw ck ON ck.old = im.keyword_id AND ck.lang = w.key_lang WHERE w.kw = 1"
             # R101: an article that arrives already quarantined adds nothing to the counters. Answered from
             # idx_article_quarantined (one covering range read per window), never by reading the article rows.
             " AND w.new NOT IN (SELECT id FROM main.articles WHERE quarantined IS 1)"
@@ -8250,6 +8441,70 @@ def _merge_law_format_changes(con, batch_id) -> DomainResult:
     return fc
 
 
+#: More watches than this in one backup were not made by a person: refused by name, before their keys are held in memory.
+_WATCHES_MAX = 100_000
+
+
+def _refuse_unreadable_watches(con) -> None:
+    held, ids, whole = con.execute(
+        "SELECT COUNT(*), COUNT(DISTINCT id), COALESCE(SUM(typeof(id) = 'integer'), 0) FROM inc.watches"
+    ).fetchone()
+    if held > _WATCHES_MAX:
+        raise MergeError(sentence.said("the backup lists {n} watches, more than this app reads from one backup", n=sentence.judged(int(held))))
+    if ids != held or whole != held:
+        raise MergeError("the backup's watches do not each have a number of their own, so their history cannot be placed")
+
+
+def _watch_keys(con, schema: str) -> dict[bytes, list[tuple]]:
+    """Every watch of one side by name, each as (id, then its keys from the narrowest to the widest). Digests, never the texts: a backup
+    is not trusted, so neither the size of what it wrote there nor bytes that are no text may stop the import."""
+    def mark(*parts) -> bytes:
+        h = hashlib.blake2b(digest_size=16)
+        for part in parts:
+            h.update(b"-" if part is None else b"%d:" % len(part) + part)
+        return h.digest()
+
+    out: dict[bytes, list[tuple]] = {}
+    for wid, name, query, filters, made, threshold, window, saved_only in con.execute(
+        "SELECT id, CAST(name AS BLOB), CAST(COALESCE(query,'') AS BLOB), CAST(NULLIF(filters,'') AS BLOB), CAST(created_at AS BLOB),"  # noqa: S608  # nosec B608 # ``schema`` is one of two literals
+        " CAST(CAST(threshold AS NUMERIC) AS BLOB), CAST(CAST(window_days AS NUMERIC) AS BLOB), CAST(threshold AS NUMERIC) <= 0"
+        f" FROM {schema}.watches ORDER BY id"
+    ):
+        same = (query, filters, b"saved" if saved_only else b"fires")
+        out.setdefault(mark(name), []).append((wid, mark(*same, made), mark(*same, threshold, window), mark(*same)))
+    return out
+
+
+def _watch_homes(con) -> dict[int, int | None]:
+    """Which watch here each incoming watch IS, or None when it becomes a new one. Never two incoming watches to one, never one to two.
+
+    The name decides (the 2026-08-03 ruling below) while one watch on each side holds it. Nothing makes a name unique, though (every
+    search saved with filters only is first called "Filtered search"): once either library holds SEVERAL watches of a name, the name no
+    longer says which one is meant. An incoming one is then the watch of that name with its own query and filters, and one no watch here
+    equals in those is a watch of its own; a saved search (threshold 0, it never fires) is never a watch that fires. Among several that
+    qualify: the one made at the same time, then the one with the same threshold and window, then any not taken yet, in id order."""
+    here = _watch_keys(con, "main")
+    homes: dict[int, int | None] = {}
+    for name, rows in _watch_keys(con, "inc").items():
+        local = here.get(name, [])
+        homes.update((r[0], None) for r in rows)
+        if len(rows) == 1 and len(local) == 1:
+            homes[rows[0][0]] = local[0][0]
+            continue
+        taken: set[int] = set()
+        for key in (1, 2, 3):
+            free: dict[bytes, list[int]] = {}
+            for m in reversed(local):
+                if m[0] not in taken:
+                    free.setdefault(m[key], []).append(m[0])
+            for r in rows:
+                if homes[r[0]] is None and free.get(r[key]):
+                    home = free[r[key]].pop()
+                    homes[r[0]] = home
+                    taken.add(home)
+    return homes
+
+
 def _merge_watches(con, batch_id, results) -> None:
     """The user's saved watch conditions and the history of when they fired.
 
@@ -8265,27 +8520,29 @@ def _merge_watches(con, batch_id, results) -> None:
     These are hand-authored content -- a saved condition is something the user wrote, not
     something the app can recompute -- and a fresh-install restore dropped them entirely.
     """
+    _refuse_unreadable_watches(con)
+    homes = _watch_homes(con)
+    con.execute("DROP TABLE IF EXISTS temp.map_watches")
+    con.execute('CREATE TEMP TABLE "map_watches" (old INTEGER PRIMARY KEY, new INTEGER NOT NULL)')
+    con.executemany("INSERT INTO temp.map_watches (old, new) VALUES (?, ?)", [(o, n) for o, n in homes.items() if n is not None])
     w = DomainResult()
-    w.duplicate = _count(
-        con,
-        "SELECT COUNT(*) FROM inc.watches i"
-        " WHERE EXISTS (SELECT 1 FROM watches m WHERE m.name = i.name)",
-    )
+    w.duplicate = _count(con, "SELECT COUNT(*) FROM temp.map_watches")
     # Local wins, the merge's standing policy: a watch that already exists here keeps ITS
-    # query/threshold/window. The incoming differences are reported rather than applied.
-    for row in _q(
-        con,
-        "SELECT i.name, i.query, m.query FROM inc.watches i"  # nosec B608 # table/column names come from the app's OWN fixed schema maps (design doc D3), never input
-        " JOIN watches m ON m.name = i.name"
-        " WHERE COALESCE(i.query,'') <> COALESCE(m.query,'')"
-        f" LIMIT {_SAMPLE_LIMIT}",
-    ):
-        w.conflicts.append({"name": row[0], "incoming_query": row[1], "local_query": row[2]})
-    w.conflict = _count(
-        con,
-        "SELECT COUNT(*) FROM inc.watches i JOIN watches m ON m.name = i.name"
-        " WHERE COALESCE(i.query,'') <> COALESCE(m.query,'')",
+    # query/filters/threshold/window. A difference in what it searches, or in whether it fires at all, is reported rather than
+    # applied; another threshold or window alone is not reported.
+    other_kind = "(CAST(i.threshold AS NUMERIC) <= 0) IS NOT (m.threshold <= 0)"   # a saved search against a watch that fires
+    other_filters = "COALESCE(i.filters,'') <> COALESCE(m.filters,'')"
+    differs = (
+        " FROM inc.watches i JOIN temp.map_watches mw ON mw.old = i.id JOIN watches m ON m.id = mw.new"
+        f" WHERE COALESCE(i.query,'') <> COALESCE(m.query,'') OR {other_filters} OR {other_kind}"
     )
+    for row in _q(con, "SELECT CAST(i.name AS BLOB), CAST(i.query AS BLOB), CAST(m.query AS BLOB),"  # noqa: S608  # nosec B608 # module literals only
+                       f" {other_filters}, {other_kind}{differs} LIMIT {_SAMPLE_LIMIT}"):
+        name, theirs, ours = (None if t is None else bytes(t).decode("utf-8", "replace") for t in row[:3])
+        w.conflicts.append({"name": name, "incoming_query": theirs, "local_query": ours,
+                            **{k: True for k, on in (("filters_differ", row[3]), ("kind_differs", row[4])) if on}})
+    w.conflict = _count(con, "SELECT COUNT(*)" + differs)
+    before = con.execute("SELECT COALESCE(MAX(id), 0) FROM main.watches").fetchone()[0]
     w.new = _insert_tracked(
         con, batch_id, "watches",
         "INSERT INTO main.watches (name, query, threshold, window_days, enabled, created_at,"
@@ -8295,18 +8552,18 @@ def _merge_watches(con, batch_id, results) -> None:
         # 1146): meaningless against this corpus's ids, so a merged watch starts with none and counts all it matches
         " i.last_evaluated_at, i.last_matched_at, NULL, i.filters"
         " FROM inc.watches i"
-        " WHERE NOT EXISTS (SELECT 1 FROM watches m WHERE m.name = i.name)",
+        " WHERE i.id NOT IN (SELECT old FROM temp.map_watches) ORDER BY i.id",
     )
     results["watches"] = w
+    # The ones just added, in the order they were added: each new row is the home of the incoming watch it came from.
+    added = [r[0] for r in _q(con, f"SELECT id FROM main.watches WHERE id > {int(before)} ORDER BY id")]  # noqa: S608  # nosec B608 # an integer
+    con.executemany("INSERT INTO temp.map_watches (old, new) VALUES (?, ?)",
+                    list(zip(sorted(o for o, n in homes.items() if n is None), added, strict=True)))
 
     # Follows the watch ruling with no separate decision: once a watch has a stable
     # cross-corpus identity, a firing is identified by (that watch, when it fired).
     # ``matched_at`` is a real event timestamp, so two genuine firings of one watch are
     # never the same row, and re-importing the same backup collapses correctly.
-    _build_map(
-        con, "map_watches",
-        "SELECT i.id, m.id FROM inc.watches i JOIN watches m ON m.name = i.name",
-    )
     wm = DomainResult()
     wm_key = "t.watch_id = mw.new AND t.matched_at IS i.matched_at"
     wm.duplicate = _count(
@@ -8521,6 +8778,15 @@ def _tally_or_none(value):
     return value if all(type(v) is int and 0 <= v <= MAX_COUNT for v in got.values()) else None
 
 
+def _has_table_nocase(con: sqlite3.Connection, schema: str, name: str) -> bool:
+    """Whether ``schema`` holds table ``name`` as SQLite resolves it, ASCII case ignored (row 1206); schema is a literal."""
+    if schema not in ("main", "inc"):
+        raise ValueError("a conflict table is looked up in the main or the incoming schema only")
+    return bool(con.execute(
+        f"SELECT 1 FROM {schema}.sqlite_master WHERE type = 'table' AND name = ? COLLATE NOCASE", (name,)  # noqa: S608  # nosec B608 # schema checked against two literals
+    ).fetchone())
+
+
 def _merge_conflict_events(con, batch_id, results) -> None:
     """UCDP's conflict events (row 1149, 0.8 row A): each dataset's LIVE release is carried when this library holds none.
 
@@ -8538,11 +8804,18 @@ def _merge_conflict_events(con, batch_id, results) -> None:
 
     def note(reason: str) -> None:  # bounded by the fixed reasons, however many rows a forged table repeats
         notes[reason] = notes.get(reason, 0) + 1
-    if not (
-        _inc_has_table(con, "conflict_datasets") and _inc_has_table(con, "conflict_events")
-        and _local_has_table(con, "conflict_datasets") and _local_has_table(con, "conflict_events")
-    ):
+    # Row 1206: looked up as SQLite resolves a name (ASCII case ignored), so a table stored as "Conflict_Events" is read,
+    # never skipped; and a backup holding only one of the two tables is named in the report, never passed over in silence.
+    inc_has = [_has_table_nocase(con, "inc", t) for t in ("conflict_datasets", "conflict_events")]
+    local_has = [_has_table_nocase(con, "main", t) for t in ("conflict_datasets", "conflict_events")]
+    if not any(inc_has):
         results["conflict_events"] = d  # a backup written before the tables existed carries none
+        return
+    if not all(inc_has) or not all(local_has):
+        d.deferred += 1
+        d.note = ("incoming conflict events were not carried: the backup holds only one of the two conflict tables"
+                  if not all(inc_has) else "incoming conflict events were not carried: this library lacks a conflict table")
+        results["conflict_events"] = d
         return
     local = {r[0]: r[1] for r in _q(con, "SELECT dataset, version FROM main.conflict_datasets")}
     # Text read as bytes and decoded strictly here: a value that is not UTF-8 would otherwise abort the whole restore.
@@ -10031,6 +10304,8 @@ _STATE_NAMES = frozenset(_STATE_FILES)
 _LOG_NAMES = frozenset(f"logs/{n}" for n in _LOG_FILES)
 #: The fixed code a refused member is reported with (the import report says it in words: ``import_reports``).
 _SIDE_NOT_APP = "not_an_app_file"
+#: The fixed code of a settings file an import leaves in the backup because this computer has none (row 1487, R1188).
+_SIDE_SETTINGS_STAY = "settings_stay_local"
 
 
 def merge_side_files(staged: StagedArtifact) -> dict:
@@ -10058,10 +10333,12 @@ def merge_side_files(staged: StagedArtifact) -> dict:
             from src.events.feeds import merge_imported_store
 
             state[name] = merge_imported_store(name, incoming)
+        elif name not in _SETTINGS_FILES:
+            state[name] = {"action": "refused", "reason": _SIDE_NOT_APP}  # a name added to _STATE_FILES needs a branch of its own
         elif not local.exists():
-            local.parent.mkdir(parents=True, exist_ok=True)
-            _replace_file_bytes(local, path.read_bytes())
-            state[name] = {"action": "restored", "reason": "no local file existed"}
+            # Row 1487 (R1188): never placed, whoever signed the backup. The app reads such a file as saved settings, so placing it
+            # changed the connection, the proxy and the consent choices of a computer that had not saved its own.
+            state[name] = {"action": "not_restored", "reason": _SIDE_SETTINGS_STAY}
         else:
             try:
                 same = local.read_bytes() == path.read_bytes()
@@ -10346,6 +10623,19 @@ _KEY_KINDS: dict[str, frozenset[str]] = {
 _KEY_UNREADABLE = (
     "not a regular file, or larger than any key file, so it was not read; it is not written and stays in the backup"
 )
+#: Row 1293: a carried Ed25519 key file refused before it is parsed (src/custody/pem_bounds.py), once per backup, since
+#: no passphrase changes the answer
+_KEY_TOO_LARGE_TO_PARSE = (
+    "larger than any Ed25519 key file this app reads, so it was not read; it is not written and stays in the backup"
+)
+_KEY_KDF_REFUSED = (
+    "a password-protected key that asks for more key-derivation work than this app ever writes, so it was not read; it "
+    "is not written and stays in the backup"
+)
+_KEY_NOT_A_FORM_WRITTEN = (
+    "not one Ed25519 private key in a form this app writes (another kind of key, several in one file, a password "
+    "protection this app never used, or a damaged file), so it was not read; it is not written and stays in the backup"
+)
 _KEY_PAIR_LONE = "only one half of this key pair was in the backup; it is not written and stays in the backup"
 #: R811 (a security read of row 386): a manifest may list one name twice; no copy of it is placed, nor the rest of its pair
 _KEY_LISTED_TWICE = "the backup lists this key file more than once; no copy is written, and it stays in the backup"
@@ -10355,6 +10645,14 @@ _KEY_NONE_HERE = (
     'This installation has no key named {name}, and the one in the backup was not placed, so records signed by it '
     'will show as "Signed by another installation".'
 )
+#: R1142 (row 1304): the same note for the custody key. What is unknown is whose the records are: no key was restored to
+#: compare them with, so the sentence never says another installation signed them.
+_CUSTODY_KEY_NONE_HERE = (
+    "This installation has no key named {name}, and none was restored from the backup. Whether custody records signed by "
+    "the backup's key are your own cannot be checked here: key not restored."
+)
+#: The signers whose Ed25519 key a restore places alone when the backup's install never had the other half (R1142).
+_ED25519_ALONE_OK = frozenset({"custody"})
 #: One restore of key files at a time in this process (R801): two at once could let one take back the marker the
 #: other relies on before it places a key.
 _KEY_RESTORE_LOCK = threading.Lock()
@@ -10409,6 +10707,21 @@ def _reseal_key(
 
     if kind == "ml_dsa" and not signing.PQC_AVAILABLE:
         return _move_wrapped_mldsa(raw, candidates, held)
+    if kind == "ed25519":
+        from src.custody import pem_bounds
+
+        # row 1293: the refusals no passphrase changes are made once, before any parse; and a PEM that is not
+        # password-protected reads the same under every candidate, so it is parsed once
+        try:
+            pem_bounds.check_before_any_parse(raw)
+        except pem_bounds.KeyTooLarge:
+            return _KEY_TOO_LARGE_TO_PARSE
+        except pem_bounds.KdfRefused:
+            return _KEY_KDF_REFUSED
+        except pem_bounds.Refused:  # another algorithm, several blocks, a scheme this app never wrote, or damaged
+            return _KEY_NOT_A_FORM_WRITTEN
+        if signing._PEM_START in raw and not pem_bounds.needs_a_passphrase(raw):
+            candidates = candidates[:1]
     for i, cand in enumerate(candidates):
         try:
             if kind == "ed25519":
@@ -10417,6 +10730,8 @@ def _reseal_key(
             else:
                 pk, sk, form = signing.parse_mldsa_key(local, raw, cand)
                 public = None
+        except signing.NotEd25519KeyError:  # row 1293: opened, and of another algorithm (never "no passphrase opened it")
+            return _KEY_NOT_A_FORM_WRITTEN
         except Exception:  # noqa: BLE001 - SigningError, and what the library raises for a file it cannot read: not this passphrase
             continue
         if kind == "ml_dsa" and not _mldsa_halves_match(pk, sk):
@@ -10532,7 +10847,9 @@ def _restore_key_members_now(staged: StagedArtifact, base: Path) -> dict:
     an export or a signer created while the restore ran is never overwritten (it used to be checked with
     ``exists()`` and then replaced with ``os.replace``, which lost a key created in between). A signer's two files
     are ONE identity, so a pair is placed whole or not at all, and not at all when this install has either half:
-    half of one grafted onto the other half would sign as neither install.
+    half of one grafted onto the other half would sign as neither install. A custody key made with post-quantum
+    signing off (the default), or without its library, never had a second half (R1142, row 1304): it is placed, with its restored-key marker, and listed
+    in ``no_post_quantum_half``; one the backup's log shows signing with both halves has LOST one, and is refused as before.
 
     A carried key is wrapped under the passphrase of the install that wrote the backup. Placed as it was, it blocked
     every export and backup here until someone moved it aside. So each one is opened with the passphrases this
@@ -10567,11 +10884,13 @@ def _restore_key_members_now(staged: StagedArtifact, base: Path) -> dict:
         "resealed": [],
         "still_encrypted": [],
         "identities": [],
+        "no_post_quantum_half": [],
         "kept_local": [],
         "not_placed": [],
         "written_as": "",
         "method": (
-            "a key this install has is kept, and a signer's key pair is placed whole or not at all; a carried key is "
+            "a key this install has is kept, and a signer's key pair is placed whole or not at all (a custody key made "
+            "without a post-quantum half is whole on its own, and no_post_quantum_half names it); a carried key is "
             "opened with the passphrases this restore has and written the way this install writes its own; resealed "
             "names the ones written in another form than they were carried; still_encrypted names the ones placed "
             "exactly as carried, still encrypted, because this install holds no passphrase to wrap them under, with "
@@ -10636,6 +10955,7 @@ def _restore_key_members_now(staged: StagedArtifact, base: Path) -> dict:
 
     pairs: dict[str, list[tuple[str, Path, str]]] = {}
     not_app = 0
+    respelled: set[str] = set()  # the app key names the backup carried under another spelling (each refused)
 
     def refuse(name: str, reason: dict) -> None:
         # R808: every member refused by its name (not a key this app creates, a marker, an unsafe spelling) is counted,
@@ -10663,6 +10983,8 @@ def _restore_key_members_now(staged: StagedArtifact, base: Path) -> dict:
             or rel.as_posix() != name
             or (canon != rel.name and canon in _APP_KEY_FILES)
         ):
+            if canon in _APP_KEY_FILES:
+                respelled.add(canon)
             refuse(name, {"reason": _KEY_UNSAFE_NAME})
             continue
         slot = _key_slot(rel.name) if rel.name in _APP_KEY_FILES else None
@@ -10687,7 +11009,19 @@ def _restore_key_members_now(staged: StagedArtifact, base: Path) -> dict:
                 out["not_placed"].append({"name": name, **said("reason", why)} if why == _KEY_LISTED_TWICE else {"name": name, "reason": why})
             _say_no_key_here(out, who, keys_dir)
             continue
-        if {kind for _name, _path, kind in halves} != _KEY_KINDS[who]:
+        kinds = {kind for _name, _path, kind in halves}
+        # R1142 (row 1304): an install with post-quantum signing off (the default), or without its library, makes the
+        # Ed25519 key alone. That is its whole
+        # identity, not half of one, so it is placed like a pair (marker first, under the lock) and marked in the report.
+        # Not when the backup held the other half under a refused spelling, nor beside an ML-DSA file alone here.
+        ml_dsa_file = f"{who}_ml_dsa_65.key"
+        ed25519_alone = (
+            who in _ED25519_ALONE_OK
+            and kinds == {"ed25519"}
+            and ml_dsa_file not in respelled
+            and (os.path.lexists(keys_dir / f"{who}_ed25519.pem") or not os.path.lexists(keys_dir / ml_dsa_file))
+        )
+        if kinds != _KEY_KINDS[who] and not ed25519_alone:
             # R811: one half of a signer's pair is never placed on its own (the existing key here, if any, is untouched)
             lone += len(names)
             for name in names:
@@ -10709,6 +11043,10 @@ def _restore_key_members_now(staged: StagedArtifact, base: Path) -> dict:
                 refused[name] = sealed
             else:
                 placeable.append((name, *sealed))
+        if ed25519_alone and not refused and _custody_key_had_pq_half(staged, placeable[0][3]):
+            # R811 still: this key signed with both halves, so the backup holds one half of it
+            lone += 1
+            refused[names[0]] = _KEY_PAIR_LONE
         if refused:
             if _KEY_PAIR_MISMATCH in refused.values():
                 # R811 (1): neither half is placed; the mismatch is said on the ML-DSA file it is in, and the other half
@@ -10742,7 +11080,9 @@ def _restore_key_members_now(staged: StagedArtifact, base: Path) -> dict:
                         out["not_placed"].append(_raced_half(name))
                     continue
                 try:
-                    pair_marker = mark_key_as_restored(keys_dir / f"{who}_ed25519.pem", backup_key=staged.origin_fingerprint)
+                    pair_marker = mark_key_as_restored(
+                        keys_dir / f"{who}_ed25519.pem", backup_key=staged.origin_fingerprint, no_pq_half=ed25519_alone
+                    )
                 except OSError:
                     for name in names:
                         out["not_placed"].append({"name": name, **said("reason", _KEY_MARKER_UNWRITTEN)})
@@ -10793,6 +11133,8 @@ def _restore_key_members_now(staged: StagedArtifact, base: Path) -> dict:
                 out["still_encrypted"].append({"name": name, "opened_with": roles[opener]})
             if public is not None:
                 out["identities"].append({"name": name, "ed25519_public_key": public})
+            if ed25519_alone:
+                out["no_post_quantum_half"].append(name)
     out["lone_halves"] = lone
     out["not_app_keys"] = {"count": not_app, "listed": min(not_app, _KEY_NOT_APP_LISTED)}
     _settle_restore_marker(keys_dir / _EVIDENCE_KEY_FILE, made_marker, bool(placed_names))
@@ -10832,7 +11174,48 @@ def _say_no_key_here(out: dict, who: str, keys_dir: Path) -> None:
     from src.shared_text import said
 
     if not os.path.lexists(keys_dir / f"{who}_ed25519.pem"):
-        out.setdefault("notes", []).append(said("note", _KEY_NONE_HERE, name=f"{who}_ed25519.pem"))
+        if who == "custody":
+            out.setdefault("notes", []).append(said("note", _CUSTODY_KEY_NONE_HERE, name=f"{who}_ed25519.pem"))
+        else:
+            out.setdefault("notes", []).append(said("note", _KEY_NONE_HERE, name=f"{who}_ed25519.pem"))
+
+
+def _hybrid_entry_of(src, table: str, public: str) -> bool:
+    """Whether ``table`` of a staged custody log is there and holds an entry ``public`` signed together with an ML-DSA key."""
+    if not src.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name = ?", (table,)).fetchone():
+        return False
+    found = src.execute(
+        f"SELECT 1 FROM {table} WHERE instr(signature_json, ?) > 0"  # noqa: S608  # nosec B608 # one of two literal names
+        " AND instr(signature_json, '\"hybrid\"') > 0 LIMIT 1",
+        (public,),
+    ).fetchone()
+    return found is not None
+
+
+def _custody_key_had_pq_half(staged: StagedArtifact, public: str | None) -> bool:
+    """R1142 (row 1304): whether the backup's custody log holds an entry, its own or imported, this Ed25519 key signed
+    together with an ML-DSA key: then the key is half of an identity whose other half the backup lost. True too when the log was refused or
+    cannot be read: a key that may have lost its other half is not placed. A backup with no log, or an empty one, says
+    nothing, and the key is taken as whole. The text is matched, not parsed: one pass, no row brought into memory. It
+    decides only whether the key is placed, never whose it is (a placed key counts as another installation's, R816)."""
+    from src.backup.staged_key import StagedKeyError, check_staged_schema, db_errors, open_staged
+
+    if getattr(staged, "custody_refused", None) or not public:
+        return True
+    # both drivers' errors: a staged log is sealed, and sqlcipher3's share no base class with sqlite3's
+    unreadable: tuple[type[BaseException], ...] = (*db_errors(), StagedKeyError, OSError)
+    if staged.custody_path is None:
+        return False
+    try:
+        src = open_staged(staged.custody_path)
+        try:
+            check_staged_schema(src)
+            # the second holds the key's older entries when the backup's install had itself restored the key
+            return any(_hybrid_entry_of(src, table, public) for table in ("custody_entries", "custody_imported_entries"))
+        finally:
+            src.close()
+    except unreadable:
+        return True
 
 
 def _settle_restore_marker(
@@ -11298,12 +11681,22 @@ def merge_custody(staged_custody: Path, origin_fingerprint: str) -> dict:
     its ancestors' chains, so on a 1-million-article backup that was gigabytes: two
     imports on a 7 GB machine were killed in this stage at 5.6 and 6.0 GB, after hours
     of merging, before the swap."""
-    from src.backup.staged_key import StagedKeyError, check_staged_schema, open_staged
+    from src.backup.staged_key import (
+        StagedKeyError,
+        StagedSchemaRefused,
+        check_staged_schema,
+        open_staged,
+    )
 
     src = open_staged(staged_custody)  # keyed when the import sealed it (R829 A3)
     try:
         try:
             check_staged_schema(src)  # foreign input: no row of it is read past an object the app does not make
+        except StagedSchemaRefused:
+            from src.backup.staged_key import CUSTODY_REFUSED
+
+            # Row 1196: in words that name the custody log, never the corpus (the store the refusal sentences name).
+            return {"entries": 0, "imported": 0, "duplicate": 0, "chains": [], "refused": CUSTODY_REFUSED}  # fixed words
         except StagedKeyError as exc:
             from src.monitoring.secret_scrub import record_text
 
@@ -11422,10 +11815,13 @@ def merge_custody(staged_custody: Path, origin_fingerprint: str) -> dict:
 # --------------------------------------------------------------------------- #
 #  Orchestration
 # --------------------------------------------------------------------------- #
-def _prune_snapshots(keep: int = _SNAPSHOT_KEEP) -> list[str]:
+def _prune_snapshots(keep: int = _SNAPSHOT_KEEP, *, overwrite: bool = False, report: dict[str, list[str]] | None = None) -> list[str]:
+    """Keep the ``keep`` newest pre-restore copies. Row 1497: a restore leaves one not proven encrypted to the idle pass, which calls
+    this with ``overwrite`` (and ``report``, as :func:`prune_pre_restore_snapshots_by_age`)."""
     from src.backup.stream_backup import is_active_staging
 
-    snaps = sorted(data_dir().glob("pre-restore-*.db"), key=lambda p: p.name, reverse=True)
+    # the app's own names only: a planted one would take a kept copy's place
+    snaps = sorted((p for p in data_dir().glob("pre-restore-*.db") if _SNAPSHOT_TS_RE.fullmatch(p.name)), key=lambda p: p.name, reverse=True)
     removed = []
     owed = _net_owed_by_unverified_activation()
     for p in snaps[keep:]:
@@ -11444,15 +11840,12 @@ def _prune_snapshots(keep: int = _SNAPSHOT_KEEP) -> list[str]:
             # here; it becomes fair game again the instant its own restore
             # releases the guard.
             continue
-        try:
-            p.unlink()
+        # Row 1497: never one made since the last clean import; one not proven encrypted waits for the idle pass, which overwrites it
+        done = _own_net().sweep_copy(p.name, overwrite=overwrite)
+        if done in ("removed", "partial"):
             removed.append(p.name)
-        except OSError:  # pragma: no cover
-            pass
-        else:
-            from src.database import at_rest_state
-
-            at_rest_state.forget_copy(p)  # R823 / R828 (4): its record entry goes with it
+        if report is not None and p.name not in report.setdefault(done, []):
+            report[done].append(p.name)
     return removed
 
 
@@ -11474,7 +11867,9 @@ def _snapshot_max_age_hours() -> float:
 _SNAPSHOT_TS_RE = re.compile(r"^pre-restore-(\d{8}T\d{6}Z)\.db$")
 
 
-def prune_pre_restore_snapshots_by_age(max_age_hours: float | None = None) -> list[str]:
+def prune_pre_restore_snapshots_by_age(
+    max_age_hours: float | None = None, *, overwrite: bool = True, report: dict[str, list[str]] | None = None
+) -> list[str]:
     """Remove ``pre-restore-<ts>.db`` safety-net snapshots older than
     ``max_age_hours``.
 
@@ -11489,7 +11884,11 @@ def prune_pre_restore_snapshots_by_age(max_age_hours: float | None = None) -> li
     -- is NEVER touched regardless of its age; the count-based policy above is
     unconditional and untouched by this function. Only files matching the exact
     self-generated ``pre-restore-<ISO8601Z>.db`` shape are ever considered --
-    an unrecognized name is never guessed at, never touched."""
+    an unrecognized name is never guessed at, never touched.
+
+    ROW 1497 (coordinator, 2026-12-24). One made since the last import that completed with a clean check is NEVER taken, whatever its
+    age: it may be the only good copy. One not proven encrypted is overwritten before it is removed; ``overwrite=False`` (a start)
+    leaves it for the idle pass. ``report`` collects the names by outcome (:func:`src.backup.own_net.sweep_copy`)."""
     from src.backup.stream_backup import is_active_staging
 
     hours = max_age_hours if max_age_hours is not None else _snapshot_max_age_hours()
@@ -11541,15 +11940,11 @@ def prune_pre_restore_snapshots_by_age(max_age_hours: float | None = None) -> li
             continue  # R827 R7(a): kept while an activation's whole-file check is owed
         if is_active_staging(p):
             continue  # an in-flight restore's own snapshot -- never touched
-        try:
-            p.unlink()
+        done = _own_net().sweep_copy(p.name, overwrite=overwrite)
+        if done in ("removed", "partial"):
             removed.append(p.name)
-        except OSError:  # pragma: no cover
-            pass
-        else:
-            from src.database import at_rest_state
-
-            at_rest_state.forget_copy(p)  # R823 / R828 (4): its record entry goes with it
+        if report is not None and p.name not in report.setdefault(done, []):
+            report[done].append(p.name)
     return removed
 
 

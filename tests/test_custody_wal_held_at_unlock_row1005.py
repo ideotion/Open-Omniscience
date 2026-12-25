@@ -417,9 +417,7 @@ def test_the_library_is_not_given_the_check_for_an_outside_writer():
     src = inspect.getsource(encrypt_tool._export_and_swap)
     assert "if not library:" in src and "_drain_wal(p)" in src and "seen = _store_seen(p)" in src
     assert "if seen is not None and _store_seen(p) != seen:" in src
-    # row 1021: the same check, inside own_opens at start; row 1224: through the held export's own connection while it is open
-    assert "if vanished and not (_held_check(held, enc_tmp, key) if held is not None and held.open else _own_check(own, p, enc_tmp, key)):" in src
-    assert "now = _table_digests(held.conn)" in inspect.getsource(encrypt_tool._held_check)
+    assert "if vanished and not _own_check(own, p, enc_tmp, key):" in src  # row 1021: the same check, inside own_opens at start
     assert "return _plaintext_matches_export(p, enc_tmp, key)" in inspect.getsource(encrypt_tool._own_check)
 
 

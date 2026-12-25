@@ -81,7 +81,8 @@ Vous préférez le terminal ? `cd ~/open-omniscience && ./scripts/launch.sh` fai
 ./install.sh --check        # health report: Python, data dir, database, LLM, launcher
 #   (same as: open-omniscience doctor)
 ./install.sh --uninstall    # remove the virtualenv + launcher; your data is kept
-                            #   (it asks separately, defaulting to NO, before deleting data)
+                            #   (it asks separately, defaulting to NO, before deleting data,
+                            #   and only offers it for a folder the app does not share with you)
 ```
 
 ---
@@ -127,7 +128,9 @@ open-omniscience                   # serve at http://127.0.0.1:8000
 ```
 
 Variables d'environnement utiles : `OO_DATA_DIR` (emplacement de la base SQLite et des données), `OO_HOST`/`OO_PORT`,
-`OO_FETCH_MIN_INTERVAL` (délai de politesse par hôte, en secondes).
+`OO_FETCH_MIN_INTERVAL` (délai de politesse par hôte, en secondes), `OO_AUDIT_DIR` (le dossier des journaux de l'application,
+`audit/` dans le dossier de l'application par défaut ; l'effacement d'urgence y efface les fichiers journaux de l'application, et aussi dans le propre `audit/` du dossier de l'application ;
+dans un checkout git, chaque fichier au premier niveau de ce propre `audit/`).
 
 ### Sous Tails
 
@@ -249,8 +252,8 @@ défaut** et il n'existe **aucune récupération** possible d'une phrase secrèt
 | `-NoPython` | Ne jamais installer Git/Python automatiquement ; échouer avec des instructions à la place |
 | `-NoLauncher` | Ne pas créer les raccourcis du Bureau / du menu Démarrer |
 | `-Check` | Rapport d'état (identique à `open-omniscience doctor`) |
-| `-Uninstall` | Supprimer `.venv` + les lanceurs ; les données sont conservées sauf confirmation séparée |
-| `-Yes` | Répondre oui aux questions (sans surveillance) |
+| `-Uninstall` | Supprimer `.venv` + les lanceurs ; les données sont conservées sauf si vous confirmez deux fois au clavier |
+| `-Yes` | Répondre oui aux questions (sans surveillance) ; jamais pour supprimer des données |
 
 Seul `analysis` est prouvé sous Windows par la CI. Si l'ensemble par défaut plus complet ne parvient pas à
 s'installer, le script **se replie sur `analysis` et le signale** au lieu d'échouer
@@ -333,7 +336,7 @@ cd $HOME\Open-Omniscience
   `%LOCALAPPDATA%\Open-Omniscience\python-x64`, sans élévation de privilèges, sans modification de PATH
   et sans entrée dans le registre. Il se trouve volontairement **en dehors** du dépôt cloné : c'est une ressource
   de la machine, il survit donc à la suppression du dossier de l'application (le `.venv` construit dessus
-  cesserait sinon de fonctionner) et un second dépôt cloné avec `-Path` le réutilise. `-Uninstall` le supprime. Une empreinte qui ne correspond pas, ou une
+  cesserait sinon de fonctionner) et un second dépôt cloné avec `-Path` le réutilise. `-Uninstall` le laisse en place et le nomme. Une empreinte qui ne correspond pas, ou une
   version pour laquelle nuget n'atteste aucune empreinte, entraîne un **refus**.
 
   Si toutes les étapes échouent, vous obtenez un arrêt avec la solution en un seul téléchargement, et non une compilation
@@ -472,8 +475,13 @@ curl -X PUT -H "$H" http://127.0.0.1:8000/api/custody/settings \
 curl -X POST -H "$H" http://127.0.0.1:8000/api/custody/log -H 'Content-Type: application/json' \
   -d '{"item_id":"article:1","item_hash":"<sha256>","action":"ingest"}'
 curl -X POST -H "$H" 'http://127.0.0.1:8000/api/custody/export' > custody-bundle.json  # offline-verifiable
-python scripts/verify_custody.py custody-bundle.json                   # exit 0 = verified
+python scripts/verify_custody.py custody-bundle.json                   # exit 0 = verified (3 = older, weaker format)
 ```
+Si la clé de signature a changé et que la clé précédente n'a pas pu s'en porter garante (clés recréées après une
+restauration ou la perte du dossier des clés, une clé post-quantique recréée, ou une signature post-quantique désactivée avant
+0.5.1), la vérification refuse tant que vous n'ajoutez pas `--accept-unendorsed-rotation`. Elle sort alors avec 4 et indique que le
+changement n'était pas avalisé : l'accepter ne prouve rien sur l'auteur de ce changement, ne l'utilisez donc que si vous
+savez par ailleurs pourquoi la clé a changé et quelle clé lui succède.
 Modèle complet, modèle de menace et mises en garde relatives à la vie privée : [USER_MANUAL.md](USER_MANUAL.md).
 
 ---

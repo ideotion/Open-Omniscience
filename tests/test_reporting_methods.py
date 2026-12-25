@@ -35,6 +35,7 @@ class _FakeArticle:
     hash: str
     source: _FakeSource | None = None
     published_at: object = None
+    content: str = "The stored body."
 
 
 def _rows(markdown: str) -> list[str]:
@@ -84,16 +85,17 @@ def test_url_containing_pipe_is_escaped_in_the_url_column():
     row = rows[0]
     # The literal pipe from the URL must be escaped, not left to break the
     # table's column count.
-    assert "https://example.com/search?q=a\\|b" in row
+    # It stands escaped between two code spans (row 1181), so a backslash before it cannot undo the escape.
+    assert "`https://example.com/search?q=a`\\|`b`" in row
     # Every remaining "|" in the row is a real column delimiter (i.e. not
     # preceded by a backslash) -- a naive split() would otherwise treat the
     # escaped pipe as an extra delimiter and misreport the column count.
     unescaped_pipes = sum(
         1 for i, ch in enumerate(row) if ch == "|" and row[i - 1] != "\\"
     )
-    # 6 named columns (#, Title, Source, Published, URL, Content SHA-256)
-    # delimited by 7 real pipes.
-    assert unescaped_pipes == 7
+    # 7 named columns (#, Title, Source, Published, URL, Content SHA-256, Hash kept with the article)
+    # delimited by 8 real pipes.
+    assert unescaped_pipes == 8
 
 
 def test_title_and_source_pipes_still_escaped():

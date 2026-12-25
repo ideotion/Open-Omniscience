@@ -36,7 +36,7 @@ OUTCOME_PASSES = 8
 
 #: How the feed itself answered on a pass. ``read`` = a 200 that was parsed; ``not_modified`` = a 304; ``http_4xx`` /
 #: ``http_5xx`` = a failed check with that class of HTTP status; ``http_none`` = a failed check that named no HTTP status
-#: (DNS, connect, TLS, timeout, a size or type refusal); ``robots`` = robots.txt refused the feed or could not be read. A
+#: (DNS, connect, TLS, timeout, a size or type refusal), or a feed that answered and that the app did not read (row 1341); ``robots`` = robots.txt refused the feed or could not be read. A
 #: feed the kill switch refused, or a host's Crawl-delay put off, was not asked at all (Q1013 = a), so that pass is not one of
 #: its passes, as a backed-off one is not.
 FEED_OUTCOMES = ("read", "not_modified", "http_4xx", "http_5xx", "http_none", "robots")

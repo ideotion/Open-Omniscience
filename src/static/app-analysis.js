@@ -318,7 +318,8 @@
       // The trigger's plain sentence is ONE constant per card type (keyable), and each
       // math row is a constant label + a language-neutral value -- so both translate.
       const mathRows = ((prov.trigger && prov.trigger.math) || []).map(r =>
-        `<tr><td>${esc(t(r.label))}</td><td class="why-val">${esc(r.value)}</td></tr>`).join("");
+        // Row 1248: a row's constant hint is the label's hover here too, as on the Home card back.
+        `<tr><td${r.hint ? ` title="${esc(t(r.hint))}"` : ""}>${esc(t(r.label))}</td><td class="why-val">${esc(r.value)}</td></tr>`).join("");
       const why = (prov.trigger && prov.trigger.plain)
         ? `<p class="why-plain">${esc(t(prov.trigger.plain))}</p>` : "";
       const math = mathRows
@@ -1704,8 +1705,31 @@
     // stages the choice; "Apply filter" (anApplyArticlesFilter) commits it.
     let _anArtFacetSel = { source: "", language: "" };
     let _anArtFacetData = { sources: [], languages: [] };
+    // "Wikipedia" is a proper noun (kept untranslated); the rest go through t().
+    function _anShowKinds(t) {
+      return [["", t("All")], ["wikipedia", "Wikipedia"], ["web", t("Web articles")],
+        ["newsletter", t("Newsletters")], ["statistics", t("Statistics")], ["cited", t("Cited sources")]];
+    }
+    // Row 1335: what the window's export buttons send: its scope and the "Show" choice, so a file holds the articles
+    // the list shows. Not in anParams(): the choice is the list's, and the other subtabs keep the whole analysis.
+    function anExportParams() {
+      const p = anParams();
+      if (_anProvenance) p.set("provenance", _anProvenance);
+      return p;
+    }
+    // The choice named beside the export buttons, which every subtab shows, so no file is narrowed unseen.
+    function _anPaintExportShow() {
+      const el = $("an-export-show"); if (!el) return;
+      el.hidden = !_anProvenance;
+      ooLive(el, () => {
+        const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
+        const kind = _anShowKinds(t).find(([v]) => v === _anProvenance);
+        return _anProvenance ? ooLabelText(t("Show"), kind ? kind[1] : _anProvenance) : "";
+      });
+    }
     function _anSetProvenance(v) {
       _anProvenance = v || "";
+      _anPaintExportShow();
       // Wikipedia view orders by keyword count when a count is available (the ruling).
       if (_anProvenance === "wikipedia" && _anKwForCount) {
         _anKwSort = true;
@@ -1745,9 +1769,7 @@
     }
     function _anArtControls(d) {
       const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
-      // "Wikipedia" is a proper noun (kept untranslated); the rest go through t().
-      const buckets = [["", t("All")], ["wikipedia", "Wikipedia"], ["web", t("Web articles")],
-        ["newsletter", t("Newsletters")], ["statistics", t("Statistics")], ["cited", t("Cited sources")]];
+      const buckets = _anShowKinds(t);
       let h = '<div class="an-prov" style="display:flex;gap:4px;flex-wrap:wrap;align-items:center;margin:2px 0 6px">'
         + _anCtlLabel(t("Show"), ".85em");
       for (const [v, lbl] of buckets) {
@@ -2740,6 +2762,7 @@
       ooLiveHtml(kw, () => `<div class="muted">${esc(t("Loading…"))}</div>`);
       ooLiveHtml(arts, () => `<div class="muted">${esc(t("Loading…"))}</div>`);
       _anProvenance = ""; _anKwSort = false; _anKwForCount = "";   // fresh corpus -> reset the Articles-list lenses
+      _anPaintExportShow();
       _anArtFacetSel = { source: "", language: "" };   // fresh corpus -> reset the staged facet selection too
       _anLastParams = p; _anTrend.key = null; _anRelated.key = null; _anCompetitive.key = null;   // a new analysis run -> the lazy subtabs refetch on next show
       _anFormCountsLast = {}; _anPanelsLast = {};   // a new run's panels repaint only from its own payloads

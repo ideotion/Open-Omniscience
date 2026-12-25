@@ -19,9 +19,11 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
+from src.api import control_lane
 from src.api.action_token import require_this_page
 from src.monitoring.secret_scrub import UNREADABLE_TEXT, http_detail, scrub_and_reraise
 from src.safety import settings as safety_settings
+from src.safety.proxy_address import pool_problem, problem_text
 
 _LOG = logging.getLogger("api.safety")
 
@@ -79,6 +81,9 @@ class UninstallBody(BaseModel):
     # Only consulted when mode == "custom"; each off by default (data dies only on opt-in).
     remove_folder: bool = False
     wipe_data: bool = False
+    # R1208: the box for a library kept outside the data folder, off by default: the path the page showed for it. Erased only with
+    # the data, and only when that is still the library's path; any other text erases nothing there.
+    wipe_library: str = ""
     # Optional defence-in-depth free-space scrub (Single/Triple/Octuple pass), on top of
     # the crypto-erase, run by the watcher AFTER the data dir is wiped. Only meaningful
     # when data is actually wiped (secure/custom+wipe_data); ignored otherwise. Parity
@@ -103,11 +108,14 @@ def _uninstall_flags(body: UninstallBody) -> tuple[bool, bool]:
 
 
 def _settings_payload(s: safety_settings.SafetySettings) -> dict:
-    """The stored fields, the proxy note, and ``transport``: how a fetch actually
-    leaves, read through the fetch path's own reader (the consent popup's lane lines)."""
-    from src.safety.fetcher import transport_summary
+    """The stored fields, the proxy note, ``transport``: how a fetch actually leaves, read
+    through the fetch path's own reader (the consent popup's lane lines), and
+    ``proxies_in_use``: the proxy address as protected mode uses it, beside the stored one, and
+    ``proxy_problem``: why the one (or the first of the pool) protected mode would use cannot be, or null."""
+    from src.safety.fetcher import proxies_in_use, transport_summary
 
-    return {**s.to_dict(), "note": _PROXY_NOTE, "transport": transport_summary(s), "read_failed": bool(s.read_failed)}
+    return {**s.to_dict(), "note": _PROXY_NOTE, "transport": transport_summary(s), "proxies_in_use": proxies_in_use(s),
+            "read_failed": bool(s.read_failed), "proxy_problem": pool_problem(s.http_proxies or [s.http_proxy])}
 
 
 @router.get("/settings")
@@ -119,11 +127,16 @@ def get_settings() -> dict:
 def update_settings(body: SettingsUpdate) -> dict:
     try:
         s = safety_settings.save_settings(body.model_dump(exclude_unset=True))
+    except safety_settings.ProxyAddressError:
+        # One of the fixed sentences, whole: a scrub would take a password that is an ordinary word out of it.
+        raise HTTPException(status_code=400, detail=problem_text((body.http_proxy or "").strip())) from None
     except safety_settings.SafetySettingsError as exc:
         raise HTTPException(status_code=400, detail=http_detail(exc)) from exc
     # A damaged stored value was replaced by this save: the fields it did not supply are back at their defaults, and say so.
+    # The settings shown are read again: ``s`` is what was stored, and an ``OO_FETCH_MODE`` or ``OO_HTTP_PROXY`` override decides
+    # what is used (as ``GET`` answers).
     return {
-        **_settings_payload(s),
+        **_settings_payload(safety_settings.load_settings()),
         "reset": list(getattr(s, "reset_fields", []) or []),
         # R765: the AI-install steps this switch to protected mode stopped (kinds only), so the page can say so.
         "stopped_ai_installs": list(getattr(s, "stopped_ai_installs", []) or []),
@@ -172,6 +185,34 @@ APP_CLOSING_SENTENCE = "The app is closing itself now, so that the key leaves it
 
 
 @router.post("/panic", dependencies=[Depends(require_this_page)])
+async def panic_route(body: PanicBody) -> dict:
+    """The emergency wipe, never behind another request (row 1337). Once the page, the token and the confirmation are checked, the app goes offline HERE, before the
+    erase starts, and it stays offline whatever the erase answers. Every child process is ended beside the erase, which waits for none of them."""
+    if not body.confirm:
+        raise HTTPException(status_code=400, detail=_PANIC_UNCONFIRMED)
+    from src.ingest import end_what_the_switch_stops, engage_kill_switch
+    from src.safety.children import end_every_child, start_no_more
+
+    engage_kill_switch()
+    start_no_more()
+    control_lane.at_once(end_what_the_switch_stops)
+    control_lane.at_once(end_every_child)
+    return await control_lane.wipe(lambda: _panic_and_end_once_more(body))
+
+
+def _panic_and_end_once_more(body: PanicBody) -> dict:
+    """The wipe, then the children once more: a re-index may have been starting its workers. With the wipe itself, not its request, which may be gone by then."""
+    from src.safety.children import end_every_child
+
+    try:
+        return panic(body)
+    finally:
+        control_lane.start(end_every_child)
+
+
+_PANIC_UNCONFIRMED = "set confirm=true to wipe (irreversible)"
+
+
 def panic(body: PanicBody) -> dict:
     """Irreversibly crypto-erase the local data dir (DB, keys, caches). Requires
     confirm=true, sent from the app's own page (row 1034, R1032: this server's Origin and the per-start token,
@@ -185,7 +226,7 @@ def panic(body: PanicBody) -> dict:
     response.
     """
     if not body.confirm:
-        raise HTTPException(status_code=400, detail="set confirm=true to wipe (irreversible)")
+        raise HTTPException(status_code=400, detail=_PANIC_UNCONFIRMED)
     from src.safety import panic_wipe
 
     _PANIC_RUNNING.set()
@@ -193,6 +234,9 @@ def panic(body: PanicBody) -> dict:
         report = panic_wipe(confirm=True)
     finally:
         _PANIC_RUNNING.clear()
+    from src.ingest import kill_switch_active
+
+    report["offline"] = kill_switch_active()
     _PANIC_DONE.set()
     if report.get("drive_key_in_memory") is True:
         # R813 row 389: the key to the drive's data stays in this process until it ends, so it ends now, once this answer is sent.
@@ -205,7 +249,9 @@ def panic(body: PanicBody) -> dict:
 
         limit = str(report.get("limit") or "").replace(S7, S7.split(": ")[0] + ".")
         report["limit"] = f"{limit} {APP_CLOSING_SENTENCE}".strip()
-    return report
+    from src.safety.crypto_erase import answerable
+
+    return answerable(report)
 
 
 @router.post("/secure-erase")
@@ -236,7 +282,7 @@ def secure_erase(body: SecureEraseBody) -> dict:
 
 @router.get("/uninstall/plan")
 def uninstall_plan(mode: str = "minimal", remove_folder: bool = False,
-                   wipe_data: bool = False) -> dict:
+                   wipe_data: bool = False, wipe_library: bool = False) -> dict:
     """Preview exactly what a given uninstall mode would remove — deletes NOTHING.
 
     The UI calls this before confirming so the user sees the precise paths (informed
@@ -245,7 +291,7 @@ def uninstall_plan(mode: str = "minimal", remove_folder: bool = False,
     rf, wd = _uninstall_flags(body)
     from src.safety.uninstall import overwrite_limit_fields, plan_uninstall
 
-    plan = plan_uninstall(remove_folder=rf, wipe_data=wd)
+    plan = plan_uninstall(remove_folder=rf, wipe_data=wd, wipe_library=wipe_library)
     # Row 499 (R861 e): the preview's caveat is the same keyed limit the scheduled note carries, never a claim made in advance.
     return {**plan, **(overwrite_limit_fields(plan["wipe_data_dir"], bool((plan.get("data_scope") or {}).get("broad"))) if plan.get("wipe_data_dir") else {})}
 
@@ -269,4 +315,4 @@ def uninstall(body: UninstallBody) -> dict:
     rf, wd = _uninstall_flags(body)
     from src.safety.uninstall import request_uninstall
 
-    return request_uninstall(confirm=True, remove_folder=rf, wipe_data=wd, passes=body.passes)
+    return request_uninstall(confirm=True, remove_folder=rf, wipe_data=wd, wipe_library=body.wipe_library, passes=body.passes)

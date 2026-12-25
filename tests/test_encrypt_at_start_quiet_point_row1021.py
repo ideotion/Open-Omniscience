@@ -155,122 +155,25 @@ def test_the_export_refuses_a_store_another_process_holds(ledger, tmp_path):
     assert not (tmp_path / "lane.db.enc").exists()
 
 
-_TRY_WRITER = """
-import sqlite3, sys
-c = sqlite3.connect(sys.argv[1], timeout=0.5)
-try:
-    c.execute("INSERT INTO t(v) VALUES ('written by another program')")
-    c.commit()
-    print("written")
-except sqlite3.OperationalError as exc:
-    print("refused", exc.sqlite_errorname)
-c.close()
-"""
-
-
-def test_another_program_cannot_write_between_the_export_and_the_swap(ledger, tmp_path, monkeypatch):
-    """Row 1224 (closes R1105's coarse-timestamp limit): the export's exclusive lock is kept until the swap, so another program that
-    tries to write to the library after the export is written is shut out (busy), the swap goes ahead, and nothing it might have
-    written is lost in the plaintext file the swap retires. Checked on POSIX, where the lock is held through the swap."""
-    import contextlib
-
+def test_a_write_by_another_process_after_the_export_refuses_before_the_swap(ledger, tmp_path, monkeypatch):
     from src.database import connect as connect_mod
     from src.database import encrypt_tool
     from src.database.connect import is_encrypted_file
 
-    if os.name == "nt":
-        pytest.skip("on Windows the lock is let go of just before the replace (row 1224's stated limit)")
-    monkeypatch.setattr(encrypt_tool, "_library_window", lambda _enc: contextlib.nullcontext())
+    monkeypatch.setattr(encrypt_tool, "_library_window", lambda _enc: __import__("contextlib").nullcontext())
     p = _store(tmp_path / "open_omniscience.db")
-    real = connect_mod.held_direct_export
-    tried = []
+    real = connect_mod.reencrypt_direct
 
-    @contextlib.contextmanager
-    def _then_another_program_tries(src, dest, key):
-        with real(src, dest, key) as held:
-            tried.append(_python(_TRY_WRITER, str(src)).stdout.strip())  # the export is written; the lock is still held
-            yield held
+    def _then_another_program_writes(src, dest, key):
+        out = real(src, dest, key)
+        _python(_WRITER, str(src))  # the export's lock is let go of: another program writes before the swap
+        return out
 
-    monkeypatch.setattr(encrypt_tool, "held_direct_export", _then_another_program_tries)
-    report = _encrypt_library(p)
-    assert tried == ["refused SQLITE_BUSY"]
-    assert report["encrypted"] is True and report["read_directly"] is True and is_encrypted_file(p) is True
-    from src.database.connect import connect as app_connect
-
-    enc = app_connect(p, key=KEY, check_same_thread=False)
-    try:
-        assert enc.execute("SELECT count(*) FROM t").fetchone()[0] == 200
-    finally:
-        enc.close()
-    assert not list(tmp_path.glob("*.enc-*"))
-
-
-def test_an_attach_by_a_connection_of_this_process_refuses_before_the_swap(ledger, tmp_path, monkeypatch):
-    """Row 1224: while the export's connection is held, a descriptor of this process on the library other than its own (an ATTACH,
-    which the hosting does not refuse) refuses before the swap; the library stays plaintext with every row."""
-    import contextlib
-
-    from src.database import connect as connect_mod
-    from src.database import encrypt_tool
-    from src.database.connect import is_encrypted_file
-
-    if sqlite_opens.descriptors_on(set()) is None:
-        pytest.skip("no descriptor list on this system (Windows)")
-    monkeypatch.setattr(encrypt_tool, "_library_window", lambda _enc: contextlib.nullcontext())
-    p = _store(tmp_path / "open_omniscience.db")
-    real = connect_mod.held_direct_export
-    extra = []
-
-    @contextlib.contextmanager
-    def _then_a_second_descriptor(src, dest, key):
-        with real(src, dest, key) as held:
-            extra.append(os.open(src, os.O_RDONLY))  # stands for an ATTACH: a descriptor on the store that is not the export's
-            yield held
-
-    monkeypatch.setattr(encrypt_tool, "held_direct_export", _then_a_second_descriptor)
-    try:
-        with pytest.raises(encrypt_tool.EncryptToolError):
-            _encrypt_library(p)
-    finally:
-        for fd in extra:
-            os.close(fd)
-    assert is_encrypted_file(p) is False and _plain_rows(p) == 200
-    _no_leftovers(tmp_path)
-
-
-def test_an_attach_made_before_the_export_lists_its_own_descriptors_refuses(ledger, tmp_path, monkeypatch):
-    """Reads A and S1 of #2775: a standard-library ATTACH of the library made between the proof and the moment the export lists its
-    own descriptors would otherwise pass as one of them. A second descriptor on one file is another connection: refused, the
-    library stays plaintext with every row."""
-    import sqlite3
-
-    from src.database import encrypt_tool
-    from src.database.connect import is_encrypted_file
-
-    if sqlite_opens.descriptors_on(set()) is None:
-        pytest.skip("no descriptor list on this system (Windows)")
-    p = _store(tmp_path / "open_omniscience.db")
-    real = sqlite_opens.descriptors_on
-    other = []
-
-    def _attach_first(ids):
-        if not other:
-            c = sqlite3.connect(":memory:")
-            c.execute("ATTACH DATABASE ? AS lib", (str(p),))
-            c.execute("SELECT COUNT(*) FROM lib.t").fetchone()
-            other.append(c)
-        return real(ids)
-
-    monkeypatch.setattr(sqlite_opens, "descriptors_on", _attach_first)
-    try:
-        with pytest.raises(encrypt_tool.EncryptToolError) as said:
-            _encrypt_library(p)
-    finally:
-        for c in other:
-            c.close()
-    assert other, "the ATTACH was made"
-    assert str(said.value) == encrypt_tool.said_not_proven_quiet(p.name), "refused by this check, not by a later look"
-    assert is_encrypted_file(p) is False and _plain_rows(p) == 200
+    monkeypatch.setattr(encrypt_tool, "reencrypt_direct", _then_another_program_writes)
+    with pytest.raises(encrypt_tool.AtStartRefused) as refused:
+        _encrypt_library(p)
+    assert str(refused.value) == encrypt_tool.AT_START_OTHER_PROGRAM
+    assert is_encrypted_file(p) is False and _plain_rows(p) == 201  # the other program's row is kept
     _no_leftovers(tmp_path)
 
 

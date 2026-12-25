@@ -54,6 +54,11 @@ def _boot_id() -> str | None:
     return raw or None
 
 
+def boot_id() -> str | None:
+    """The current boot of this computer as a record names it, or ``None`` where the system does not tell."""
+    return _boot_id()
+
+
 def _pidns() -> int | None:
     """Inode of this process's pid namespace (Linux), or ``None``."""
     try:
@@ -64,10 +69,12 @@ def _pidns() -> int | None:
 
 def _start_ticks(pid: int) -> float | None:
     """Seconds since boot at which ``pid`` started, from ``/proc/<pid>/stat`` field 22 over ``SC_CLK_TCK``. Unaffected by the wall clock. ``None`` when unreadable;
-    raises ``FileNotFoundError`` when the process does not exist."""
+    raises ``FileNotFoundError`` when the process does not exist, ``ProcessLookupError`` when it has ended and only waits to be reaped (it holds nothing any more)."""
     raw = Path(_PROC, str(pid), "stat").read_text(encoding="ascii", errors="replace")
+    fields = raw[raw.rfind(")") + 2 :].split()  # the comm field may hold spaces and parentheses
+    if fields[:1] in (["Z"], ["X"]):
+        raise ProcessLookupError(pid)
     try:
-        fields = raw[raw.rindex(")") + 2 :].split()  # the comm field may hold spaces and parentheses
         ticks = int(fields[19])  # field 22 overall; the list starts at field 3
         hz = os.sysconf("SC_CLK_TCK")
     except (ValueError, IndexError, OSError):
@@ -97,13 +104,28 @@ def owner_record() -> dict[str, Any]:
         return {}
 
 
+_MARK_KEYS = ("pid", "started", "ticks", "boot_id", "pidns")
+
+
+def own_mark() -> dict[str, Any]:
+    """:func:`owner_record` without the host name and the machine tag, for a record a diagnostics bundle may carry. Enough for :func:`is_alive`, which only ever
+    says yes for a process it can see; it cannot tell "dead" from "another machine's"."""
+    return {k: v for k, v in owner_record().items() if k in _MARK_KEYS}
+
+
+def is_alive(mark: Any) -> bool:
+    """Whether ``mark`` (from :func:`own_mark` or :func:`owner_record`) names ANOTHER process of this machine that is running now. Every doubt, and this process
+    itself, is ``False``."""
+    return record_state(mark, machine=machine_tag()) == "alive"
+
+
 def record_state(data: Any, *, machine: str | None = None) -> str:
     """``alive`` / ``dead`` / ``unknown`` for a record from :func:`owner_record`. ``machine`` is this machine's tag (default: :func:`machine_tag`)."""
     try:
         pid, started = int(data["pid"]), float(data["started"])
         host = data.get("host")
         theirs = data.get("machine")
-    except (KeyError, TypeError, ValueError, AttributeError):
+    except (KeyError, TypeError, ValueError, AttributeError, OverflowError):
         return "unknown"
     if host is not None and str(host) != platform.node():
         return "unknown"  # another machine's job on a shared drive (a matching machine tag does not override this: machine ids are copied with cloned images)
@@ -120,7 +142,10 @@ def record_state(data: Any, *, machine: str | None = None) -> str:
             return "dead"  # the same pid with another start time: this process's dead predecessor (a container is given the same pid at every start)
         if not psutil.pid_exists(pid):
             return "dead"
-        return "alive" if abs(psutil.Process(pid).create_time() - started) < 1.0 else "dead"
+        proc = psutil.Process(pid)
+        if proc.status() == psutil.STATUS_ZOMBIE:
+            return "dead"
+        return "alive" if abs(proc.create_time() - started) < 1.0 else "dead"
     except Exception as exc:  # noqa: BLE001 - psutil.NoSuchProcess is "dead", the rest "unknown"
         return "dead" if type(exc).__name__ == "NoSuchProcess" else "unknown"
 
@@ -154,6 +179,8 @@ def _boot_state(data: Any, pid: int) -> str:
         except (OSError, OverflowError):
             return "unknown"
         return "unknown"
+    except ProcessLookupError:
+        return "dead"
     except OSError:
         return "unknown"
     if ticks is None:

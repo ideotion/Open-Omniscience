@@ -205,7 +205,7 @@ def _card_evidence(db: Session, card: dict, *, include_newsletters: bool) -> dic
         for it in resolved["items"]:
             if it.get("id") in letters:
                 # The body AND everything read out of it: date snippets, link targets and texts, entities,
-                # keyword terms, places, AI keywords. The title and source stay, as in the other field files.
+                # keyword terms, places, AI keywords. The title goes with it when the file is written (row 1370).
                 note = "a newsletter body stays home unless OO_QUALITY_INCLUDE_NEWSLETTER_TEXT is set (R655)"
                 it["content"] = {"withheld": note}
                 if "linked" in it:
@@ -229,11 +229,14 @@ def _card_evidence(db: Session, card: dict, *, include_newsletters: bool) -> dic
 def build_field_cards_files(db: Session, *, now: datetime | None = None) -> dict[str, str]:
     """The zip's files, by name. Reads the cache and the evidence; writes nothing."""
     from src.api.diagnostics.source_samples import include_newsletter_text
+    from src.api.shared_file_route import masked_text
     from src.briefing import service
     from src.briefing.card_audit import check_trigger, non_fabrication_checks
     from src.briefing.card_quality import CHECKS, quality_report, with_producers
     from src.briefing.registry import producers
+    from src.briefing.typed_text import FILES_STILL_NAME, without_typed_text
     from src.monitoring.secret_scrub import scrubbed_value
+    from src.monitoring.shared_file_mask import SharedFileMask
 
     now = now or datetime.now(UTC)
     include_nl = include_newsletter_text()
@@ -245,7 +248,8 @@ def build_field_cards_files(db: Session, *, now: datetime | None = None) -> dict
     except Exception:  # noqa: BLE001 - a count that cannot be read leaves the answer unknown, not false
         stale = None
     registered = [n for n, _p in producers()]
-    cards = with_producers(payload, [c for c in view.get("cards") or [] if isinstance(c, dict)])
+    # Row 1234: these files are made to be sent, so a fired watch's name and query are left out here, before anything reads a card.
+    cards = [without_typed_text(c) for c in with_producers(payload, [c for c in view.get("cards") or [] if isinstance(c, dict)])]
     meta_keys = ("version", "generated_at", "article_count", "incomplete_reason", "kept_reason",
                  "stopped_producers", "producer_deadline_s", "producer_timings", "card_producers")
     meta = {k: payload.get(k) for k in meta_keys if k in payload}
@@ -261,7 +265,8 @@ def build_field_cards_files(db: Session, *, now: datetime | None = None) -> dict
         "dismissed_count": view.get("dismissed_count"),
         "cards": cards,
         "note": ("The cards exactly as the app's cache serves them to Home (full and simple view), dismissed ones "
-                 "included and flagged. Nothing here was recomputed for this file."),
+                 "included and flagged. Nothing here was recomputed for this file. The name and the search text of a "
+                 "watch you saved, and the keyword themes you made, are left out."),
     }
 
     started = time.monotonic()
@@ -325,6 +330,10 @@ def build_field_cards_files(db: Session, *, now: datetime | None = None) -> dict
     cards_doc = _clean_urls(scrubbed_value(cards_doc))
     quality = _clean_urls(scrubbed_value(quality))
     history = scrubbed_value(history)
+    # Row 1370: newsletter senders and subjects, and paths under a home folder, are left out of a file made to be sent.
+    mask = SharedFileMask.of(db)
+    feed, cards_doc, quality = mask.value(feed), mask.value(cards_doc), mask.value(quality)
+    history = masked_text(history, "selfcheck.jsonl", mask)
 
     shown = _shown_articles(cards_doc)
     excerpts = sum(1 for it in shown.values() if isinstance(it.get("content"), dict) and it["content"].get("text"))
@@ -352,6 +361,8 @@ def build_field_cards_files(db: Session, *, now: datetime | None = None) -> dict
                 "This file describes what you collected and follow. Read it before you send it; it leaves your "
                 "machine only if you send it."
             ),
+            "still_names": FILES_STILL_NAME,
+            **mask.manifest(),
             "cards": len(cards),
             "card_text": "every card's title and summary, which name the terms, places, sources and stories they are about",
             "articles_shown": len(shown),
@@ -368,7 +379,7 @@ def build_field_cards_files(db: Session, *, now: datetime | None = None) -> dict
             "cards_with_coordinates": signal_coords,
             "newsletter_bodies": (
                 "included (OO_QUALITY_INCLUDE_NEWSLETTER_TEXT is set)" if include_nl
-                else "withheld, with every layer read out of them (R655); their titles and sources stay"
+                else "withheld, with every layer read out of them (R655)"
             ),
             "dismissed_cards": sum(1 for c in cards if c.get("dismissed")),
             "counts_note": "counts are of rows in this file; an article behind several cards is counted once",
@@ -437,10 +448,12 @@ def field_candidate_sources(db: Session = Depends(get_db)) -> Response:
     from src import __version__
     from src.catalog.candidate_sources import build_candidate_sources
     from src.monitoring.secret_scrub import scrubbed_value
+    from src.monitoring.shared_file_mask import SharedFileMask
     from src.paths import instance_tag
 
     inst = instance_tag()
-    doc = scrubbed_value(build_candidate_sources(db))
+    mask = SharedFileMask.of(db)
+    doc = mask.value(scrubbed_value(build_candidate_sources(db)))
     cands = doc.get("candidates") or []
     manifest = {
         "schema": "oo-field-candidate-sources-1",
@@ -453,6 +466,8 @@ def field_candidate_sources(db: Session = Depends(get_db)) -> Response:
             "qualification evidence (attempt counts and dates, articles stored and their dates). No article text."
         ),
         "left_out": doc.get("left_out"),
+        "left_out_of_every_file": mask.manifest()["left_out"],
+        "newsletters_checked": mask.checked,
         "proposal": "every row is proposed: nothing is added to the shipped list without a maintainer's review and a pull request",
     }
     buf = io.BytesIO()

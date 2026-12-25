@@ -9,10 +9,12 @@ from pathlib import Path
 
 import pytest
 
+from src.database.connect import connect
 from src.safety import crypto_erase
 from tests.js_source_helper import function_body, read_static
 from tests.os_scope import scope_os
 from tests.test_erase_encryption_state_r819 import (
+    _PW,
     GUARANTEE,
     _encrypted_db,
     _forget_evidence,
@@ -344,10 +346,14 @@ def test_every_log_the_app_sets_up_is_on_the_erase_list():
 def test_a_log_left_keeps_the_closing_guarantee_off_the_limit(tmp_path: Path, monkeypatch, leftover):
     data = tmp_path / "data"
     data.mkdir()
-    main = data / crypto_erase._MAIN_DB
+    # Row 1284: the store sits OUTSIDE the data folder (as r819's twin), so the keyed handle Windows needs as evidence (below) never
+    # keeps the data folder from being removed, which would drop the guarantee for the store's sake, not the logs'.
+    main = tmp_path / "internal" / crypto_erase._MAIN_DB
     _encrypted_db(main)
     _forget_evidence()
-    _record(data, _ident(main))
+    _record(main.parent, _ident(main))
+    real_resolve = crypto_erase._resolve
+    monkeypatch.setattr(crypto_erase, "_resolve", lambda d: {**real_resolve(d), "main_db": main})
     audit = tmp_path / "audit"
     audit.mkdir()
     (audit / "api.log").write_bytes(MARK)
@@ -358,11 +364,35 @@ def test_a_log_left_keeps_the_closing_guarantee_off_the_limit(tmp_path: Path, mo
         (audit / "api.log.1").write_bytes(MARK)
         real = crypto_erase._audit_erase_name
         monkeypatch.setattr(crypto_erase, "_audit_erase_name", lambda d, n, *a: None if n == "api.log.1" else real(d, n, *a))
-    report = crypto_erase.quick_crypto_erase(confirm=True, data_dir=data, audit_dir=audit)
+    # Row 1284: the evidence that the store is encrypted is, on Windows, a keyed handle still open on it when the erase asks (row
+    # 594), as the app's pool holds the library until the erase closes it; POSIX keeps it past the close (R789). Without it Windows
+    # answers "could not be determined", which is the store's question, not the logs' this test is about.
+    held = connect(main, key=_PW)
+    if os.name != "nt":
+        held.close()
+    # Row 1283 (CI run 51330501015): the erase's own limit is read as it stands BEFORE the holder check. On Windows that check
+    # always answers "unknown" (no lock probe, no file kept: R805), so the final limit never carries the closing guarantee there,
+    # whatever the logs; the logs' part of the guarantee is what this test is about, and it is decided before that check.
+    before: dict = {}
+    real_finish = crypto_erase.finish_holder_check
+
+    def _finish(report, generation):
+        before["limit"] = report.get("limit", "")
+        return real_finish(report, generation)
+
+    monkeypatch.setattr(crypto_erase, "finish_holder_check", _finish)
+    try:
+        report = crypto_erase.quick_crypto_erase(confirm=True, data_dir=data, audit_dir=audit)
+    finally:
+        held.close()
     assert report["encrypted_corpus"] is True
     assert report["audit_logs"]["left"] == (["api.log.1"] if leftover is True else []) and report["audit_logs"]["kept"] == ["mine.txt"]
     assert report["audit_logs"]["removed_not_overwritten"] == (["api.log.1"] if leftover == "unwritten" else [])
-    assert (GUARANTEE in report["limit"]) is (not leftover), (report["audit_logs"], report["limit"])
+    assert (GUARANTEE in before["limit"]) is (not leftover), (report["audit_logs"], before["limit"])
+    if os.name == "nt":
+        assert GUARANTEE not in report["limit"], report["limit"]  # R805: never given on Windows
+    else:
+        assert (GUARANTEE in report["limit"]) is (not leftover), (report["audit_logs"], report["limit"])
 
 
 def test_the_apps_own_folder_is_known_by_its_real_path_in_a_checkout(tmp_path: Path, monkeypatch):
@@ -542,8 +572,11 @@ def test_a_file_that_cannot_be_removed_is_named_never_claimed(tmp_path: Path, mo
     audit = _logs(tmp_path)
     real_unlink, real_path_unlink = os.unlink, Path.unlink
 
+    by_handle: list[str] = []
+
     def refuse(path, *a, **k):
         if os.path.basename(str(path)) == "api.log.1":
+            by_handle.append(str(path))
             raise PermissionError("held open")
         return real_unlink(path, *a, **k)
 
@@ -552,13 +585,17 @@ def test_a_file_that_cannot_be_removed_is_named_never_claimed(tmp_path: Path, mo
             raise PermissionError("held open")
         return real_path_unlink(self, *a, **k)
 
-    scope_os(monkeypatch, crypto_erase, unlink=refuse)
+    # In supports_dir_fd too, so the erase still walks by handle and the refusal hits its os.unlink(name, dir_fd=...) (where the
+    # platform walks by path, the Path.unlink patch below takes it).
+    scope_os(monkeypatch, crypto_erase, unlink=refuse, supports_dir_fd=os.supports_dir_fd | {refuse})
     monkeypatch.setattr(Path, "unlink", refuse_path)
     report = crypto_erase.quick_crypto_erase(confirm=True, data_dir=_data(tmp_path), audit_dir=audit)
     assert report["audit_logs"]["left"] == ["api.log.1"]
     assert report["audit_logs"]["overwritten"] == report["audit_logs"]["seen"] - 1
     assert "not complete" in crypto_erase.audit_logs_sentence(report)
     assert MARK not in (audit / "api.log.1").read_bytes()  # overwritten all the same
+    if os.unlink in os.supports_dir_fd:  # the walk by handle: its own unlink was the one refused
+        assert by_handle == ["api.log.1"]
 
 
 def test_the_apps_own_log_handlers_are_released_first(tmp_path: Path):
@@ -582,7 +619,8 @@ def test_the_cli_sentence():
     empty = {"audit_logs": {"folder": "audit", "seen": 0, "overwritten": 0, "removed_not_overwritten": [], "left": []}}
     assert crypto_erase.audit_logs_sentence(empty) is None  # nothing there: nothing is said
     gone = {"audit_logs": crypto_erase._audit_not_reached(Path("/x/audit"), "the step failed")}
-    assert crypto_erase.audit_logs_sentence(gone) == ("The app's log folder (/x/audit) was not erased (the step failed): remove the "
+    where = os.path.abspath(Path("/x/audit"))  # row 1284: the full path, as the OS writes it (D:\\x\\audit on Windows)
+    assert crypto_erase.audit_logs_sentence(gone) == (f"The app's log folder ({where}) was not erased (the step failed): remove the "
                                                       "log files in it by hand.")
 
 
