@@ -1374,7 +1374,7 @@ _S5_CLASSIFIED: dict[str, dict[tuple[str, str], int]] = {
     },
     'src/safety/settings.py': {
         # classifies the exception (a bool, an errno, a status code, an enum): no text of it is written
-        ('_read_raw_strict', 'raise refused(exc)'): 3,
+        ('_read_raw_strict', 'raise refused(exc)'): 2,
     },
     'src/timemap/datediag.py': {
         # a variable named e that is not an exception (a dict / an east bound) in a file that also catches one elsewhere
