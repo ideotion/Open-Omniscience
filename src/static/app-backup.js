@@ -5246,6 +5246,11 @@
       html += `</tbody></table>`;
       if (!active.length) html = `<div class="hint">${esc(t("Nothing new: every row in this archive is already in your corpus."))}</div>` ;
       if (quiet > 0) html += `<div class="muted" style="font-size:12px;margin-top:4px">${quiet} ${esc(t("further table(s) with no changes."))}</div>`;
+      const autoOff = Number(plan && plan.ai_custom_prompt && plan.ai_custom_prompt.auto_off) || 0;  // row 1512
+      if (autoOff > 0) {
+        const tf = (window.OOI18N && OOI18N.tf) ? OOI18N.tf : ((s, v) => String(s).replace("{n}", () => v.n));
+        html += `<div class="card-caveat" style="margin-top:4px">${esc(tf("AI extractors from this backup that no longer run by themselves on new articles: {n}. To turn one on, edit it under “Custom extractors” in Settings.", {n: fmtNum(autoOff, 0)}))}</div>`;
+      }
       return html;
     }
     // Encryption auto-detect (field test 2026-06-22 #10): read the chosen file's

@@ -32,6 +32,7 @@ def store(monkeypatch):
     """A kv store whose settings value is unreadable until the first save writes one."""
     data: dict = {}
     monkeypatch.setattr(kv_store, "kv_get_json", lambda key: data.get(key))
+    monkeypatch.setattr(kv_store, "kv_get_json_checked", lambda key: data.get(key))
     monkeypatch.setattr(kv_store, "kv_get_json_strict", lambda key: data.get(key))
     monkeypatch.setattr(kv_store, "kv_set_json", lambda key, value: data.__setitem__(key, value))
     monkeypatch.setattr(kv_store, "kv_invalidate", lambda key=None: None)
