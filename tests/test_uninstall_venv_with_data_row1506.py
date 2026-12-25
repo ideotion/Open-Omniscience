@@ -121,7 +121,7 @@ def test_a_venv_on_another_disk_with_data_inside_is_said_as_that(tmp_path, monke
     if plan["app_folder_kept"]:
         assert plan["venv_data"] == str(app / ".venv"), plan   # no folder handles (Windows): the whole folder stays
     else:
-        assert plan["venv_boundary"] == str(app / ".venv") and plan["venv_data"] is None, plan
+        assert plan["venv_boundary"] == str(app / ".venv") and plan["venv_data"] is None and plan["venv_link"] is None, plan
     assert (folder / "open_omniscience.db").exists()
 
 
@@ -158,6 +158,12 @@ def test_an_erase_that_keeps_the_app_folder_keeps_a_library_it_does_not_erase(tm
     app, _folder = _install(tmp_path, monkeypatch)
     plan = U.plan_uninstall(app, wipe_data=True)
     assert plan["mode"] == "custom" and plan["venv"] is None and plan["venv_data"] == str(app / ".venv"), plan
+    # a shared folder around the app folder, taken as the data folder: only the app's own names at its top are wiped
+    (tmp_path / "notes.txt").write_text("mine", encoding="utf-8")
+    (tmp_path / "open_omniscience.db").write_bytes(b"x")
+    monkeypatch.setenv("OO_DATA_DIR", str(tmp_path))
+    plan = U.plan_uninstall(app, wipe_data=True)
+    assert plan["wipe_data_dir"] == str(tmp_path) and plan["venv"] is None and plan["venv_data"] == str(app / ".venv"), plan
 
 
 def test_a_venv_without_data_still_goes(tmp_path, monkeypatch):

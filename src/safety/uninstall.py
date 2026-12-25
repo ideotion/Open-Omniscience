@@ -1837,8 +1837,10 @@ def plan_uninstall(src_dir: Path | None = None, *, remove_folder: bool = False,
     kept_in_venv = kept_in(str(venv)) if venv_ok else []
     if venv_ok and wipe_data and not folder_goes and not kept_in_venv:
         # an erase that leaves the app folder (Customize) leaves a library that DATABASE_URL puts elsewhere in it: here too
+        # (a broad data folder loses only the app's own names at its top, so a library further inside it is not erased)
         used = _open_database_folder()
-        if used and _inside(used, str(venv)) and not any(d and _inside(used, d) for d in (wipe_data_dir, wipe_store_dir)):
+        if used and _inside(used, str(venv)) and not any(
+                d and _inside(used, d) for d in (None if (data_scope or {}).get("broad") else wipe_data_dir, wipe_store_dir)):
             kept_in_venv = [{"what": "data", "path": used, "wiped": False}]
     venv_ok = venv_ok and not kept_in_venv
     venv_around = bool(kept_in_venv) and folder_goes and not any(_inside(str(venv), k["path"]) for k in kept_in_venv)

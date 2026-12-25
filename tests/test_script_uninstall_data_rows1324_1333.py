@@ -466,8 +466,24 @@ def test_install_sh_keeps_a_virtualenv_with_data_inside(copy, tmp_path, how):
             more["DATABASE_URL"] = f"sqlite:///{inside / 'mine.sqlite'}"
     said = _sh(copy, tmp_path, "yn", **more)
     assert (inside / "keys" / "custody_ed25519.pem").exists() and len(list(inside.iterdir())) == 2, said
-    assert "Proceed with removing the launcher?" in said and "The virtualenv was kept, because data of the app is inside it" in said, said
+    assert "Proceed with removing the launcher?" in said and "The virtualenv was kept, because data of the app was inside it" in said, said
     assert "Removed virtualenv" not in said and said.index("data of the app is inside it") < said.index("Proceed with removing"), said
+
+
+@pytest.mark.skipif(os.name != "posix", reason="install.sh")
+@pytest.mark.parametrize("python, setting", [
+    (False, "export DATABASE_URL='sqlite:///{0}/mine.sqlite'\n"), (True, "export DATABASE_URL='sqlite:///{0}/mine.sqlite\n"),
+    (False, "export OO_DATA_DIR='{0}'\n")])
+def test_install_sh_keeps_a_virtualenv_a_setting_points_into_when_nobody_can_say_where_the_data_is(copy, tmp_path, python, setting):
+    inside = _library(copy / ".venv" / "OOS data")
+    if python:
+        _venv(copy)
+    (inside / "open_omniscience.db").rename(inside / "mine.sqlite")
+    (inside / "keys" / "custody_ed25519.pem").rename(inside / "keys" / "other.pem")
+    (copy / "oo.env").write_text(setting.format(inside), encoding="utf-8")
+    said = _sh(copy, tmp_path, "y")
+    assert (inside / "mine.sqlite").exists() and "Removed virtualenv" not in said, said
+    assert "the place named in" in said and "No data was deleted" in said, said
 
 
 @pytest.mark.skipif(_powershell() is None, reason="needs pwsh/powershell")

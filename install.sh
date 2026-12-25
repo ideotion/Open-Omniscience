@@ -1097,9 +1097,15 @@ _oo_data_in_venv() {
         d="$(cd -P -- "$d" 2>/dev/null && pwd -P)" || continue
         case "$d/" in "$v"/*) OO_VENV_DATA="$p"; return 0 ;; esac
     done
-    p="$(find "$v" -name open_omniscience.db 2>/dev/null | head -n 1 || true)"
-    [ -n "$p" ] || return 1
-    OO_VENV_DATA="$p"
+    p="$(find "$v" \( -name open_omniscience.db -o -name custody_ed25519.pem -o -name analytics.duckdb \) 2>/dev/null | head -n 1 || true)"
+    if [ -n "$p" ]; then OO_VENV_DATA="$p"; return 0; fi
+    # No answer about where the data is: a setting that names a place in a .venv is enough to keep it, whatever the library is called.
+    [ "$OO_DATA_STATE" = unresolved ] || return 1
+    case "${OO_DATA_DIR:-}${DATABASE_URL:-}${OO_COLUMNAR_DIR:-}" in
+        *.venv*) OO_VENV_DATA="the place named in this terminal's own settings (OO_DATA_DIR, DATABASE_URL or OO_COLUMNAR_DIR)"; return 0 ;;
+    esac
+    LC_ALL=C grep '^[^#]*\.venv' "$SRC_DIR/oo.env" >/dev/null 2>&1 || return 1
+    OO_VENV_DATA="the place named in $SRC_DIR/oo.env"
 }
 
 do_uninstall() {
@@ -1173,7 +1179,7 @@ do_uninstall() {
     if [ "$venv_id" != absent ] && [ "$venv_id" != data ]; then say "  Removing the virtualenv (this can take a minute)..."; fi
     if [ "$venv_id" = data ]; then
         ok "Removed the launcher."
-        warn "The virtualenv was kept, because data of the app is inside it. Move that data out and run this again to remove it."
+        warn "The virtualenv was kept, because data of the app was inside it. When that data is moved or deleted, run this again to remove it."
     elif oo_rm_bounded "$SRC_DIR/.venv" 0 "$venv_id"; then
         ok "Removed virtualenv and launcher."
     else
