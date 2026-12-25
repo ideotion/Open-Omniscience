@@ -136,6 +136,10 @@ assert.ok(!row.includes("relevant"), "a run that was not cut says nothing of it"
 assert.ok(!row.includes("quarantined"), "and none left out is not said");
 row = H._bulkJobLine({ id: 5, op: "translate", state: "done", stored: 3, left_out_set_aside: 4 });
 assert.ok(row.includes("FR[4 held back as quarantined]") || row.includes(fill("FR[{n} held back as quarantined]", { n: 4 })), row);
+// Row 1571: the extractor's three progress lines carry the count its start line gave.
+const runSrc = fnSource("aiRunPromptStart");
+assert.ok(runSrc.includes("run.aside = o.left_out_set_aside;"));
+assert.strictEqual(runSrc.split("_runLeftOutHtml(run.aside)").length - 1, 3);
 // Before a run: only for the search the cut was read for.
 H.setCut({ cap: 20000, key: "query=x" }, new URLSearchParams("query=x"));
 assert.ok(H._bulkCutHint("search").includes(fill("FR[" + K4 + "]", { n: 20000 })), H._bulkCutHint("search"));

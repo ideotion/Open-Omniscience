@@ -39,6 +39,7 @@ from __future__ import annotations
 import contextlib
 import json
 import logging
+import re
 import threading
 import time
 from collections.abc import Callable
@@ -115,7 +116,11 @@ def _start_refusal(status: int, detail: str) -> str:
         return detail
     from src.api.selection_cut import CUT_EMPTY, CUT_EMPTY_UNCOUNTED
 
+    detail = detail.removeprefix(f"{status}: ")  # str(HTTPException) starts with its status, so no fixed phrase was recognised
     # Rows 1140/1141: a cut that left the run nothing says so in fixed words (they carry nothing of the selection).
+    # Row 1571: so does a set of which every article is set aside (a count and nothing else).
+    if re.fullmatch(r"[0-9]+ held back as quarantined", detail):
+        return detail
     return detail if detail in (_NOTHING_MATCHED, CUT_EMPTY, CUT_EMPTY_UNCOUNTED) else _SEARCH_REFUSED
 
 

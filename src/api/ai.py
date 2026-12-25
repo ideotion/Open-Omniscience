@@ -33,7 +33,12 @@ from src.analytics.quarantine_scope import deleting_ids_select
 from src.api.detached_stream import detached
 from src.api.llm import _label_model, active_model, get_llm_client
 from src.api.reporting import SearchReading
-from src.api.run_selection import check_run_scope, scoped_search, set_aside_among
+from src.api.run_selection import (
+    check_run_scope,
+    nothing_left_refusal,
+    scoped_search,
+    set_aside_among,
+)
 from src.database.models import AiCustomPrompt, Article
 from src.database.session import get_db
 from src.database.stand_in import (
@@ -78,6 +83,7 @@ def _resolve_work(
     set wins, else the search filters resolve the set (``search``, row 1364: the whole search a
     request's ``scope`` describes, instead of the plain ones). Returns ArticleWork snapshots for
     articles WITH content; raises 400/404 like the endpoints expect."""
+    aside = 0
     if article_ids:
         seen: set[int] = set()
         ids: list[int] = []
@@ -117,7 +123,7 @@ def _resolve_work(
 
         if refuses_as_cut(cut_out):
             raise HTTPException(status_code=422, detail=cut_empty_refusal(cut_out))  # row 1141
-        raise HTTPException(status_code=404, detail="No matching articles with content.")
+        raise HTTPException(status_code=404, detail=nothing_left_refusal(aside))
     return work
 
 

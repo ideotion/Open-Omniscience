@@ -300,6 +300,32 @@ def test_a_search_the_index_refuses_leaves_a_fixed_phrase_not_its_words(queue, s
     assert "zebrafinch" not in str(rows) and "zebrafinch" not in str(queue.snapshot())
 
 
+def test_the_queue_keeps_how_many_a_run_left_out_and_why_one_had_nothing_to_do(queue, monkeypatch):
+    """Row 1571: the start line's count stays on the entry, and a set of which every article is set aside says so."""
+    from fastapi import HTTPException
+
+    def _prep(req, db, client_info, *, resume_since=None, should_stop=None, resolved=False):
+        assert resolved is False
+        if req.article_ids == [7]:
+            raise HTTPException(status_code=404, detail="1 held back as quarantined")
+
+        def gen():
+            yield '{"event":"start","total":1,"left_out_set_aside":2}\n'
+            yield '{"event":"done","aborted":false}\n'
+
+        return 1, gen(), [5]
+
+    monkeypatch.setattr("src.api.llm.prepare_bulk_run", _prep)
+    _use(monkeypatch, _FakeLlm())
+    got = {}
+    for ids in ([5, 6, 7], [7]):
+        got[len(ids)] = queue.enqueue({"op": "summarize", "article_ids": ids})["entry"]["id"]
+        assert lbq._JOB.join(15)
+    entries = {x["id"]: x for x in queue.snapshot()["entries"]}
+    assert (entries[got[3]]["state"], entries[got[3]]["left_out_set_aside"]) == ("done", 2)
+    assert (entries[got[1]]["state"], entries[got[1]]["error"]) == ("error", "1 held back as quarantined")
+
+
 def test_a_swapped_corpus_file_takes_the_queue_and_its_searches_with_it(queue, store, monkeypatch):
     """A panic wipe (or a restore, a merge) swaps the file under the queue: what was read from the old one, typed searches
     included, is neither served nor written into the new one. Saving one setting is not a swap."""

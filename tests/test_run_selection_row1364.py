@@ -187,6 +187,10 @@ def test_a_named_set_leaves_out_what_is_set_aside_and_says_how_many(custom):
             r = client.post(path, json={"article_ids": ids[:4], "model": "m"})
         finally:
             app.dependency_overrides.pop(get_llm_client, None)
+        none = client.post(path, json={"article_ids": ids[:3], "model": "m"})
+        with SessionLocal() as db, pytest.raises(HTTPException) as refused:
+            prepare_bulk_run(BulkLLMRequest(op="summarize", model="m", article_ids=ids[:3]), db, ("ollama", _Fake()))
+    assert (none.status_code, none.json()["detail"], refused.value.detail) == (404, *["3 held back as quarantined"] * 2)
     lines = [json.loads(x) for x in r.text.splitlines() if x.strip()]
     assert [(x["event"], x["left_out_set_aside"]) for x in lines if x["event"] != "item"] == [("start", 3), ("done", 3)]
 

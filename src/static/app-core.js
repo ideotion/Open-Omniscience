@@ -2648,7 +2648,10 @@
       // code's, not words for the reader, so it is left out when the rest is one of these refusals.
       const _bare = s.trim().replace(/^(?:VllmLifecycleError|LLMUnavailable|InstallerUnavailable|EncryptToolError): /, "");
       if (_OO_WHOLE_REFUSALS.includes(_bare)) return t(_bare);
-      // The same module's refusal for a part that cannot be opened: the reason is a fixed code, said as the server wrote it.
+      // Row 1571: an AI run over a set of which every article is set aside (src/api/run_selection.py nothing_left_refusal).
+      const _aside = /^(\d+) held back as quarantined$/.exec(s.trim());
+      if (_aside) return tf("{n} held back as quarantined", { n: typeof fmtNum === "function" ? fmtNum(Number(_aside[1]), 0) : _aside[1] });
+      // The refusal of encrypt_segments.py for a part that cannot be opened: the reason is a fixed code, said as the server wrote it.
       const _partUnavail = /^Part (\d+) of your library could not be opened \((.+)\), so nothing was encrypted\.$/.exec(s.trim());
       if (_partUnavail) return tf("Part {n} of your library could not be opened ({reason}), so nothing was encrypted.", { n: _partUnavail[1], reason: _partUnavail[2] });
       const U = { B: 0, KB: 1, MB: 2, GB: 3, TB: 4 };

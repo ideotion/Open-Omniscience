@@ -35,7 +35,12 @@ from sqlalchemy.orm import Session
 
 from src.analytics.quarantine_scope import deleting_ids_select
 from src.api.reporting import SearchReading
-from src.api.run_selection import check_run_scope, scoped_search, set_aside_among
+from src.api.run_selection import (
+    check_run_scope,
+    nothing_left_refusal,
+    scoped_search,
+    set_aside_among,
+)
 from src.api.search_refusal import search_query_http_error
 from src.database.fts import MAX_CANDIDATES, SearchQueryError, search_ids
 from src.database.models import Article, ArticleAnalysis
@@ -3029,7 +3034,7 @@ def prepare_bulk_run(
 
         if refuses_as_cut(cut):
             raise HTTPException(status_code=422, detail=cut_empty_refusal(cut))  # row 1140
-        raise HTTPException(status_code=404, detail="No matching articles with content.")
+        raise HTTPException(status_code=404, detail=nothing_left_refusal(left_out_set_aside))
 
     # The backend is the one the client was resolved for: asking again would probe the machine a second time (nvidia-smi and the
     # servers, seconds a stop waits through) and could answer differently (active_model's docstring).

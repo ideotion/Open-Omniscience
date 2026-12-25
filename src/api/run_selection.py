@@ -91,3 +91,8 @@ def set_aside_among(db, ids) -> set[int]:
     too, and says how many. The place-holder of a lost article is not one: it is no article."""
     return {i for (i,) in db.query(Article.id).filter(
         Article.id.in_(list(ids)), Article.id.in_(quarantined_ids_select()), not_a_stand_in_article_id(Article.id))}
+
+
+def nothing_left_refusal(aside: int) -> str:
+    """Row 1571: why a run over ids has nothing to do. The first sentence is a locale key (``{n} held back as quarantined``)."""
+    return f"{aside} held back as quarantined" if aside else "No matching articles with content."
