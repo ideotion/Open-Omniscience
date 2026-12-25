@@ -289,6 +289,14 @@ def uncapped(p):   # R797 (a): key material and the logs that hold copies of the
 # stopped (plan "db_evidence", R820), lets the last line say "salt pages destroyed"; a name or a place never does.
 SQLITE_MAGIC = b"SQLite format 3\x00"
 db_seen = {}
+def body_readable(fd, size):   # row 1610: a store whose first page an earlier, unfinished erase left as noise: do its other pages look like text and not like ciphertext?
+    n = max(0, size // PAGE1 - 1)
+    for i in sorted({1 + n * k // 16 for k in range(16)}) if n else ():
+        os.lseek(fd, i * PAGE1, os.SEEK_SET); b = os.read(fd, PAGE1)
+        # 4096 bytes of ciphertext hold each value about 16 times (64 or more is not chance), and a page of zeros holds nothing to read
+        if len(b) == PAGE1 and b.count(0) < PAGE1 and max(b.count(v) for v in set(b)) >= 64: return True
+    return False
+side_plain = set()   # row 1610: the other databases (the custody log, a lane) not shown to be encrypted, by header or body: overwritten whole, never "crypto-erased"
 def ev_ident():   # the main database's (device, inode) the app's evidence names, or None
     ev = plan.get("db_evidence")
     i = tuple(ev.get("ident") or ()) if isinstance(ev, dict) else ()
@@ -745,6 +753,10 @@ def overwrite(p, head_only, keyed=False, own_dir=None):   # True once every byte
             if plain: head_only = False   # rewritten whole, as the panic erase does (R815)
             if main_db(p):   # the 16 bytes are only compared here, never kept (R828)
                 db_seen[(fs.st_dev, fs.st_ino)] = "plain" if plain else (("bound" if ev_binds(hd) else "other") if len(hd) == 16 else "short")
+            if not plain and db_seen.get((fs.st_dev, fs.st_ino)) != "bound":   # row 1610: its body says it, never a header alone
+                try: head_only = not body_readable(fd, fs.st_size); os.lseek(fd, 0, os.SEEK_SET)
+                except OSError: head_only = False
+            if not head_only and not main_db(p): side_plain.add((fs.st_dev, fs.st_ino))
         if fs.st_nlink != 1:   # R810 (1): a count that cannot be read (0) counts as more than one
             ident = (fs.st_dev, fs.st_ino)
             if plain: keyed = False   # no salt page: nothing makes it the app's own whatever its other name (R840)
@@ -1417,6 +1429,8 @@ elif wd and os.path.isdir(wd):
             what = "overwritten"
         else:
             what = "overwritten; encryption could not be determined"
+        n_side = len(side_plain & linked["written"])
+        if n_side: what += "; %d other database(s) were not shown to be encrypted: overwritten in full, not crypto-erased" % n_side   # row 1610
         rec("wiped data %s (%d/%d files, %s; %d scrub bytes)" % (tok(wd), wiped, seen, what, scrubbed))
 # DuckDB analytics cache can live outside the data dir (OO_COLUMNAR_DIR). Only present in
 # the plan when it actually differs from wd -- head-wipe the two known files there (never

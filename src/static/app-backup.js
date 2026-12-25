@@ -5772,6 +5772,9 @@
         // Row 1027 (R1021): what this page kept in the browser goes first (the Climate place, R683, the search tabs and the
         // rest of _wipePageStorage's list), so a failed or refused server wipe still removes it.
         _wipePageStorage();
+        // Row 1610: the answer comes only once every unencrypted database is overwritten in full, so the page says that it is running.
+        _panicPaint = () => `<span class="hint">${esc(t("The erase is running. It can take several minutes when a database is not encrypted. Closing this page does not stop it; quitting the app does."))}</span>`;
+        ooLiveHtml($("panic-result"), _panicPaint);
         // Phase 1 — instant crypto-erase (destroys the SQLCipher salt; fast at any size).
         const r = await api("/api/safety/panic", {method: "POST", headers: await _wipeHeaders(), body: JSON.stringify({confirm: true})});
         _wipePageStorage();   // once more: another open window of the app may have written in between
@@ -5839,7 +5842,9 @@
         // Security reads (row 402): a corpus folder that could not be reached counts too (the server says "not_overwritten" with no file)
         const segShort = Math.max((Number(seg.partially_overwritten) || 0) + (Number(seg.not_overwritten) || 0) + (Number(seg.left) || 0),
           (seg.corpus === "not_overwritten" || seg.corpus === "partially_overwritten") ? 1 : 0);
-        const clean = holder === "none" && unlisted === 0 && partial === 0 && failed === 0 && !back && !notRemoved && !keysLink && !leftOver && !shapedN && !hfTokenLeft.length && !mountsLeft.length && !linkedLeft && !linkedRefused && !linkedKeys && !driveAbsent && !driveLost && !plaintext && !keyLeft && !recordLeft && !copiesShort && !segShort && !auditLeft.length && !auditUnwritten.length;
+        // Row 1610: each database kept apart from the library (the custody log, a lane) that was not encrypted, or not shown to be: one line per store.
+        const separate = Array.isArray(r.separate_stores) ? r.separate_stores.filter((s) => s && typeof s === "object") : [];
+        const clean = holder === "none" && unlisted === 0 && partial === 0 && failed === 0 && !back && !notRemoved && !keysLink && !leftOver && !shapedN && !hfTokenLeft.length && !mountsLeft.length && !linkedLeft && !linkedRefused && !linkedKeys && !driveAbsent && !driveLost && !plaintext && !keyLeft && !recordLeft && !copiesShort && !segShort && !auditLeft.length && !auditUnwritten.length && !separate.length;
         // R815 (2)/(4): the plaintext main database kept outside the data folder, said apart from the file count, never in it.
         const tfwNow = (window.OOI18N && OOI18N.tf)
           ? OOI18N.tf
@@ -5864,7 +5869,7 @@
           not_encrypted: "The main database was not encrypted.",
           unknown: "Whether the main database was encrypted could not be determined.",
         }[r.corpus_encryption] || "";
-        const psReason = ps ? {
+        const storeReason = {
           absent: "It was no longer there.",
           unidentified: "It could not be identified, so nothing there was touched.",
           changed: "Another file was at its place, so nothing there was touched.",
@@ -5873,19 +5878,31 @@
           write_failed: "A write to it failed.",
           stopped: "The overwrite was stopped before it finished.",
           pool: "The app's own connection to it could not be confirmed closed.",
-        }[ps.reason] : null;
+        };
         // R818 (c): once overwritten in full, its other names lead to the overwritten content; in part, to partly overwritten content.
         // Row 366(c): the words below are functions, so the result's render (ooLiveHtml) translates them again on a switch.
-        const psWords = () => !psState ? "" : [t(psState)]
-          .concat(ps.state === "first_page" ? [t("The rest was not overwritten.")] : [])  // row 610: always, Windows' fallback too
-          .concat(psReason ? [t(psReason)] : [])
-          .concat(ps.touched === true ? [t(ps.deleted === true ? "It was deleted." : "It could not be deleted: remove it by hand.")] : [])
-          .concat(Number(ps.other_names) > 0 ? [tfwNow(ps.state === "overwritten"
+        const storeWords = (first, st) => [first]
+          .concat(st.state === "first_page" ? [t("The rest was not overwritten.")] : [])  // row 610: always, Windows' fallback too
+          .concat(storeReason[st.reason] ? [t(storeReason[st.reason])] : [])
+          .concat(st.touched === true ? [t(st.deleted === true ? "It was deleted." : "It could not be deleted: remove it by hand.")] : [])
+          .concat(Number(st.other_names) > 0 ? [tfwNow(st.state === "overwritten"
             ? "Other names for it remain on the disk and now lead to the overwritten content, so a copy kept under another name is no longer usable (count: {n})."
-            : ps.state === "partially_overwritten"
+            : st.state === "partially_overwritten"
               ? "Other names for it remain on the disk and now lead to partly overwritten content; parts of the old content may still be readable through them (count: {n})."
-              : "Other names for it remain on the disk and lead to the same file (count: {n}).", { n: fmtNum(Number(ps.other_names), 0) })] : [])
+              : "Other names for it remain on the disk and lead to the same file (count: {n}).", { n: fmtNum(Number(st.other_names), 0) })] : [])
           .join(" ");
+        const psWords = () => !psState ? "" : storeWords(t(psState), ps);
+        // Row 1610: the same words for each separate store, its file name first (kept left-to-right).
+        const separateHtml = () => separate.map((st) => {
+          const first = tfwNow(st.form === "plain" ? "{store}: this database was not encrypted." : "{store}: this database could not be confirmed as encrypted.",
+            { store: "\u0001store\u0002" });
+          const state = {
+            overwritten: "It was overwritten in full.",
+            partially_overwritten: "It was only partially overwritten.",
+            first_page: "Its first page was overwritten.",
+          }[st.state] || "It was not overwritten.";
+          return `<div class="card-caveat">${esc(storeWords(first + " " + t(state), st)).replace("\u0001store\u0002", () => `<bdi translate="no" dir="ltr">${esc(String(st.store))}</bdi>`)}</div>`;
+        }).join("") + (separate.length ? `<div class="card-caveat">${esc(t("Old pages of these databases may remain on the disk after the overwrite and delete. Full-disk encryption is the remedy."))}</div>` : "");
         // R815 (3): said plainly, visible beside the result, whenever there was a main database that is not known to be encrypted.
         const plainNote = plaintext && (driveAbsent ? !!ps : (r.encrypted_corpus === false || Number(r.files_seen) > 0 || !!ps));
         // Phase 2 — OPTIONAL full free-space overwrite, offered honestly per store state. When the erase may be incomplete, the
@@ -5937,6 +5954,7 @@
           (plainNote ? `<div class="card-caveat">${esc(r.encrypted_corpus === false
             ? t("The main database was not encrypted, so no key was destroyed: old pages of it may remain on the disk after the overwrite and delete. Full-disk encryption is the remedy.")
             : t("The main database could not be confirmed as encrypted, so this erase cannot promise it is unreadable: old pages of it may remain on the disk after the overwrite and delete. Full-disk encryption is the remedy."))}</div>` : "") +
+          separateHtml() +
           (clean ? `${esc(t("The corpus key is destroyed — the encrypted store is now permanently unrecoverable."))} ` : "") +
           `<span class="muted">${esc(r.limit)}</span>` +
           // Row 1337: the app went offline when the wipe was asked for, and stays so whatever the erase answered.
@@ -6003,6 +6021,8 @@
           : driveAbsent ? t("The erase failed. Read the notice under the wipe button.")  // R809: a failure, never "may be incomplete"
           : t("The erase may be incomplete. Read the notice under the wipe button."), clean ? "warn" : "err");
       } catch (e) {
+        _panicPaint = null;
+        ooLiveHtml($("panic-result"), () => "");  // it is not running any more: the failure is said below
         toast(_failMsg("Panic wipe failed: {error}", e), "err");
         // Row 1337: a wipe that failed after it was accepted leaves the app offline; one refused before that changed nothing. Read, never assumed.
         try {

@@ -5675,6 +5675,7 @@ def _panic_cli(*, force: bool, one_of_both: bool = False) -> None:
         CORPUS_ENCRYPTION,
         _plain_sentence,
         plaintext_store_sentences,
+        separate_store_sentences,
     )
     from src.safety.data_scope import in_use_not_there, named_places, stores_in
 
@@ -5720,8 +5721,10 @@ def _panic_cli(*, force: bool, one_of_both: bool = False) -> None:
             print(line)
         if report.get("plaintext_store"):
             print(_plain_sentence(report.get("encrypted_corpus")))  # R815 (3) / R819: plaintext, or could not be determined
+        for line in separate_store_sentences(report):
+            print(line)
         sys.exit(2)
-    nothing = not report.get("files_wiped") and not report.get("plaintext_store") and not report.get("drive_lost")
+    nothing = not report.get("files_wiped") and not report.get("plaintext_store") and not report.get("separate_stores") and not report.get("drive_lost")
     # a database outside the folder that was erased is what the erase was for: the folder not being there is then no failure
     # (only the unused default folder: a recorded or named one that is not there may be on a drive that is not connected)
     there = was_there or (main_db is not None and not os.path.lexists(main_db) and _is_unused_default(target))
@@ -5744,6 +5747,8 @@ def _panic_cli(*, force: bool, one_of_both: bool = False) -> None:
     if report.get("corpus_encryption") in CORPUS_ENCRYPTION:
         print(CORPUS_ENCRYPTION[report["corpus_encryption"]])  # R819 (4): encrypted, not encrypted, or could not be determined
     for line in plaintext_store_sentences(report):  # R815 (2): the plaintext main database outside the folder, never in "Wiped"
+        print(line)
+    for line in separate_store_sentences(report):  # row 1610: the other databases that were not encrypted, one line each
         print(line)
     if report.get("scope") == "app-only":
         # R711: a folder the app does not own keeps everything that is not the app's, and the folder itself.

@@ -222,7 +222,7 @@ def test_the_lock_screen_offers_both_wipes_with_the_apps_own_confirmations():
 # every report field the app's own panel reads to call an erase clean; the lock screen must read each one too
 _CLEAN_FIELDS = (
     "other_holder", "unlisted_folders", "partially_overwritten", "not_overwritten", "folder_back", "folder_kept_foreign",
-    "scope", "removed", "drive_absent", "drive_lost", "not_removed", "keys_link", "keys_left", "shaped_left", "hf_token_left",
+    "scope", "removed", "drive_absent", "drive_lost", "not_removed", "keys_link", "keys_left", "shaped_left", "hf_token_left", "separate_stores",
     "linked_files", "encrypted_corpus", "corpus_encryption", "at_rest_record", "copies_partially_overwritten",
     "copies_not_overwritten", "corpus_segments",
 )
