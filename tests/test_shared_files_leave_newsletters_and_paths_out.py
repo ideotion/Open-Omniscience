@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import io
 import json
+import re
 import zipfile
 from datetime import UTC, datetime
 
@@ -304,7 +305,7 @@ def test_the_field_data_zips_name_no_newsletter(library, monkeypatch, tmp_path):
         files |= {f"samples:{n}": zf.read(n) for n in zf.namelist()}
     for name, body in files.items():
         _none(body.decode("utf-8")) if name != "README.md" else None
-    assert any(b"example.org" in b for b in files.values()), "a source read on the web stays named"
+    assert any(re.search(rb"\bexample\.org\b", b) for b in files.values()), "a source read on the web stays named"
 
 
 def test_the_date_log_withholds_the_text_of_a_newsletter(library, monkeypatch):
