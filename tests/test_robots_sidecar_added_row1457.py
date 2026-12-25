@@ -122,10 +122,12 @@ def test_a_new_fetcher_reads_the_file_once_and_knows_what_was_added(large, monke
     assert (fetcher._robots_cause["https://down.example"], fetcher._robots_fails["https://down.example"]) == ("refused", 3)
 
 
-def test_a_name_and_password_an_older_build_kept_leave_both_files(large):
+@pytest.mark.parametrize("dated", [0, 86400, None], ids=["now", "ahead", "undated"])
+def test_a_name_and_password_an_older_build_kept_leave_both_files(large, dated):
+    old = _entry(fetched_at=time.time() + dated) if dated is not None else {"kind": "allow_all"}
     raw = json.loads(large.read_text(encoding="utf-8"))
-    large.write_text(json.dumps({**raw, "https://alice:pw@old.example": _entry()}), encoding="utf-8")
-    ingest._robots_added(large).write_text(json.dumps({"https://bob:pw@old.example": _entry()}) + "\n", encoding="utf-8")
+    large.write_text(json.dumps({**raw, "https://alice:pw@old.example": old}), encoding="utf-8")
+    ingest._robots_added(large).write_text(json.dumps({"https://bob:pw@old.example": old}) + "\n", encoding="utf-8")
     fetcher = ingest.EthicalFetcher(robots_cache_path=large)
     assert "pw@" not in large.read_text(encoding="utf-8") and not ingest._robots_added(large).exists()
     assert len(fetcher._robots) == 100

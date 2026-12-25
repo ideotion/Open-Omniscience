@@ -786,8 +786,11 @@ def _size_of(path: Path) -> int:
         return 0
 
 
-def _dated_after(entry: Any, latest: float) -> bool:
-    """Whether a kept entry says it was read after ``latest``, or does not say when."""
+def _of_no_known_age(key: str, entry: Any, latest: float) -> bool:
+    """Whether a kept entry says it was read after ``latest``, or does not say when. One under an older build's key is not judged
+    here: the scrub has to see it, to take the name and password in it out of the file (R621); no loader uses it."""
+    if not _robots_key_is_normal(key):
+        return False
     at = entry.get("fetched_at") if isinstance(entry, dict) else None
     return not isinstance(at, (int, float)) or at > latest
 
@@ -799,13 +802,13 @@ def _robots_sidecar(path: Path) -> dict:
     latest = time.time() + _ROBOTS_AHEAD_MAX_S
     with contextlib.suppress(Exception):
         kept = json.loads(path.read_text("utf-8"))
-        raw = {key: entry for key, entry in kept.items() if not _dated_after(entry, latest)} if isinstance(kept, dict) else {}
+        raw = {key: entry for key, entry in kept.items() if not _of_no_known_age(key, entry, latest)} if isinstance(kept, dict) else {}
     with contextlib.suppress(Exception), _robots_added(path).open(encoding="utf-8", errors="replace") as added:
         for line in added:
             with contextlib.suppress(Exception):  # the last line may have been cut short
                 for host_key, entry in json.loads(line).items():
                     # a line may be older than the whole file
-                    if not _dated_after(entry, latest) and (host_key not in raw or entry["fetched_at"] >= raw[host_key]["fetched_at"]):
+                    if not _of_no_known_age(host_key, entry, latest) and (host_key not in raw or entry["fetched_at"] >= raw[host_key]["fetched_at"]):
                         raw[host_key] = entry
     return raw
 
