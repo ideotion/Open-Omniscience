@@ -6416,6 +6416,7 @@
   "The field must begin with the value.": "Le champ doit commencer par la valeur.",
   "The file could not be checked:": "Le fichier n'a pas pu être vérifié :",
   "The file does not say it holds every article its search matched.": "Le fichier n'indique pas qu'il contient tous les articles trouvés par sa recherche.",
+  "The file gives the same field twice, so two programs could read different content in it. It is refused, whatever its signature says.": "Le fichier donne deux fois le même champ : deux programmes pourraient donc y lire un contenu différent. Il est refusé, quoi que dise sa signature.",
   "The file held no event that could be read. Whatever was held before is unchanged.": "Le fichier ne contenait aucun événement lisible. Ce qui était détenu auparavant reste inchangé.",
   "The file holding {what} could not be read, so it was kept as {name} in your data folder. Nothing in it was deleted, and a fresh file was started. Move or delete the copy once you have looked at it; this line goes away then.": "Le fichier contenant {what} n'a pas pu être lu ; il a donc été conservé sous {name} dans votre dossier de données. Rien de ce qu'il contient n'a été supprimé, et un nouveau fichier a été commencé. Déplacez ou supprimez la copie une fois que vous l'avez examinée ; cette ligne disparaîtra alors.",
   "The file is larger than a UCDP release can be here. Nothing was stored.": "Le fichier est plus volumineux qu'une publication de l'UCDP ne peut l'être ici. Rien n'a été enregistré.",

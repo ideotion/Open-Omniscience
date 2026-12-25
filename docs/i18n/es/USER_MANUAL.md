@@ -1737,6 +1737,8 @@ simple «verificado», ya que aceptarlo no demuestra nada sobre quién hizo ese 
 
 **El código de salida es el resultado.** Cada verificador sin conexión (`verify_custody.py`, `verify_evidence.py`, `verify_claim_trail.py`) termina con una línea `RESULT` construida solo a partir de su código de salida; su propia línea `VERIFIED` dice lo mismo. Cualquier otra línea que parezca un veredicto es texto citado del paquete, y si algo en la pantalla contradice `RESULT`, la respuesta es `RESULT`.
 
+**Se rechaza un archivo firmado que incluye dos veces el mismo campo.** JSON lo permite, pero entonces dos programas pueden leer contenidos distintos en el mismo archivo, así que su firma no puede responder por él. Los verificadores sin conexión, las comprobaciones de la propia aplicación, la importación de anotaciones y una restauración rechazan un archivo así y dicen por qué. Ningún archivo que escribe esta aplicación hace esto.
+
 El diseño completo, y exactamente lo que cada mecanismo demuestra y lo que **no** demuestra, está
 en [`docs/USER_MANUAL.md`](USER_MANUAL.md). *(Una revisión prevista para que
 esta pestaña sea a prueba de errores y en gran parte automática se recoge en

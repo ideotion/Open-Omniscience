@@ -6416,6 +6416,7 @@
   "The field must begin with the value.": "フィールドはその値で始まる必要があります。",
   "The file could not be checked:": "ファイルを確認できませんでした：",
   "The file does not say it holds every article its search matched.": "ファイルには、検索に一致したすべての記事を含むことが示されていません。",
+  "The file gives the same field twice, so two programs could read different content in it. It is refused, whatever its signature says.": "このファイルには同じフィールドが 2 回書かれているため、プログラムによって読み取る内容が異なるおそれがあります。署名の検証結果にかかわらず、拒否されます。",
   "The file held no event that could be read. Whatever was held before is unchanged.": "ファイルに読み取れるイベントがありませんでした。以前に保持していたものは変わりません。",
   "The file holding {what} could not be read, so it was kept as {name} in your data folder. Nothing in it was deleted, and a fresh file was started. Move or delete the copy once you have looked at it; this line goes away then.": "{what}を保存しているファイルを読み込めなかったため、データフォルダーに {name} として保管しました。中身は何も削除しておらず、新しいファイルを始めました。内容を確認したら、このコピーを移動または削除してください。その時点でこの行は消えます。",
   "The file is larger than a UCDP release can be here. Nothing was stored.": "ファイルが、ここで UCDP のリリースとしてありうる大きさを超えています。何も保存していません。",

@@ -59,6 +59,13 @@ from datetime import UTC, datetime
 from typing import Any
 from zlib import error as ZlibError
 
+from src.utils.unique_json import (
+    REPEATED_FIELD,
+    RepeatedFieldError,
+    gives_a_field_twice,
+    loads_unique,
+)
+
 SCHEMA = "oo-claim-trail-1"
 _HEX_DIGITS = frozenset("0123456789abcdef")
 MANIFEST = "manifest.json"
@@ -676,11 +683,14 @@ def verify_trail_bundle(data: bytes, *, pinned: dict | None = None) -> dict:
         budget = [MAX_TOTAL_INFLATED]
         reading = MANIFEST
         try:
-            manifest = json.loads(_read_bounded(zf, MANIFEST, MAX_JSON_INFLATED, budget, None))
+            manifest = loads_unique(_read_bounded(zf, MANIFEST, MAX_JSON_INFLATED, budget, None))
             reading = SIGNATURE
-            sig_doc = json.loads(_read_bounded(zf, SIGNATURE, MAX_JSON_INFLATED, budget, None))
+            sig_doc = loads_unique(_read_bounded(zf, SIGNATURE, MAX_JSON_INFLATED, budget, None))
         except _TooLarge:
             problems.append({"code": "too_large", "member": reading})
+            return out()
+        except RepeatedFieldError:  # row 1489: before _READ_ERRORS, whose ValueError it is
+            problems.append({"code": "repeated_field", "member": reading})
             return out()
         except _READ_ERRORS:
             problems.append({"code": "unreadable_manifest"})
@@ -725,6 +735,9 @@ def verify_trail_bundle(data: bytes, *, pinned: dict | None = None) -> dict:
         if not hex_digests or _merkle([m.get("sha256") for m in listed]) != manifest.get("merkle_root"):
             problems.append({"code": "merkle_mismatch"})
         identity = sig_doc.get("identity") or {}
+        if gives_a_field_twice(sig_doc, identity, sig_doc.get("signature")):  # row 1489: nothing signs this member
+            problems.append({"code": "repeated_field", "member": SIGNATURE})
+            return out()
         if not isinstance(identity, dict):
             identity = {}
         key = dict(identity)
@@ -783,6 +796,7 @@ _ISSUE_LINES = {
     "not_zip": "not a ZIP file",
     "no_manifest": "manifest.json or SIGNATURE.json is missing",
     "unreadable_manifest": "manifest.json or SIGNATURE.json is not valid JSON",
+    "repeated_field": "{member}: " + REPEATED_FIELD,
     "unknown_schema": "unknown schema {detail!r}",
     "member_missing": "member missing: {member}",
     "member_altered": "member altered: {member}",

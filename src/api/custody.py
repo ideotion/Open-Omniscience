@@ -16,6 +16,7 @@ import os
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
+from src.api.unique_body import BodyRepeatsAField
 from src.custody import signing
 from src.custody.anchor import AnchorError, AnchorUnavailable, available_providers, get_provider
 from src.custody.log import (
@@ -37,6 +38,7 @@ from src.custody.settings import (
 from src.custody.signing import HybridSigner, PostQuantumUnavailable, SigningError
 from src.custody.timestamp import ENTRY_REFUSED_OFFLINE, TimestampUnavailable
 from src.monitoring.secret_scrub import http_detail
+from src.utils.unique_json import REPEATED_FIELD
 
 router = APIRouter(prefix="/api/custody", tags=["custody"])
 
@@ -416,13 +418,13 @@ def _local_identity():
 
 
 @router.post("/verify")
-def verify_bundle(req: VerifyBundleRequest) -> dict:
+def verify_bundle(req: VerifyBundleRequest, repeated: BodyRepeatsAField = False) -> dict:
     """Verify a posted custody bundle offline (no DB needed), and say by whom it is signed (R681):
     ``verified`` never travels without ``signed_by`` and a ``verdict`` that tells "verified against
     your keys" from "signatures valid, signer not yours"; every key rotation crossed is named in ``notes``."""
     local = _local_identity()
     out = describe_export(
-        req.bundle,
+        {} if repeated else req.bundle,  # row 1489: a file that gives a field twice is judged by neither of its two answers
         local=local,
         held_ml_dsa_pub=_held_ml_dsa_pub() if local is not None and not local.ml_dsa_pub else None,
         local_restored=local is not None and _custody_key_is_restored(local),
@@ -432,6 +434,8 @@ def verify_bundle(req: VerifyBundleRequest) -> dict:
     # What a "verified" covers, said with it: a one-item bundle's links run through entries it does not carry, and
     # every key rotation crossed is named in the notes.
     out["scope"] = scope_note(req.bundle, out["notes"]) if out["verified"] else None
+    if repeated:
+        out["issues"] = [REPEATED_FIELD]
     # R716: a verdict that accepted an unendorsed key change says so beside it, never as a plain "verified".
     out["accepted_unendorsed_note"] = ACCEPTED_UNENDORSED_NOTE if out["accepted_unendorsed"] else None
     return out

@@ -6416,6 +6416,7 @@
   "The field must begin with the value.": "字段必须以该值开头。",
   "The file could not be checked:": "无法检查该文件：",
   "The file does not say it holds every article its search matched.": "文件没有表明它包含其搜索匹配的每一篇文章。",
+  "The file gives the same field twice, so two programs could read different content in it. It is refused, whatever its signature says.": "该文件中同一字段出现了两次，因此两个程序可能从中读出不同的内容。无论其签名结果如何，该文件都会被拒绝。",
   "The file held no event that could be read. Whatever was held before is unchanged.": "文件中没有可读取的事件。之前持有的内容保持不变。",
   "The file holding {what} could not be read, so it was kept as {name} in your data folder. Nothing in it was deleted, and a fresh file was started. Move or delete the copy once you have looked at it; this line goes away then.": "保存{what}的文件无法读取，因此已在你的数据文件夹中保存为 {name}。其中的内容都没有删除，并已开始一个新文件。查看后请移走或删除这份副本；之后这一行就会消失。",
   "The file is larger than a UCDP release can be here. Nothing was stored.": "文件大于此处 UCDP 发布可能的大小。没有存储任何内容。",

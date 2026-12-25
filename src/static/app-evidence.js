@@ -459,6 +459,7 @@
           : t("signature valid; paste the signer's key to prove who signed it"))}</p>`;
       }
       const known = [
+        [/^the file gives the same field twice/, t("The file gives the same field twice, so two programs could read different content in it. It is refused, whatever its signature says.")],  // row 1489
         [/^no manifest/, t("This file is not an evidence bundle (no manifest).")],
         [/untrusted key/, t("Signed by a different key than the one you gave.")],
         [/merkle root mismatch/, t("Changed since signing: an entry was altered, added or removed.")],
@@ -538,13 +539,14 @@
           out.innerHTML = imageCheckHtml(d, t, tf);
           return;
         }
+        const text = await file.text();
         let bundle;
-        try { bundle = JSON.parse(await file.text()); } catch (e) { bundle = null; }
+        try { bundle = JSON.parse(text); } catch (e) { bundle = null; }
         if (!bundle || typeof bundle !== "object") { out.textContent = t("Choose an evidence bundle (.json) or an image."); return; }
         const keyEl = $("cust-check-key");
         // the bundle's key is lowercase hex; a key pasted in capitals is the same key
         const key = keyEl ? keyEl.value.trim().toLowerCase() : "";
-        const res = await api("/api/reports/evidence/verify", {method: "POST", body: JSON.stringify({bundle, trusted_public_key: key || null})});
+        const res = await api("/api/reports/evidence/verify", {method: "POST", body: signedFileBody(text, {trusted_public_key: key || null})});
         out.innerHTML = bundleCheckHtml(res, t, tf);
       } catch (e) {
         out.textContent = t("The file could not be checked:") + " " + ((e && e.message) || String(e));

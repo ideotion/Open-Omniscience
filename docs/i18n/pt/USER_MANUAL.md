@@ -1704,6 +1704,8 @@ simples "verificado", já que aceitá-la não prova nada sobre quem fez essa mud
 
 **O código de saída é o resultado.** Cada verificador offline (`verify_custody.py`, `verify_evidence.py`, `verify_claim_trail.py`) termina com uma linha `RESULT` construída apenas a partir do seu código de saída; a sua própria linha `VERIFIED` diz o mesmo. Qualquer outra linha que pareça um veredito é texto citado do pacote, e se algo na tela contradisser `RESULT`, a resposta é `RESULT`.
 
+**Um arquivo assinado que traz o mesmo campo duas vezes é recusado.** O JSON permite isso, mas dois programas podem então ler conteúdos diferentes no mesmo arquivo, e por isso a assinatura não pode responder por ele. Os verificadores offline, as verificações do próprio aplicativo, a importação de anotações e uma restauração recusam um arquivo assim e dizem por quê. Nenhum arquivo escrito por este aplicativo faz isso.
+
 O projeto completo — e exatamente o que cada mecanismo prova e **não** prova — está
 em [`docs/USER_MANUAL.md`](USER_MANUAL.md). *(Uma reformulação planejada para tornar
 esta aba à prova de leigos e em grande parte automática está registrada em

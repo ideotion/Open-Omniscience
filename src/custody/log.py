@@ -38,7 +38,12 @@ from dataclasses import dataclass
 from enum import Enum
 
 from src.custody import signing
-from src.custody.signing import HybridSigner, PostQuantumUnavailable, PublicIdentity, canonical_bytes
+from src.custody.signing import (
+    HybridSigner,
+    PostQuantumUnavailable,
+    PublicIdentity,
+    canonical_bytes,
+)
 from src.custody.timestamp import (
     TimestampProof,
     TimestampUnavailable,
@@ -47,6 +52,12 @@ from src.custody.timestamp import (
     sha256,
 )
 from src.monitoring.secret_scrub import record_text
+from src.utils.unique_json import (
+    REPEATED_FIELD,
+    RepeatedFieldError,
+    gives_a_field_twice,
+    loads_unique,
+)
 
 GENESIS_PREV = "0" * 64
 LOG_VERSION = "oo-custody-1"
@@ -166,6 +177,27 @@ class CustodyEntry:
     entry_hash: str
     signature: dict
     timestamp: dict  # TimestampProof.to_dict()
+    #: Row 1489: the stored text of this entry gives a field twice, so what was read is one of two answers; set by the
+    #: readers of a stored row, never exported.
+    repeated: bool = False
+
+    @classmethod
+    def from_row(cls, row) -> CustodyEntry:
+        """One row of ``custody_entries``. A document of it that gives a field twice still reads (the last copy, so the
+        log can be listed and exported) and marks the entry, which :func:`verify_entries` then refuses."""
+        twice = False
+
+        def _doc(text: str | None) -> dict:
+            nonlocal twice
+            try:
+                return loads_unique(text or "{}")
+            except RepeatedFieldError:
+                twice = True
+                return json.loads(text or "{}")
+
+        metadata, signature, timestamp = _doc(row[5]), _doc(row[8]), _doc(row[9])
+        return cls(seq=row[0], item_id=row[1], item_hash=row[2], action=row[3], actor=row[4], metadata=metadata,
+                   prev_entry_hash=row[6], entry_hash=row[7], signature=signature, timestamp=timestamp, repeated=twice)
 
     def signable_core(self) -> dict:
         """The deterministic payload that entry_hash is computed over and signed."""
@@ -590,18 +622,7 @@ class CustodyLog:
     # -- read -------------------------------------------------------------- #
     @staticmethod
     def _row_to_entry(row) -> CustodyEntry:
-        return CustodyEntry(
-            seq=row[0],
-            item_id=row[1],
-            item_hash=row[2],
-            action=row[3],
-            actor=row[4],
-            metadata=json.loads(row[5]),
-            prev_entry_hash=row[6],
-            entry_hash=row[7],
-            signature=json.loads(row[8]),
-            timestamp=json.loads(row[9]),
-        )
+        return CustodyEntry.from_row(row)
 
     def _read(self, sql: str, params: tuple = ()) -> list:
         """Rows read through this log's connection, outside ``_APPEND_LOCK`` (a large read under it would hold every custody write).
@@ -771,6 +792,8 @@ def verify_entries(
                 f"broken chain at seq {e.seq}: prev_entry_hash does not match the "
                 "previous entry (an entry was altered, inserted, or removed)"
             )
+        if e.repeated:
+            _issue(f"entry {e.seq}: {REPEATED_FIELD}")
         recomputed = _entry_digest(e.signable_core())
         if recomputed != e.entry_hash:
             _issue(f"entry_hash mismatch at seq {e.seq} (entry contents altered)")
@@ -1204,6 +1227,9 @@ def _verify_export(
     if not isinstance(bundle, dict):
         return False, ["not a custody bundle (not a JSON object)"]
     raw = bundle.get("entries")
+    signer, head_sig = bundle.get("signer"), bundle.get("head_signature")
+    if gives_a_field_twice(bundle, signer, head_sig, *(raw if isinstance(raw, list) else [])):
+        return False, [REPEATED_FIELD]  # row 1489: the fields no signature covers (an entry's own are the ones it names)
     if not isinstance(raw, list) or not raw:
         if isinstance(raw, list) and isinstance(bundle.get("item_id"), str) and bundle.get("item_id"):
             return False, [f"this item has no custody entries: the bundle for {bundle['item_id']!r} holds none to verify"]

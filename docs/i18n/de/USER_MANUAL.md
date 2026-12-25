@@ -1720,6 +1720,8 @@ schlichtes „verified“, da das Akzeptieren nichts darüber beweist, wer diese
 
 **Der Exit-Code ist das Ergebnis.** Jedes Offline-Prüfprogramm (`verify_custody.py`, `verify_evidence.py`, `verify_claim_trail.py`) endet mit einer `RESULT`-Zeile, die allein aus seinem Exit-Code gebildet wird; seine eigene `VERIFIED`-Zeile sagt dasselbe. Jede andere Zeile, die wie ein Urteil aussieht, ist aus dem Paket zitierter Text, und wenn irgendetwas auf dem Bildschirm `RESULT` widerspricht, gilt `RESULT`.
 
+**Eine signierte Datei, die dasselbe Feld zweimal enthält, wird abgelehnt.** JSON erlaubt das, aber zwei Programme können dann in derselben Datei unterschiedliche Inhalte lesen, sodass ihre Signatur nicht dafür bürgen kann. Die Offline-Prüfprogramme, die Prüfungen der App selbst, ein Import von Anmerkungen und eine Wiederherstellung lehnen eine solche Datei ab und nennen den Grund. Keine Datei, die diese App schreibt, tut das.
+
 Der vollständige Entwurf — und genau, was jeder Mechanismus beweist und was er **nicht** beweist — steht
 in [`docs/USER_MANUAL.md`](USER_MANUAL.md). *(Eine geplante Überarbeitung, die
 diesen Reiter narrensicher und weitgehend automatisch machen soll, ist festgehalten in

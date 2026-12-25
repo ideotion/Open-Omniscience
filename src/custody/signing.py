@@ -51,6 +51,7 @@ from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
 
 from src.custody import keyfile, pem_bounds
 from src.monitoring.secret_scrub import env_secret, passphrase_bytes, record_text
+from src.utils.unique_json import REPEATED_FIELD, gives_a_field_twice
 
 # --------------------------------------------------------------------------- #
 # Post-quantum backend (optional, import-guarded)
@@ -772,6 +773,8 @@ def verify(
     """
     alg = signature.get("algorithm")
     ed = signature.get("ed25519") or {}
+    if gives_a_field_twice(signature, ed, signature.get("ml_dsa")):
+        return False, REPEATED_FIELD  # row 1489: nothing signs the signature's own fields
 
     if pinned is not None:
         if ed.get("pub") != pinned.ed25519_pub:

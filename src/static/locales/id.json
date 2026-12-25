@@ -6416,6 +6416,7 @@
   "The field must begin with the value.": "Bidang harus diawali dengan nilai tersebut.",
   "The file could not be checked:": "Berkas tidak dapat diperiksa:",
   "The file does not say it holds every article its search matched.": "Berkas tidak menyatakan bahwa ia memuat setiap artikel yang cocok dengan pencariannya.",
+  "The file gives the same field twice, so two programs could read different content in it. It is refused, whatever its signature says.": "Berkas ini memuat bidang yang sama dua kali, sehingga dua program bisa membaca isi yang berbeda di dalamnya. Berkas ditolak, apa pun hasil pemeriksaan tanda tangannya.",
   "The file held no event that could be read. Whatever was held before is unchanged.": "Berkas tidak memuat peristiwa yang dapat dibaca. Apa pun yang disimpan sebelumnya tidak berubah.",
   "The file holding {what} could not be read, so it was kept as {name} in your data folder. Nothing in it was deleted, and a fresh file was started. Move or delete the copy once you have looked at it; this line goes away then.": "Berkas yang memuat {what} tidak dapat dibaca, jadi disimpan sebagai {name} di folder data Anda. Tidak ada isinya yang dihapus, dan berkas baru telah dimulai. Pindahkan atau hapus salinan itu setelah Anda memeriksanya; baris ini lalu hilang.",
   "The file is larger than a UCDP release can be here. Nothing was stored.": "Berkas lebih besar daripada yang dimungkinkan untuk rilis UCDP di sini. Tidak ada yang disimpan.",

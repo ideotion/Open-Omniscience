@@ -105,6 +105,7 @@ from src.backup.volumes import (
 from src.backup.volumes import (
     MANIFEST_NAME,
     VOLUME_SIZE_DEFAULT,
+    RepeatedFieldManifest,
     VolumeError,
     VolumeStopped,
     _digest_matches,
@@ -126,6 +127,12 @@ from src.safety.crypto import (
     stream_key_opens_or_digest,
 )
 from src.utils.interrupts import kept
+from src.utils.unique_json import (
+    REPEATED_FIELD,
+    RepeatedFieldError,
+    gives_a_field_twice,
+    loads_unique,
+)
 
 _LOG = logging.getLogger("backup.stream")
 
@@ -702,6 +709,8 @@ def _manifest_signature_state(m: dict[str, Any]) -> str:
     sig = m.get("signature")
     if not isinstance(sig, dict) or not sig.get("signature") or not sig.get("public_key"):
         return "unsigned"
+    if gives_a_field_twice(sig):  # row 1489: nothing signs the signature's own fields
+        return "bad-signature"
     try:
         from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
@@ -1972,6 +1981,10 @@ def cleanup_cancelled_build(dest: Path | str) -> int:
             }
         else:
             (destp / MANIFEST_NAME).unlink(missing_ok=True)  # unsigned index: not a set
+    except RepeatedFieldManifest:
+        # Row 1489: which volumes it means cannot be told, so nothing of it is removed, only this build's own log.
+        (destp / BUILDING_NAME).unlink(missing_ok=True)
+        return 0
     except (VolumeError, OSError, ValueError):
         (destp / MANIFEST_NAME).unlink(missing_ok=True)
     removed = 0
@@ -2817,7 +2830,11 @@ def _crosscheck_envelope(env_bytes: bytes, vman: dict[str, Any]) -> dict[str, An
     to the volume manifest's (the defense against a consistently-rewritten index)."""
     out: dict[str, Any] = {}
     try:
-        envelope = json.loads(env_bytes.decode("utf-8"))
+        envelope = loads_unique(env_bytes.decode("utf-8"))
+        if gives_a_field_twice(envelope):  # only its ``manifest`` is signed
+            raise RepeatedFieldError
+    except RepeatedFieldError:  # row 1489
+        return {"envelope_signature": "bad-signature", "envelope_mismatches": [REPEATED_FIELD]}
     except ValueError:
         return {"envelope_signature": "bad-signature", "envelope_mismatches": ["unparseable"]}
     manifest = envelope.get("manifest") or {}
@@ -3323,6 +3340,10 @@ def backup_manifest_refusal(src_dir: Path | str) -> str | None:
     src = Path(src_dir)
     try:
         m = load_manifest(src)
+    except RepeatedFieldManifest as exc:  # row 1489: the restore refuses it whatever the passphrase, so it is said before the run
+        from src.monitoring.secret_scrub import record_text
+
+        return record_text(exc)
     except Exception:  # noqa: BLE001 - no verdict: the restore reads the set itself and says what is wrong with it
         return None
     if m.get("kind") != STREAM_KIND:
