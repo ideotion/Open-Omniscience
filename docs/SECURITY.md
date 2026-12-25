@@ -492,7 +492,8 @@ Open Omniscience targets a **single local user** on a **Qubes OS Debian AppVM**:
   app it replaces the file under it, and the app's plaintext-era serves and folders stay until it restarts.
 - **A separate database that was not encrypted is overwritten in full by the panic erase (row 1610; fixed in 0.7.1).** The custody log and
   the separate stores (`custody_log.db`, `wiki.db`, `law.db`, `osm.db`, `medical.db`) are erased as encrypted databases are: the first page,
-  which holds the salt, and the logs are overwritten, and the file is deleted. One that is not encrypted (a library never encrypted, or one
+  which holds the salt, and the logs are overwritten, and the file is deleted. Without the passphrase, that makes an encrypted one
+  unreadable; with it, see the limit on the panic erase of an encrypted library (row 1579). One that is not encrypted (a library never encrypted, or one
   whose encryption stopped partway) has no key to destroy: once the keys are gone it is overwritten in full, and the report names it
   (`separate_stores`) with what became of it, a stop or a failed write included. It is judged by its own first bytes, and by the rest of the
   file when those say nothing. No crypto-erase sentence is said beside it. The limits of an overwrite stay: an SSD, a copy-on-write file system or
