@@ -367,6 +367,20 @@ def test_a_damaged_jurisdiction_is_readable_however_many_spellings_are_taken(tmp
     assert max(map(len, got)) == 64 + 3 + 16
 
 
+def test_the_copy_of_a_table_finds_each_spelling_by_an_index():
+    """Without one, each distinct damaged value read the whole copy, so the time grew with the square of their number."""
+    from src.backup import country_codes as cc
+
+    con = sqlite3.connect(":memory:")
+    con.execute("ATTACH ':memory:' AS inc")
+    con.execute("CREATE TABLE inc.law_documents (id INTEGER PRIMARY KEY, jurisdiction, country, url)")
+    copy = cc._copy_key_columns(con, "inc", "law_documents", ["jurisdiction", "country"], [("jurisdiction", "url")], ("url",))
+    for column in ("jurisdiction", "country"):
+        plan = " ".join(str(r[3]) for r in con.execute(f'EXPLAIN QUERY PLAN UPDATE temp."{copy}" SET "{column}" = ? WHERE "{column}" = ?', ("a", "b")))
+        assert "SEARCH" in plan and "SCAN" not in plan, plan
+    con.close()
+
+
 def test_a_table_whose_own_rule_refuses_every_spelling_is_refused():
     """Only the conversion in place can meet such a rule: the import's copy of a table takes the keys and no rule."""
     from src.backup.staged_key import StagedSchemaRefused

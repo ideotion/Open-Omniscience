@@ -457,6 +457,7 @@ def _convert_spellings(
     # columns carries an index, and a corpus with a million articles still has
     # at most a couple of hundred distinct country codes. The work is bounded
     # by the CODE SET, never by the corpus.
+    rows: int | None = None
     for value, stored, raw in _distinct_spellings(con, schema, table, column):
         target = canonical_country(value, form)
         if raw is not None:
@@ -494,7 +495,8 @@ def _convert_spellings(
                 written = [target] if n_rows else []
                 plain = _spelled(raw, every_byte=True)
                 # One number more than the table has rows: one of them is free, unless the file has a rule of its own that refuses them all.
-                rows = int(con.execute(f'SELECT count(*) FROM {schema}."{table}"').fetchone()[0])  # noqa: S608  # nosec B608 # identifiers from the fixed COUNTRY_COLUMNS map
+                if rows is None:
+                    rows = int(con.execute(f'SELECT count(*) FROM {schema}."{table}"').fetchone()[0])  # noqa: S608  # nosec B608 # identifiers from the fixed COUNTRY_COLUMNS map
                 left = row_collisions
                 for n in range(1, rows + 3):
                     if not left:
@@ -683,6 +685,9 @@ def _copy_key_columns(
     con.execute(f'INSERT INTO temp."{copy}" (rid, {names}) SELECT rowid, {names} FROM {schema}."{table}"')  # noqa: S608  # nosec B608 # as above
     for n, u in enumerate(uniques):
         con.execute(f'CREATE UNIQUE INDEX temp."{copy}_u{n}" ON "{copy}" ({", ".join(f"{chr(34)}{c}{chr(34)}" for c in u)})')  # noqa: S608  # as above
+    for n, c in enumerate(columns):
+        if not any(u[0] == c for u in uniques):  # each spelling is looked up in its column: a file may hold as many as it has rows
+            con.execute(f'CREATE INDEX temp."{copy}_c{n}" ON "{copy}" ("{c}")')  # noqa: S608  # as above
     return copy
 
 

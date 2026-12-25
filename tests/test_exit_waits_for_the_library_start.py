@@ -90,6 +90,17 @@ def test_a_start_that_ends_while_the_process_ends_opens_no_parts(tmp_path, how, 
     assert "Traceback" not in done.stderr
 
 
+def test_each_process_arms_the_wait_once(monkeypatch):
+    from src.database import segment_open
+
+    armed: list[tuple] = []
+    monkeypatch.setattr(segment_open.atexit, "register", lambda *a: armed.append(a))
+    monkeypatch.setattr(segment_open, "_EXIT_WAIT_ARMED_IN", os.getpid() + 1)  # as a forked process inherits it
+    segment_open._arm_exit_wait()
+    segment_open._arm_exit_wait()
+    assert armed == [(segment_open._wait_for_the_start_at_exit, os.getpid())]
+
+
 def test_a_process_forked_by_hand_does_not_wait_for_a_start_it_does_not_have(monkeypatch):
     from src.database import segment_open
 
