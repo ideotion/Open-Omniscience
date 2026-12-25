@@ -2955,6 +2955,7 @@ def _linked_take(path: Path, out: dict, kind: str, seg: str, raws: list[bytes] |
         if _kind(path) != "file":  # Windows has no O_NOFOLLOW: a link or a junction at the name is never opened
             raise OSError(errno.ELOOP, "not a plain file")
         pre = os.lstat(path)
+        _moving()
         fd = os.open(path, os.O_RDWR | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOCTTY", 0)
                            | getattr(os, "O_BINARY", 0))
     except FileNotFoundError:
