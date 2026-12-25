@@ -318,10 +318,15 @@ def _document_text(result, *, retrieved_on: str | None = None, only_format: str 
     any XML-ish body. ``parse_clml`` refuses a root element it does not know
     ("an HTML error page, a search result, a redirect notice — all parse as
     'some XML'"), refuses malformed or unsafe XML, and refuses when recovered
-    text falls below ``TEXT_RECOVERY_FLOOR`` — so a refusal is cheap, happens at
-    the root check, and simply falls back to the HTML path. Nothing is decided
+    text falls below ``TEXT_RECOVERY_FLOOR``. Nothing is decided
     from the URL: a host allow-list would send the site's own HTML pages into an
     XML parser and would miss the same markup served from anywhere else.
+
+    A REFUSED LAW FILE IS REFUSED (row 1602). Where the body's first element is the one the
+    reader reads, or the file is unsafe and its first element cannot be told, nothing is returned but the reader's reason: read as a
+    web page it was stored as "ok", with the publisher's metadata in it and, for a file cut off
+    on the way, with half of the law gone. Any other XML (an XHTML page, a format this app has
+    no reader for) is read as a page, as before.
 
     A gesetze-im-internet act (``/<abbr>/xml.zip``, or the XML inside it) is read by
     ``src/law/adapters/gii.py`` the same way, with status ``"gii"``. Its archive is
@@ -351,9 +356,9 @@ def _document_text(result, *, retrieved_on: str | None = None, only_format: str 
     # bytes the text decode has already destroyed, so it is recognised on the RAW bytes,
     # and the same act's bare XML by ``<dokumente`` as its first element. Unlike CLML's, a
     # refusal here does NOT fall through to the HTML path (see the except clause below).
-    from src.law.adapters.gii import ZIP_MAGIC, looks_like_gii
+    from src.law.adapters.gii import first_element, looks_like_gii
 
-    is_zip = isinstance(raw, bytes | bytearray) and bytes(raw[:4]) == ZIP_MAGIC
+    is_zip = is_zip_body(result)
     gii_body = raw if is_zip else result.content
     if gii_body is not None and looks_like_gii(gii_body):
         from src.law.adapters import AdapterRefusal
@@ -371,29 +376,42 @@ def _document_text(result, *, retrieved_on: str | None = None, only_format: str 
             shape = "zip archive" if is_zip else "XML"
             return None, f"gesetze-im-internet {shape} refused: {record_text(exc, limit=150)}", None
         except Exception as exc:  # noqa: BLE001 - an adapter must never break tracking
-            log_failure(_LOG, "law: gii adapter raised; falling back", exc, level=logging.WARNING)
-            if is_zip:
-                return None, "zip archive could not be read by the gesetze-im-internet adapter", None
+            log_failure(_LOG, "law: gii adapter raised", exc, level=logging.WARNING)
+            return None, f"{'zip archive' if is_zip else 'XML'} could not be read by the gesetze-im-internet adapter", None
         else:
             return parsed.text, "gii", parsed
     if only_format is not None:
         return None, f"no usable text extracted: the site did not answer with this law's {only_format} file", None
 
     body = result.content
-    if _looks_like_xml(body, content_type=content_type):
+    root = first_element(body[:_XML_HEAD].lstrip("\ufeff")) if isinstance(body, str) else None
+    is_clml = root == "legislation"
+    if is_clml or _looks_like_xml(body, content_type=content_type):
         from src.law.adapters import AdapterRefusal
         from src.law.adapters.clml import parse_clml
 
         try:
             parsed = parse_clml(body, retrieved_on=retrieved_on)
-        except AdapterRefusal:
-            pass  # not CLML (or not enough of it) — the HTML path below is correct
+        except AdapterRefusal as exc:
+            if is_clml or (root is None and exc.reason == "unsafe xml refused"):
+                return None, f"no usable text: UK law XML refused: {record_text(exc, limit=150)}", None
         except Exception as exc:  # noqa: BLE001 - an adapter must never break tracking
-            log_failure(_LOG, "law: CLML adapter raised; falling back to HTML", exc, level=logging.WARNING)
+            log_failure(_LOG, "law: CLML adapter raised", exc, level=logging.WARNING)
+            if is_clml:
+                return None, "no usable text: the UK law XML could not be read by its adapter", None
         else:
             return parsed.text, "clml", parsed
 
     return page_text(body), "ok", None
+
+
+#: How much of a body is read to find its first element.
+_XML_HEAD = 20_000
+
+
+def is_zip_body(result) -> bool:
+    raw = getattr(result, "raw_content", None)
+    return isinstance(raw, bytes | bytearray) and bytes(raw[:4]) == b"PK\x03\x04"
 
 
 def _looks_like_xml(body, *, content_type: str) -> bool:
@@ -928,6 +946,21 @@ def track_document(
                 "status": "re-extracted",
                 "chrome_bytes_removed": removed,
             }
+
+    # Row 1602: the same question for a law file. Before its reader existed, or while the reader refused it, its XML was read as a
+    # web page and that text stored. Where that reading of today's file is still the text held, the law did not change: how it is
+    # read did.
+    if parsed is not None and doc.baseline_text is not None and not is_zip_body(result) and any(
+        hashlib.sha256(page_text(result.content, legacy=old).encode("utf-8")).hexdigest() == doc.last_hash for old in (False, True)
+    ):
+        doc.baseline_text = doc.latest_text = text
+        doc.baseline_hash = doc.last_hash = h
+        doc.last_size = len(text)
+        doc.last_status = "re-read from the publisher's XML, which was read as a web page before; the document itself is unchanged"
+        session.commit()
+        _ingest_to_corpus(session, doc, extractor)
+        _record_lane(doc, None, parsed)
+        return {"document_id": doc.id, "status": "re-extracted"}
 
     # Row 814: THE PAGE'S DATE MOVED, NOT THE LAW. A portal that prints the day's date in a status line changed the hash
     # on every poll, and each poll recorded a "revision" (field data: 85 to 113 per UK act summed over instances, many of

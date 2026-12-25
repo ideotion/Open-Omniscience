@@ -76,8 +76,8 @@ TEXT_RECOVERY_FLOOR = 0.80
 class AdapterRefusal(Exception):
     """The adapter will not return a document, and says why.
 
-    A refusal is a RESULT, not a crash: the caller records the reason and keeps the HTML
-    path. Every refusal reason names what was actually observed, so a schema change shows
+    A refusal is a RESULT, not a crash: the caller records the reason and stores nothing of a
+    file that is the adapter's own format (row 1602). Every refusal reason names what was actually observed, so a schema change shows
     up as a specific complaint rather than as silently emptier documents.
     """
 
