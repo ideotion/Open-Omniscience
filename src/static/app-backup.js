@@ -5962,6 +5962,7 @@
       keep: "Your library file {path} is outside the data folder and is kept.",
       not_ticked: "Your library file {path} is outside the data folder and will NOT be erased, because this was not asked for. You can delete the file by hand.",
       not_opened: "Your library file {path} is outside the data folder and will NOT be erased: the app has not opened it since it started, so it cannot confirm that this is your library. Unlock the app and try again, or delete the file by hand.",
+      other_name: "Your library file {path} is outside the data folder and will NOT be erased: it also has another name on the disk (a hard link), and your articles would stay readable under that name. Delete the file by hand under each of its names.",
       not_found: "The library file {path} was not found or could not be looked at, so it will NOT be erased. If it is on a drive that is not connected, connect the drive, start the app again and come back here, or delete the file by hand.",
       venv_kept: "Your library file {path} is inside the app's .venv folder: that folder is kept, with everything in it.",
       not_local: "Your library is not a file on this computer (DATABASE_URL names a database server): this uninstall does not erase it.",

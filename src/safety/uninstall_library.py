@@ -39,6 +39,9 @@ NOTE_LIBRARY = {
     "not_opened": ("Your library file {path} is outside the data folder and will NOT be erased: the app has not opened it since it "
                    "started, so it cannot confirm that this is your library. Unlock the app and try again, or delete the file by "
                    "hand."),
+    "other_name": ("Your library file {path} is outside the data folder and will NOT be erased: it also has another name on the disk "
+                   "(a hard link), and your articles would stay readable under that name. Delete the file by hand under each of its "
+                   "names."),
     "not_found": ("The library file {path} was not found or could not be looked at, so it will NOT be erased. If it is on a drive that "
                   "is not connected, connect the drive, start the app again and come back here, or delete the file by hand."),
     "venv_kept": "Your library file {path} is inside the app's .venv folder: that folder is kept, with everything in it.",
@@ -166,6 +169,8 @@ def _plan(data: str | None, *, wiping: bool, broad: bool, venv: str | None, app:
     form = last_open_of(ident) if ident is not None else None
     if ident is None or form is None:
         return left("not_opened")
+    if form == "plain" and st.st_nlink > 1:   # the watcher never writes one it does not hold alone: said now, and no box for it
+        return left("other_name")
     if ticked is not True and ticked != real:
         return {**left("not_ticked"), "can_erase": True}
     return {**out, "what": "erase", "form": form, "ident": list(ident), "can_erase": True}

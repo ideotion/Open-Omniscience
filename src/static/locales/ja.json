@@ -7759,6 +7759,7 @@
   "Your library file {path} is inside the app's .venv folder: that folder is kept, with everything in it.": "ライブラリのファイル {path} はアプリの .venv フォルダーの中にあります。このフォルダーは中身ごと残されます。",
   "Your library file {path} is outside the data folder and is kept.": "ライブラリのファイル {path} はデータフォルダーの外にあり、保持されます。",
   "Your library file {path} is outside the data folder and will NOT be erased, because this was not asked for. You can delete the file by hand.": "ライブラリのファイル {path} はデータフォルダーの外にあり、消去が指定されていないため消去されません。ファイルは手動で削除できます。",
+  "Your library file {path} is outside the data folder and will NOT be erased: it also has another name on the disk (a hard link), and your articles would stay readable under that name. Delete the file by hand under each of its names.": "ライブラリのファイル {path} はデータフォルダーの外にあり、消去されません。このファイルにはディスク上に別の名前（ハードリンク）もあり、その名前では記事を読める状態のまま残るためです。それぞれの名前のファイルを手動で削除してください。",
   "Your library file {path} is outside the data folder and will NOT be erased: the app has not opened it since it started, so it cannot confirm that this is your library. Unlock the app and try again, or delete the file by hand.": "ライブラリのファイル {path} はデータフォルダーの外にあり、消去されません。アプリは起動してからこのファイルを開いていないため、あなたのライブラリであることを確認できません。アプリのロックを解除してもう一度試すか、ファイルを手動で削除してください。",
   "Your library file {path} is outside the data folder: it and its log files will be overwritten and deleted too.": "ライブラリのファイル {path} はデータフォルダーの外にあります。このファイルとそのログファイルも上書きされ、削除されます。",
   "Your library is NOT encrypted yet.": "ライブラリはまだ暗号化されていません。",

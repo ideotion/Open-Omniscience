@@ -170,6 +170,42 @@ def test_an_erase_overwrites_the_data_in_the_venv_before_the_venv_goes(tmp_path,
     assert not (app / ".venv").exists() and app.exists() is not full, text
 
 
+@posix_only
+@pytest.mark.parametrize("full", [True, False])
+@pytest.mark.parametrize("case", ["mine", "swapped", "clean"])
+def test_what_the_wipe_leaves_in_the_venv_never_goes_with_it(tmp_path, monkeypatch, watcher_popen, fake_watcher_spawn, full, case):
+    """MUTATION TARGET: the .venv removed after a wipe that kept something in it. A data folder with the app's own name is wiped whole,
+    but what the app did not create in it stays, and so does a folder that is not the one planned."""
+    app, folder = _install(tmp_path, monkeypatch, "OOS data")
+    monkeypatch.setenv("OO_DATA_DIR", str(folder))
+    mine = folder / "models" / "mine.gguf"
+    if case == "mine":
+        mine.parent.mkdir()
+        mine.write_bytes(b"my own model")
+    plan = U.plan_uninstall(app, remove_folder=full, wipe_data=True)
+    assert plan["venv"] == str(app / ".venv") and plan["wipe_data_dir"] == str(folder), plan
+    U._default_spawn(plan, 1)
+    if case == "swapped":
+        folder.rename(folder.with_name("moved"))
+        mine.parent.mkdir(parents=True)
+        mine.write_bytes(b"my own model")
+    dead = subprocess.Popen(["true"])
+    dead.wait()
+    home = tmp_path / "home"
+    home.mkdir()
+    payload = {**watcher_popen["plan"], "audit_log": str(tmp_path / "audit.log")}
+    subprocess.run([sys.executable, watcher_file(U._WATCHER_SRC), str(dead.pid)], input=(json.dumps(payload) + "\n").encode("ascii") + U._GO,
+                   timeout=120, check=True, env={**os.environ, "HOME": str(home), "USERPROFILE": str(home)})
+    text = (tmp_path / "audit.log").read_text(encoding="utf-8")
+    if case == "clean":
+        assert not (app / ".venv").exists() and "removed venv" in text and app.exists() is not full, text
+        return
+    assert mine.read_bytes() == b"my own model" and (app / ".venv" / "bin" / "tool").exists(), text
+    assert "venv KEPT, with everything in it, because something" in text and "removed venv" not in text, text
+    assert (app / "install.sh").exists() is (not full or case == "swapped"), text   # not the folder planned: the app folder stays whole
+    assert case == "mine" or (folder.with_name("moved") / "open_omniscience.db").exists(), text
+
+
 def test_an_erase_that_keeps_the_app_folder_keeps_a_library_it_does_not_erase(tmp_path, monkeypatch):
     """Customize, "wipe data" without "delete the app folder": a library that DATABASE_URL puts in the .venv is not in what is wiped."""
     app, _folder = _install(tmp_path, monkeypatch)

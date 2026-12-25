@@ -282,9 +282,28 @@ def test_a_library_with_another_name_is_never_called_erased(tmp_path, lib):
     os.link(lib, tmp_path / "other name.db")
     text = _watch(tmp_path, {"library": _entry(lib)})
     assert WORDS in (tmp_path / "other name.db").read_bytes()
-    assert "THE ERASE IS NOT COMPLETE" in text and "only in part" in text, text
+    assert "THE ERASE IS NOT COMPLETE" in text and "did not erase the library file" in text and "only in part" not in text, text
     assert WORDS in lib.read_bytes() and WORDS in (lib.parent / "library.db-wal").read_bytes(), "R1208 (5): kept, its logs with it"
     assert text.count("not erased, still at ") == 2 and "another name elsewhere on the disk" in text and "erased: " not in text, text
+
+
+@pytest.mark.skipif(not hasattr(os, "link") or os.name == "nt", reason="hard links (POSIX)")
+@pytest.mark.parametrize("form", ["plain", "keyed"])
+def test_the_page_never_promises_the_erase_of_one_with_another_name(tmp_path, lib, monkeypatch, form):
+    """The watcher never writes an unencrypted file it does not hold alone: the page says so before, and offers no box for it."""
+    monkeypatch.setattr("src.api.unlock.main_db_path", lambda **_k: lib)
+    monkeypatch.setattr("src.database.connect.last_open_of", lambda _i: form)
+    before = U._library_plan(str(tmp_path / "data"), wiping=True, broad=False, ticked=str(lib))
+    assert before["what"] == "erase", before
+    os.link(lib, tmp_path / "other name.db")
+    got = U._library_plan(str(tmp_path / "data"), wiping=True, broad=False, ticked=str(lib))
+    if form == "keyed":   # its salt is overwritten through any of its names
+        assert got["what"] == "erase"
+        return
+    assert (got["what"], got["why"], got["can_erase"]) == ("not_erased", "other_name", False), got
+    assert not any(erased for _f, erased in got["files"])
+    text = _watch(tmp_path, {"library": L.watcher_library(got)})
+    assert "another name elsewhere on the disk, so it was not erased" in text and WORDS in lib.read_bytes(), text
 
 
 @pytest.mark.parametrize("fails", ["library.db", "library.db-wal"])
