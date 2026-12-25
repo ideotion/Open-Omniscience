@@ -8378,6 +8378,7 @@ _LAW_RETURNS_IN = (
     # a day exactly as this app writes one, so no reader of the table meets a string it cannot parse
     " WHERE typeof(i.observed_at) = 'text' AND substr(i.observed_at, 1, 19) = datetime(substr(i.observed_at, 1, 19))"
     " AND (length(i.observed_at) = 19 OR substr(i.observed_at, 20) GLOB '.[0-9][0-9][0-9][0-9][0-9][0-9]')"
+    " AND substr(i.observed_at, 1, 4) > '0000' AND instr(i.observed_at, char(0)) = 0"
 )
 _LAW_RETURN_HELD = (
     "SELECT 1 FROM main.law_text_returns t WHERE t.document_id = ml.new AND t.observed_at = i.observed_at"
@@ -8398,7 +8399,9 @@ def _merge_law_text_returns(con, batch_id) -> DomainResult:
         " (SELECT f.id FROM temp.map_law_rev mf JOIN main.law_revisions f ON f.id = mf.new AND f.document_id = ml.new"
         "   WHERE mf.old = i.from_revision_id AND f.id <> r.id),"
         " CASE WHEN typeof(i.delta_bytes) = 'integer' THEN i.delta_bytes END,"
-        " CASE WHEN typeof(i.delta_bytes) = 'integer' THEN i.flag_reasons END"
+        # the reasons this app writes are a few short codes: bytes, or a text long enough to be anything else, are not kept
+        " CASE WHEN typeof(i.delta_bytes) = 'integer' AND typeof(i.flag_reasons) = 'text' AND length(i.flag_reasons) <= 500"
+        " AND instr(i.flag_reasons, char(0)) = 0 THEN i.flag_reasons END"
         + _LAW_RETURNS_IN + " AND NOT EXISTS (" + _LAW_RETURN_HELD + ")",
     )
     left_out = _count(con, "SELECT COUNT(*) FROM inc.law_text_returns") - out.new - out.duplicate

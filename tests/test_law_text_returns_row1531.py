@@ -216,6 +216,25 @@ def test_a_return_beats_a_text_dated_ahead_and_yields_to_one_read_later():
     assert not any(returned for *_x, returned in _days(rows, [_R(1, datetime(2026, 6, 15))]))
 
 
+def test_many_returns_are_placed_without_reading_every_version_for_each(monkeypatch):
+    """A small crafted backup held a law's page for half a minute: every return walked over every version, twice."""
+    from src.law import versions
+
+    reads = 0
+
+    class Counted(versions.VersionRow):
+        def __getattribute__(self, name):
+            nonlocal reads
+            reads += name == "sort_day"
+            return super().__getattribute__(name)
+
+    monkeypatch.setattr(versions, "VersionRow", Counted)
+    start, n = datetime(2026, 1, 1), 400
+    rows = [_V(i + 1, start + timedelta(minutes=2 * i)) for i in range(n)]
+    versions.effective_versions(rows, [_R(1, start + timedelta(minutes=2 * i + 1)) for i in range(n)])
+    assert reads < 60 * n
+
+
 def test_the_version_list_says_when_a_text_came_back(session):
     from src.law.versions import reader_payload
 
@@ -293,6 +312,8 @@ def test_a_made_up_backup_cannot_tie_a_return_to_another_law_or_an_unreadable_da
         (1, "yesterday", 1, None, 5, None),
         (1, "2026-02-31 00:00:00.000000", 1, None, 5, None),
         (1, "2026-02-01T00:00:00+00:00", 1, None, 5, None),
+        (1, "0000-01-01 00:00:00.000000", 1, None, 5, None),  # a year SQLite accepts and Python does not
+        (1, "2026-02-01 00:00:00\0x", 1, None, 5, None),
     ]
     for row in bad:
         _exec(staged, "INSERT INTO law_text_returns (document_id, observed_at, revision_id, from_revision_id, delta_bytes, flag_reasons)"
@@ -300,14 +321,19 @@ def test_a_made_up_backup_cannot_tie_a_return_to_another_law_or_an_unreadable_da
     # Kept, without what cannot be used: the text it left belongs to another law, and its size is not a number.
     _exec(staged, "INSERT INTO law_text_returns (document_id, observed_at, revision_id, from_revision_id, delta_bytes, flag_reasons)"
                   " VALUES (1, '2026-02-02 00:00:00.000000', 1, 60, 'many', 'large_removal')")
+    # Kept, without reasons that are not this app's short codes: bytes no page could print, and a text of any size.
+    for day, reasons in ((3, b"\xff"), (4, "x" * 501), (5, "a\0b"), (6, "large_removal")):
+        _exec(staged, "INSERT INTO law_text_returns (document_id, observed_at, revision_id, from_revision_id, delta_bytes, flag_reasons)"
+                      " VALUES (1, ?, 1, NULL, 5, ?)", f"2026-02-0{day} 00:00:00.000000", reasons)
     with _store(working)() as s:
         s.commit()
     _merge(staged, working)
     held = _q(working, "SELECT observed_at, from_revision_id, delta_bytes, flag_reasons FROM law_text_returns ORDER BY observed_at")
-    assert len(held) == 2 and held[0] == ("2026-02-02 00:00:00.000000", None, None, None)
+    assert len(held) == 6 and held[0] == ("2026-02-02 00:00:00.000000", None, None, None)
+    assert [h[3] for h in held[1:5]] == [None, None, None, "large_removal"]
     with _store(working)() as s:
         events = change_events()
-        assert s.query(events).filter(events.c.kind == RETURN).count() == 2
+        assert len(s.query(events).filter(events.c.kind == RETURN).all()) == 6
 
 
 def test_a_backup_from_before_the_table_still_restores(tmp_path):

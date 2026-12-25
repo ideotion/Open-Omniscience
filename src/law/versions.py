@@ -31,8 +31,10 @@ from __future__ import annotations
 
 import logging
 import re
+from bisect import bisect_right
 from dataclasses import dataclass
 from datetime import datetime
+from itertools import accumulate
 from typing import TYPE_CHECKING
 
 from src.database.models import LawDocument, LawRevision, LawRevisionSummary
@@ -107,15 +109,20 @@ def _returned_spans(placed: list[VersionRow], returns) -> list[VersionRow]:
     Never before a version already read by then, whatever date that one states (a text published ahead of its date and taken back
     was never in force after the return). A return that a version read LATER is dated on or before has no span of its own."""
     by_id = {v.revision_id: v for v in placed}
+    # Read in the order the texts were seen, so each return costs one search and not a walk over every version.
+    seen = sorted(placed, key=lambda v: v.observed_at or datetime.min)
+    moments = [v.observed_at or datetime.min for v in seen]
+    newest_before = list(accumulate((v.sort_day or "" for v in seen), max))
+    oldest_after = list(accumulate((v.sort_day or "" for v in reversed(seen)), min))[::-1]
     out = []
     for ret in returns:
         version, seen_at = by_id.get(ret.revision_id), ret.observed_at
         if version is None or seen_at is None:
             continue
         shown = seen_at.strftime("%Y-%m-%d")
-        read_before = [v.sort_day or "" for v in placed if (v.observed_at or datetime.min) <= seen_at]
-        day = max([shown, *read_before])
-        if any((v.sort_day or "") <= day for v in placed if v.observed_at is not None and v.observed_at > seen_at):
+        read_later = bisect_right(moments, seen_at)
+        day = max(shown, newest_before[read_later - 1]) if read_later else shown
+        if read_later < len(seen) and oldest_after[read_later] <= day:
             continue
         out.append(VersionRow(revision_id=version.revision_id, lane_key=version.lane_key, valid_from=shown, sort_day=day,
                               partial=False, dating="observed", observed_at=seen_at, returned=True))
