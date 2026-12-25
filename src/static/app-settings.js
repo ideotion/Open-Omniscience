@@ -2749,7 +2749,7 @@
       // #upd-msg is drawn through ooLive from what this check holds (it and updApply take it in turn), so each line
       // follows a language switch with no second check (row 367).
       ooLive(msg, () => "");
-      if (!await ensureOnline(t("Check GitHub for a newer version of the app"))) return;
+      if (!await ensureOnline(t("Check GitHub for a newer version of the app, and for that release's date when the version numbers are the same"))) return;
       ooLive(msg, () => t("Checking…"));
       try {
         _updCheck = await api("/api/system/update/check", { method: "POST" });
@@ -2767,8 +2767,11 @@
       _updPaintInstall(_updCheck.install);
       // Tags only (R760): with no published release there is nothing to update to, said as such and never "up to date" or anything offered instead.
       if (_updCheck.no_release) { ooLive(msg, () => t("No release has been published yet, so there is nothing to update to.")); return; }
+      // Row 1384: the release's own number is not the release: an install made before the tag says so, and one nothing can place says that.
+      if (_updCheck.same_version === "unknown") { ooLive(msg, () => t("This install has the same version number as the newest release, but the app could not check whether it is exactly that release. To get the newest code, run the installer again (git pull, then install.sh or install.ps1).")); return; }
       if (!_updCheck.update_available) { ooLive(msg, () => t("You are up to date.")); return; }
-      ooLive(msg, () => t("A newer version is available."));
+      if (_updCheck.same_version === "older") ooLive(msg, () => t("This install was made before the newest release was published. It has the same version number, but it lacks the release's last changes. You can update to the release."));
+      else ooLive(msg, () => t("A newer version is available."));
       if (go) go.hidden = !(_updCheck.install && _updCheck.install.can_apply);
     }
     async function updApply() {
