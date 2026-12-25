@@ -22,6 +22,12 @@ _PROBE = "tests/test_hang_watchdog.py::test_the_probe_returns_at_once_unless_ask
 
 _TEARDOWN_PROBE = "tests/test_hang_watchdog.py::test_the_probe_fails_and_then_hangs_in_teardown_when_asked"
 
+# The limit the child runs are given covers the probe's setup, call and teardown together. It was 3 s, and on a loaded macOS runner
+# the probe's setup alone ran past it (row 1211, run 50473394847: the watchdog fired inside pathlib before the probe reached its
+# sleep, so the report named the right test but not the line it hung on). 15 s still sits far under the probe's 120 s sleep and the
+# 110 s bound below, so the test that is caught is still the one that hangs, and a probe that returns still leaves the report empty.
+_PROBE_LIMIT_S = 15
+
 
 def test_the_probe_returns_at_once_unless_asked_to_hang():
     if os.environ.get("OO_HANG_PROBE") == "1":
@@ -42,7 +48,7 @@ def test_the_probe_fails_and_then_hangs_in_teardown_when_asked(_teardown_that_ha
 
 def _run_probe(tmp_path: Path, *, hang: bool, probe: str = _PROBE, mode: str = "1") -> tuple[subprocess.CompletedProcess[str], Path, float]:
     report = tmp_path / "hang.txt"
-    env = {**os.environ, "OO_TEST_HANG_LIMIT_S": "3", "OO_TEST_HANG_REPORT": str(report), "OO_HANG_PROBE": mode if hang else "0"}
+    env = {**os.environ, "OO_TEST_HANG_LIMIT_S": str(_PROBE_LIMIT_S), "OO_TEST_HANG_REPORT": str(report), "OO_HANG_PROBE": mode if hang else "0"}
     for key in ("PYTEST_XDIST_WORKER", "PYTEST_ADDOPTS", "OO_TEST_SLOW_S"):
         env.pop(key, None)
     started = time.monotonic()
@@ -58,7 +64,7 @@ def test_a_test_past_the_limit_ends_the_run_and_the_report_names_it_with_its_tra
     assert proc.returncode != 0, proc.stdout + proc.stderr
     text = report.read_text(encoding="utf-8")
     first = text.splitlines()[0]
-    assert first == f"Running (limit 3 s): {_PROBE}", text
+    assert first == f"Running (limit {_PROBE_LIMIT_S} s): {_PROBE}", text
     assert "Timeout (" in text, "the CI step tells a hang from a cap by this line, which faulthandler writes only when the limit fires"
     # The traceback reaches the line the test is stuck on, so the report says WHERE, not only which test.
     assert "test_hang_watchdog.py" in text and "test_the_probe_returns_at_once_unless_asked_to_hang" in text.split("\n", 1)[1], text
@@ -69,7 +75,7 @@ def test_a_test_that_fails_and_then_hangs_in_teardown_is_still_caught(tmp_path):
     """pytest's faulthandler plugin cancels the timer when a phase fails; the conftest re-arms it, or this hang would run to the cap."""
     proc, report, elapsed = _run_probe(tmp_path, hang=True, probe=_TEARDOWN_PROBE, mode="teardown")
     text = report.read_text(encoding="utf-8")
-    assert proc.returncode != 0 and "Timeout (" in text and text.startswith(f"Running (limit 3 s): {_TEARDOWN_PROBE}"), text
+    assert proc.returncode != 0 and "Timeout (" in text and text.startswith(f"Running (limit {_PROBE_LIMIT_S} s): {_TEARDOWN_PROBE}"), text
     assert elapsed < 110, f"the timer was not re-armed after the failure: {elapsed:.0f} s (the teardown sleeps 120 s)"
 
 
@@ -135,7 +141,7 @@ def _run_probe_in_workers(tmp_path: Path, mode: str) -> tuple[subprocess.Complet
     """Row 163: the portability legs run ``-n 4``; the controller takes the variables out of the environment, so they reach a worker only
     through ``workerinput``. Run the probe under ``-n 2`` and read what the WORKER wrote."""
     env = {
-        **os.environ, "OO_TEST_HANG_LIMIT_S": "3", "OO_TEST_HANG_REPORT": str(tmp_path / "hang.txt"),
+        **os.environ, "OO_TEST_HANG_LIMIT_S": str(_PROBE_LIMIT_S), "OO_TEST_HANG_REPORT": str(tmp_path / "hang.txt"),
         "OO_TEST_SLOW_S": "0.000001", "OO_TEST_SLOW_REPORT": str(tmp_path / "slow.txt"),
         "OO_TEST_FAIL_REPORT": str(tmp_path / "fail.txt"), "OO_HANG_PROBE": mode,
     }
@@ -169,4 +175,4 @@ def test_under_xdist_a_hang_ends_the_worker_and_its_file_names_the_test(tmp_path
     proc, folder = _run_probe_in_workers(tmp_path, "1")
     assert proc.returncode != 0, proc.stdout + proc.stderr
     hung = [text for text in _worker_files(folder, "hang.txt").values() if "Timeout (" in text]
-    assert len(hung) == 1 and hung[0].startswith(f"Running (limit 3 s): {_PROBE}"), _worker_files(folder, "hang.txt")
+    assert len(hung) == 1 and hung[0].startswith(f"Running (limit {_PROBE_LIMIT_S} s): {_PROBE}"), _worker_files(folder, "hang.txt")

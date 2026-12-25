@@ -353,12 +353,18 @@ def test_exports_beside_a_busy_standard_library_writer_lose_nothing_and_break_no
     assert not list(tmp_path.glob("custody_log.db.enc-*"))  # every refused or stopped export removed its copy
 
 
+_BUSY_ROWS = 400  # row 1102: the busy writer's working set (about 1.2 MB of row data)
+
+
 @pytest.mark.parametrize("rounds", [30])
 def test_the_private_copy_never_disturbs_a_busy_writer_of_the_other_library(tmp_path, rounds):
     """R1013 (iv), the read itself: a standard-library writer commits with no pause and checkpoints every few pages while the
     export reads the same file again and again. Since row 1020 the read is the standard library's own backup (it shares the
     writer's locks), so the writer never fails (with a sqlcipher3 read-only open that still rebuilt the -shm, it got
-    SQLITE_PROTOCOL), and the store stays whole with every committed row."""
+    SQLITE_PROTOCOL), and the store stays whole with every committed row.
+
+    Row 1102: the writer rewrites a fixed set of rows (same row size, same pace, no pause), so the store stays near 1 MB.
+    It used to grow without bound, and each round then exported a larger copy until a slow runner hit the 600 s limit."""
     import threading
 
     from sqlcipher3 import dbapi2 as sqc
@@ -367,7 +373,7 @@ def test_the_private_copy_never_disturbs_a_busy_writer_of_the_other_library(tmp_
     app = sqlite3.connect(str(src), check_same_thread=False)
     app.execute("PRAGMA journal_mode=WAL")
     app.execute("PRAGMA wal_autocheckpoint=5")
-    app.execute("CREATE TABLE notes(x TEXT)")
+    app.execute("CREATE TABLE notes(id INTEGER PRIMARY KEY, seq INTEGER NOT NULL, x TEXT)")
     app.commit()
     app.execute("PRAGMA wal_checkpoint(TRUNCATE)")  # the schema in the main file, as after encrypt_tool's drain
     committed = [0]
@@ -377,7 +383,10 @@ def test_the_private_copy_never_disturbs_a_busy_writer_of_the_other_library(tmp_
     def _write():
         while not done.is_set():
             try:
-                app.execute("INSERT INTO notes VALUES (hex(randomblob(1500)))")
+                n = committed[0]
+                app.execute(
+                    "INSERT OR REPLACE INTO notes VALUES (?, ?, hex(randomblob(1500)))", (n % _BUSY_ROWS, n + 1)
+                )
                 app.commit()
                 committed[0] += 1
             except Exception as exc:  # noqa: BLE001  # recorded for the assertion below
@@ -397,7 +406,8 @@ def test_the_private_copy_never_disturbs_a_busy_writer_of_the_other_library(tmp_
         thread.join(timeout=60)
     assert writer_errors == [], writer_errors[:5]
     assert app.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
-    assert app.execute("SELECT count(*) FROM notes").fetchone()[0] == committed[0]
+    count, last = app.execute("SELECT count(*), coalesce(max(seq), 0) FROM notes").fetchone()
+    assert (count, last) == (min(committed[0], _BUSY_ROWS), committed[0])
     app.close()
 
 

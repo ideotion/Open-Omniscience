@@ -553,11 +553,16 @@ def test_a_cancel_is_honoured_while_a_restore_holds_the_machine(queue, monkeypat
             return hold.is_set()
 
     gate = threading.Semaphore(0)
-    _use(monkeypatch, _FakeLlm(gate))
+    llm = _FakeLlm(gate)
+    _use(monkeypatch, llm)
     ids = _seed(4)
     eid = queue.enqueue({"op": "summarize", "model": "m", "article_ids": ids})["entry"]["id"]
     gate.release()
     assert _wait(lambda: _summaries(ids[0]) == 1)
+    # Row 1277: the hold goes on only once the worker is INSIDE the second generation (waiting on the gate), so it has
+    # already read the hold for that article and the hold catches it before the third. Put on any earlier, it could park
+    # the worker before the second article and the second summary below would never come (a race on scheduling order).
+    assert _wait(lambda: llm.in_flight == 1), "the second generation never started"
     monkeypatch.setattr("src.scheduler.runner.get_scheduler", lambda: _Sched())
     gate.release()
     assert _wait(lambda: _summaries(ids[1]) == 1)
