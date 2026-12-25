@@ -2194,6 +2194,8 @@ Os **números** oficiais não ficam aqui de jeito nenhum — eles são dados, po
     pasta não contém os arquivos do próprio app; é uma pasta de pacotes Python ou fica dentro de uma; contém, no seu nível
     superior, o `.dist-info` de um pacote instalado; contém a pasta de pacotes do Python que executa o app (sem contar o
     `.venv` do próprio app e o Python do instalador dele); ou é, ou contém, a sua pasta pessoal ou a raiz de uma unidade.
+    Se a sua biblioteca ou a sua pasta de dados estiver dentro desse `.venv` e não for apagada, todo o `.venv` é mantido
+    e o motivo é informado; `install.sh --uninstall` e `install.ps1 -Uninstall` fazem o mesmo.
     Um `.venv` que é um link só sai junto com a pasta do app, e como link. O virtualenv para o qual ele aponta nunca é
     removido através dele; quando esse virtualenv está dentro da pasta do app, e não na sua pasta de dados nem no seu
     armazenamento colunar, a pasta do app e o link são ambos mantidos.

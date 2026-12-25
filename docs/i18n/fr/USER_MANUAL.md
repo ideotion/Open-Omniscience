@@ -2316,6 +2316,8 @@ Les **chiffres** officiels ne sont pas du tout ici — ce sont des données, ils
     de paquets du Python qui exécute l’application (le propre `.venv` de l’application et le Python
     de son installateur mis à part) ; ou s’il est, ou contient, votre dossier personnel ou la racine
     d’un disque.
+    Si votre bibliothèque ou votre dossier de données se trouve dans ce `.venv` et n’est pas effacé, tout le `.venv`
+    est conservé et la raison vous est indiquée ; `install.sh --uninstall` et `install.ps1 -Uninstall` font de même.
     Un `.venv` qui est un lien n’est supprimé qu’avec le dossier de l’application, et en tant que
     lien. Le virtualenv vers lequel il pointe n’est jamais supprimé à travers lui ; quand ce
     virtualenv se trouve dans le dossier de l’application, et non dans votre dossier de données ou

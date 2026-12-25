@@ -2198,6 +2198,8 @@ dijelaskan di atas ([3.2](#32-kumpulkan-di-pengaturan--lanjutan--pengumpulan),
     `.dist-info` milik paket terpasang di tingkat teratasnya; berisi folder paket milik Python yang menjalankan aplikasi
     (di luar `.venv` milik aplikasi sendiri dan Python dari pemasangnya); atau adalah, atau berisi, folder rumah Anda atau
     akar sebuah drive.
+    Jika pustaka atau folder data Anda berada di dalam `.venv` itu dan tidak sedang dihapus, seluruh `.venv` dipertahankan
+    dan Anda diberi tahu alasannya; `install.sh --uninstall` dan `install.ps1 -Uninstall` melakukan hal yang sama.
     `.venv` yang berupa tautan hanya dihapus bersama folder aplikasi, sebagai tautan. Virtualenv yang ditunjuknya tidak
     pernah dihapus melalui tautan itu; bila virtualenv itu berada di dalam folder aplikasi, dan tidak di dalam folder data
     atau penyimpanan kolom Anda, folder aplikasi dan tautan itu sama-sama dipertahankan.

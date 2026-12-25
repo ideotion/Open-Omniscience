@@ -49,8 +49,8 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
   (`audit/duckduckgo.log`), the words of errors over text sent to the keyword tools (`audit/api.keyword.log`,
   `audit/api.log`), and a tracked Wikipedia page's title and the data folder's path (`audit/api.log`). These files are
   not encrypted. The panic wipe removes them from 0.7.0 on (row 1238), not before; to remove them yourself, close the
-  app and delete the log files in its `audit` folder. The words stay in the old logs until 0.8, which rewrites past
-  lines without them. Affected: 0.2.0 to 0.7.0.
+  app and delete the log files in its `audit` folder. The words stay in the old logs until 0.7.1, which rewrites
+  past lines without them. Affected: 0.2.0 to 0.7.0.
 - **Changes in tracked laws that are not listed** (R1136): a change that keeps the size of a law's text (say, one year
   replaced by another) is left out of the lists of changes, and a version recorded by an earlier release is not
   recognised as having only moved text. Compare the two versions in the reader to see such a change.

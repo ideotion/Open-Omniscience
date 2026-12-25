@@ -2201,6 +2201,8 @@ Official **figures** are not here at all — they are data, so they live under
     not hold the app's own files; is, or sits inside, a Python packages folder; holds an installed package's
     `.dist-info` at its top; holds the packages folder of the Python running the app (its own `.venv` and its
     installer's Python aside); or is, or holds, your home folder or a drive's root.
+    If your library or data folder is inside that `.venv` and is not being erased, the whole `.venv` is kept and you
+    are told why; `install.sh --uninstall` and `install.ps1 -Uninstall` do the same.
     A `.venv` that is a link goes only with the app folder, as a link. The virtualenv it points to is never removed
     through it; when that virtualenv is inside the app folder, and not in your data folder or columnar store, the app
     folder and the link are both kept.

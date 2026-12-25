@@ -2217,6 +2217,8 @@ Amtliche **Zahlen** stehen hier überhaupt nicht — sie sind Daten und liegen d
     dem die App läuft (abgesehen vom eigenen `.venv` der App und vom Python ihres
     Installationsprogramms); oder dass er Ihr Benutzerordner oder das Stammverzeichnis eines
     Laufwerks ist oder eines davon enthält.
+    Liegt Ihre Bibliothek oder Ihr Datenordner in diesem `.venv` und wird nicht gelöscht, bleibt das ganze `.venv`
+    erhalten, und Ihnen wird der Grund genannt; `install.sh --uninstall` und `install.ps1 -Uninstall` verhalten sich ebenso.
     Ein `.venv`, das ein Link ist, wird nur zusammen mit dem App-Ordner entfernt, und zwar als Link.
     Die virtuelle Umgebung, auf die er zeigt, wird nie über ihn entfernt; liegt sie innerhalb des
     App-Ordners und nicht in Ihrem Datenordner oder Spaltenspeicher, bleiben der App-Ordner und der

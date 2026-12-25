@@ -2231,6 +2231,8 @@ Las **cifras** oficiales no están aquí en absoluto: son datos, así que viven 
     su nivel superior el `.dist-info` de un paquete instalado; contiene la carpeta de paquetes del
     Python que ejecuta la aplicación (sin contar el `.venv` propio de la aplicación ni el Python de
     su instalador); o es, o contiene, su carpeta personal o la raíz de una unidad.
+    Si su biblioteca o su carpeta de datos está dentro de ese `.venv` y no se va a borrar, se conserva todo el `.venv`
+    y se le explica el motivo; `install.sh --uninstall` e `install.ps1 -Uninstall` hacen lo mismo.
     Un `.venv` que es un enlace solo se elimina junto con la carpeta de la aplicación, y como
     enlace. El entorno virtual al que apunta nunca se elimina a través de él; cuando ese entorno
     virtual está dentro de la carpeta de la aplicación, y no en su carpeta de datos ni en su almacén
