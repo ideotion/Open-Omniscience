@@ -866,6 +866,9 @@ def _stop_jobs_before_restart() -> None:
 def _restart_after_reconnect() -> None:
     def _go() -> None:
         time.sleep(1.5)   # let the overlay read "restarting" first
+        from src.api import control_lane
+
+        control_lane.finish_wipes()  # row 1358: the restart replaces this process, and an emergency wipe under way with it
         _stop_jobs_before_restart()
         _reap()
         try:

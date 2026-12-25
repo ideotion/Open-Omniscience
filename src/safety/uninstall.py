@@ -2819,6 +2819,10 @@ def request_uninstall(*, confirm: bool, remove_folder: bool = False, wipe_data: 
     """
     if not confirm:
         raise PermissionError("request_uninstall requires confirm=True")
+    from src.safety import wipe_marker
+
+    if (pid := wipe_marker.under_way()) is not None:  # row 1358: the watcher stops this server, and would cut the wipe
+        raise wipe_marker.WipeRunning(pid)
     plan = plan_uninstall(src_dir, remove_folder=remove_folder, wipe_data=wipe_data)
     if passes is not None:
         plan["passes"] = passes  # honored by the watcher only when data is wiped

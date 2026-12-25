@@ -13,6 +13,7 @@ import signal
 import socket
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -29,6 +30,7 @@ from src.api.unlock import (
 )
 from src.safety import crypto_erase, panic, wipe_marker
 from src.safety.data_scope import APP_FILES
+from src.safety.process_owner import own_mark
 
 _ROOT = Path(__file__).resolve().parents[1]
 NAME = wipe_marker.MARKER_NAME
@@ -36,10 +38,13 @@ NAME = wipe_marker.MARKER_NAME
 # -- the file ---------------------------------------------------------------------------------------------------------
 
 
-def test_the_file_says_nothing_but_that_a_wipe_began(tmp_path):
+def test_the_file_says_that_a_wipe_began_and_which_process_wipes_and_nothing_else(tmp_path):
     assert not wipe_marker.on_disk(tmp_path)
     assert wipe_marker.write(tmp_path) and wipe_marker.write(tmp_path)
-    assert json.loads((tmp_path / NAME).read_text(encoding="utf-8")) == {"v": 1} and [p.name for p in tmp_path.iterdir()] == [NAME]
+    said = json.loads((tmp_path / NAME).read_text(encoding="utf-8"))
+    assert said == {"v": 1, "by": own_mark()} and "host" not in said["by"] and [p.name for p in tmp_path.iterdir()] == [NAME]
+    longest = wipe_marker._content(deleted=True, unknown=True)
+    assert len(longest) + 40 < wipe_marker._MAX_BYTES, "larger numbers fit too"
     assert wipe_marker.on_disk(tmp_path)
     (tmp_path / NAME).write_bytes(b"")  # cut while it was written
     assert wipe_marker.on_disk(tmp_path)
@@ -69,7 +74,7 @@ def test_a_link_a_folder_or_a_large_file_of_that_name_is_not_one(tmp_path):
 
 def test_it_is_one_of_the_app_s_own_files_and_no_backup_names_it():
     assert NAME in APP_FILES  # so a wipe or an uninstall of a shared folder takes it too
-    for p in (_ROOT / "src" / "backup").rglob("*.py"):
+    for p in (p for p in (_ROOT / "src" / "backup").rglob("*.py") if p.name != "country_migration.py"):  # which makes no backup file of the folder, and refuses beside it
         assert NAME not in p.read_text(encoding="utf-8") and "wipe_marker" not in p.read_text(encoding="utf-8"), p
 
 
@@ -122,7 +127,7 @@ def test_what_has_its_name_already_is_replaced_and_never_written_through(tmp_pat
     except OSError:
         pytest.skip("no links here")
     assert wipe_marker.write(base) and wipe_marker.on_disk(base)
-    assert other.read_text(encoding="utf-8") == "mine" and (base / NAME).read_bytes() == b'{"v": 1}'
+    assert other.read_text(encoding="utf-8") == "mine" and json.loads((base / NAME).read_bytes())["v"] == 1
 
 
 def _plain_library(tmp_path: Path, monkeypatch) -> Path:
@@ -156,12 +161,40 @@ def test_a_wipe_cut_while_it_overwrites_the_deleted_library_is_asked_about_and_n
         panic.panic_wipe(base, confirm=True)
     assert seen == [([NAME], "plain")]
     assert wipe_marker.on_disk(base) and wipe_marker.says_deleted(base)
+    assert "by" not in json.loads((base / NAME).read_bytes()), "nobody wipes any more: the next start asks, and waits for nobody"
 
     monkeypatch.setattr(crypto_erase, "_rewrite_plain", real)
     report = panic.panic_wipe(base, confirm=True)  # "Finish the wipe"
     assert (report["plaintext_store"]["state"], report["plaintext_store"]["deleted"]) == ("first_page", True)
     assert any("not overwritten" in line for line in crypto_erase.plaintext_store_sentences(report))
     assert not base.exists()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="as above")
+def test_a_second_press_while_the_first_still_overwrites_leaves_the_first_ones_file(tmp_path, monkeypatch):
+    """The second erase takes the folder away, and that file with it: a power cut would then be asked about by nobody."""
+    base = _plain_library(tmp_path, monkeypatch)
+    real, seen, second = crypto_erase._rewrite_plain, [], []
+
+    def pressed_again(rec, **k):
+        if second:
+            return real(rec, **k)
+        second.append(threading.Thread(target=lambda: seen.append(panic.panic_wipe(base, confirm=True))))
+        real_erase, erased = crypto_erase.quick_crypto_erase, threading.Event()
+        monkeypatch.setattr(crypto_erase, "quick_crypto_erase", lambda **kw: (real_erase(**kw), erased.set())[0])
+        second[0].start()
+        until = time.monotonic() + 20
+        while not (erased.is_set() and wipe_marker._OVERWRITES == 2) and time.monotonic() < until:
+            time.sleep(0.02)
+        seen.append((erased.is_set(), wipe_marker.says_deleted(base)))
+        return real(rec, **k)
+
+    monkeypatch.setattr(crypto_erase, "_rewrite_plain", pressed_again)
+    report = panic.panic_wipe(base, confirm=True)
+    second[0].join(60)
+    assert seen[0] == (True, "plain")
+    assert seen[1]["plaintext_store"]["state"] == "first_page", "and the second never says that the library is overwritten"
+    assert report["plaintext_store"]["state"] == "overwritten" and not base.exists()
 
 
 @pytest.mark.skipif(os.name == "nt", reason="as above")
@@ -316,6 +349,17 @@ with TestClient(app, base_url=B) as c:
     if action == "unlock":
         r = c.post("/api/system/unlock", headers=here, json={"passphrase": os.environ["TRIED"]})
         out["answer"], out["after"] = r.status_code, state()
+    if action == "wait":
+        r = c.get("/api/system/lock-state").json()
+        out["wipe"] = [r["wipe"], r["wipe_pid"]]
+        out["answers"] = [c.post(p, headers=here, json=j).json() for p, j in ((keep, None), ("/api/safety/panic/confirmed", None),
+            ("/api/safety/uninstall", {"confirm": True, "mode": "secure"}), ("/api/legal/decline", {"confirm": True, "word": "UNINSTALL"}),
+            ("/api/system/unlock", {"passphrase": "x"}))]
+        out["there"] = (data / wipe_marker.MARKER_NAME).exists()
+        import psutil
+        out["runs"] = psutil.pid_exists(int(os.environ["AT_IT"]))
+        (data / wipe_marker.MARKER_NAME).unlink()  # it has ended
+        out["then"] = [c.get("/api/system/lock-state").json()["wipe"], c.post(keep, headers=here).status_code, c.get("/api/articles").status_code]
     if action == "keep":
         r = c.post(keep, headers=here)
         out["answer"], out["after"] = r.status_code, state()
@@ -326,6 +370,8 @@ with TestClient(app, base_url=B) as c:
         r = c.post("/api/safety/panic/confirmed", headers=here)
         out["answer"], out["after"] = r.status_code, state()
         out["articles_after"] = c.get("/api/articles").status_code
+        out["wipe"] = c.get("/api/system/lock-state").json()["wipe"]
+        out["kept"] = c.post(keep, headers=here).status_code
 print("RESULT " + json.dumps(out))
 """
 
@@ -361,6 +407,7 @@ def test_a_start_that_finds_it_opens_nothing_and_either_answer_ends_the_question
     done = _start(tmp_path, "finish", **plain)
     assert (done["state"], done["answer"]) == ("wipe-unfinished", 200)
     assert (done["after"], done["articles_after"]) == ("wipe-unfinished", 503), "the wiped app opens nothing any more"
+    assert (done["wipe"], done["kept"]) == ("ended", 409), "and asks nothing any more"
     left = [p for p in (tmp_path / "data").rglob("*") if p.is_file()] if (tmp_path / "data").exists() else []
     assert left == []
 
@@ -513,6 +560,65 @@ def test_the_question_and_its_two_answers_are_on_the_locked_page_and_nothing_pre
     view = html[html.index('<div id="view-wipe-unfinished"'):html.index('<div id="view-create"')]
     assert "An emergency wipe did not finish. Finish it?" in view and 'class="hidden"' in view
     assert 'id="wu-finish"' in view and 'id="wu-keep"' in view
+    ask = view[view.index('<div id="wu-ask">'):view.index('<div id="wu-told"')]
+    assert 'id="wu-finish"' in ask and 'id="wu-keep"' in ask, "hidden with the question while a wipe still runs, and once it has ended"
     js = (_ROOT / "src/static/unlock.js").read_text(encoding="utf-8")
     assert js.count("wipeFinish(") == 2 and js.count("wipeKeep(") == 2 and js.count("lockPanic(") == 3  # each defined once and called from its own click; the question's goes through the wipe's own confirmations
     assert js.index('s.state === "wipe-unfinished"') < js.index('s.state === "fresh"')
+
+
+@pytest.mark.skipif(not __import__("shutil").which("node"), reason="node is not installed")
+def test_the_page_shows_the_question_only_when_nothing_erases_and_follows_the_wipe_to_its_end():
+    from tests.test_wipe_while_locked_row1034 import function_source, node_file
+
+    js = (_ROOT / "src/static/unlock.js").read_text(encoding="utf-8")
+    prog = """
+const els = {}; const $ = (id) => els[id] ||= { textContent: "", hidden: false, classList: { toggle(_c, on) { els[id].hidden = on; } } };
+const t = (s) => s, tfl = (s, v) => s.replace("{pid}", v.pid);
+let polls = 0, tick = null, reloaded = 0, answer = null; let _wipePoll = null;
+const setInterval = (fn) => { polls += 1; tick = fn; return 7; }, clearInterval = () => { tick = null; };
+const fetch = async () => ({ json: async () => answer }), location = { reload() { reloaded += 1; } };
+async """ + function_source(js, "wipePhase").removeprefix("async ") + """
+const shown = () => [$("wu-ask").hidden, $("wu-told").hidden, $("wu-told-head").textContent, $("wu-told-line").textContent, !!tick, polls];
+(async () => {
+  const out = [], S = (wipe, pid) => ({ state: "wipe-unfinished", wipe, wipe_pid: pid });
+  await wipePhase(S("asked", null)); out.push(shown());
+  await wipePhase(S("running", 41)); out.push(shown());
+  answer = S("ended", null); tick(); await new Promise((r) => setImmediate(r)); await new Promise((r) => setImmediate(r)); out.push(shown());
+  answer = S("asked", null); await wipePhase(); out.push(shown());  // it was cut after all
+  answer = { state: "locked" }; await wipePhase(); out.push(reloaded);
+  process.stdout.write(JSON.stringify(out));
+})();
+"""
+    run = subprocess.run(["node", node_file(prog)], capture_output=True, text=True, timeout=60, check=True, encoding="utf-8")
+    asked, running, ended, cut, reloaded = json.loads(run.stdout)
+    assert asked[:2] == [False, True] and asked[4] is False
+    assert running == [True, False, "An emergency wipe is still running.",
+                       "Process 41 of the app is still erasing. Nothing has been opened here. This page changes when the wipe has ended.", True, 1]
+    assert ended == [True, False, "The emergency wipe has ended.", "Close this app and start it again to use it.", True, 1]
+    assert cut[:2] == [False, True] and cut[4] is False and reloaded == 1
+
+
+def test_the_terminal_panel_says_which_of_the_three_it_is():
+    from src.tui import panel
+
+    def said(wipe: str) -> str:
+        return panel._lock_text(panel.Snapshot(lock_state="wipe-unfinished", wipe=wipe))[0]
+
+    assert said("running") == "An emergency wipe is still running."
+    assert said("ended") == "The emergency wipe has ended. Close this app and start it again to use it."
+    assert said("asked") == said("") == "Waiting for an answer in the UI: an emergency wipe did not finish. Nothing is open until then."
+
+
+def test_a_drive_that_comes_back_during_a_wipe_restarts_the_app_after_it(monkeypatch):
+    from src.safety import data_volume
+
+    done: list[str] = []
+    ended = threading.Event()
+    monkeypatch.setattr(data_volume.time, "sleep", lambda s: None)
+    monkeypatch.setattr(control_lane, "finish_wipes", lambda: done.append("the wipe"))
+    monkeypatch.setattr(data_volume, "_stop_jobs_before_restart", lambda: done.append("jobs"))
+    monkeypatch.setattr(data_volume, "_reap", lambda: None)
+    monkeypatch.setattr(data_volume, "_restart_process", lambda: (done.append("restart"), ended.set()))
+    data_volume._restart_after_reconnect()
+    assert ended.wait(20) and done == ["the wipe", "jobs", "restart"]

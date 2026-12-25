@@ -65,7 +65,7 @@ APP_FILES: frozenset[str] = frozenset({
     "import-safety-copies.json",
     # Row 1021 (R1062): a request to encrypt the library at the next start, {"v":1} only (src/database/encrypt_at_start.py)
     "encrypt-at-next-start.json",
-    # Row 1358: an emergency wipe has begun and has not finished, {"v": 1} only (src/safety/wipe_marker.py)
+    # Row 1358: an emergency wipe has begun and has not finished, and which process wipes (src/safety/wipe_marker.py)
     "oo-wipe-unfinished.json",
     # Row 619 (R907): the lock file one restore at a time holds open in src/backup (its existence means nothing)
     "restore.lock",

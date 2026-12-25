@@ -9,7 +9,8 @@ hard kill still ends it in the middle, and what is left (page files, logs, copie
 "An emergency wipe did not finish. Finish it?", with the wipe's own confirmations, or goes on with what is left, which removes the file.
 
 It is a QUESTION and never an order: anyone who can write into the folder, or who hands over a prepared one, can put such a file there. Nothing is ever erased because
-of it alone. It says ``{"v": 1}``: no time, no name. No backup carries it (backups take named files only).
+of it alone. It names the process that wipes (its number and its start, :mod:`src.safety.process_owner`), no person and no folder: a start that finds it while that
+process still erases asks nothing and waits (:func:`elsewhere`). No backup carries it (backups take named files only).
 
 It is not flushed to the disk by itself: nothing may stand between the press and the first destroyed key. The key overwrites that follow are flushed, and on the usual
 file systems its creation goes with them.
@@ -22,20 +23,61 @@ import json
 import os
 import stat
 import threading
+from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
+from src.safety.process_owner import is_alive, own_mark
 from src.utils.drive_flush import drive_flush
 
 MARKER_NAME = "oo-wipe-unfinished.json"
-_CONTENT = b'{"v": 1}'
-_DELETED = b'{"v": 1, "deleted": true}'
-#: The same of a library whose encryption could not be told, so that finishing says that and never "unencrypted".
-_DELETED_UNKNOWN = b'{"v": 1, "deleted": true, "form": "unknown"}'
 #: Anything larger is not one of ours.
 _MAX_BYTES = 256
 
 _LOCK = threading.Lock()
 _ASKED: bool | None = None  # read once per process, at the first look (the boot's own lock-state read)
+_HERE = 0  # wipes under way in this process: a second press runs beside a first one that still overwrites
+_OVERWRITES = 0  # deleted libraries this process still overwrites
+_MADE = False  # one of them had to make the folder again for the file
+_SEEN_RUNNING = False  # this start found the wipe of another process under way
+_ENDED_HERE = False  # a wipe of this process took the file away
+
+
+class WipeRunning(RuntimeError):
+    """Another process is erasing this folder: nothing was done, and nothing cuts it."""
+
+    def __init__(self, pid: int) -> None:
+        self.pid = pid
+        super().__init__(STILL_RUNNING)
+
+
+STILL_RUNNING = "An emergency wipe is still running, so nothing was done. Try again when it has ended."
+HAS_ENDED = "The emergency wipe has ended."
+START_AGAIN = "Close this app and start it again to use it."
+#: The command line's words for a file no running wipe holds.
+NOT_FINISHED = "An emergency wipe did not finish: open the app to finish it, or to keep what is left."
+
+
+def _content(*, deleted: bool, unknown: bool, mine: bool = True) -> bytes:
+    """``deleted``: the library is gone and its overwrite goes on. ``unknown``: its encryption could not be told, so that finishing says that and never "unencrypted".
+    ``mine``: this process wipes now."""
+    said: dict[str, Any] = {"v": 1}
+    if deleted:
+        said["deleted"] = True
+        if unknown:
+            said["form"] = "unknown"
+    if mine and (mark := own_mark()):
+        said["by"] = mark
+    return json.dumps(said).encode()
+
+
+def _read(base: Path) -> dict[str, Any]:
+    """What the file says; ``{}`` for none, and for one that says nothing (a cut can leave it empty)."""
+    try:
+        got = json.loads((base / MARKER_NAME).read_bytes()[:_MAX_BYTES]) if on_disk(base) else None
+    except (OSError, ValueError, RecursionError):
+        return {}
+    return got if isinstance(got, dict) else {}
 
 
 def write(base: Path, *, deleted: bool = False, unknown: bool = False) -> bool:
@@ -48,7 +90,7 @@ def write(base: Path, *, deleted: bool = False, unknown: bool = False) -> bool:
         p.unlink(missing_ok=True)
         fd = os.open(p, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0), 0o600)
         try:
-            os.write(fd, (_DELETED_UNKNOWN if unknown else _DELETED) if deleted else _CONTENT)
+            os.write(fd, _content(deleted=deleted, unknown=unknown))
         finally:
             os.close(fd)
     except OSError:
@@ -59,25 +101,78 @@ def write(base: Path, *, deleted: bool = False, unknown: bool = False) -> bool:
 def says_deleted(base: Path) -> str | None:
     """``"plain"`` when the file in ``base`` was left by a wipe that had deleted an unencrypted library and was still overwriting it, ``"unknown"`` when that library's
     encryption could not be told, else ``None``."""
-    if not on_disk(base):
+    got = _read(base)
+    return None if got.get("deleted") is not True else "unknown" if got.get("form") == "unknown" else "plain"
+
+
+def elsewhere(base: Path | None = None) -> int | None:
+    """The number of ANOTHER process of this app that is erasing ``base`` now, from the file it left there; else ``None``. The file alone is no proof (anyone who can write
+    into the folder can write one, and no such file may hold up a wipe): that very process must be running, started as this app."""
+    global _SEEN_RUNNING
+    if base is None:
+        from src.paths import data_dir_path
+
+        base = data_dir_path()
+    by = _read(base).get("by")
+    if not isinstance(by, dict) or not is_alive(by):
         return None
+    from src.safety.other_servers import is_this_app
+
+    if not is_this_app(int(by["pid"])):
+        return None
+    _SEEN_RUNNING = True
+    return int(by["pid"])
+
+
+def under_way() -> int | None:
+    """The number of the process that is erasing the app's data folder now, this one or another; else ``None``."""
+    return os.getpid() if _HERE else elsewhere()
+
+
+def ended() -> bool:
+    """Whether the wipe this start found, or waited for, has ended since: there is nothing left to ask."""
+    return (_SEEN_RUNNING or _ENDED_HERE) and not on_disk()
+
+
+@contextlib.contextmanager
+def wiping_here(base: Path) -> Iterator[None]:
+    """A wipe of ``base`` runs in this process. When the last one ends and the file is still there (it failed, or the file could not be removed), it stops naming this
+    process, so the next start asks instead of waiting."""
+    global _HERE, _ENDED_HERE, _MADE, _OVERWRITES
+    with _LOCK:
+        _HERE += 1
     try:
-        got = json.loads((base / MARKER_NAME).read_bytes()[:_MAX_BYTES])
-        return None if got.get("deleted") is not True else "unknown" if got.get("form") == "unknown" else "plain"
-    except (OSError, ValueError, RecursionError, AttributeError):
-        return None
+        yield
+    finally:
+        with _LOCK:
+            _HERE -= 1
+            if last := not _HERE:
+                _OVERWRITES, _MADE = 0, False  # one that an exception ended goes on no more
+        if last:
+            from src.paths import erase_owned
+            from src.safety.other_servers import is_this_process
+
+            got = _read(base)
+            if is_this_process(got.get("by")):
+                with erase_owned():  # the latch refuses every other write into the wiped folder
+                    _in_place(base, None, _content(deleted=got.get("deleted") is True, unknown=got.get("form") == "unknown", mine=False))
+            _ENDED_HERE = _ENDED_HERE or not on_disk(base)
 
 
 def library_deleted(folder: str | Path, dfd: int | None = None, *, unknown: bool = False) -> None:
     """The library, not known to be encrypted, that was in ``folder`` has just lost its name there: the file, when this wipe left one beside it, says so from now on, in place. Never raises."""
+    _in_place(folder, dfd, _content(deleted=True, unknown=unknown))
+
+
+def _in_place(folder: str | Path, dfd: int | None, said: bytes) -> None:
     try:
         flags = os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
         fd = os.open(Path(folder) / MARKER_NAME, flags) if dfd is None else os.open(MARKER_NAME, flags, dir_fd=dfd)
         try:
             st = os.fstat(fd)
             if stat.S_ISREG(st.st_mode) and st.st_nlink == 1 and st.st_size <= _MAX_BYTES:  # anything else is not the one this wipe wrote
-                os.write(fd, _DELETED_UNKNOWN if unknown else _DELETED)
-                os.ftruncate(fd, len(_DELETED_UNKNOWN if unknown else _DELETED))
+                os.write(fd, said)
+                os.ftruncate(fd, len(said))
                 os.fsync(fd)
                 drive_flush(fd)
         finally:
@@ -90,6 +185,9 @@ def overwriting(base: Path, *, unknown: bool = False) -> bool:
     """A deleted library is still to be overwritten: the file is there again, on the disk before this returns, and the folder with it when the wipe had removed that (what
     is returned, for :func:`overwritten`). Left by an exception or a cut, both stay and the next start asks. Not covered: a cut in the milliseconds between the erase's own
     removal of the file, its last step, and this."""
+    global _OVERWRITES
+    with _LOCK:
+        _OVERWRITES += 1
     made = False
     with contextlib.suppress(OSError):
         os.mkdir(base, 0o700)
@@ -107,11 +205,23 @@ def overwriting(base: Path, *, unknown: bool = False) -> bool:
 
 
 def overwritten(base: Path, made: bool) -> None:
-    """The other end of :func:`overwriting`."""
+    """The other end of :func:`overwriting`. While another one goes on (a second wipe pressed meanwhile), or was left by an exception, the file stays for it."""
+    global _OVERWRITES, _MADE
+    with _LOCK:
+        _OVERWRITES -= 1
+        _MADE = _MADE or made
+        if _OVERWRITES:
+            return  # with the folder, whichever of them made it
+        made, _MADE = _MADE, False
     remove(base)
     if made:
         with contextlib.suppress(OSError):
             os.rmdir(base)
+
+
+def still_overwriting() -> bool:
+    """Whether this process still overwrites a library that is deleted: a second wipe, whose erase takes the file away, puts it back for the first."""
+    return _OVERWRITES > 0
 
 
 def remove(base: Path, dfd: int | None = None) -> bool:
@@ -146,7 +256,9 @@ def asked() -> bool:
     if _ASKED is None:
         with _LOCK:
             if _ASKED is None:
-                _ASKED = on_disk()
+                if found := on_disk():
+                    elsewhere()  # whether it still runs is seen now: it can end before the page asks
+                _ASKED = found
     return _ASKED
 
 

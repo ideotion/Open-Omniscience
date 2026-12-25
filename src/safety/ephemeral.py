@@ -87,7 +87,7 @@ def _make() -> tuple[Path, bool]:
     (root / "data").mkdir(mode=0o700)
     (root / "data" / _TEMPORARY).mkdir(mode=0o700)
     (root / "logs").mkdir(mode=0o700)
-    (root / MARK).write_text(json.dumps({"v": 1, "launcher": owner_record()}), encoding="utf-8")
+    (root / MARK).write_text(json.dumps({"v": 1, "launcher": {k: v for k, v in owner_record().items() if k != "host"}}), encoding="utf-8")
     return root, memory is not None
 
 
@@ -181,7 +181,8 @@ def _remove(root: Path) -> None:
 
 
 def sweep() -> list[tuple[Path, list[str]]]:
-    """Erase what earlier sessions left: only a folder of this user's with the mark, whose launcher and servers are provably gone."""
+    """Erase what earlier sessions left: only a folder of this user's with the mark, whose launcher and servers are provably gone. One that cannot be told is left and
+    named; one that runs is neither."""
     from src.safety import other_servers
     from src.safety.process_owner import machine_tag, record_state
 
@@ -192,8 +193,12 @@ def sweep() -> list[tuple[Path, list[str]]]:
         except OSError:
             continue
         for root in found:
-            if _is_ours(root) and (launcher := _launcher_of(root)) is not None and record_state(launcher, machine=machine_tag()) == "dead" and not other_servers.any_left(root / "data"):
+            if not _is_ours(root) or (launcher := _launcher_of(root)) is None or (state := record_state(launcher, machine=machine_tag())) == "alive":
+                continue
+            if state == "dead" and not other_servers.any_left(root / "data"):
                 done.append((root, erase(root)))
+            elif state == "unknown" and not other_servers.is_this_process(launcher):  # this session's own
+                done.append((root, [f"it cannot be told whether it still runs, so {root} was left as it is"]))
     return done
 
 

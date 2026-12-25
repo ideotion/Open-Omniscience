@@ -2586,7 +2586,9 @@ def _mentions_by_country(session) -> list[tuple[str | None, int]]:
     every = session.query(KeywordMentionRead.country, func.count()).group_by(KeywordMentionRead.country)
     if len(left_out) > _LEFT_OUT_APART_MAX:
         return [(cc, int(n)) for cc, n in every.filter(not_counted(KeywordMentionRead.article_id))]
-    counts = {cc: int(n) for cc, n in every}
+    counts: dict[str | None, int] = {}
+    for cc, n in every:  # grouped by what is stored, read back in one form: two spellings of a country are two rows of it
+        counts[cc] = counts.get(cc, 0) + int(n)
     for chunk in _chunked(left_out):
         for cc, n in every.filter(KeywordMentionRead.article_id.in_(chunk)):
             counts[cc] = counts.get(cc, 0) - int(n)
@@ -2633,9 +2635,10 @@ def source_country_counts(session) -> dict:
             "sentiment": round(float(tone), 3) if tone is not None else None,
             "sentiment_n": int(tone_n or 0),
         }
-    kws: dict[str, int] = {
-        (cc or "").strip().lower(): int(n or 0) for cc, n in kw_rows
-    }
+    kws: dict[str, int] = {}
+    for cc, n in kw_rows:  # one country, however it is spelled
+        code = (cc or "").strip().lower()
+        kws[code] = kws.get(code, 0) + int(n or 0)
     # Per-LANGUAGE breakdown of the UNLOCATED articles (source has no country) — the
     # donut for the Library world map (field remark 10: "all 'no country' articles shown
     # with a circular graph with per-language quantity"). Shared with the D4 map serve so

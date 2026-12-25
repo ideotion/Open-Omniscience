@@ -5730,8 +5730,15 @@ def _panic_cli(*, force: bool, one_of_both: bool = False) -> None:
     )
     from src.safety.data_scope import in_use_not_there, named_places, stores_in
     from src.safety.other_servers import left_sentence
+    from src.safety.wipe_marker import WipeRunning, elsewhere
+
+    def refused(pid: int) -> None:
+        print(f"NOTHING WAS DONE: an emergency wipe of this data folder is still running (process {pid}). Run this again when that process has ended.")
+        sys.exit(3)
 
     target = data_dir_path()  # named, never made or checked: data_dir() raises when the marked drive is not there (R809)
+    if (at_it := elsewhere(target)) is not None:
+        refused(at_it)
     from src.api import _panic_precheck
 
     was_there = _panic_precheck.target_was_there  # an unmarked drive that is not connected: what is erased elsewhere is never "wiped" for it
@@ -5759,7 +5766,10 @@ def _panic_cli(*, force: bool, one_of_both: bool = False) -> None:
     main_db = _main_db_file()
     # R818 (a): said as the body rewrite of an unencrypted main database starts; information only, nothing to answer.
     crypto_erase.plain_rewrite_notice = lambda: print(crypto_erase.plain_notice_now, flush=True)
-    report = panic_wipe(confirm=True)
+    try:
+        report = panic_wipe(confirm=True)
+    except WipeRunning as exc:
+        refused(exc.pid)
     if report.get("drive_absent"):
         # R809: a failure state. What was erased elsewhere (stores kept outside the data folder, the passphrase in memory) is said
         # apart, and nothing reassures: the keys are on the drive, so nothing erased here makes it unreadable.

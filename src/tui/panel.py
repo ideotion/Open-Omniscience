@@ -212,6 +212,7 @@ class Snapshot:
     reachable: bool = False
     version: str = ""
     lock_state: str = ""
+    wipe: str = ""  # row 1358: with the state "wipe-unfinished", whether it is asked about, still runs or has ended
     at_rest_claim: str = ""  # R821: what may be said at rest ("encrypted" only with evidence); lock_state is the gate's word
     locked: bool = False
     encrypting: bool = False  # row 1021: the encryption asked for at this start is running
@@ -253,6 +254,7 @@ def take_snapshot(port: int, fetch: Fetch = api) -> Snapshot:
     lock = fetch(port, "GET", "/api/system/lock-state")
     if isinstance(lock, dict) and "_error" not in lock:
         snap.lock_state = str(lock.get("state") or "")
+        snap.wipe = str(lock.get("wipe") or "")
         snap.at_rest_claim = str(lock.get("at_rest_claim") or "")
         snap.locked = bool(lock.get("locked"))
         snap.encrypting = bool(lock.get("encrypting"))
@@ -369,7 +371,7 @@ def _lock_key(snap: Snapshot) -> str:
     if snap.lock_state == "encrypt-at-start":
         return "at-start-running" if snap.encrypting else "at-start"  # row 1021: a plaintext library waits for the answer in the UI (encrypt now, or start without)
     if snap.lock_state == "wipe-unfinished":
-        return "wipe-unfinished"  # row 1358
+        return f"wipe-{snap.wipe}" if snap.wipe in ("running", "ended") else "wipe-unfinished"  # row 1358
     if snap.locked:
         return "locked"
     if snap.lock_state == "unlocked-plaintext":
@@ -388,6 +390,10 @@ def _lock_text(snap: Snapshot) -> tuple[str, str] | None:
         return _t("Encrypting the library at this start; the app is unavailable until this ends."), "warn"
     if key == "at-start":
         return _t("Waiting for an answer in the UI: encrypt the library now, or start without encrypting. Nothing is open until then."), "warn"
+    if key == "wipe-running":
+        return _t("An emergency wipe is still running."), "warn"
+    if key == "wipe-ended":
+        return _t("The emergency wipe has ended.") + " " + _t("Close this app and start it again to use it."), "warn"
     if key == "wipe-unfinished":
         return _t("Waiting for an answer in the UI: an emergency wipe did not finish. Nothing is open until then."), "warn"
     if key == "plain":

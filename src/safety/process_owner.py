@@ -128,6 +128,8 @@ def record_state(data: Any, *, machine: str | None = None) -> str:
         theirs = data.get("machine")
     except (KeyError, TypeError, ValueError, AttributeError, OverflowError):
         return "unknown"
+    if _this_boot(data):
+        return _boot_state(data, pid)  # the kernel's random mark of this very boot, and this process table: this computer, whatever its name was then
     if host is not None and str(host) != platform.node():
         return "unknown"  # another machine's job on a shared drive (a matching machine tag does not override this: machine ids are copied with cloned images)
     if theirs is not None and theirs != machine:
@@ -149,6 +151,11 @@ def record_state(data: Any, *, machine: str | None = None) -> str:
         return "alive" if abs(proc.create_time() - started) < 1.0 else "dead"
     except Exception as exc:  # noqa: BLE001 - psutil.NoSuchProcess is "dead", the rest "unknown"
         return "dead" if type(exc).__name__ == "NoSuchProcess" else "unknown"
+
+
+def _this_boot(data: Any) -> bool:
+    boot, ns = _boot_id(), _pidns()
+    return boot is not None and ns is not None and "ticks" in data and data.get("boot_id") == boot and data.get("pidns") == ns
 
 
 def _boot_state(data: Any, pid: int) -> str:

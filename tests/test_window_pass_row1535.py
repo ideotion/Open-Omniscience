@@ -150,3 +150,13 @@ def test_the_map_coverage_leaves_the_same_articles_out(db, monkeypatch, apart): 
     assert "zz" in everything and "zz" not in one_by_one and None in one_by_one and one_by_one["fr"] < everything["fr"]
     monkeypatch.setattr(queries, "_LEFT_OUT_APART_MAX", apart)
     assert dict(queries._mentions_by_country(db)) == one_by_one
+
+    def shown() -> dict:
+        return {c["country"]: c["keywords"] for c in queries.source_country_counts(db)["by_country"]}
+
+    db.execute(sa.text("UPDATE sources SET country='fr' WHERE id = (SELECT min(id) FROM sources)"))
+    db.commit()
+    before = shown()
+    db.execute(sa.text("UPDATE keyword_mentions SET country='FRA' WHERE country='fr' AND article_id % 2 = 0"))
+    db.commit()
+    assert shown() == before and before["fr"], "one country in two stored forms is counted whole"

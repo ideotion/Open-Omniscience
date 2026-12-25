@@ -20,6 +20,7 @@ import pytest
 
 from src.safety import ephemeral, other_servers
 from src.safety.process_owner import machine_tag, owner_record
+from tests.test_a_wipe_ends_the_other_servers_row1493 import _record_of
 
 _ROOT = Path(__file__).resolve().parents[1]
 _DEAD = {"pid": 4_000_000, "started": 1.0, "machine": machine_tag()}
@@ -147,7 +148,9 @@ def test_the_next_session_erases_what_an_earlier_one_left_and_nothing_else(place
     host = owner_record()["host"]
     dead = _DEAD | {"host": host}
     left = [_session(disk, "a", dead), _session(memory, "b", dead, servers=dead)]
-    kept = [_session(disk, "running", owner_record()), _session(disk, "no-mark", None), _session(disk, "elsewhere", dead | {"host": "another-computer"}),
+    runs = _record_of(os.getppid())
+    cannot_tell = _session(disk, "elsewhere", dead | {"host": "another-computer"})
+    kept = [_session(disk, "running", runs), _session(disk, "no-mark", None), cannot_tell,
             _session(disk, "its server runs", dead, servers=owner_record())]
     if os.name != "nt":
         kept.append(_session(disk, "open to others", dead))
@@ -155,7 +158,9 @@ def test_the_next_session_erases_what_an_earlier_one_left_and_nothing_else(place
     mine = _session(disk, "x", dead)
     mine = mine.rename(disk / "my-folder")
     done = ephemeral.sweep()
-    assert sorted(r for r, _ in done) == sorted(left) and all(short == [] for _r, short in done)
+    said = dict(done)
+    assert "cannot be told" in said[cannot_tell][0] and str(cannot_tell) in said.pop(cannot_tell)[0]
+    assert sorted(said) == sorted(left) and all(short == [] for short in said.values())
     assert not any(r.exists() for r in left)
     assert all((r / "data" / "open_omniscience.db").exists() for r in [*kept, mine])
 

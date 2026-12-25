@@ -6081,7 +6081,7 @@
         _terminalOverlay(
           t("Open Omniscience has been uninstalled and the app has stopped. You can close this window."),
           {tryClose: true});
-      } catch (e) { toast(_failMsg("Uninstall failed: {error}", e), "err"); }
+      } catch (e) { toast(e && e.status === 409 ? t(String(e.message)) : _failMsg("Uninstall failed: {error}", e), "err"); }  // 409: an emergency wipe is still running (row 1358)
     }
 
     // -- First-run onboarding (empty corpus) -------------------------------- //

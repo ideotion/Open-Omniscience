@@ -680,8 +680,10 @@ def keep_what_the_wipe_left() -> dict:
     from src.safety import wipe_marker
 
     with _AT_START_ONE_AT_A_TIME:
-        if app_lock_state() != "wipe-unfinished" or control_lane.wiping():
+        if app_lock_state() != "wipe-unfinished" or (phase := _wipe_phase()[0]) == "ended":
             raise HTTPException(status_code=409, detail="No unfinished wipe is waiting for an answer.")
+        if phase == "running":  # its file is what makes the next start ask, should it be cut
+            raise HTTPException(status_code=409, detail=wipe_marker.STILL_RUNNING)
         before = app_main._boot_open_state
         app_main._boot_open_state = "opening"  # as in the skip above: no request of another tab reaches a data route in between
         if not wipe_marker.keep_what_is_left():
@@ -976,8 +978,12 @@ def lock_state() -> dict:
 
     encrypting = encrypt_at_start_running()  # read first: a run that ends between the two reads is never "waiting, not running"
     state = app_lock_state()
+    phase, pid = _wipe_phase() if state == "wipe-unfinished" else (None, None)
     return {
         "state": state,
+        # Row 1358: "asked" (the page asks), "running" (process ``wipe_pid`` still erases, nothing to answer), "ended" (since this start; restart)
+        "wipe": phase,
+        "wipe_pid": pid,
         # R821: what may be SAID about the store at rest ("encrypted" only with evidence, else "looks_encrypted"); ``state`` is the
         # lock gate's word, which says whether a key is held, never that it opened the file.
         **_claim_fields(at_rest_state),
@@ -992,6 +998,13 @@ def lock_state() -> dict:
         "threat_model": "Protects a seized or copied database file. "
         "It cannot protect a compromised running session.",
     }
+
+
+def _wipe_phase() -> tuple[str, int | None]:
+    from src.safety import wipe_marker
+
+    pid = os.getpid() if control_lane.wiping() else wipe_marker.elsewhere()
+    return ("running", pid) if pid is not None else ("ended" if wipe_marker.ended() else "asked", None)
 
 
 def encrypt_at_start_running() -> bool:
@@ -1337,7 +1350,8 @@ def _refuse_before_the_answer() -> None:
     if state == "encrypt-at-start":  # row 1021
         raise HTTPException(status_code=409, detail="the library is being encrypted at this start, or waits for the answer on this page")
     if state == "wipe-unfinished":  # row 1358
-        raise HTTPException(status_code=409, detail="An emergency wipe did not finish. Finish it?")
+        raise HTTPException(status_code=409, detail={"running": "An emergency wipe is still running.", "ended": "The emergency wipe has ended."}.get(
+            _wipe_phase()[0], "An emergency wipe did not finish. Finish it?"))
 
 
 @router.post("/unlock")

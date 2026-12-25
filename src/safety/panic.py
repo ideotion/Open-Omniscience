@@ -48,11 +48,22 @@ def panic_wipe(data_dir: Path | None = None, *, confirm: bool = False, off_drive
     the drive, so a drive that is there again by the time the erase reads it is left whole (``drive_returned`` in the report)."""
     if not confirm:
         raise PermissionError("panic_wipe requires confirm=True (this is irreversible)")
+    from src.paths import data_dir_path
+    from src.safety import wipe_marker
+
+    base = Path(data_dir) if data_dir is not None else data_dir_path()
+    if (pid := wipe_marker.elsewhere(base)) is not None:  # row 1358: another process is at it; ending that one here would cut its overwrite
+        raise wipe_marker.WipeRunning(pid)
+    with wipe_marker.wiping_here(base):
+        return _panic_wipe(base, data_dir, off_drive_only)
+
+
+def _panic_wipe(base: Path, data_dir: Path | None, off_drive_only: bool) -> dict:
     with contextlib.suppress(Exception):  # row 1341: a feed being read is let go first; the switch itself follows the erase
         reader = sys.modules.get("src.ingest.feed_reader")
         if reader is not None:
             reader.stop_all(refuse=True)
-    from src.paths import data_dir_path, erase_owned
+    from src.paths import erase_owned
     from src.safety import other_servers, wipe_marker
     from src.safety.crypto_erase import (
         _drive_state,
@@ -65,7 +76,6 @@ def panic_wipe(data_dir: Path | None = None, *, confirm: bool = False, off_drive
         quick_crypto_erase,
     )
 
-    base = Path(data_dir) if data_dir is not None else data_dir_path()
     _latch(base)  # R802: from the wipe's first step, not from the erase's
     # R812 (coordinator decision 1): the drive's state is read BEFORE the first close: a drive not there or not identifiable gets its
     # connections pinned, never closed (closing the last one deletes <db>-wal / -shm BY PATH, on whatever drive is there now). The
@@ -116,9 +126,10 @@ def panic_wipe(data_dir: Path | None = None, *, confirm: bool = False, off_drive
             # Never into a drive's folder this erase left alone (absent, another drive's, gone meanwhile, or off_drive_only): the store overwritten is then
             # outside it. What the ERASE found decides, not the look before the first close: a drive can come or go between the two.
             left_alone = off_drive_only or report.get("drive_absent") or report.get("drive_lost")
-            if not left_alone and (ahead := body_rewrite_ahead(generation)):
+            ahead = None if left_alone else body_rewrite_ahead(generation)
+            if not left_alone and (ahead or wipe_marker.still_overwriting()):  # an earlier press still overwrites: this erase has just taken its file away
                 with erase_owned():
-                    overwriting = wipe_marker.overwriting(base, unknown=ahead == "unknown")  # at once: whatever ends this process from here on, the next start asks
+                    overwriting = wipe_marker.overwriting(base, unknown="unknown" in (ahead, cut_before))  # at once: whatever ends this process from here on, the next start asks
             erased = True
         finally:
             # In a `finally` because a partial wipe still removed the store.

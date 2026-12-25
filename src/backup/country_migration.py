@@ -1013,6 +1013,11 @@ def main(argv: list[str] | None = None) -> int:
     if (which := refusal(LAUNCH)):
         print(which, file=sys.stderr)
         return 2
+    from src.safety import wipe_marker
+
+    if wipe_marker.on_disk():  # row 1358: what a wipe left is not opened before its question is answered
+        print(wipe_marker.NOT_FINISHED if wipe_marker.under_way() is None else wipe_marker.STILL_RUNNING, file=sys.stderr)
+        return 2
 
     from src.database.session import engine  # the live file, resolved like the app resolves it
 

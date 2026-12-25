@@ -17,7 +17,8 @@ the server of the original alone.
 
 Not covered, said so: a server that starts in the moment of the wipe, before its record is there (it finds the wipe's own file, :mod:`src.safety.wipe_marker`, opens nothing and
 asks); and a server of an older version beside this one, which keeps no record here. The session records name one of those (0.7.0): it is ended when it has a file of this
-folder open, and named otherwise. A record written before the computer's name was changed stays "cannot be told" and is named: another computer's looks the same.
+folder open, and named otherwise. On macOS and Windows a record written before the computer's name was changed stays "cannot be told" and is named: another computer's looks
+the same. On Linux the kernel's mark of the boot tells them apart.
 """
 
 from __future__ import annotations
@@ -152,7 +153,7 @@ def unregister() -> None:
     try:
         folder = _folder()
         for p, record in _records(folder) if folder is not None else []:
-            if _is_this_process(record):  # never by its number alone: another container's server may have the same
+            if is_this_process(record):  # never by its number alone: another container's server may have the same
                 p.unlink(missing_ok=True)
     except Exception:  # noqa: BLE001 - a record left behind is read as dead  # nosec B110
         pass
@@ -216,7 +217,7 @@ def end_others(base: Path) -> dict[str, Any]:
         started: list[Any] = []
         for p, record in records:
             try:
-                if not _is_this_process(record):
+                if not is_this_process(record):
                     if record is sentinel and not _uses(int(sentinel["pid"]), base):
                         raise PermissionError("nothing shows that it runs on this folder")
                     server, its = _end(record)
@@ -275,12 +276,23 @@ def _still_there(ended: list[Any]) -> list[Any]:
     return still
 
 
-def _is_this_process(record: Any) -> bool:
+def is_this_app(pid: int) -> bool:
+    """Whether that process was started as this app. One that cannot be read is not said to be."""
+    import psutil
+
+    try:
+        return _started_as_this_app(psutil.Process(pid).cmdline())
+    except (psutil.Error, OSError):
+        return False
+
+
+def is_this_process(record: Any) -> bool:
     mine = owner_record()
     if not isinstance(record, dict) or record.get("pid") != mine.get("pid"):
         return False
-    key = "ticks" if "ticks" in mine and "ticks" in record else "started"
-    return record.get(key) == mine.get(key) and record.get("pidns") == mine.get("pidns") and record.get("host", mine.get("host")) == mine.get("host")
+    if "ticks" in mine and "ticks" in record:  # the same boot and the same process table: this computer, whatever its name is now
+        return all(record.get(k) == mine[k] for k in ("ticks", "boot_id", "pidns"))
+    return record.get("started") == mine.get("started") and record.get("host", mine.get("host")) == mine.get("host")
 
 
 def _end(record: Any) -> tuple[list[Any], list[Any]]:

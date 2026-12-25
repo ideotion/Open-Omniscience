@@ -332,6 +332,7 @@
     function _lockWipeFailed(key, e) {
       $("lw-msg").textContent = e && e.status === 403
         ? t("This action is accepted only from the app's own page; reload the page and try again.")
+        : e && e.status === 409 ? t(String(e.message || ""))  // refused, in a sentence of its own: an emergency wipe is still running
         : tfl(key, { error: (e && e.message) || "" });
     }
     const _BROWSER_LINE = "Your browser's own history and cache are outside the app's reach: its history keeps the addresses of the pages you opened here, searches included, and versions up to 0.6.0 also let its cache keep the articles you read. Clear them in your browser (Clear browsing data: browsing history and cached files).";
@@ -487,6 +488,22 @@
       $("wu-keep").disabled = true;
       await lockPanic(btn);
       $("wu-keep").disabled = btn.disabled;  // cancelled or refused: both answers are there again
+      wipePhase().catch(() => {});  // ended: nothing is asked any more
+    }
+    // Row 1358: the file a wipe leaves is asked about only when no process erases any more. While one does, and once it has ended, the page says that instead.
+    let _wipePoll = null;
+    async function wipePhase(known) {
+      const s = known || await (await fetch("/api/system/lock-state")).json();
+      if (s.state !== "wipe-unfinished") { location.reload(); return; }
+      const told = s.wipe === "running" || s.wipe === "ended";
+      $("wu-ask").classList.toggle("hidden", told); $("wu-told").classList.toggle("hidden", !told);
+      if (!told) { clearInterval(_wipePoll); _wipePoll = null; return; }
+      const say = (id, text) => { if ($(id).textContent !== text) $(id).textContent = text; };  // written again, it would be read out again
+      say("wu-told-head", t(s.wipe === "running" ? "An emergency wipe is still running." : "The emergency wipe has ended."));
+      say("wu-told-line", s.wipe === "running"
+        ? tfl("Process {pid} of the app is still erasing. Nothing has been opened here. This page changes when the wipe has ended.", { pid: String(s.wipe_pid) })
+        : t("Close this app and start it again to use it."));
+      if (!_wipePoll) _wipePoll = setInterval(() => { wipePhase().catch(() => {}); }, 2000);
     }
     async function wipeKeep(btn) {
       btn.disabled = $("wu-finish").disabled = true; $("lw-msg").textContent = "";
@@ -572,7 +589,7 @@
       try {
         const s = await (await fetch("/api/system/lock-state")).json();
         // Row 1358: an emergency wipe that was cut; the question comes before everything else, and what the wipe answers is shown here
-        if (s.state === "wipe-unfinished") { $("view-wipe-unfinished").append($("lw-msg"), $("lw-result")); $("view-wipe-unfinished").classList.remove("hidden"); return; }
+        if (s.state === "wipe-unfinished") { $("view-wipe-unfinished").append($("lw-msg"), $("lw-result")); await wipePhase(s); $("view-wipe-unfinished").classList.remove("hidden"); return; }
         if (s.state === "fresh") { showLanguageStep(); return; }  // first launch: language first
         // Row 1470: the documents changed since they were accepted here. Asked before the library opens, except while an
         // encryption already runs (that one is waited for, and "/" asks afterwards).

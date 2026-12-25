@@ -21,7 +21,7 @@ import pytest
 from src.safety import other_servers, panic, wipe_marker
 from src.safety.data_scope import APP_DIRS
 from src.safety.process_owner import machine_tag, owner_record
-from tests.test_a_wipe_is_never_cut_row1358 import _ROOT, _Server
+from tests.test_a_wipe_is_never_cut_row1358 import _ROOT, _Server, _start
 from tests.test_wipe_while_locked_row1034 import _CLEAN, _lines_for
 
 _REAL = """
@@ -256,6 +256,91 @@ def test_a_server_of_another_computer_is_named_with_its_computer(tmp_path):
     assert other_servers.end_others(tmp_path) == {"ended": 0, "left": ["77 (the-other one)"]}
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="the kernel's mark of the boot is Linux's")
+def test_a_changed_computer_name_changes_nothing_while_the_computer_is_on(tmp_path, program, monkeypatch):
+    p = program("open-omniscience")
+    mine = owner_record()
+    _put(tmp_path, _record_of(p.pid))
+    monkeypatch.setenv("OO_DATA_DIR", str(tmp_path))
+    other_servers.register()
+    monkeypatch.setattr("platform.node", lambda: "renamed")
+    assert other_servers.is_this_process(mine)
+    assert other_servers.end_others(tmp_path) == {"ended": 1, "left": []}
+    other_servers.unregister()
+    assert _files(tmp_path / other_servers.FOLDER) == ["4242.json"]
+
+
+# -- a wipe that another process is at -------------------------------------------------------------------------------
+
+
+def _at_it(base: Path, by: object) -> None:
+    (base / wipe_marker.MARKER_NAME).write_text(json.dumps({"v": 1, "by": by}), encoding="utf-8")
+
+
+def _mark_of(pid: int) -> dict:
+    return {k: v for k, v in _record_of(pid).items() if k not in ("host", "machine")}
+
+
+def test_a_wipe_under_way_in_another_process_is_neither_ended_nor_repeated(tmp_path, monkeypatch, program, capsys):
+    from src import diagnostics
+    from src.api import main
+    from src.backup import country_migration
+    from src.safety import uninstall
+
+    base = tmp_path / "data"
+    base.mkdir()
+    (base / "a.bin").write_bytes(b"x")
+    p = program("open-omniscience")
+    _put(base, _record_of(p.pid))
+    _at_it(base, _mark_of(p.pid))
+    monkeypatch.setenv("OO_DATA_DIR", str(base))
+    was = _files(base)
+    with pytest.raises(wipe_marker.WipeRunning) as refused:
+        panic.panic_wipe(confirm=True)
+    assert refused.value.pid == p.pid and str(refused.value) == wipe_marker.STILL_RUNNING
+    with pytest.raises(wipe_marker.WipeRunning):
+        uninstall.request_uninstall(confirm=True, wipe_data=True, _spawn=lambda *a: pytest.fail("it would stop the wipe"), _arm_shutdown=lambda: pytest.fail("as above"))
+    with pytest.raises(SystemExit) as end:
+        main._panic_cli(force=True)
+    assert end.value.code == 3 and f"process {p.pid}" in capsys.readouterr().out
+    assert country_migration.main(["--estimate"]) == 2 and wipe_marker.STILL_RUNNING in capsys.readouterr().err
+    assert diagnostics.run_doctor() == 1 and f"still running (process {p.pid})" in capsys.readouterr().out
+    assert p.poll() is None and _files(base) == was
+
+    p.kill()
+    p.wait(30)
+    assert wipe_marker.elsewhere(base) is None and not wipe_marker.ended(), "cut: it is asked about"
+    assert country_migration.main(["--estimate"]) == 2 and wipe_marker.NOT_FINISHED in capsys.readouterr().err
+    assert diagnostics.run_doctor() == 1 and wipe_marker.NOT_FINISHED in capsys.readouterr().out
+    assert _files(base) == was, "neither opens or makes anything there"
+
+
+def test_a_file_that_only_names_a_running_program_holds_up_no_wipe(tmp_path, program):
+    base = tmp_path / "data"
+    base.mkdir()
+    editor = program("an-editor")
+    gone = _mark_of(program("open-omniscience").pid) | {"pid": 4_000_000}
+    for by in (_mark_of(editor.pid), gone, None, 7, "x", {"pid": "a"}, owner_record()):
+        _at_it(base, by)
+        assert wipe_marker.elsewhere(base) is None, by
+    _at_it(base, _mark_of(editor.pid))
+    assert panic.panic_wipe(base, confirm=True)["removed"] is True and not base.exists()
+    assert editor.poll() is None
+
+
+def test_a_start_beside_a_running_wipe_waits_for_it_and_answers_nothing(tmp_path, program):
+    base = tmp_path / "data"
+    base.mkdir()
+    p = program("open-omniscience")
+    _put(base, _record_of(p.pid))
+    _at_it(base, _mark_of(p.pid))
+    got = _start(tmp_path, "wait", OO_DB_PLAINTEXT="1", AT_IT=str(p.pid))
+    assert got["state"] == "wipe-unfinished" and got["wipe"] == ["running", p.pid]
+    assert [a["detail"] for a in got["answers"]] == [wipe_marker.STILL_RUNNING] * 4 + ["An emergency wipe is still running."]
+    assert got["there"] is True and got["runs"] is True and p.poll() is None
+    assert got["then"] == ["ended", 409, 503]
+
+
 def test_one_that_may_not_be_ended_is_named(tmp_path, program, monkeypatch):
     import psutil
 
@@ -297,6 +382,8 @@ def test_a_start_drops_the_records_of_the_dead_and_keeps_those_it_cannot_judge(t
 def test_a_server_in_another_container_with_the_same_number_keeps_its_record(tmp_path, monkeypatch):
     monkeypatch.setenv("OO_DATA_DIR", str(tmp_path))
     theirs = owner_record() | {"host": "another-container"}
+    if "pidns" in theirs:
+        theirs["pidns"] += 1  # what makes it another one, whatever the names are
     _put(tmp_path, theirs, other_servers._own_name(theirs).removesuffix(".json"))
     _put(tmp_path, theirs, str(os.getpid()))
     other_servers.register()

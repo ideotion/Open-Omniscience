@@ -568,13 +568,14 @@ def find_buried_topics(
         if idx in survivors and t["z"] <= -z_min  # survive FDR AND clear the effect gate
     ]
     hits.sort(key=lambda pair: pair[1]["z"])  # most-below first
-    hits = hits[:max_items]
 
     items: list[dict] = []
     for idx, t in hits:
+        if len(items) >= max_items:
+            break
         kw = session.get(Keyword, t["kid"])
         if kw is None or is_hidden(kw.normalized_term):
-            continue
+            continue  # it takes nobody's place
         src = session.get(Source, t["sid"])
         # idx came directly from enumerate(tests) above, so it always indexes fdr.adjusted
         # (same length as tests, built from pvals which is built 1:1 with tests); the bounds
