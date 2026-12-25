@@ -59,3 +59,5 @@ def test_a_damaged_result_file_is_no_result_or_is_shown_as_it_is(tmp_path, monke
                        ('{"status": "dependencies_changed", "ref": "v' + "9" * 5000 + '.0.0"}', True)):
         f.write_text(text, encoding="latin-1")
         assert (self_update.last_result() is not None) is kept, text[:60]
+    f.write_text('{"status": "\\ud800", "ref": ' + "[" * 900 + "]" * 900 + ', "at": NaN, "from": "abc"}', encoding="utf-8")
+    assert self_update.last_result() == {"status": "?", "from": "abc"}

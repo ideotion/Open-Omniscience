@@ -506,10 +506,12 @@ def last_result() -> dict[str, Any] | None:
         return None
     if not isinstance(data, dict):
         return None
+    # The helper's own fields, as short text: the file is on disk, and what it holds goes into an answer.
+    data = {k: data[k][:80].encode("utf-8", "replace").decode("utf-8") for k in ("status", "ref", "from", "to") if isinstance(data.get(k), str)}
     # A version refused for its changed dependencies and since installed by hand is no longer the last word (row 1486): the
     # package version moves only when the installer has run again.
     if data.get("status") == "dependencies_changed":
-        wanted, have = _vtuple(str(data.get("ref") or "")[:40]), _vtuple(current_version())
+        wanted, have = _vtuple(str(data.get("ref") or "")), _vtuple(current_version())
         if wanted and have and have >= wanted:
             return None
     return data

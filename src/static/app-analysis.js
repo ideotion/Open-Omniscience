@@ -975,7 +975,7 @@
         ? t("Indexed to 100 at the window start — relative movement, not absolute levels. Hover shows the real value.")
         : t("Mention counts on a shared time axis.");
       // Row 1475: such a line does not start at 100 (ooChart's _indexBase), which the caption above would otherwise say.
-      const baseNote = indexed && (counts || []).some((s) => (s.points || []).length > 1 && s.points[0].part)
+      const baseNote = indexed && (counts || []).some((s) => (s.points || []).length && s.points[0].part && s.points.some((p) => p.v && !p.part))
         ? `<p class="hint muted" style="margin:4px 0 0">${esc(t("A partly counted first week is not taken as 100: the first whole week is."))}</p>` : "";
       if (_anTrend.mode === "bylang" && byLangOffered) return _drawAnTrendByLang(host, modeRow, langKeys);
       const hasPrices = (sym) => ((_anTrend.picked[sym] || {}).prices || []).length > 0;
@@ -1920,17 +1920,20 @@
       // Each field is only touched when its own facet was actually selected -- never
       // blank the other dimension's pre-existing Advanced value.
       if (_anIds && _anIds.length) {
-        let ids = _anIds.slice();
+        const was = _anIds, tb = _anTabs.find(x => x.id === _anActiveId);
+        let ids = was.slice();
         if (selSrc) ids = await _anFacetDrillIds(ids, "source", selSrc);
         if (selLang) ids = await _anFacetDrillIds(ids, "language", selLang);
+        // Another tab, or another set in this one, came up while the parts were read: this answer is not about it.
+        if (_anIds !== was || (tb && tb.id !== _anActiveId)) return;
+        const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
+        if (!ids.length) { toast(t("No matches."), "err"); return; }   // the set stays: an empty one would be read as the whole library
         _anIds = ids;
-        const tb = _anTabs.find(x => x.id === _anActiveId);
         if (tb) {
           // A narrowed set was still taken from the part the tab kept: the line about the cut keeps that part's size.
           if (tb.idsOf) tb.idsKept = tb.idsKept || (tb.ids || []).length;
           tb.ids = ids.slice(); tb.kind = "ids"; _anRenderStrip(); _anSaveTabs();
         }
-        const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
         const fs = _anFilterSummary();
         // Row 361: the note follows a language switch (ooLiveHtml); the filter values are data.
         ooLiveHtml($("an-adv-note"), () => fs.length
