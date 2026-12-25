@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-25,ui,row 1559 the lock page shows the shared-folder notice in its card,shipped,PR #2816,src/static/data-volume.js;src/static/unlock.js;tests/data_scope_notice_node_test.js,"The notice about a data folder that also holds other files is part of the lock page, above its controls; the page opens at its top when the notice is there. The app's page is unchanged."

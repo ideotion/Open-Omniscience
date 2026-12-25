@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-25,ui,row 1604 the lock page sends only the chosen answer and keeps its result on screen,shipped,PR #2816,src/static/unlock.js;tests/legal_update_row1470_node_test.js,Enter on a button is that button's own click only; what a start asked to encrypt ended with stays on the page until the person presses Continue.

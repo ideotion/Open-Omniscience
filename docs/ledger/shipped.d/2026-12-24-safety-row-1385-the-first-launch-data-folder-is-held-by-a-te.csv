@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-24,safety,row 1385 the first-launch data folder is held by a test on every start,shipped,PR #2816; row 1385; row 1403,tests/test_recorded_data_folder.py,Fixed by row 1403's one reader; this adds the test from the page's own writer to the next start (the desktop icon's on Windows).
