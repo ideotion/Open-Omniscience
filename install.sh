@@ -1178,7 +1178,7 @@ do_uninstall() {
     if [ "$venv_id" != absent ] && [ "$venv_id" != data ]; then say "  Removing the virtualenv (this can take a minute)..."; fi
     if [ "$venv_id" = data ]; then
         ok "Removed the launcher."
-        warn "The virtualenv was kept, because data of the app was inside it. When that data is moved or deleted, run this again to remove it."
+        warn "The virtualenv was kept, because data of the app was inside it. When that data is moved or deleted, and no line of oo.env names a place in it any more, run this again to remove it."
     elif oo_rm_bounded "$SRC_DIR/.venv" 0 "$venv_id"; then
         ok "Removed virtualenv and launcher."
     else

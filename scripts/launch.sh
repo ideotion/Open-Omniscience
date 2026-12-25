@@ -33,7 +33,7 @@ if [ -f "$DIR/oo.env" ]; then
     else
         # Not started without it: the default folder would be opened in place of the recorded one, or a Tor or proxy setting in the
         # file would be dropped and the next fetch would show this computer's own address.
-        echo "Open Omniscience can't start: its settings file is damaged, or does not say clearly where your data is:" >&2
+        echo "Open Omniscience can't start: its settings file is damaged, or does not say clearly where your data is or which proxy to use:" >&2
         echo "    $DIR/oo.env" >&2
         echo "Look for a quote that is never closed, a missing \"export\", or a folder name with a space and no quotes." >&2
         echo "Correct the file, then start the app again. Nothing was changed." >&2

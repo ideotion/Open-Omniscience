@@ -954,7 +954,7 @@ if ($Uninstall) {
         exit 0
     }
     if ($venvData) {
-        Write-Caution 'The .venv was kept. When that data is moved or deleted, run this again to remove it.'
+        Write-Caution 'The .venv was kept. When that data is moved or deleted, and no line of oo.env names a place in it any more, run this again to remove it.'
     } elseif ($venvWant -eq 'absent') {
         Write-Note 'No .venv to remove.'
     } elseif (Remove-OoBounded -Path $venvPath -Want $venvWant) {
