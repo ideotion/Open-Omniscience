@@ -5711,10 +5711,16 @@ def _quick_crypto_erase(*, data_dir: Path | None, generation: int, missed: list[
             _corpus_settle(corpus_sweep, record_raws)
         elif corpus_sweep["files"] and not _behind_link(functools.partial(_corpus_settle, corpus_sweep, record_raws))[0]:
             corpus_sweep = _linked_unreached(corpus_sweep)  # row 1613
-    for f in corpus_sweep.get("files", []):
-        if f.get("path") is not None and not f.get("closed"):
-            f["closed"] = True
-            _let_go(f["fd"])  # row 1532 (Windows): no handle stays open on a file that keeps its name
+    still_open = [f for f in corpus_sweep.get("files", []) if f.get("path") is not None and not f.get("closed")]
+    if still_open and os.name != "posix":  # row 1532 (Windows): no handle stays open on a file that keeps its name
+
+        def _close_them() -> None:
+            for f in still_open:
+                _moving()
+                f["closed"] = True
+                _let_go(f["fd"])
+
+        _behind_link(_close_them)
     # A segment rewritten only in part keeps its name for every later step too: never written by path, never unlinked (row 402).
     for f in corpus_sweep.get("files", []):
         if f["kind"] != "head" or f.get("state") not in ("partially_overwritten", "not_overwritten"):
