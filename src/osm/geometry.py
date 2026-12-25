@@ -81,9 +81,16 @@ def stitch(segments: Iterable[Sequence[int]]) -> tuple[list[list[int]], int]:
 
 def mostly_open(segments: Iterable[Sequence[int]], rings: Iterable[Sequence[Any]]) -> bool:
     """More of a border's corners are outside its closed rings than in them: the file was cut through this country, and the rings left (an
-    island, an enclave) are not it. Reading by them would call the smaller part the country. A part of
-    the border that is not in the file at all is not seen here; the country's row keeps how many were expected and how many were found."""
+    island, an enclave) are not it. Reading by them would call the smaller part the country. A part of the border that is not in the file at all
+    is not seen here; the country's row keeps how many were expected and how many were found."""
     return 2 * sum(len(r) for r in rings) < sum(len(s) for s in segments)
+
+
+#: What one border may cost to prepare, as squares of the grid its edges pass through and as edges compared for the squares between them.
+#: Austria's (127,930 corners) takes 0.13 and 0.96 million, in 0.3 s. An edge of a real border is short; a border of long edges that zigzag costs its
+#: file 10 bytes each and this app minutes.
+MOST_SQUARES = 4_000_000
+MOST_COMPARED = 40_000_000
 
 
 class Border:
@@ -109,6 +116,7 @@ class Border:
         # Edges as (lat1, lon1, lat2, lon2), bucketed by the row bands their latitude spans.
         self._bands: list[list[tuple[float, float, float, float]]] = [[] for _ in range(grid)]
         cells = bytearray(grid * grid)  # 0 = not yet an edge cell
+        self.squares = self.compared = 0
         for ring in self.rings:
             for (a_lat, a_lon), (b_lat, b_lon) in zip(ring, ring[1:], strict=False):
                 edge = (a_lat, a_lon, b_lat, b_lon)
@@ -124,6 +132,9 @@ class Border:
                     lo_lon, hi_lon = _lon_span(a_lat, a_lon, b_lat, b_lon, band_lo, band_hi)
                     c0 = self._col(lo_lon)
                     c1 = self._col(hi_lon)
+                    self.squares += c1 - c0 + 1
+                    if self.squares > MOST_SQUARES:
+                        raise BorderError("the border's lines are far longer than a country's")
                     for c in range(c0, c1 + 1):
                         cells[r * grid + c] = _EDGE
         # Classify the untouched cells. Status can only change across an edge cell, so a run of
@@ -138,6 +149,9 @@ class Border:
                 if prev is None:
                     lat = self.min_lat + (r + 0.5) * self._ch
                     lon = self.min_lon + (c + 0.5) * self._cw
+                    self.compared += len(self._bands[r])
+                    if self.compared > MOST_COMPARED:
+                        raise BorderError("the border's lines are far longer than a country's")
                     prev = _IN if self._exact(lat, lon) else _OUT
                 cells[i] = prev
         self._cells = cells

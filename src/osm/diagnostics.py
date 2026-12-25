@@ -281,7 +281,7 @@ def _cut(c: Any) -> dict[str, Any]:
             by_class = None
     out["measured"] = {
         "extract_bytes": c.extract_bytes if isinstance(c.extract_bytes, int) else None,
-        "reader": c.reader if c.reader in ("pyosmium", "python") else None,
+        "reader": c.reader if c.reader in ("blocks", "pyosmium", "python") else None,
         "ingest_seconds": c.ingest_seconds if isinstance(c.ingest_seconds, (int, float)) else None,
         "finished_at": _iso(c.finished_at),
         "objects_by_class": by_class,

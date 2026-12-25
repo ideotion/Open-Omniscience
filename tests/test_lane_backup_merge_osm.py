@@ -275,6 +275,10 @@ def _shared_objects_without_their_numbers(con) -> None:
     con.execute("""UPDATE osm_countries SET counts_json = json_set(counts_json, '$.shared', json('{"YYY": {"r": [1]}}'))""")
 
 
+def _shared_objects_with_a_number_no_database_holds(con) -> None:
+    con.execute("""UPDATE osm_countries SET counts_json = json_set(counts_json, '$.shared', json('{"YYY": {"n": 0, "w": 0, "r": [' || ? || ']}}'))""", (str(2**70),))
+
+
 def _a_missing_count_that_is_no_number(con) -> None:
     con.execute("UPDATE osm_countries SET counts_json = json_set(counts_json, '$.missing', 'many')")
 
@@ -303,6 +307,7 @@ def _drop_an_object(con) -> None:
         (_a_place_reached_without_its_parts, "refused_unreadable"),
         (_a_place_reached_of_a_first_read, "refused_unreadable"),
         (_shared_objects_without_their_numbers, "refused_unreadable"),
+        (_shared_objects_with_a_number_no_database_holds, "refused_unreadable"),
         (_a_missing_count_that_is_no_number, "refused_unreadable"),
         (_missing_objects_that_are_no_list, "refused_unreadable"),
         (_drop_an_object, "refused_incomplete"),

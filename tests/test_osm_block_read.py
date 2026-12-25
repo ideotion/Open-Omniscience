@@ -510,6 +510,20 @@ def test_an_object_the_country_that_counts_it_holds_by_now_is_not_missing(osm_la
         assert not said.get(key) and said["shared"]["ZZZ"] == {"n": 1, "w": 0, "r": [], "ids": {"n": [5]}}
 
 
+def test_an_object_a_third_country_holds_by_now_is_counted_as_stored_there(osm_lane_dir, small_pieces):
+    """Dropped from the counts, nothing would say it is missing when that third country is removed."""
+    B.read_country(_file(osm_lane_dir), "ZZ")
+    _other({}, n=2, r=[101], ids={"n": [5, 6]})
+    with store.lane_session("osm") as s:
+        s.add(OsmCountry(alpha2="XX", alpha3="XXX", status="complete"))
+        s.execute(sa.text("UPDATE osm_objects SET country_alpha3 = 'XXX' WHERE (osm_type, osm_id) IN (VALUES ('n', 6), ('r', 101))"))
+    B.read_country(_file(osm_lane_dir), "ZZ")
+    counts, state = _of_other()
+    for said, key in ((counts, "missing"), (state, "lost")):
+        assert not said.get(key) and said["shared"]["ZZZ"] == {"n": 1, "w": 0, "r": [], "ids": {"n": [5]}}
+        assert said["shared"]["XXX"] == {"n": 1, "w": 0, "r": [101], "ids": {"n": [6]}}
+
+
 def test_past_the_limit_only_the_number_is_kept_and_the_place_decides(osm_lane_dir, small_pieces, monkeypatch):
     path = _file(osm_lane_dir)
     B.read_country(path, "ZZ")
@@ -859,6 +873,20 @@ def test_a_border_that_goes_round_the_same_corners_again_and_again_is_refused(os
     good = _file(osm_lane_dir, "good.osm.pbf")
     with pytest.raises(pbf.PbfError, match="far more corners"):
         block_child.border(block_child.Index(str(good), block_child.walk(str(good))), "ZZ")
+
+
+@pytest.mark.parametrize("limit", ["MOST_SQUARES", "MOST_COMPARED"])
+def test_a_border_whose_lines_zigzag_over_the_whole_country_is_refused_soon(monkeypatch, limit):
+    """A file of 2 KB kept the app at work for minutes: every line passed through every row of the grid."""
+    from src.osm import geometry
+
+    comb = [((k % 2) * 1.0, (k // 20 * 8 + k / 5000) / 512) for k in range(1000)]
+    ring = [*comb, comb[0]]
+    whole = geometry.Border([ring])
+    assert whole.squares > 512 * 900 and whole.compared > 512 * 900
+    monkeypatch.setattr(geometry, limit, 512 * 500)
+    with pytest.raises(BorderError, match="far longer than a country's"):
+        geometry.Border([ring])
 
 
 @pytest.mark.parametrize("cut", ["pieces", "whole"])

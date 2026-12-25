@@ -472,14 +472,18 @@ def count_shared(sql, osm_type: str, kinds: dict[int, str], alpha3: str, counts:
     """Move the objects another country already holds from this country's ``counts`` to ``shared``. ``kinds`` is id to kind."""
     for oid, other in _shared_with_others(sql, osm_type, list(kinds), alpha3).items():
         counts[kinds[oid]] -= 1
-        entry = shared.setdefault(other, {"n": 0, "w": 0, "r": []})
-        if osm_type == "r":
-            entry["r"].append(oid)
-        else:
-            entry[osm_type] += 1
-            ids = entry.setdefault("ids", {}).setdefault(osm_type, [])
-            if len(ids) < SHARED_IDS:
-                ids.append(oid)
+        _stored_with(shared, other, osm_type, oid)
+
+
+def _stored_with(shared: dict[str, Any], holder: str, osm_type: str, oid: int) -> None:
+    entry = shared.setdefault(holder, {"n": 0, "w": 0, "r": []})
+    if osm_type == "r":
+        entry["r"].append(oid)
+        return
+    entry[osm_type] += 1
+    ids = entry.setdefault("ids", {}).setdefault(osm_type, [])
+    if len(ids) < SHARED_IDS:
+        ids.append(oid)
 
 
 def _known(entry: dict[str, Any], osm_type: str) -> set[int] | None:
@@ -568,28 +572,36 @@ def tell_the_others(s, alpha3: str, gone: Sequence[tuple[str, int, float | None,
 
 
 def check_what_others_count(s, alpha3: str) -> None:
-    """This country's objects stand anew. What another country counts as stored here, by id, and is not here is missing for that country.
-    A read that starts over deletes everything first, so its own deletions cannot say it object by object."""
+    """This country's objects stand anew. What another country counts as stored here, by id, and is nowhere is missing for that country;
+    what a third one holds by now is counted as stored with that one. A read that starts over deletes everything first, so its own deletions cannot say it object by object."""
     from src.osm.lane_models import OsmCountry
 
+    def counted(said: dict[str, Any]) -> dict[str, set[int]]:
+        entry = (said.get("shared") or {}).get(alpha3)
+        return {t: set(entry["r"] if t == "r" else _known(entry, t) or ()) for t in _TYPES} if entry else {}
+
+    rows = [(o, _loads(o.counts_json), _loads(o.blob_json)) for o in s.query(OsmCountry).filter(OsmCountry.alpha3 != alpha3)]
     wanted: dict[str, set[int]] = {t: set() for t in _TYPES}
-    for other in s.query(OsmCountry).filter(OsmCountry.alpha3 != alpha3):
-        for counts in (_loads(other.counts_json), _loads(other.blob_json).get(STATE_KEY) or {}):
-            entry = (counts.get("shared") or {}).get(alpha3)
-            if entry:
-                wanted["r"].update(entry["r"])
-                for t in "nw":
-                    wanted[t].update(_known(entry, t) or ())
+    for _other, counts, blob in rows:
+        for said in (counts, blob.get(STATE_KEY) or {}):
+            for t, ids in counted(said).items():
+                wanted[t] |= ids
     sql = runner(s)
-    missed: list[tuple[str, int, None, None]] = []
-    elsewhere: list[tuple[str, int, None, None]] = []
-    for t in _TYPES:
-        held = _holders(sql, t, sorted(wanted[t]))
-        for i in sorted(wanted[t]):
-            if i not in held:
-                missed.append((t, i, None, None))
-            elif held[i] != alpha3:  # stored with the country that counts it, or with a third one: it is there
-                elsewhere.append((t, i, None, None))
+    held = {t: _holders(sql, t, sorted(wanted[t])) for t in _TYPES}
+    for other, counts, blob in rows:
+        moved = False
+        for said in (counts, blob.get(STATE_KEY) or {}):
+            for t, ids in counted(said).items():
+                for i in sorted(ids):
+                    holder = held[t].get(i, alpha3)
+                    if holder not in (alpha3, other.alpha3):
+                        _stored_with(said["shared"], holder, t, i)
+                        moved = True
+        if moved:
+            other.counts_json = json.dumps(counts, sort_keys=True)
+            other.blob_json = json.dumps(blob, sort_keys=True) if blob else other.blob_json
+    missed = [(t, i, None, None) for t in _TYPES for i in sorted(wanted[t]) if i not in held[t]]
+    elsewhere = [(t, i, None, None) for t in _TYPES for i in sorted(wanted[t]) if held[t].get(i, alpha3) != alpha3]
     if missed:
         tell_the_others(s, alpha3, missed)
     if elsewhere:
@@ -746,7 +758,7 @@ def sound(counts: Any, blob: Any) -> bool:
     """What a country's row from a backup says about shared objects and about a read that did not finish has the shape written here:
     the daily updates and the reads of every other country go through it."""
     def whole(n: Any) -> bool:
-        return isinstance(n, int) and not isinstance(n, bool) and n >= 0
+        return isinstance(n, int) and not isinstance(n, bool) and 0 <= n < 1 << 63  # SQLite holds no larger number, and would refuse every later read
 
     def ids(some: Any) -> bool:
         return isinstance(some, list) and all(whole(i) for i in some)
