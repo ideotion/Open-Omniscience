@@ -421,7 +421,8 @@ def test_the_command_line_s_exit_code_says_a_store_left_short(tmp_path, monkeypa
     rep = {"files_seen": 1, "files_wiped": 1, "removed": True, "encrypted_corpus": True, "corpus_encryption": "encrypted", "limit": "L", "data_dir": "D",
            "other_holder": "none", "scope": "data-folder", "separate_stores": [{**st, **left}]}
     monkeypatch.setenv("OO_DATA_DIR", str(tmp_path / "gone"))
-    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{(tmp_path / 'gone' / 'open_omniscience.db').as_posix()}")
+    monkeypatch.setattr(main, "_main_db_file", lambda: None)  # never the library an earlier test left behind
+    monkeypatch.setattr(crypto_erase, "plain_rewrite_notice", None)  # the command sets it: put back afterwards
     monkeypatch.setattr(panic, "panic_wipe", lambda **kw: rep)
     monkeypatch.setattr("src.safety.panic_wipe", lambda **kw: rep, raising=False)
     monkeypatch.setattr(main, "_library_elsewhere", lambda *a, **kw: ([], []))
