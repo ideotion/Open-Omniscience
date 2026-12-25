@@ -472,7 +472,7 @@ def test_the_launcher_of_an_ended_copy_makes_nothing_again(tmp_path, wiped):
     body = {"folder gone": 'rm -rf "$OO_DATA_DIR"', "still erasing": f'rm -rf "$OO_DATA_DIR"/diagnostics/*.jsonl; echo x > "$OO_DATA_DIR/{wipe_marker.MARKER_NAME}"', "never wiped": ":"}[wiped]
     root, env = _launcher_tree(tmp_path, body + "\nsleep 0.5; kill -9 $$\n")
     r = _run_launcher(root, env | {"OO_DATA_DIR": str(data)})
-    assert "SIGKILL" in r.stdout + r.stderr or "137" in r.stdout + r.stderr, r.stdout + r.stderr
+    assert r.returncode == 137 and ("ended from outside" in r.stdout + r.stderr) is (wiped == "never wiped"), r.stdout + r.stderr
     time.sleep(1.0)  # what a launcher hands on to a child of its own
     rows = sorted(p.name for p in data.rglob("*.jsonl"))
     if wiped == "never wiped":

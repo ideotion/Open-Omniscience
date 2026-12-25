@@ -1400,7 +1400,7 @@ imply a protection we cannot deliver.
   encryption (LUKS/Qubes/Tails) plus key destruction does. Also exposed as a `panic` CLI and
   an `--ephemeral` mode (row 1392): the app on a data folder and a log folder of its own, erased with the emergency
   wipe's own steps when the session ends, also when the terminal is closed, the launcher is stopped or the launcher is
-  killed, and with every other file saved in its folder overwritten too (a drive or folder attached inside it is left alone and named); what a power cut or a hard kill of both leaves (and, on Windows, a console closed
+  killed, and with every other file saved in its folder overwritten too (a drive or folder attached inside it, or a data or log folder of it moved elsewhere behind a link, is left alone and named); what a power cut or a hard kill of both leaves (and, on Windows, a console closed
   before the erase has finished) is erased at the start of the next such session. On Linux the
   folder is in memory (`/dev/shm`) when that has room, otherwise, and always on macOS and Windows, on the disk; the first
   line printed says which. In memory is not "never on disk": a computer that uses swap can write parts of its memory there.

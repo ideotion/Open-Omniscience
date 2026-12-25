@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import signal
 import socket
 import subprocess
@@ -678,13 +679,36 @@ def test_a_folder_out_of_reach_is_never_said_to_be_wiped(tmp_path, monkeypatch):
     assert wipe_marker.phase() == "gone"
     monkeypatch.setattr(wipe_marker, "_OWN_MOUNT", False)
     assert wipe_marker.phase() == "ended"
+    monkeypatch.setattr(wipe_marker, "_DEVICE", os.stat(base).st_dev + 1)  # it was below the top of a drive: the empty mount point above it stays
+    assert wipe_marker.phase() == "gone"
+    monkeypatch.setattr(wipe_marker, "_DEVICE", os.stat(base).st_dev)
+    assert wipe_marker.phase() == "ended"
     monkeypatch.setattr(crypto_erase, "_drive_state", lambda b: "absent")
     assert wipe_marker.phase() == "gone"
 
 
 @pytest.mark.parametrize(("report", "phase"), [({}, "ended"), ({"drive_absent": True}, "gone"), ({"drive_lost": True}, "gone")])
 def test_a_wipe_that_did_not_reach_its_drive_has_not_ended_anything(tmp_path, monkeypatch, report, phase):
-    monkeypatch.setenv("OO_DATA_DIR", str(tmp_path / "drive" / "data"))
-    monkeypatch.setattr(panic, "_panic_wipe", lambda *a: dict(report))
+    base = tmp_path / "drive" / "data"
+    monkeypatch.setenv("OO_DATA_DIR", str(base))
+    base.mkdir(parents=True)
+    wipe_marker.write(base)
+    assert wipe_marker.asked()
+    monkeypatch.setattr(panic, "_panic_wipe", lambda *a: (shutil.rmtree(base), dict(report))[1])
     panic.panic_wipe(confirm=True)
     assert wipe_marker.phase() == phase
+
+
+def test_a_wipe_pressed_while_an_unmarked_drive_is_away_has_not_ended_anything(tmp_path, monkeypatch):
+    """Nothing tells the erase that such a drive is away: it found nothing, and its report says no more than that."""
+    base = tmp_path / "drive" / "data"
+    monkeypatch.setenv("OO_DATA_DIR", str(base))
+    base.mkdir(parents=True)
+    wipe_marker.write(base)
+    assert wipe_marker.asked()
+    (tmp_path / "drive").rename(tmp_path / "unplugged")
+    monkeypatch.setattr(panic, "_panic_wipe", lambda *a: {})
+    panic.panic_wipe(confirm=True)
+    assert wipe_marker.phase() == "gone"
+    (tmp_path / "unplugged").rename(tmp_path / "drive")
+    assert wipe_marker.phase() == "asked"

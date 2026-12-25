@@ -39,6 +39,7 @@ _ASKED: bool | None = None  # read once per process, at the first look (the boot
 _HERE = 0  # wipes under way in this process: a second press runs beside a first one that still overwrites
 _OVERWRITES = 0  # deleted libraries this process still overwrites
 _MADE = False  # one of them had to make the folder again for the file
+_DEVICE: int | None = None  # the device number of the folder above it, as this start found the file
 _OWN_MOUNT = False  # the folder was the top of a drive of its own: once that is gone, its place looks like that of a removed folder
 _SEEN_RUNNING = False  # this start found the wipe of another process under way
 _ENDED_HERE = False  # a wipe of this process ended, with the folder in reach
@@ -142,7 +143,16 @@ def _taken_away(base: Path) -> bool:
         pass
     except OSError:
         return False
-    return base.parent.is_dir() and _drive_state(base) in ("unwatched", "ok") and (not _OWN_MOUNT or os.path.ismount(base))
+    if _drive_state(base) not in ("unwatched", "ok") or _OWN_MOUNT and not os.path.ismount(base):
+        return False
+    return (here := _device(base.parent)) is not None and here == (_DEVICE or here)  # another one: the drive went and left its empty mount point
+
+
+def _device(folder: Path) -> int | None:
+    try:
+        return os.stat(folder).st_dev
+    except OSError:
+        return None
 
 
 def phase() -> str:
@@ -159,7 +169,7 @@ def phase() -> str:
 
 
 def ended_here() -> None:
-    """A wipe of this process has ended and found its folder there."""
+    """A wipe of this process has ended, and the file was there when it began: it was in the folder this start asks about."""
     global _ENDED_HERE
     _ENDED_HERE = not on_disk()
 
@@ -281,14 +291,14 @@ def on_disk(base: Path | None = None) -> bool:
 
 def asked() -> bool:
     """Whether THIS start found an unfinished wipe and its page still waits for the answer. A wipe begun later in this process never turns it on."""
-    global _ASKED, _OWN_MOUNT
+    global _ASKED, _DEVICE, _OWN_MOUNT
     if _ASKED is None:
         with _LOCK:
             if _ASKED is None:
                 if found := on_disk():
                     from src.paths import data_dir_path
 
-                    _OWN_MOUNT = os.path.ismount(data_dir_path())
+                    _OWN_MOUNT, _DEVICE = os.path.ismount(data_dir_path()), _device(data_dir_path().parent)
                     elsewhere()  # whether it still runs is seen now: it can end before the page asks
                 _ASKED = found
     return _ASKED

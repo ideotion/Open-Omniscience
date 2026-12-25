@@ -102,17 +102,33 @@ def _environment(root: Path) -> dict[str, str]:
     return env | temporary | {"OO_DATA_DIR": str(root / "data"), "OO_AUDIT_DIR": logs, "OO_AUDIT_EARLIER_DIR": logs, "OO_EPHEMERAL": "0", ENV_ROOT: str(root)}
 
 
-def _launcher_of(root: Path) -> Any:
-    """The launcher's record in ``root``'s mark; ``None`` when there is no such mark."""
+def _mark_of(root: Path) -> dict[str, Any]:
+    """What ``root``'s mark says; ``{}`` when there is no such mark."""
     p = root / MARK
     try:
         if not stat.S_ISREG(os.lstat(p).st_mode):
-            return None
+            return {}
         with p.open("rb") as f:
             got = json.loads(f.read(4096))
-        return got.get("launcher") if isinstance(got, dict) and got.get("v") == 1 else None
+        return got if isinstance(got, dict) and got.get("v") == 1 else {}
     except (OSError, ValueError, RecursionError):
-        return None
+        return {}
+
+
+def _launcher_of(root: Path) -> Any:
+    """The launcher's record in ``root``'s mark; ``None`` when there is no such mark."""
+    return _mark_of(root).get("launcher")
+
+
+def _say_erasing(root: Path, now: bool) -> None:
+    """The mark says that an erase goes on: one that is cut has deleted files that the next one cannot reach any more. Never raises."""
+    said = _mark_of(root)
+    if said and said.get("erasing", False) is not now:
+        with contextlib.suppress(OSError):
+            new = root / (MARK + ".new")
+            new.unlink(missing_ok=True)
+            new.write_text(json.dumps(said | {"erasing": now}), encoding="utf-8")
+            os.replace(new, root / MARK)  # never a half-written mark: a folder without one is never erased
 
 
 def _is_ours(root: Path) -> bool:
@@ -128,16 +144,25 @@ def _is_ours(root: Path) -> bool:
 
 def erase(root: Path) -> list[str]:
     """Erase the session in ``root`` and remove the folder; what it fell short of, in words (empty: all of it is gone). Never raises."""
-    from src.safety import crypto_erase, other_servers
+    from src.safety import crypto_erase, other_servers, wipe_marker
 
     short: list[str] = []
-    data = root / "data"
+    data, logs_dir = root / "data", root / "logs"
+    attached = _attached(root)
+    if links := [p for p in (data, logs_dir) if p.is_symlink()]:
+        short.append(f"{' and '.join(map(str, links))} had been replaced by a link: what is behind it was left as it is")
+    elsewhere = attached | set(links)  # moved by the person to another place: the erase would enter it, since it enters the folder it is given
+    if _mark_of(root).get("erasing") is True:
+        short.append("an earlier erase of it was cut: files that one had deleted may not have been overwritten in full")
+    _say_erasing(root, True)
     try:
-        if data.is_dir():
+        if data.is_dir() and data not in elsewhere:
+            if wipe_marker.says_deleted(data):  # an emergency wipe in the session was cut; nothing reaches that file any more
+                short.append("its database was deleted by an emergency wipe that was cut, without being overwritten in full")
             left = other_servers.end_others(data)["left"]
             if left:
                 short.append(f"another copy of the app may still be running on it (process {', '.join(left)})")
-            report = crypto_erase.quick_crypto_erase(confirm=True, data_dir=data, audit_dir=root / "logs")
+            report = crypto_erase.quick_crypto_erase(confirm=True, data_dir=data, audit_dir=logs_dir if logs_dir not in elsewhere else root / "no-logs")
             for key, words in (("partially_overwritten", "files only partly overwritten before they were deleted"), ("not_overwritten", "files deleted without being overwritten"),
                                ("unlisted_folders", "folders that could not be listed")):
                 if report.get(key):
@@ -167,7 +192,9 @@ def erase(root: Path) -> list[str]:
         if left_over := _overwrite_the_rest(root):
             short.append(f"other files in its folder deleted without being overwritten in full: {left_over}")
         _remove(root)
-    if attached := _attached(root):
+    if root.exists():
+        _say_erasing(root, False)  # this one came to its end
+    if attached:
         short.append(f"something attached inside its folder was left as it is ({', '.join(map(str, sorted(attached)))}): detach it before you remove {root}")
     elif root.exists():
         short.append(f"something is left in {root}: remove it by hand")

@@ -147,6 +147,47 @@ def test_what_is_attached_inside_it_is_left_alone(places, monkeypatch, told_by):
     assert short == [f"something attached inside its folder was left as it is ({at}): detach it before you remove {root}"]
 
 
+@pytest.mark.parametrize("form", [{"deleted": True}, {"deleted": True, "form": "unknown"}])
+def test_a_wipe_that_was_cut_in_the_session_is_said(places, form):
+    """The server was killed while its wipe overwrote the deleted library: the last line said "erased"."""
+    from src.safety import wipe_marker
+
+    root, _ = ephemeral._make()
+    (root / "data" / wipe_marker.MARKER_NAME).write_text(json.dumps({"v": 1} | form), encoding="utf-8")
+    assert ephemeral.erase(root) == ["its database was deleted by an emergency wipe that was cut, without being overwritten in full"] and not root.exists()
+
+
+def test_an_erase_that_was_cut_is_said_by_the_next_one(places, monkeypatch):
+    from src.safety import crypto_erase
+
+    def cut(**_k: object) -> dict:
+        (root / "data" / "open_omniscience.db").unlink()
+        raise KeyboardInterrupt
+
+    root = _session(places[0], "s", _DEAD)
+    with monkeypatch.context() as m:
+        m.setattr(crypto_erase, "quick_crypto_erase", cut)
+        with pytest.raises(KeyboardInterrupt):
+            ephemeral.erase(root)
+    assert ephemeral.sweep() == [(root, ["an earlier erase of it was cut: files that one had deleted may not have been overwritten in full"])] and not root.exists()
+
+
+@pytest.mark.parametrize("name", ["data", "logs"])
+def test_a_folder_of_the_session_that_was_moved_elsewhere_is_not_entered(places, tmp_path, name):
+    """Moved to a larger disk, with a link in its place: the erase enters the folder it is given, link or not."""
+    root, _ = ephemeral._make()
+    there = tmp_path / "larger disk"
+    (root / name).rename(there)
+    (there / "open_omniscience.db").write_bytes(b"S" * 9000)
+    (there / "api.log").write_text("a line", encoding="utf-8")
+    try:
+        (root / name).symlink_to(there, target_is_directory=True)
+    except OSError:
+        pytest.skip("no links here")
+    assert ephemeral.erase(root) == [f"{root / name} had been replaced by a link: what is behind it was left as it is"] and not root.exists()
+    assert (there / "open_omniscience.db").read_bytes() == b"S" * 9000 and (there / "api.log").read_text(encoding="utf-8") == "a line"
+
+
 def test_a_saved_file_that_could_not_be_overwritten_is_said(places, monkeypatch):
     from src.safety import crypto_erase
 

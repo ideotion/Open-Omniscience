@@ -1437,6 +1437,7 @@ def _no_wipe_left_unfinished():
         wipe_marker.remove(data_dir_path())
     wipe_marker._ASKED = None
     wipe_marker._HERE = wipe_marker._OVERWRITES = 0
+    wipe_marker._DEVICE = None
     wipe_marker._MADE = wipe_marker._OWN_MOUNT = wipe_marker._SEEN_RUNNING = wipe_marker._ENDED_HERE = False
 
 

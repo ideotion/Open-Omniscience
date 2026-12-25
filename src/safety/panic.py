@@ -54,9 +54,10 @@ def panic_wipe(data_dir: Path | None = None, *, confirm: bool = False, off_drive
     base = Path(data_dir) if data_dir is not None else data_dir_path()
     if (pid := wipe_marker.elsewhere(base)) is not None:  # row 1358: another process is at it; ending that one here would cut its overwrite
         raise wipe_marker.WipeRunning(pid)
+    found = wipe_marker.on_disk(base)
     with wipe_marker.wiping_here(base):
         report = _panic_wipe(base, data_dir, off_drive_only)
-    if not (off_drive_only or report.get("drive_absent") or report.get("drive_lost")):
+    if found and not (off_drive_only or report.get("drive_absent") or report.get("drive_lost")):
         wipe_marker.ended_here()
     return report
 
