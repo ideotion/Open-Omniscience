@@ -570,11 +570,15 @@ def test_a_head_of_many_empty_comments_is_answered_in_linear_time():
     assert not looks_like_gii("<!-- never closed <dokumente>")
 
 
-def test_a_heading_too_long_to_be_one_is_refused():
+@pytest.mark.parametrize("levels", [1, 8])
+def test_open_headings_too_long_together_are_refused(levels):
     def act(size):
-        return _doc(_META, _unit("010", "T" * size, "x"), _para("§ 1", "Text."))
+        units = [_unit("1" * (i + 1), "T" * (size // levels), "x") for i in range(levels)]
+        return _doc(_META, *units, _para("§ 1", "Text."))
 
     with pytest.raises(AdapterRefusal) as err:
         parse_gii(act(gii.MAX_HEADING))
-    assert err.value.reason == "a heading too long to be one"
+    assert err.value.reason == "headings too long to be headings"
     assert [p.number for p in parse_gii(act(2000)).provisions if p.number] == ["§ 1"]
+    many = [x for i in range(20) for x in (_unit(f"{i + 100}", "T" * 1000, "x"), _para(f"§ {i}", "Text."))]
+    assert len([p for p in parse_gii(_doc(_META, *many)).provisions if p.number]) == 20, "side by side they are not added up"
