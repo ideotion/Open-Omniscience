@@ -426,6 +426,20 @@ def test_a_library_that_read_a_text_later_keeps_the_returns_it_is_given(tmp_path
     assert held == [(day, int(to == 1)) for day, to in theirs]
 
 
+def test_a_return_dated_in_the_future_hides_no_real_one(tmp_path):
+    staged, working = tmp_path / "inc.db", tmp_path / "live.db"
+    _backup_with_a_return(staged)
+    _set_returns(staged, ("05-01", 1))
+    _exec(staged, "UPDATE law_text_returns SET observed_at = '9999-12-31 00:00:00.000000'")
+    _store(working)().close()
+    _merge(staged, working)
+    with _store(working)() as s:
+        doc = s.query(LawDocument).one()
+        for html in (B, A, B, A):
+            _read(s, doc, html)
+        assert s.query(LawTextReturn).count() == 5
+
+
 def _sightings(rng, truth, end):
     """What a library that checks at some moments writes down: the day it first read each text, and the returns it saw."""
     first, returns, now = {}, [], None

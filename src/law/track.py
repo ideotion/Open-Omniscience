@@ -455,7 +455,8 @@ def _return_of(
         return None
     # Another library, joined to this one, may have told of this very return: it saw it after this one's last check of the law.
     newest = (
-        session.query(LawTextReturn.revision_id, LawTextReturn.observed_at).filter_by(document_id=doc.id)
+        session.query(LawTextReturn.revision_id, LawTextReturn.observed_at)
+        .filter(LawTextReturn.document_id == doc.id, LawTextReturn.observed_at <= now)  # a day still to come tells of nothing seen
         .order_by(LawTextReturn.observed_at.desc(), LawTextReturn.id.desc()).first()
     )
     if (
