@@ -90,6 +90,16 @@ _RAW_BODY_READERS: dict[str, tuple[tuple[str, str], str]] = {
     ),
 }
 
+# A dependency that reads again the body of a route that declares a JSON body, so it opens nothing a schema reader cannot see. Its routes
+# are held by test_a_body_is_read_again_only_for_the_listed_routes_which_declare_it.
+_BODY_READ_AGAIN: dict[str, tuple[frozenset[tuple[str, str]], str]] = {
+    "src/api/unique_body.py::body_repeats_a_field": (
+        frozenset({("POST", "/api/annotations/import"), ("POST", "/api/custody/verify"), ("POST", "/api/reports/evidence/verify")}),
+        "says whether the JSON body gives a field twice (row 1489); FastAPI has read the same body for the route by then, whatever its "
+        "Content-Type, and Starlette keeps the bytes, so nothing more is read from the connection; a pure check, no write",
+    ),
+}
+
 # Per-shape counts on 2026-10-27 (main d165a4229), as FLOORS: new routes are welcome, fewer means the finder stopped seeing routes.
 # Full install: 165 JSON, 148 none, 4 multipart = 317. Without the [analysis] extra: 156, 147, 3 = 306 (the commodity, statistical-analysis and
 # article-similarity routers are disabled there; one of the missing 11 is the multipart price import). Measured with the five packages blocked.
@@ -211,9 +221,10 @@ def test_the_per_shape_counts_have_not_fallen(operations):
 
 def test_the_raw_body_readers_are_exactly_the_listed_ones():
     got = _raw_readers(_ROOT)
-    assert got == set(_RAW_BODY_READERS), (
-        f"functions reading a request's raw body that are not listed in _RAW_BODY_READERS: {sorted(got - set(_RAW_BODY_READERS))}; "
-        f"listed but no longer reading one: {sorted(set(_RAW_BODY_READERS) - got)}. A raw reader sits behind the Origin layer alone: say in "
+    listed = set(_RAW_BODY_READERS) | set(_BODY_READ_AGAIN)
+    assert got == listed, (
+        f"functions reading a request's raw body that are not listed in _RAW_BODY_READERS: {sorted(got - listed)}; "
+        f"listed but no longer reading one: {sorted(listed - got)}. A raw reader sits behind the Origin layer alone: say in "
         "the table what bounds it and whether it writes."
     )
 
@@ -226,6 +237,45 @@ def test_each_raw_reader_serves_a_route_that_declares_no_body(operations):
             f"{func} is listed as serving {route}, which the schema shows with shape {shapes.get(route)!r}; a raw reader hides in the "
             "'declares no body' group, so a change here means the route or the table moved"
         )
+
+
+def _users_of_the_second_read(source: str) -> set[str]:
+    """The functions of ``source`` that take ``body_repeats_a_field`` as a parameter or in a decorator, under either name.
+    Not seen: another name for it (``import ... as``), a plain call of it, and a router's own ``dependencies=``; src has none of these."""
+    names = {"BodyRepeatsAField", "body_repeats_a_field"}
+    if not any(n in source for n in names):
+        return set()
+    return {
+        f.name
+        for f in ast.walk(ast.parse(source))
+        if isinstance(f, ast.FunctionDef | ast.AsyncFunctionDef)
+        for part in (f.args, *f.decorator_list)
+        for n in ast.walk(part)
+        if (isinstance(n, ast.Name) and n.id in names) or (isinstance(n, ast.Attribute) and n.attr in names)
+    }
+
+
+def test_the_second_read_is_found_in_a_parameter_or_a_decorator():
+    assert _users_of_the_second_read(
+        "def a(b: X, r: BodyRepeatsAField = False): ...\n"
+        "async def b(q: int = Query(5), db: S = Depends(get_db), r: BodyRepeatsAField = False): ...\n"
+        "def c(r: bool = Depends(body_repeats_a_field)): ...\n"
+        "def d(r: unique_body.BodyRepeatsAField = False): ...\n"
+        "@router.post('/x', dependencies=[Depends(body_repeats_a_field)])\ndef e(): ...\n"
+        "def not_one(x: int):  # BodyRepeatsAField\n    ...\n"
+    ) == {"a", "b", "c", "d", "e"}
+
+
+def test_a_body_is_read_again_only_for_the_listed_routes_which_declare_it(operations):
+    shapes = {(m, p): s for m, p, s in operations}
+    ids = {op.get("operationId", ""): (method.upper(), path)
+           for path, ops in _fresh_app().openapi()["paths"].items() for method, op in ops.items() if method in _METHODS}
+    users = set().union(*(_users_of_the_second_read(f.read_text(encoding="utf-8")) for f in sorted((_ROOT / "src").rglob("*.py"))))
+    of_each = {name: {route for op_id, route in ids.items() if op_id.startswith(name + "_api_")} for name in users}
+    assert all(of_each.values()), of_each  # a user that is no route of the schema is not looked past
+    [(routes, reason)] = _BODY_READ_AGAIN.values()
+    assert reason.strip() and set().union(*of_each.values()) == routes
+    assert {shapes.get(route) for route in routes} == {"json"}
 
 
 def test_each_raw_reader_is_the_endpoint_of_its_listed_route():
