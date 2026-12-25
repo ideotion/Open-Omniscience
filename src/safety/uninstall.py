@@ -1091,7 +1091,7 @@ def roots():
     except FileNotFoundError: tops = []
     except OSError as e: unlisted(e); tops = []
     return app_keys(os.path.join(wd, "keys")) + hf_tokens() + tops + shaped_roots()   # R807 (3): in shared scope too, exact names only, never a suffix
-wd_was_there = os.path.lexists(wd or "")
+wd_was_there = os.path.isdir(wd or "")
 store_was_there = os.path.isdir(plan.get("wipe_store_dir") or "")   # row 1391: before a data folder it may be in goes whole
 if wd and not os.path.isdir(wd) and there(wd):
     rec("could not check the data folder %s: THE ERASE MAY BE INCOMPLETE" % tok(wd))   # there, but not a folder it can look at
@@ -1597,7 +1597,10 @@ def lib_in(folder):   # a file of the library still there, in that folder; one t
     except OSError: return True
 def left_in(folder, f_id):   # row 1506: a data folder or store the wipe left something in, or that is not the one planned: never "gone" with the .venv
     tops = [os.path.join(os.path.normcase(f(folder)), "") for f in (os.path.abspath, os.path.realpath)]
-    def named_in(p): return any(os.path.normcase(f(p)).startswith(t) for f in (os.path.abspath, os.path.realpath) for t in tops)
+    def named_in(p):   # by its name, or by the identity of the folder that name is in (a mount, a letter case)
+        if any(os.path.normcase(f(p)).startswith(t) for f in (os.path.abspath, os.path.realpath) for t in tops): return True
+        try: return under(os.path.dirname(os.path.realpath(p)), f_id)
+        except OSError: return False
     for k in plan.get("keep_dirs") or ():   # each by itself: one that cannot be looked at counts only when its name is in there
         got = kept_in_app(f_id, [k])
         if got and (got != "not established" or named_in(k[1])): return True
@@ -1611,6 +1614,8 @@ if v and v_id and (lib_in(v) or left_in(v, v_id)):
     rec("venv KEPT, with everything in it, because %s: %s" % (
         "a file of your library is still in there" if lib_in(v) else
         "something in the data folder or store in there was not erased, or it could not be established that nothing was", tok(v)))
+elif v and v_id is None and os.path.lexists(v) and not os.path.islink(v):
+    rec("venv KEPT: it could not be looked at: " + tok(v))
 elif v:
     rmtree_bounded(v, "venv")   # row 1289: never across a device boundary
     rec(("removed venv " if not os.path.lexists(v) else

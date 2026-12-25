@@ -190,6 +190,28 @@ def test_a_place_that_cannot_be_looked_at_keeps_the_venv_only_when_it_is_named_i
 
 
 @posix_only
+@pytest.mark.parametrize("swapped", [False, True])
+def test_a_data_folder_named_through_a_link_and_moved_after_the_plan_keeps_the_venv(tmp_path, monkeypatch, watcher_popen, fake_watcher_spawn, swapped):
+    app, folder = _install(tmp_path, monkeypatch, "OOS data")
+    link = tmp_path / "data link"
+    link.symlink_to(folder)
+    monkeypatch.setenv("OO_DATA_DIR", str(link))
+    plan = U.plan_uninstall(app, wipe_data=True)
+    assert plan["venv"] == str(app / ".venv") and plan["wipe_data_dir"], plan
+    U._default_spawn(plan, 1)
+    folder.rename(folder.with_name("moved"))
+    if swapped:
+        folder.mkdir()
+    dead = subprocess.Popen(["true"])
+    dead.wait()
+    payload = {**watcher_popen["plan"], "audit_log": str(tmp_path / "audit.log")}
+    subprocess.run([sys.executable, watcher_file(U._WATCHER_SRC), str(dead.pid)], input=(json.dumps(payload) + "\n").encode("ascii") + U._GO,
+                   timeout=120, check=True, env={**os.environ, "HOME": str(tmp_path), "USERPROFILE": str(tmp_path)})
+    text = (tmp_path / "audit.log").read_text(encoding="utf-8")
+    assert (folder.with_name("moved") / "open_omniscience.db").exists() and "venv KEPT" in text, text
+
+
+@posix_only
 def test_a_venv_that_became_a_broken_link_does_not_stop_the_uninstall(tmp_path, monkeypatch):
     app, _folder = _install(tmp_path, monkeypatch)
     (app / ".venv").rename(app / "aside")
