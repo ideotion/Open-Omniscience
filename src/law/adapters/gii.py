@@ -125,6 +125,10 @@ MAX_MEMBERS = 2000
 #: what keeps a crafted document from making that path the size of the file.
 MAX_DEPTH = 32
 
+#: The longest heading of a Part or Chapter, in characters. It stands in the address of every section under it, so a file with
+#: a heading of megabytes and thousands of sections held a pass for minutes. The genuine excerpts have at most 67.
+MAX_HEADING = 5000
+
 #: Provision numbers that open an ANNEX: it belongs to the act, not to the last chapter.
 _ANNEX_RE = re.compile(r"^(anlage|anhang)\b", re.IGNORECASE)
 
@@ -499,6 +503,8 @@ def parse_gii(data: bytes | str, *, retrieved_on: str | None = None) -> ParsedLa
             label = " ".join(
                 x for x in (_field(unit, "gliederungsbez"), _field(unit, "gliederungstitel")) if x
             )
+            if len(label) > MAX_HEADING:
+                raise AdapterRefusal("a heading too long to be one", detail=f"more than {MAX_HEADING} characters")
             if kennzahl and _KENNZAHL_RE.match(kennzahl):
                 # Close every open level that is not this unit's ancestor. The prefix test
                 # reads the depth the portal wrote, rather than assuming three digits a level.

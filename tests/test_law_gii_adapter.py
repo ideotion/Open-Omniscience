@@ -568,3 +568,13 @@ def test_a_head_of_many_empty_comments_is_answered_in_linear_time():
     )
     assert not looks_like_gii("<dokumenteX>")
     assert not looks_like_gii("<!-- never closed <dokumente>")
+
+
+def test_a_heading_too_long_to_be_one_is_refused():
+    def act(size):
+        return _doc(_META, _unit("010", "T" * size, "x"), _para("§ 1", "Text."))
+
+    with pytest.raises(AdapterRefusal) as err:
+        parse_gii(act(gii.MAX_HEADING))
+    assert err.value.reason == "a heading too long to be one"
+    assert [p.number for p in parse_gii(act(2000)).provisions if p.number] == ["§ 1"]

@@ -395,3 +395,10 @@ def test_one_section_named_twice_is_stored_as_it_was(db):  # noqa: F811
         made = [Provision(twice, None, "a"), Provision("1", None, "b", (twice,))]  # one is the whole beginning of the other
         assert store_provisions(lane, document_lane_key="d", revision_lane_key="s", provisions=made) == 2
         lane.rollback()
+
+
+def test_every_view_of_one_window_shows_that_windows_count():
+    for name, owner in (("app-home.js", "wk"), ("app-corpus.js", "w"), ("simple/simple.js", "w")):
+        text = (Path(__file__).resolve().parent.parent / "src" / "static" / name).read_text(encoding="utf-8")
+        assert f"{owner}.law_texts_left_out" in text, name
+    assert "ooLawsLeftOutText(w.law_texts_left_out)" in text

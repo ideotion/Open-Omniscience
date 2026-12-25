@@ -1681,7 +1681,7 @@
       const title = x.term + " — " + (LABELS[w.label] || w.label);
       const points = x.series.map(p => ({t: p.date, v: p.count}));
       // Row 459 (R853): the enlarged chart carries the undated line beside the caveat.
-      const note = [d.caveat ? t(d.caveat) : "", ooUndatedText(x.undated), ooLawsLeftOutText(d.law_texts_left_out)].filter(Boolean).join(" ");
+      const note = [d.caveat ? t(d.caveat) : "", ooUndatedText(x.undated), ooLawsLeftOutText(w.law_texts_left_out)].filter(Boolean).join(" ");
       chartEnlarge(title, [{label: x.term, labelIsData: true, unit: t("mentions"), points}], note, {titleIsData: true});
     }
 
