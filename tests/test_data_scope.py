@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import ast
 import json
+import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -193,6 +195,14 @@ def test_both_pages_are_told_and_the_lifespan_logs_it():
     assert main.count("startup_warning(_scope_dir())") == 2, "the lifespan's log and the terminal line"
     for page in ("index.html", "unlock.html"):
         assert '<script src="/static/data-volume.js"></script>' in (_ROOT / "src/static" / page).read_text(encoding="utf-8")
+
+
+def test_the_lock_page_carries_the_notice_in_its_card_and_not_over_its_controls():
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("no node")
+    r = subprocess.run([node, str(_ROOT / "tests" / "data_scope_notice_node_test.js")], capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0, r.stdout + r.stderr
 
 
 def test_the_watchdog_endpoint_carries_the_scope(home, monkeypatch):

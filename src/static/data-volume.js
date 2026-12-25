@@ -134,6 +134,8 @@
   // R711: the data folder is shared with other files (a home folder, a drive root, a folder that also holds the operator's own files). Said at
   // every start, on both pages, in a notice that stays until hidden for this page: an emergency wipe or a secure uninstall
   // there removes only the app's own files, which the operator must know before they ever need one. Not modal: the app works.
+  // On the lock page it is part of the page, at the top of the card: that page is one column of controls (the terms, the passphrase),
+  // and a box laid over the window would lie on one of them. In the app it stays at the bottom of the window.
   var SCOPE_TEXT = {
     home: "Your data folder is your home folder.",
     above_home: "Your data folder contains your home folder.",
@@ -161,12 +163,15 @@
     var n = el("div", "card-caveat data-scope-notice");
     n.id = "data-scope-notice";
     n.setAttribute("role", "status");
-    n.style.cssText =
-      "position:fixed;left:16px;right:16px;bottom:16px;z-index:50;max-width:44rem;margin:0 auto;padding:12px 14px;" +
-      "background:var(--panel,#1b1f24);color:var(--fg,#e8e6e3);border:1px solid var(--caveat,#eab44e);border-radius:8px;" +
-      "line-height:1.45;box-shadow:0 4px 16px rgba(0,0,0,.3)";
+    var card = document.getElementById("main") ? null : document.querySelector("body > .card");
+    n.style.cssText = card
+      ? "margin:0 0 16px;padding:12px 14px;color:inherit;border:1px solid var(--caveat,currentColor);border-radius:8px;" +
+        "line-height:1.45;text-align:start"
+      : "position:fixed;left:16px;right:16px;bottom:16px;z-index:50;max-width:44rem;margin:0 auto;padding:12px 14px;" +
+        "background:var(--panel,#1b1f24);color:var(--fg,#e8e6e3);border:1px solid var(--caveat,#eab44e);border-radius:8px;" +
+        "line-height:1.45;box-shadow:0 4px 16px rgba(0,0,0,.3)";
     var head = el("p", "", tr(SCOPE_TEXT[sc.reason] || SCOPE_TEXT.shared_folder));
-    head.style.cssText = "margin:0 0 4px;font-weight:600;color:var(--caveat,#eab44e)";
+    head.style.cssText = "margin:0 0 4px;font-weight:600;color:var(--caveat," + (card ? "inherit" : "#eab44e") + ")";
     n.appendChild(head);
     var body = el("p", "", tr("An emergency wipe or a secure uninstall removes only this app’s own files there, and leaves the folder and everything else in it."));
     body.style.margin = "0 0 4px";
@@ -189,7 +194,14 @@
     hide.type = "button";
     hide.addEventListener("click", function () { n.remove(); });
     n.appendChild(hide);
-    document.body.appendChild(n);
+    if (card) {
+      n.querySelectorAll("p").forEach(function (p) { p.style.color = p.style.color || "inherit"; });
+      card.insertBefore(n, card.firstChild);
+      // A small window may already stand at the focused field, and a reload puts back where the page stood: the notice is shown first
+      // (unlock.js, openAt).
+      history.scrollRestoration = "manual";
+      window.scrollTo(0, 0);
+    } else document.body.appendChild(n);
   }
 
   // This install records another data folder than the one opened, because the default folder already held a library (src/launch_env.py).

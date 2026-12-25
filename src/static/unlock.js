@@ -5,6 +5,11 @@
     if (window.OOI18N && OOI18N.init) { try { OOI18N.init(); } catch (e) {} }
     const $ = (id) => document.getElementById(id);
     const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
+    // Where the page opens. With the shared-folder notice at the top of the card (data-volume.js) the page stays at the top, so the
+    // notice is what a small window shows first; the control has the focus all the same, and typing brings it into view. Only the
+    // first time: a later view (after a click further down) is scrolled to, as any focused control is.
+    let _opened = false;
+    const openAt = (el) => { el.focus({ preventScroll: !_opened && !!$("data-scope-notice") }); _opened = true; };
 
     async function post(path, body, extraHeaders) {
       const r = await fetch(path, { method: "POST",
@@ -41,7 +46,7 @@
         list.appendChild(b);
       }
       $("view-language").classList.remove("hidden");
-      const first = list.querySelector("button"); if (first) first.focus();
+      const first = list.querySelector("button"); if (first) openAt(first);
     }
     async function pickLanguage(code) {
       try { if (window.OOI18N && OOI18N.setLang) await OOI18N.setLang(code); } catch (e) {}
@@ -160,7 +165,7 @@
       $("lg-later").classList.toggle("hidden", !_legalUpdate);
       $("lg-decline").classList.toggle("hidden", _legalUpdate);
       $("view-legal").classList.remove("hidden");
-      (_legalUpdate ? $("lg-update") : $("lg-docs")).focus();  // a screen reader starts at what changed, not past it
+      openAt(_legalUpdate ? $("lg-update") : $("lg-docs"));  // a screen reader starts at what changed, not past it
     }
     function legalToPassphrase() {
       const card = document.querySelector(".card"); if (card) card.classList.remove("wide");
@@ -562,7 +567,7 @@
         // Row 1021 (R1062): a plaintext library this start was asked to encrypt; nothing is open until the answer
         if (s.state === "encrypt-at-start" && s.encrypting) { await _afterAtStartFailure(""); return; }  // the run goes on: wait it out
         if (s.state === "encrypt-at-start") $("as-other-name").classList.toggle("hidden", !s.other_names);  // row 1505 (3)
-        if (s.state === "encrypt-at-start") { $("view-at-start").classList.remove("hidden"); $("as-pw1").focus(); return; }
+        if (s.state === "encrypt-at-start") { $("view-at-start").classList.remove("hidden"); openAt($("as-pw1")); return; }
         if (s.state !== "locked") {
           // Row 1076: an unlocked store is opened in the background at start, and the app sends "/" here meanwhile. Show the
           // same progress the unlock shows, and enter the app the moment the store is queryable.
@@ -581,7 +586,7 @@
         $(view).classList.remove("hidden");
         if (view === "view-unlock") {
           await _sayStartError();
-          $("pw").focus();
+          openAt($("pw"));
         }
       } catch (e) { $("view-unlock").classList.remove("hidden"); }
     }
@@ -769,6 +774,9 @@
         // a library that could not be proven quiet stays so for this process (the server refuses again): disabled on this page
         if (btn.id === "btn-at-start" && /could not prove that nothing else in it had the file open/.test(String(e.message || ""))) btn.disabled = true;
         if (atStart) await _afterAtStartFailure(box.textContent, btn.id === "btn-at-start", !!e.status, String(e.message || ""));
+        // The notice stands above the form: the answer is shown, not left below a small window. Not on the start page, where "Start without
+        // encrypting" is right under "Encrypt now" and acts on one click: that page does not move under the pointer.
+        if (!atStart && $("data-scope-notice")) box.scrollIntoView({ block: "nearest" });
       }
     }
 
@@ -808,7 +816,7 @@
       if (s.state === "locked") {
         $("msg").textContent = said;
         $("view-unlock").classList.remove("hidden");
-        $("pw").focus();
+        openAt($("pw"));
         return;
       }
       const opened = !!st && st.state !== "error";
