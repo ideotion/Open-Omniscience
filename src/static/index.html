@@ -3914,6 +3914,9 @@
         <label class="row" style="gap:6px;align-items:center"><input type="checkbox" id="uninstall-folder" data-on-change="onUninstallMode()"> Also delete the app folder</label>
         <label class="row" style="gap:6px;align-items:center"><input type="checkbox" id="uninstall-data" data-on-change="onUninstallMode()"> Also wipe my data and keys (irreversible)</label>
       </div>
+      <div id="uninstall-library-box" style="display:none;margin:4px 0">
+        <label class="row" style="gap:6px;align-items:center"><input type="checkbox" id="uninstall-library" data-on-change="onUninstallMode()"> Also overwrite and delete my library file outside the data folder, named below (irreversible)</label>
+      </div>
       <div id="uninstall-passes" style="display:none;margin:4px 0">
         <label class="row" for="uninstall-passes-select" style="gap:6px;align-items:center">
           <span>Optional full free-space overwrite after the wipe (defence-in-depth — the crypto-erase already makes the corpus unrecoverable)</span>
