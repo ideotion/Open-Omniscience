@@ -1078,7 +1078,7 @@ def test_a_list_or_an_export_unpacks_nothing(bad_store, monkeypatch, tmp_path):
     assert ah.article_hash_note(honest) is None
     monkeypatch.setattr(type(database_compressor), "decompress_text_from_storage", lambda *a: pytest.fail("unpacked"))
     assert _article_row(honest)["hash_note"] == ah.COPY_NOTE and _article_row(false)["hash_note"] == ah.MISMATCH_NOTE
-    out = json.loads(Path(export_delta(bad_store, started_at=datetime(2000, 1, 1), export_dir=str(tmp_path / "d"))).read_text())
+    out = json.loads(Path(export_delta(bad_store, started_at=datetime(2000, 1, 1), export_dir=str(tmp_path / "d"))).read_text(encoding="utf-8"))
     assert {a["id"]: a["hash_note"] for a in out["data"]} == {
         false.id: ah.MISMATCH_NOTE, honest.id: ah.COPY_NOTE}
     source = (REPO / "src/api/main.py").read_text(encoding="utf-8")
