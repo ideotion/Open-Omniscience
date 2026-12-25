@@ -115,9 +115,8 @@ def test_a_start_goes_on_when_another_program_holds_the_lock_for_good(held_by_an
 
 
 def test_a_wait_without_a_limit_is_still_without_one_and_one_with_a_limit_says_which_file(held_by_another_program):
-    with pytest.raises(TimeoutError, match=r"^session_state\.json has been locked by another program") as caught:
-        with file_lock(held_by_another_program, patience=0.2):
-            raise AssertionError("the body must not run")
+    with pytest.raises(TimeoutError, match=r"^session_state\.json has been locked by another program") as caught, file_lock(held_by_another_program, patience=0.2):
+        raise AssertionError("the body must not run")
     assert str(held_by_another_program.parent) not in str(caught.value)
     got: list[bool] = []
     waiter = threading.Thread(target=lambda: _hold(held_by_another_program, got), daemon=True)
@@ -142,9 +141,8 @@ def test_the_limit_holds_between_two_threads_too_and_the_lock_is_whole_after_it(
     keeper = threading.Thread(target=keep, daemon=True)
     keeper.start()
     assert inside.wait(5)
-    with pytest.raises(TimeoutError):
-        with file_lock(path, patience=0.2):
-            raise AssertionError("the body must not run")
+    with pytest.raises(TimeoutError), file_lock(path, patience=0.2):
+        raise AssertionError("the body must not run")
     leave.set()
     keeper.join(5)
     with file_lock(path, patience=1.0) as held:

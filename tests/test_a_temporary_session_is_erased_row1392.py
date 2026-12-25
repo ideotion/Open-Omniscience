@@ -6,6 +6,7 @@ are real ones: a real launcher with a real server, stopped, hung up on and kille
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import signal
@@ -384,10 +385,8 @@ class _Launcher:
 
         for pid in (self.process.pid, getattr(self, "server", 0)):
             if pid and psutil.pid_exists(pid):
-                try:
+                with contextlib.suppress(psutil.Error):
                     psutil.Process(pid).kill()
-                except psutil.Error:
-                    pass
         self.process.wait(30)
         self.out.close()
 

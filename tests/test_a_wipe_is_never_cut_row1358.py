@@ -7,6 +7,7 @@ has begun, takes that file away last, and a start that finds it opens nothing be
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import shutil
@@ -540,10 +541,8 @@ def test_a_stop_signal_waits_for_the_wipe(tmp_path):
     server = _Server(tmp_path, 4)
     try:
         def wipe() -> None:
-            try:
+            with contextlib.suppress(OSError):  # the answer is lost with the server's grace; the page says so without calling it a failure
                 server.ask("POST", "/api/safety/panic/confirmed")
-            except OSError:
-                pass  # the answer is lost with the server's grace; the page says so without calling it a failure
 
         asker = threading.Thread(target=wipe, daemon=True)
         asker.start()

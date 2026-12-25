@@ -105,7 +105,10 @@ def test_a_source_whose_deletion_has_begun_is_not_shown(big):
 
 
 def test_a_library_closed_wiped_or_replaced_takes_the_answers_with_it(big, monkeypatch):
-    from src.api import insights, served_cache  # noqa: F401 - the wipe and the restore's swap call invalidate
+    from src.api import (  # noqa: F401 - the wipe and the restore's swap call invalidate
+        insights,
+        served_cache,
+    )
     from src.database.session import dispose_engine
 
     for gone in (dispose_engine, served_cache.invalidate):

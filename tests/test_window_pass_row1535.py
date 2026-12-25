@@ -25,7 +25,10 @@ from src.analytics.queries import map_data
 from src.analytics.story_propagation import find_story_propagation
 from src.analytics.window_pass import Stopped, Windows, read_window
 from src.database.stand_in import ARTICLE_HASH_PREFIX, ARTICLE_REASON
-from tests.test_concentration_bounded_reads import _random_corpus, db  # noqa: F401 - the fixture and the libraries
+from tests.test_concentration_bounded_reads import (  # noqa: F401 - the fixture and the libraries
+    _random_corpus,
+    db,
+)
 
 TODAY = date.today()
 
