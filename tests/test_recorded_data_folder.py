@@ -887,6 +887,20 @@ def test_which_library_a_start_opens(install, case, opens, other):
         assert (install.chosen / launch_env.MAIN_DB).exists() and [p.name for p in install.chosen.iterdir()] == [launch_env.MAIN_DB]
 
 
+def test_the_folder_the_first_launch_page_records_is_the_one_the_next_start_opens(install):
+    """Row 1385: the page's own writer, then a start that reads no shell file (on Windows the desktop icon's). Until row 1403 that start opened
+    an empty default library. No start decides the folder itself: the Windows scripts ask the app (or name no folder at all)."""
+    install.chosen.parent.mkdir(parents=True)
+    wrote = install.py("-c", "import sys; from src.safety.data_location import persist; persist(sys.argv[1])", str(install.chosen.parent))
+    assert wrote.returncode == 0, wrote.stderr
+    assert (install.app / "oo.env").is_file() and not (install.default / launch_env.MAIN_DB).exists()
+    assert _opened(install) == {"opened": str(install.chosen), "recorded_not_opened": None}
+    assert not (install.default / launch_env.MAIN_DB).exists(), "an empty library was made in the default folder"
+    server = (REPO / "scripts" / "launch_server.ps1").read_text(encoding="utf-8")
+    assert "from src.paths import data_dir" in server and "OO_DATA_DIR" not in server
+    assert "OO_DATA_DIR" not in (REPO / "scripts" / "launch.cmd").read_text(encoding="utf-8")
+
+
 def test_other_places_in_the_file_never_move_a_library_that_opens_today(tmp_path):
     (tmp_path / "data").mkdir()
     (tmp_path / "data" / launch_env.MAIN_DB).write_bytes(b"x")

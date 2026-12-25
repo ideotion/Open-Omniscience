@@ -748,7 +748,7 @@ def _run_startup_upkeep() -> None:
     try:
         from src.backup.merge import prune_pre_restore_snapshots_by_age
 
-        _removed = prune_pre_restore_snapshots_by_age()
+        _removed = prune_pre_restore_snapshots_by_age(overwrite=False)  # row 1497: a start never waits for an overwrite
         if _removed:
             logger.info(f"pruned {len(_removed)} aged pre-restore snapshot(s)")
     except Exception as exc:  # noqa: BLE001 - the janitor must never block startup

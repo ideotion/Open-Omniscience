@@ -2528,6 +2528,8 @@ def _resolve(data_dir: Path | None) -> dict:
 # in the data folder only, a retained pre-restore snapshot (src/backup/merge.py). Each with the side files the app gives it.
 _STAMP = r"\d{8}T\d{6}Z"
 _COPY_TAIL = r"(?:(?:\.partial)?(?:-wal|-shm|-journal)?|\.json)"
+#: Row 1497: what encrypting one of these copies in place leaves when it is stopped (src/database/encrypt_tool.py encrypt_copy).
+_COPY_STEP = rf"(?:\.(?:enc|replaced)-{_STAMP}(?:\.held)?)?"
 _SQLITE_MAGIC = b"SQLite format 3\x00"
 
 
@@ -2537,12 +2539,12 @@ def _copy_patterns(folder: Path, base: Path, dbs: list[Path]) -> list[re.Pattern
         if db.parent != folder:
             continue
         stem, suffix = re.escape(db.stem), re.escape(db.suffix)
-        pats.append(re.compile(rf"{stem}\.(?:salvage|damaged|rebuild|pre-rebuild)-{_STAMP}(?:-\d+)?{suffix}{_COPY_TAIL}"))
-        pats.append(re.compile(rf"pre-encrypt-{_STAMP}-{re.escape(db.name)}{_COPY_TAIL}"))
+        pats.append(re.compile(rf"{stem}\.(?:salvage|damaged|rebuild|pre-rebuild)-{_STAMP}(?:-\d+)?{suffix}{_COPY_STEP}{_COPY_TAIL}"))
+        pats.append(re.compile(rf"pre-encrypt-{_STAMP}-{re.escape(db.name)}{_COPY_STEP}{_COPY_TAIL}"))
         # row 1107: an encryption run's sidecar (``.held``) goes with its copy, so no name of the store is left behind
-        pats.append(re.compile(rf"{re.escape(db.name)}\.enc-{_STAMP}(?:{_COPY_TAIL}|\.held)"))
+        pats.append(re.compile(rf"{re.escape(db.name)}\.(?:enc|replaced)-{_STAMP}(?:{_COPY_TAIL}|\.held)"))  # ``.replaced-``: row 1497
     if folder == base:
-        pats.append(re.compile(rf"pre-restore-{_STAMP}\.db{_COPY_TAIL}"))
+        pats.append(re.compile(rf"pre-restore-{_STAMP}\.db{_COPY_STEP}{_COPY_TAIL}"))
     return pats
 
 
@@ -3227,7 +3229,7 @@ def _copy_kind(name: str) -> str:
     for kind in ("pre-restore", "pre-encrypt", "pre-rebuild", "salvage", "damaged", "rebuild"):
         if kind in name:
             return kind
-    return "encrypting" if ".enc-" in name else "copy"
+    return "encrypting" if ".enc-" in name or ".replaced-" in name else "copy"
 
 
 def _copy_folder(folder: Path, unlisted=None) -> int | None:
@@ -5121,6 +5123,13 @@ def _quick_crypto_erase(*, data_dir: Path | None, generation: int, missed: list[
     dbs = [_real(db) for db in (main_db, paths["custody_db"], *paths.get("lane_dbs", ())) if db is not None]
     if drive_absent:
         dbs = [db for db in dbs if not _under(db, base)]  # R809: a store reached through a link into the absent drive is not touched
+    # Row 1497: an encryption leaves a plaintext copy beside the anchor book too, at the book's real place when it is reached through a
+    # link. Read now: step 4 removes the link. Only the copies are looked for there; the book itself is step 4's.
+    copied_dbs = list(dbs)
+    if paths["anchors_db"] is not None:
+        book = _real(paths["anchors_db"])
+        if not (drive_absent and _under(book, base)):
+            copied_dbs.append(book)
     head_ok: dict[Path, bool] = {}
     # Row 602 (R895): the encrypted verdict was taken on the pinned file (main_pin); its page 1 is written through a descriptor that
     # is that very file, by its own fstat, and first of all, as pass 1 would. Another file at the name since the verdict (a rename
@@ -5451,11 +5460,11 @@ def _quick_crypto_erase(*, data_dir: Path | None, generation: int, missed: list[
     copies_left["_left"].update(f["ident"] for f in corpus_sweep.get("files", []))
     copy_dirs: list[int] = []
     copies_off = _off_drive()
-    for folder in dict.fromkeys([*([] if copies_off else [base]), *(db.parent for db in dbs if not (copies_off and _under(db, base)))]):
+    for folder in dict.fromkeys([*([] if copies_off else [base]), *(db.parent for db in copied_dbs if not (copies_off and _under(db, base)))]):
         cdfd = _copy_folder(folder, _unlisted)
         if cdfd is not None:
             copy_dirs.append(cdfd)
-        for p in _db_copies(folder, base, dbs, _unlisted, dfd=cdfd):
+        for p in _db_copies(folder, base, copied_dbs, _unlisted, dfd=cdfd):
             # A copy's log or journal, its index and its side file are part of the copy: only a shortfall is counted for them, so
             # a proven copy's log never makes the "could not be shown to be encrypted" sentence (Opus read, row 402).
             side = p.name.endswith(("-wal", "-journal"))

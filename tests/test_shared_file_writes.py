@@ -73,7 +73,7 @@ _ALLOWED: dict[str, tuple[int, str]] = {
     "src/custody/pending.py": (3, "Q"),
     "src/database/article_indexes.py": (2, "WAL"),
     "src/database/damage.py": (2, "WAL"),
-    "src/database/encrypt_tool.py": (1, "WAL"),
+    "src/database/encrypt_tool.py": (2, "WAL"),  # row 1497: a copy whose encrypted form cannot be read back is put back under its name
     "src/database/fts_reindex.py": (2, "WAL"),
     "src/database/maintenance.py": (1, "WAL"),
     "src/database/rebuild.py": (1, "WAL"),  # row 256: a lane's switch moves the rebuilt copy over the lane file (the library's goes through merge.swap_in_corpus)

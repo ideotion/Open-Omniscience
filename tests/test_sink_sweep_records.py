@@ -162,7 +162,7 @@ NOT_RECORDS: dict[str, dict[str, int]] = {
     # fixed sentences; nothing of the exception is stored, served or said (the log line goes through ``log_failure``). Row 1021
     # (R1104): _settle_library_at_start reads the same, and SQLite's error name and result code, to choose among the fixed
     # at-start refusals; it keeps nothing of the exception
-    "src/database/encrypt_tool.py": {"the caught exception 'exc' is used outside a scrubbing call": 6},
+    "src/database/encrypt_tool.py": {"the caught exception 'exc' is used outside a scrubbing call": 9},  # row 1505 adds three: a later store's refusal is said to the person only when it is one of three fixed sentences (_SAID_TO_THE_PERSON)
     "src/analytics/rollup_serve.py": {"the caught exception 'exc' is used outside a scrubbing call": 1},  # ``_library_replaced(exc)`` walks the exception's ``__cause__``/``__context__`` chain for the generation guard's class; it reads no text, stores nothing and logs nothing
     # RobotsUnavailable's own ``cause`` word, not an exception; and ``_carries_airplane_refusal(exc)`` (R620), which walks the exception's
     # ``__cause__``/``__context__``/``args``/``MaxRetryError.reason`` links for the guard's class: it reads no text, stores nothing and logs

@@ -2720,6 +2720,34 @@ def reencrypt_plain_to(src_plain: Path | str, dest: Path | str, key: str) -> Pat
     return dest_p
 
 
+def reencrypt_leftover_copy(src_plain: Path, dest: Path, key: str) -> Path:
+    """Row 1497: :func:`reencrypt_plain_to` for a leftover COPY of a database, which no connection of the app uses, without another plaintext
+    copy. sqlcipher3 opens it read-only and ``immutable``: no lock is taken, no side file is made, nothing is written; and through
+    :func:`open_hosted`, so a descriptor of this process on it refuses, and so does every standard-library open of it meanwhile. A write
+    by another process is seen by the caller, which hashes the file before and after."""
+    if not have_driver():  # pragma: no cover - core dependency
+        raise DatabaseLockedError("sqlcipher3 driver unavailable")
+    from sqlcipher3 import dbapi2 as sqc
+
+    from src.monitoring.secret_scrub import passphrase_bytes
+
+    _guard_the_key()
+    passphrase_bytes(key)
+    dest.unlink(missing_ok=True)
+    uri = _read_only_uri(src_plain.resolve()) + "&immutable=1"
+    with sqlite_opening():  # R789: sqlcipher3 opens are not audited
+        conn = open_hosted(src_plain, lambda factory: sqc.connect(uri, uri=True, timeout=2.0, factory=factory))  # no key
+    try:
+        conn.execute("PRAGMA temp_store = MEMORY")  # a sorter or temp table spilled to disk would be plaintext
+        conn.execute(f"ATTACH DATABASE ? AS enc KEY '{_sql_literal_escape(key)}'", (str(dest),))
+        _match_source_pragmas(conn, "enc")
+        _export(conn, "enc")
+        conn.execute("DETACH DATABASE enc")
+    finally:
+        conn.close()
+    return dest
+
+
 #: Row 1021 (R1062): said when the direct export could not prove that no standard-library connection has the store open. No path.
 NOT_PROVEN_QUIET = (
     "{name} was not encrypted at this start: the app could not prove that nothing else in it had the file open, so it stays "

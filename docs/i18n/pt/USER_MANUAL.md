@@ -2086,8 +2086,9 @@ Os **números** oficiais não ficam aqui de jeito nenhum — eles são dados, po
     raspado e deduzido de fontes públicas. Os corpora em texto simples existentes continuam
     funcionando sem alteração; **Configurações → Avançado → Segurança → "Criptografar este corpus…"** converte
     um deles *no próprio lugar* (consentimento explícito, verificação completa antes da troca e um
-    instantâneo deliberado em texto simples guardado como sua saída de emergência — exclua-o depois
-    de desbloquear com sucesso). Criptografar não apaga o disco de forma segura:
+    instantâneo deliberado em texto simples guardado como sua saída de emergência — o mesmo painel
+    o mostra, com os outros arquivos não criptografados que o aplicativo encontra, cada um com um botão Apagar quando isso é
+    seguro; os arquivos a manter indicam o motivo). Criptografar não apaga o disco de forma segura:
     o arquivo anterior em texto simples é sobrescrito uma vez e depois excluído onde
     o sistema de arquivos permite (um que não consegue criar um segundo link, como o FAT,
     apenas o exclui), mas

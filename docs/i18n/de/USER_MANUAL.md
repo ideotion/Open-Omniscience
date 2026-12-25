@@ -2101,8 +2101,9 @@ Amtliche **Zahlen** stehen hier überhaupt nicht — sie sind Daten und liegen d
     aus öffentlichen Quellen gescrapt und abgeleitet wurde. Bestehende unverschlüsselte Korpora funktionieren
     unverändert weiter; **Einstellungen → Erweitert → Sicherheit → „Diesen Korpus verschlüsseln…“** wandelt
     einen *an Ort und Stelle* um (ausdrückliche Zustimmung, vollständige Prüfung vor dem Austausch und ein
-    bewusst aufbewahrter unverschlüsselter Schnappschuss als Notausgang — löschen Sie ihn, sobald
-    Sie erfolgreich entsperrt haben). Das Verschlüsseln löscht die Festplatte nicht sicher:
+    bewusst aufbewahrter unverschlüsselter Schnappschuss als Notausgang — dasselbe Feld
+    zeigt ihn zusammen mit den anderen unverschlüsselten Dateien, die die App findet, jeweils mit einer Schaltfläche „Löschen“, wo das
+    sicher ist; bei Dateien, die Sie behalten sollen, steht der Grund). Das Verschlüsseln löscht die Festplatte nicht sicher:
     Die frühere unverschlüsselte Datei wird einmal überschrieben und dann gelöscht, wo das
     Dateisystem es zulässt (eines, das keine zweite Verknüpfung anlegen kann, wie FAT,
     löscht sie nur), aber

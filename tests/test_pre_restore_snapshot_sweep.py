@@ -21,10 +21,12 @@ per tests/conftest.py, so no app boot / DB session is needed here.
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from src.backup import own_net
 from src.backup.merge import prune_pre_restore_snapshots_by_age
 from src.backup.stream_backup import active_staging
 from src.paths import data_dir
@@ -44,9 +46,16 @@ def _no_snapshot_from_another_test():
         for p in data_dir().glob("pre-restore-*.db"):
             p.unlink(missing_ok=True)
 
+    record = data_dir() / own_net.RECORD_NAME
+    before = record.read_bytes() if record.exists() else None
     _clear()
+    # Row 1497: a copy made since the last clean import is never swept; here a clean import is recorded after every copy (the rule
+    # itself is held by tests/test_leftovers_row1497.py)
+    after_all = int((datetime.now(UTC) + timedelta(days=1)).timestamp()) * 10**9
+    record.write_text(json.dumps({own_net.VERIFIED_KEY: {"covers": 1, "made_ns": after_all}}), encoding="utf-8")
     yield
     _clear()
+    record.write_bytes(before) if before is not None else record.unlink(missing_ok=True)
 
 
 def _make_snapshot(age_hours: float):
