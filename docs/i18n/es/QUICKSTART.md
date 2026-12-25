@@ -3,7 +3,7 @@
 # Inicio rápido — ejecutar la aplicación
 
 Este es el **núcleo fiable** (la aplicación es una **alfa** honesta — `0.7.1`, el
-ciclo `0.7` «artículos médicos y derecho subnacional», versión fijada el 2026-12-25; la última etiqueta es `v0.5.0` (2026-11-02) hasta que el responsable etiquete `v0.6.0` y `v0.7.0`; la aplicación en ejecución indica su
+ciclo `0.7` «artículos médicos y derecho subnacional», versión fijada el 2026-12-25; la última etiqueta es `v0.5.0` (2026-11-02) hasta que el responsable etiquete `v0.6.0`, `v0.7.0` y `v0.7.1`; la aplicación en ejecución indica su
 versión exacta): añadir una fuente → recopilarla de forma ética → almacenarla con su procedencia →
 búsqueda booleana de texto completo → exportar. Local primero, solo en la interfaz de bucle local (loopback), sin cuentas.
 

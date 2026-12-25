@@ -11,8 +11,8 @@ settings more strictly, and takes typed text and newsletter senders out of the l
 **How to get it.** The update inside the app does not install this version, because a dependency range changed (row
 1588): if you press Update, the app stops, installs nothing and starts your version again. Do this instead. Close the
 app. In the app's folder, run `git fetch origin tag v0.7.1`, then `git merge --ff-only v0.7.1`, then `./install.sh`
-(on Windows `.\install.ps1`, from that same folder). Do not use `git pull`, even where the app's own message names it:
-it can give you unfinished work for the next version.
+(on Windows `.\install.ps1`, from that same folder). The first command can download about 200 MB. Do not use `git
+pull`, even where the app's own message names it: it can give you unfinished work for the next version.
 
 **What this release does not claim.** Rows A to C of [the 0.7 gate](product/RELEASE_0.7_GATE.md) are still open on the
 same operator steps as in 0.7.0. The translated text is written by AI and says so.
@@ -77,7 +77,8 @@ import was checked. The update check now compares commits when the version numbe
 **Uninstall, start and update**
 
 - The Secure uninstall names a library kept outside the data folder before you confirm, and has a separate box, off by
-  default, to erase it too (row 1499).
+  default, to erase it too (row 1499). If you also choose the overwrite of the free space, it runs before that library
+  is erased and does not cover it.
 - Uninstalling no longer deletes a library or data folder placed by hand inside the app's `.venv` folder unless you
   choose to erase your data; it is then overwritten first (rows 1506, 1547).
 - On Linux and macOS the desktop icon no longer starts the app from a settings file `oo.env` that is damaged or
@@ -104,8 +105,9 @@ import was checked. The update check now compares commits when the version numbe
   main library still gets only its first page overwritten, and the result says so (row 1610).
 - A panic erase in a data folder that also holds other things removes every working folder the app may have left there
   after a stop (row 1615).
-- The app's other logs no longer write what you type or choose, and the lines older versions wrote are cleaned at the
-  start (row 1241).
+- The app's other logs (the source, group, discovery and keyword logs, and `audit/api.log`) no longer write what you
+  type or choose, and the lines older versions wrote are cleaned at the start (row 1241). The error log, which the
+  diagnostics archive holds, can still name a page title or the words of a search after a failure.
 - The diagnostics archive, its reports and the Field data files leave out newsletter senders, addresses and subjects,
   folder paths with your computer's user name, and the names you typed for merged keywords. Make an older archive
   again before you send it (rows 1370, 1371).

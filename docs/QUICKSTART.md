@@ -2,7 +2,7 @@
 
 This is the **trustworthy core** (the app is an honest **alpha** — `0.7.1`, the
 `0.7` medical-papers and subnational-law cycle, version set 2026-12-25; the latest tag is `v0.5.0`, 2026-11-02, until the
-maintainer tags `v0.6.0` and `v0.7.0`; the running app reports its exact version): add a source → ethically scrape it → store with provenance →
+maintainer tags `v0.6.0`, `v0.7.0` and `v0.7.1`; the running app reports its exact version): add a source → ethically scrape it → store with provenance →
 Boolean full-text search → export. Local-first, loopback only, no accounts.
 
 ---

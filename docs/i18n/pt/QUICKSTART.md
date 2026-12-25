@@ -3,7 +3,7 @@
 # Início rápido — como executar o aplicativo
 
 Este é o **núcleo confiável** (o aplicativo é um **alfa** honesto — `0.7.1`, o
-ciclo `0.7` de "artigos médicos e direito subnacional", versão definida em 2026-12-25; a última marcação é `v0.5.0` (2026-11-02) até o mantenedor marcar `v0.6.0` e `v0.7.0`; o aplicativo em execução informa sua
+ciclo `0.7` de "artigos médicos e direito subnacional", versão definida em 2026-12-25; a última marcação é `v0.5.0` (2026-11-02) até o mantenedor marcar `v0.6.0`, `v0.7.0` e `v0.7.1`; o aplicativo em execução informa sua
 versão exata): adicionar uma fonte → coletá-la de forma ética → armazenar com a procedência →
 pesquisa booleana no texto completo → exportar. Local em primeiro lugar, somente loopback, sem contas.
 
