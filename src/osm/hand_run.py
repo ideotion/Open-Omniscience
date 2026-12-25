@@ -3,10 +3,9 @@
 Open Omniscience - Global Intelligence Platform for Investigative Journalism
 Copyright (C) 2026 Ideotion. GPL-3.0-or-later.
 
-THE FOLDER. The installer and the first-launch step record a chosen data folder in ``oo.env``, which only ``scripts/launch.sh`` loads. A
-script started from a terminal never saw it and wrote its map data into the default folder. Here the file is READ, never run: its
-``export OO_DATA_DIR=`` line is taken as text, and so is ``DATABASE_URL``, which can place the library elsewhere. What the environment
-gives always wins, and a line that says one of these in another way is refused, never passed over.
+THE FOLDER. ``src/paths.py`` settles it, for the app and for these scripts alike, from the environment or from what ``oo.env`` records
+(``src/launch_env.py`` holds the rules). A script that writes goes on only where that answer is certain: a record nobody can read, two
+libraries, or a recorded folder that is not there end the run.
 
 THE PASSPHRASE. ``osm.db`` is encrypted with the library's passphrase. A first read creates the file, so nothing used to notice a mistyped
 one, and the app could then not open the file. The library itself is opened first, read-only, and a passphrase it refuses ends the run.
@@ -15,8 +14,6 @@ one, and the app could then not open the file. The library itself is opened firs
 from __future__ import annotations
 
 import os
-import re
-import shlex
 from pathlib import Path
 
 
@@ -24,59 +21,28 @@ class HandRunRefused(RuntimeError):
     """The run did not start; the message says what to do."""
 
 
-def _recorded(text: str, name: str) -> str | None:
-    """The value ``oo.env`` records for ``name`` (its last line wins, as it does for the shell); None when it records none."""
-    value = None
-    for line in text.splitlines():
-        line = line.strip().removeprefix("export ").lstrip()
-        if not line.startswith(f"{name}="):
-            if not line.startswith("#") and re.search(rf"(?<![$\w{{]){name}\b", line):
-                raise HandRunRefused(f"oo.env sets {name} in a line this script does not read; set {name} for this run")
-            continue
-        raw = line[len(name) + 1:]
-        try:
-            words = shlex.split(raw)
-        except ValueError:
-            words = []
-        # Quoting only the shell itself can undo ($'...', a variable, a command) is refused rather than guessed at.
-        live = re.sub(r"\\.|'[^']*'", "", raw)  # what the shell would still act on
-        if len(words) != 1 or "$" in live or "`" in live:
-            raise HandRunRefused(f"the {name} line of oo.env could not be read; set {name} for this run")
-        value = words[0]
-    return value
-
-
 def use_the_apps_folder() -> str:
-    """Point this process at the folder the app uses, and answer it as text. Call before anything opens a store."""
-    from src.safety.data_location import env_file_path
+    """The folder the app uses, as text. Raises when the app itself would not know it, or would open another library than the recorded one.
+    Call before anything opens a store."""
+    from src import launch_env, paths
 
-    if not os.environ.get("OO_DATA_DIR"):
-        try:
-            text = env_file_path().read_text(encoding="utf-8")
-        except FileNotFoundError:
-            text = ""
-        except (OSError, UnicodeError) as exc:
-            raise HandRunRefused(f"oo.env could not be read ({type(exc).__name__}); set OO_DATA_DIR for this run") from None
-        folder = _recorded(text, "OO_DATA_DIR")
-        if folder:
-            if not Path(folder).expanduser().is_dir():
-                raise HandRunRefused(f"the data folder recorded in oo.env is not there now: {folder}")
-            os.environ["OO_DATA_DIR"] = folder
-            volume = _recorded(text, "OO_DATA_VOLUME_ID")
-            if volume:  # the drive's own mark: a folder that lost its drive is refused by src/paths.py, never made again
-                os.environ["OO_DATA_VOLUME_ID"] = volume
-        if not os.environ.get("DATABASE_URL"):
-            url = _recorded(text, "DATABASE_URL")
-            if url:
-                os.environ["DATABASE_URL"] = url
+    settled = paths.LAUNCH
+    why = launch_env.refusal(settled) if not os.environ.get("OO_DATA_DIR") else None
+    if why:
+        raise HandRunRefused(why)
+    if settled.state == "inherited":
+        raise HandRunRefused("this run was started by another program of the app, which does not say which data folder it uses; set OO_DATA_DIR for this run")
+    if settled.state == "recorded" and settled.recorded is not None and not settled.recorded.is_dir():
+        raise HandRunRefused(f"the data folder recorded in oo.env is not there now: {settled.recorded}")
     url = os.environ.get("DATABASE_URL", "")
     file = url.removeprefix("sqlite:///")
     if file != url and file and not file.startswith(":") and not Path(file).is_absolute():
         # The launcher goes to the install folder before it starts the app, so that is where a relative path leads from.
-        os.environ["DATABASE_URL"] = f"sqlite:///{env_file_path().parent / file}"
-    from src.paths import data_dir
-
-    return str(data_dir())
+        os.environ["DATABASE_URL"] = f"sqlite:///{paths.repo_root() / file}"
+    try:
+        return str(paths.data_dir())
+    except OSError as exc:
+        raise HandRunRefused(str(exc)) from None
 
 
 def refuse_a_wrong_passphrase() -> str | None:

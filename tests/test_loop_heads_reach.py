@@ -74,6 +74,7 @@ _LISTED: dict[str, tuple[frozenset[str], str]] = {
     "src/osm/ingest.py::ingest_country.flush": (frozenset({"script"}), "scripts/osm_ingest.py, an operator tool that ingests one country and exits"),
     "src/osm/places.py::_build_search_index": (frozenset({"script"}), "scripts/osm_ingest.py (as above)"),
     "src/osm/block_read.py::_commit_piece": (frozenset({"script"}), "scripts/osm_ingest.py (as above), through read_country; inside the app the read is a job on a thread of its own"),
+    "src/osm/lane_work.py::lane_work": (frozenset({"script"}), "scripts/osm_ingest.py (as _commit_piece): the loop asks for the lock every half second; an interrupt ends the wait and the script"),
     "src/osm/block_read.py::_finish": (frozenset({"script"}), "scripts/osm_ingest.py (as _commit_piece)"),
     "src/osm/block_read.py::clear": (frozenset({"script"}), "scripts/osm_ingest.py (as _commit_piece)"),
     "src/osm/places_summary.py::_run_builds": (frozenset({"script"}), "scripts/osm_ingest.py (ingest_country ends in build_quietly, which runs the places summary build); the loop is at most _MAX_PASSES rebuilds, one per write that landed during a pass, in an operator tool that cuts one country and exits; the page reaches it only through a POST that starts a thread"),

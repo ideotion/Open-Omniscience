@@ -45,6 +45,7 @@ if __package__:
         decode_rings,
         encode_coords,
         encode_rings,
+        mostly_open,
         representative_point,
         stitch,
     )
@@ -58,6 +59,7 @@ else:  # the script: this folder's own modules only, after the standard library 
         decode_rings,
         encode_coords,
         encode_rings,
+        mostly_open,
         representative_point,
         stitch,
     )
@@ -79,6 +81,10 @@ ANSWER_LIMIT = 128 * 1024 * 1024
 _LARGEST = 2**63 - 1
 #: The parts a border may have: joining them takes longer with the square of their number.
 BORDER_WAYS = 100_000
+#: The corners they may have together, far above a real one's (Austria: 127,930 on 2026-12-17).
+BORDER_CORNERS = 3_000_000
+#: Processor time one request may take: far above the longest real one. A reader whose app is gone and that has nothing to write ends by it.
+CPU_SECONDS = 3600
 #: What the kept-id and location files are searched through: one id in this many is held in memory.
 FENCE = 512
 
@@ -287,6 +293,7 @@ def _border(fh, idx: Index, alpha2: str) -> dict[str, Any]:
     if len(want_ways) > BORDER_WAYS:
         raise pbf.PbfError("the country's border has far more parts than any country's")
     ways: dict[int, tuple[int, ...]] = {}
+    corners = 0
     for i, ids in idx.holding(WAY, list(want_ways)).items():
         wanted = set(ids)
         for blk in _blocks(fh, idx.spans[2 * i], idx.spans[2 * i + 1]):
@@ -294,6 +301,11 @@ def _border(fh, idx: Index, alpha2: str) -> dict[str, Any]:
                 if kind == WAY and _first_field(msg, 1) in wanted:
                     w = pbf._way(blk, msg)
                     ways[w.id] = w.refs
+                    corners += len(w.refs)
+                    # A border passes each corner once, or twice where two of its parts meet. One that goes round the same few again and
+                    # again costs its file nothing and the test of a point everything.
+                    if corners > BORDER_CORNERS or len(w.refs) > 100 + 2 * len(set(w.refs)):
+                        raise pbf.PbfError("the country's border has far more corners than any country's")
     coords: dict[int, tuple[float, float]] = {}
     for i, ids in idx.holding(NODE, list({n for refs in ways.values() for n in refs})).items():
         wanted = set(ids)
@@ -323,6 +335,8 @@ def _border(fh, idx: Index, alpha2: str) -> dict[str, Any]:
             missing += 1
             continue
         rings.append(pts)
+    if mostly_open(ways.values(), rings):
+        rings = []
     facts: dict[str, Any] = {
         "relation_id": rel.id, "relations_found": len(found), "member_ways": len(want_ways), "ways_found": len(ways),
         "rings": len(rings), "segments_left_open": dropped, "rings_missing_nodes": missing,
@@ -493,7 +507,8 @@ class Piece:
             self.weight += len(geom)
         filled = tuple(sorted(row))
         self.rows.append((filled, [row[k] for k in filled]))
-        self.weight += 200 + len(members or "")
+        # The app makes a text of its own of every value: what an ordinary object fills is in the 200.
+        self.weight += 200 + 64 * max(0, len(filled) - 20) + len(members or "")
         self._fits(0)
         self._count(kind)
         extended = row.get(where["other_tags"])
@@ -517,6 +532,8 @@ class Piece:
         s, w, n, e = self.box7
         if not (s <= lat7 <= n and w <= lon7 <= e):
             return
+        self.weight += 16
+        self._fits(0)
         self.ids.append(i)
         self.pos.append(lat7)
         self.pos.append(lon7)
@@ -559,6 +576,8 @@ class Piece:
         ids = list(accumulate(_signed(raw_ids)))
         for i in ids:
             self._seen(i)
+        self.weight += 16 * len(hits)
+        self._fits(0)
         for k in hits:
             self.ids.append(ids[k])
             self.pos.append(lats[k])
@@ -723,6 +742,19 @@ def guard(memory_bytes: int) -> None:
     os.system = _refuse  # type: ignore[assignment]
 
 
+def _allow_time() -> None:
+    """:data:`CPU_SECONDS` from now, where the system counts them."""
+    try:
+        import resource
+
+        used = resource.getrusage(resource.RUSAGE_SELF)
+        _soft, hard = resource.getrlimit(resource.RLIMIT_CPU)
+        want = int(used.ru_utime + used.ru_stime) + CPU_SECONDS
+        resource.setrlimit(resource.RLIMIT_CPU, (want if hard == resource.RLIM_INFINITY else min(want, hard), hard))
+    except Exception:  # noqa: BLE001,S110 - Windows has no resource module
+        pass
+
+
 def _read(stream, n: int) -> bytes | None:
     data = stream.read(n)
     return data if len(data) == n else None
@@ -772,6 +804,7 @@ def main() -> int:
             if not guarded:
                 guard(int(req.get("memory_bytes") or 0))
                 guarded = True
+            _allow_time()
             op = req["op"]
             if op == "look":
                 def progress(done: int, total: int) -> None:

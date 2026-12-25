@@ -30,6 +30,7 @@ DOES touch pays for an exact test, and that test reads only the edges of its own
 from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
+from typing import Any
 
 #: Cells per side of the lookup lattice. 512 x 512 = 262,144 cells, built once per ingest.
 GRID = 512
@@ -76,6 +77,12 @@ def stitch(segments: Iterable[Sequence[int]]) -> tuple[list[list[int]], int]:
         else:
             dropped += 1
     return rings, dropped
+
+
+def mostly_open(segments: Iterable[Sequence[int]], rings: Iterable[Sequence[Any]]) -> bool:
+    """More of a border's corners are outside its closed rings than in them: the file was cut through this country, and the rings left (an
+    island, an enclave) are not it. Reading by them would call the smaller part the country."""
+    return 2 * sum(len(r) for r in rings) < sum(len(s) for s in segments)
 
 
 class Border:

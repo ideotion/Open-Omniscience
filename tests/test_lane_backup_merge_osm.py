@@ -15,6 +15,7 @@ the first daily update after an import applies from the copied cursor.
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from pathlib import Path
 
@@ -260,6 +261,20 @@ def _a_shape_too_long_for_its_nodes(con) -> None:
                 "WHERE id = (SELECT min(id) FROM osm_objects WHERE osm_type = 'w')")
 
 
+def _a_place_reached_without_its_parts(con) -> None:
+    con.execute("""UPDATE osm_countries SET blob_json = '{"read": {"v": 1, "border": {"rings_hex": "zz"}}}'""")
+
+
+def _a_place_reached_of_a_first_read(con) -> None:
+    (rings,) = con.execute("SELECT border_rings FROM osm_countries").fetchone()
+    state = {"v": 1, "renewal": False, "border": {"rings_hex": bytes(rings).hex()}, "leave_out": [], "at": 1}
+    con.execute("UPDATE osm_countries SET blob_json = ?", (json.dumps({"read": state}),))
+
+
+def _shared_objects_without_their_numbers(con) -> None:
+    con.execute("""UPDATE osm_countries SET counts_json = json_set(counts_json, '$.shared', json('{"YYY": {"r": [1]}}'))""")
+
+
 def _drop_an_object(con) -> None:
     con.execute("DELETE FROM osm_objects WHERE id = (SELECT max(id) FROM osm_objects)")
 
@@ -277,6 +292,9 @@ def _drop_an_object(con) -> None:
         (_ruin_a_name_map, "refused_unreadable"),
         (_ruin_the_bbox, "refused_unreadable"),
         (_a_shape_too_long_for_its_nodes, "refused_unreadable"),
+        (_a_place_reached_without_its_parts, "refused_unreadable"),
+        (_a_place_reached_of_a_first_read, "refused_unreadable"),
+        (_shared_objects_without_their_numbers, "refused_unreadable"),
         (_drop_an_object, "refused_incomplete"),
     ],
 )
@@ -599,7 +617,7 @@ def test_a_backup_taken_while_a_second_read_was_unfinished_is_copied(machines, t
         wider = encode_rings([[(lat * 1.5, lon * 1.5) if lat > 0.19 and lon > 0.19 else (lat, lon) for lat, lon in ring]])
         assert wider != row.border_rings
         state = {
-            "v": 1, "renewal": True, "border": {"rings_hex": wider.hex()}, "leave_out": [], "at": 90, "file": {"bytes": 100}, "delete_last": [20],
+            "v": 1, "renewal": True, "border": {"rings_hex": wider.hex()}, "leave_out": [], "at": 0, "half": True, "file": {"bytes": 100}, "delete_last": [20],
             "started_at": "2026-12-24T00:00:00+00:00", "shared": {},
         }
         row.blob_json = json.dumps({"objects": 1, B.STATE_KEY: state})
@@ -615,7 +633,7 @@ def test_a_backup_taken_while_a_second_read_was_unfinished_is_copied(machines, t
     # It comes as half done, never as a place to go on from: that names rows of the other store.
     with store.lane_session("osm") as s:
         came = json.loads(s.query(OsmCountry).one().blob_json)
-    assert came == {"objects": 1, B.STATE_KEY: {"v": 1, "renewal": True, "border": state["border"], "leave_out": [], "at": 90, "file": {}}}
+    assert came == {"objects": 1, B.STATE_KEY: {"v": 1, "renewal": True, "border": state["border"], "leave_out": [], "at": 0, "half": True, "file": {}}}
     from src.osm.completeness import countries
 
     assert [(c["unfinished"], c["percent_read"], c["unfinished_bytes"]) for c in countries()] == [(True, None, None)]

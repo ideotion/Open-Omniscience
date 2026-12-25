@@ -40,6 +40,8 @@ from pathlib import Path
 #: corrupt or hostile file, and allocating it would be the failure.
 _MAX_HEADER = 64 * 1024
 _MAX_BLOB = 32 * 1024 * 1024
+#: What the file's own header may unpack to; real ones are a few hundred bytes, and the app itself decodes it.
+_MAX_FILE_HEADER = 1024 * 1024
 
 
 class PbfError(ValueError):
@@ -195,7 +197,10 @@ def _signed64(n: int) -> int:
 def _ts(seconds: int | None) -> datetime | None:
     if seconds is None or seconds <= 0:
         return None  # an absent timestamp is absent, never 1970-01-01
-    return datetime.fromtimestamp(seconds, UTC)
+    try:
+        return datetime.fromtimestamp(seconds, UTC)
+    except (OSError, OverflowError, ValueError):
+        raise PbfError("a time no map file has") from None
 
 
 # --- file records ---------------------------------------------------------- #
@@ -226,10 +231,10 @@ def _records(path: Path) -> Iterator[tuple[str, bytes]]:
             blob = fh.read(datasize)
             if len(blob) < datasize:
                 raise TruncatedExtract("the file ends inside a Blob")
-            yield btype, _inflate(blob)
+            yield btype, _inflate(blob, _MAX_FILE_HEADER if btype == "OSMHeader" else _MAX_BLOB)
 
 
-def _inflate(blob: bytes) -> bytes:
+def _inflate(blob: bytes, most: int = _MAX_BLOB) -> bytes:
     raw = None
     zdata = None
     raw_size = None
@@ -245,18 +250,20 @@ def _inflate(blob: bytes) -> bytes:
         elif f in (5, 6, 7):
             raise UnsupportedCompression("a blob in a compression the standard library lacks; install the [geo] extra")
     if raw is not None:
+        if len(raw) > most:
+            raise PbfError(f"a blob holds more than {most} bytes")
         return raw
     if zdata is not None:
         # Inflated under a bound (audit P7): the format caps a blob's raw size at 32 MiB too, so a few compressed bytes that would
         # inflate to gigabytes stop at the cap plus one byte and are refused, never held whole in memory.
-        limit = _MAX_BLOB if raw_size is None else min(raw_size, _MAX_BLOB)
+        limit = most if raw_size is None else min(raw_size, most)
         inflater = zlib.decompressobj()
         try:
             out = inflater.decompress(zdata, limit + 1)
         except zlib.error:
             raise PbfError("a zlib blob does not unpack: the file is damaged") from None
         if len(out) > limit or inflater.unconsumed_tail:
-            raise PbfError(f"a zlib blob inflates past {limit} bytes, more than it declared or the format's 32 MiB cap")
+            raise PbfError(f"a zlib blob inflates past {limit} bytes, more than it declared or may hold")
         if not inflater.eof:   # zlib.decompress refused a cut stream; the bounded inflater returns what it has, so say it here
             raise PbfError("a zlib blob ends before its stream does (truncated)")
         if raw_size is not None and len(out) != raw_size:
@@ -287,7 +294,7 @@ def _read_header(path: str | Path) -> Header:
         for f, _w, v in _fields(block):
             if f == 1:
                 box = {ff: _signed64(int(vv)) for ff, _ww, vv in _fields(v)}  # type: ignore[arg-type]
-                if len(box) == 4:
+                if box.keys() >= {1, 2, 3, 4}:
                     hdr.bbox = (box[1] / 1e9, box[4] / 1e9, box[2] / 1e9, box[3] / 1e9)
             elif f == 4:
                 hdr.required_features.append(_bytes(v).decode("utf-8", "replace"))

@@ -58,7 +58,16 @@ from sqlalchemy.orm import Session
 
 from src.monitoring.secret_scrub import log_failure, record_text
 from src.osm import tags as T
-from src.osm.block_read import DiskFull, can_read, forget, half_done, left_out, read_country, tell_the_others, unfinished
+from src.osm.block_read import (
+    DiskFull,
+    can_read,
+    forget,
+    half_done,
+    left_out,
+    read_country,
+    tell_the_others,
+    unfinished,
+)
 from src.osm.changes import OscChange, parse_osc, tag_changes
 from src.osm.geometry import (
     Border,

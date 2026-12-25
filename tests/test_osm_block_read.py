@@ -14,6 +14,7 @@ import json
 import struct
 import subprocess
 import sys
+import threading
 import zlib
 from pathlib import Path
 
@@ -738,6 +739,20 @@ def test_a_damaged_header_is_a_damaged_file(tmp_path, header):
         pbf.read_header(p)
 
 
+@pytest.mark.parametrize("block", [G._uint(32, 1 << 56), G._len(5, b"x") * 400_000], ids=["a time after every calendar", "more than a header is"])
+def test_a_crafted_header_block_is_a_damaged_file(tmp_path, block):
+    p = tmp_path / "h.osm.pbf"
+    p.write_bytes(G._fileblock("OSMHeader", block))
+    with pytest.raises(pbf.PbfError):
+        pbf.read_header(p)
+
+
+def test_a_header_whose_box_has_other_sides_has_no_box(tmp_path):
+    p = tmp_path / "h.osm.pbf"
+    p.write_bytes(G._fileblock("OSMHeader", G._len(1, b"".join(G._uint(i, 1) for i in (5, 6, 7, 8)))))
+    assert pbf.read_header(p).bbox is None
+
+
 def test_a_number_is_never_taken_for_that_many_bytes():
     with pytest.raises(pbf.PbfError):
         pbf._bytes(1 << 50)
@@ -785,6 +800,91 @@ def test_one_object_with_a_long_text_thousands_of_times_is_refused_before_it_is_
         piece._fits(2000 * len(word))
     assert tracemalloc.get_traced_memory()[1] < 20_000_000
     tracemalloc.stop()
+
+
+def _piece():
+    from src.osm import block_child
+
+    piece = object.__new__(block_child.Piece)
+    piece.where = {c: i for i, c in enumerate(B.COLUMNS)}
+    piece.alpha3 = "ZZZ"
+    piece.box7 = (0, 0, 10, 10)
+    piece.begin()
+    return piece
+
+
+def test_what_an_answer_takes_in_the_app_is_counted_by_column_and_by_kept_node():
+    ordinary, crafted = _piece(), _piece()
+    ordinary._row("n", 1, 1, None, {"shop": "bakery", "name": "x"}, ("poi", "shop", "bakery", False))
+    assert ordinary.weight < 260, "an ordinary object weighs what it did"
+    crafted._row("n", 1, 1, None, dict.fromkeys(B.T.SCALAR_KEYS, "x"), ("poi", "shop", "x", False))
+    assert crafted.weight > 64 * (len(B.T.SCALAR_KEYS) - 20), "each filled column becomes a text of the app's own"
+    kept = _piece()
+    kept._node(1, 1, None, {}, 5, 5)
+    assert kept.weight == 16
+
+
+def test_ways_are_cut_into_pieces_by_blocks_too():
+    """Buildings drawn alike take a few bytes each: by bytes alone, one piece of a good file stood for more than an answer may hold."""
+    from array import array
+
+    spans = array("q", (v for i in range(60) for v in (100 * i, 100 * i + 100)))
+    assert list(B._pieces(spans, 0, 60, 0)) == [(0, 6000)]
+    assert list(B._pieces(spans, 0, 60, 0, B.PIECE_BLOCKS)) == [(0, 2400), (2400, 4800), (4800, 6000)]
+    assert list(B._pieces(spans, 0, 60, 2400, B.PIECE_BLOCKS)) == [(2400, 4800), (4800, 6000)], "a read that goes on cuts at the same places"
+
+
+def test_a_border_that_goes_round_the_same_corners_again_and_again_is_refused(osm_lane_dir, monkeypatch):
+    from src.osm import block_child
+
+    ways = [(i, refs * 300 if i == 10 else refs, tags) for i, refs, tags in G.WAYS] + G.LANE_WAYS
+    assert any(len(refs) >= 600 for _i, refs, _t in ways), "the border way of the fixture has another number"
+    path = _file(osm_lane_dir, ways=ways)
+    with pytest.raises(pbf.PbfError, match="far more corners"):
+        B.read_country(path, "ZZ")
+    monkeypatch.setattr(block_child, "BORDER_CORNERS", 3)
+    good = _file(osm_lane_dir, "good.osm.pbf")
+    with pytest.raises(pbf.PbfError, match="far more corners"):
+        block_child.border(block_child.Index(str(good), block_child.walk(str(good))), "ZZ")
+
+
+@pytest.mark.parametrize("cut", ["pieces", "whole"])
+def test_a_country_the_file_was_cut_through_is_refused_and_not_read_by_what_is_left_of_its_border(osm_lane_dir, cut):
+    """Met on a file cut along the coast: the mainland's border was open, an enclave's ring was whole, and the country was read as that."""
+    nodes = G._all_nodes() + [(60 + k, 0.11 + k / 1000, 0.11 + (k % 2) / 1000, {}) for k in range(3)]
+    ways = [w for w in G.WAYS if w[0] != 11] + G.LANE_WAYS + [(15, [60, 61, 62, 60], {}), (16, [3, 4, 5, 6, 20, 21, 22, 23], {})]
+    border = (G.RELATION[0], G.RELATION[1], [*G.RELATION[2], (15, "outer"), (16, "outer")])
+    path = _file(osm_lane_dir, nodes=sorted(nodes), ways=ways, relations=[border])
+    with pytest.raises(BorderError, match="could not be closed"):
+        B.read_country(path, "ZZ") if cut == "pieces" else ingest.ingest_country(path, "ZZ", reader="python")
+
+
+def test_a_reader_whose_app_is_gone_has_an_end():
+    resource = pytest.importorskip("resource")
+    code = (
+        "import resource, sys; sys.path.insert(0, sys.argv[1]); from src.osm import block_child as C; C._allow_time(); "
+        "print(resource.getrlimit(resource.RLIMIT_CPU)[0])"
+    )
+    said = subprocess.run([sys.executable, "-c", code, str(ROOT)], capture_output=True, text=True, encoding="utf-8", check=True)
+    assert resource and 3600 <= int(said.stdout) < 3700
+
+
+def test_no_reader_starts_after_an_emergency_wipe_and_the_running_ones_end_with_the_others(osm_lane_dir, monkeypatch):
+    from src.safety import children
+
+    monkeypatch.setattr(children, "_NO_MORE", threading.Event())
+    work = osm_lane_dir / "osm_work"
+    work.mkdir()
+    reader = B.Reader(work)
+    try:
+        children.start_no_more()
+        children.end_every_child()
+        assert reader._proc.wait(20) is not None
+        with pytest.raises(B.ReadRefused, match="emergency wipe"):
+            B.Reader(work)
+    finally:
+        reader.close()
+    assert set() == B._LIVE
 
 
 def test_a_version_the_store_cannot_hold_is_kept_as_not_known():

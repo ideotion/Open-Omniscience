@@ -51,6 +51,7 @@ from src.osm.geometry import (
     BorderError,
     encode_coords,
     encode_rings,
+    mostly_open,
     representative_point,
     stitch,
 )
@@ -163,7 +164,7 @@ def build_border(extract: Extract, alpha2: str) -> tuple[Relation, Border, dict]
             missing += 1
             continue
         rings.append(pts)
-    if not rings:
+    if not rings or mostly_open(ways.values(), rings):
         raise BorderError(
             f"the {alpha2} border relation {rel.id} in {extract.path.name} could not be closed "
             f"into a ring ({len(way_ids)} member ways, {len(ways)} found, {dropped} left open)"

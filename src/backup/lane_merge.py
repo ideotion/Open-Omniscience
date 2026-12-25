@@ -1303,7 +1303,7 @@ def _osm_check_inside(conn: Any, alpha3: str) -> None:
     those OpenStreetMap ids here, and that country's own cut would then fail on them. A country
     with no stored border (cut before borders were kept) cannot be checked and is not copied.
     """
-    from src.osm.block_read import STATE_KEY
+    from src.osm.block_read import STATE_KEY, sound
     from src.osm.geometry import Border, decode_rings
 
     rings = conn.execute("SELECT border_rings FROM inc.osm_countries WHERE alpha3 = ?", (alpha3,)).fetchone()[0]
@@ -1311,9 +1311,12 @@ def _osm_check_inside(conn: Any, alpha3: str) -> None:
         raise _OsmRefused("not_copied_no_border")
     try:
         borders = [Border(decode_rings(bytes(rings)))]
-        blob = conn.execute("SELECT blob_json FROM inc.osm_countries WHERE alpha3 = ?", (alpha3,)).fetchone()[0]
-        half = json.loads(blob).get(STATE_KEY) if blob else None
-        if half and half.get("renewal") and half.get("border"):
+        blob, counts = conn.execute("SELECT blob_json, counts_json FROM inc.osm_countries WHERE alpha3 = ?", (alpha3,)).fetchone()
+        said = json.loads(blob) if blob else {}
+        if not sound(json.loads(counts) if counts else {}, said):
+            raise _OsmRefused("refused_unreadable")
+        half = said.get(STATE_KEY)
+        if half:
             # Row 1365: a second read stopped part way (or was running). The rows it wrote stand by the newer file's border.
             borders.append(Border(decode_rings(bytes.fromhex(half["border"]["rings_hex"]))))
     except Exception:  # noqa: BLE001 - a border that does not build is a refusal
@@ -1619,7 +1622,7 @@ def _osm_cut_the_place(conn: Any, alpha3: str) -> None:
     blob = json.loads(text) if text else {}
     state = blob.get(STATE_KEY)
     if isinstance(state, dict):
-        blob[STATE_KEY] = {k: state[k] for k in ("v", "renewal", "border", "leave_out", "at") if k in state} | {"file": {}}
+        blob[STATE_KEY] = {k: state[k] for k in ("v", "renewal", "border", "leave_out", "at", "half") if k in state} | {"file": {}}
         conn.execute("UPDATE main.osm_countries SET blob_json = ? WHERE alpha3 = ?", (json.dumps(blob, sort_keys=True), alpha3))
 
 

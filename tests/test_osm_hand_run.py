@@ -23,63 +23,71 @@ RIGHT, WRONG = "correct horse battery 41", "correct horse battery 14"
 
 
 @pytest.fixture
-def env_file(tmp_path, monkeypatch):
-    from src.safety import data_location
+def install(tmp_path, monkeypatch):
+    """An install folder whose ``oo.env`` holds the text given; answers the default data folder a start without it would use."""
+    from src import launch_env, paths
 
-    path = tmp_path / "install" / "oo.env"
-    path.parent.mkdir()
-    monkeypatch.setattr(data_location, "env_file_path", lambda: path)
-    monkeypatch.setenv("OO_DATA_DIR", "x")  # so that whatever the code sets is undone after the test
-    monkeypatch.setenv("OO_DATA_VOLUME_ID", "x")
-    monkeypatch.delenv("OO_DATA_DIR")
-    monkeypatch.delenv("OO_DATA_VOLUME_ID")
-    monkeypatch.setenv("DATABASE_URL", "x")
-    monkeypatch.delenv("DATABASE_URL")
-    return path
+    root, usual = tmp_path / "install", tmp_path / "usual"
+    root.mkdir()
+    usual.mkdir()
+    for name in (*launch_env.NAMES, launch_env.READ_MARK):
+        monkeypatch.setenv(name, "x")  # so that whatever the code sets is undone after the test
+        monkeypatch.delenv(name)
 
+    def start(text: str, **env: str) -> Path:
+        (root / "oo.env").write_text(text, encoding="utf-8")
+        for name, value in env.items():
+            monkeypatch.setenv(name, value)
+        monkeypatch.setattr(paths, "LAUNCH", launch_env.settle(root / "oo.env", lambda _xdg: usual))
+        monkeypatch.setattr(paths, "repo_root", lambda: root)
+        monkeypatch.setattr(paths, "_default_dir", lambda _xdg: usual)
+        return usual
 
-def test_a_library_placed_by_oo_env_is_found_from_the_install_folder(env_file, tmp_path, monkeypatch):
-    chosen = tmp_path / "chosen"
-    chosen.mkdir()
-    monkeypatch.chdir(tmp_path)
-    env_file.write_text(f"# DATABASE_URL and OO_DATA_DIR, once chosen\nexport OO_LOGS=$OO_DATA_DIR/x\nexport OO_DATA_DIR={chosen}\nexport DATABASE_URL=sqlite:///data/lib.db\n", encoding="utf-8")
-    H.use_the_apps_folder()
-    assert os.environ["DATABASE_URL"] == f"sqlite:///{env_file.parent / 'data' / 'lib.db'}"
-
-
-@pytest.mark.parametrize("line", ["export OO_PORT=1 OO_DATA_DIR=/x", "[ -n x ] && export OO_DATA_DIR=/x", "export OO_PORT=1 DATABASE_URL=sqlite:////x.db"])
-def test_a_line_that_sets_them_another_way_is_refused_not_passed_over(env_file, line):
-    env_file.write_text(line + "\n", encoding="utf-8")
-    with pytest.raises(H.HandRunRefused, match="does not read"):
-        H.use_the_apps_folder()
+    return start
 
 
-def test_the_folder_recorded_at_setup_is_used(env_file, tmp_path):
+def test_the_folder_recorded_at_setup_is_used(install, tmp_path):
     chosen = tmp_path / "my $data é"
     chosen.mkdir()
-    env_file.write_text(f"export OO_PORT=1\nexport OO_DATA_DIR=/old\nexport OO_DATA_DIR={shlex.quote(str(chosen))}\n", encoding="utf-8")
+    install(f"export OO_PORT=1\nexport OO_DATA_DIR=/old\nexport OO_DATA_DIR={shlex.quote(str(chosen))}\nexport DATABASE_URL=sqlite:///data/lib.db\n")
     assert H.use_the_apps_folder() == str(chosen)
+    assert os.environ["DATABASE_URL"] == f"sqlite:///{tmp_path / 'install' / 'data' / 'lib.db'}"
 
 
-def test_a_folder_given_for_the_run_wins(env_file, tmp_path, monkeypatch):
-    env_file.write_text("export OO_DATA_DIR=/elsewhere\n", encoding="utf-8")
-    monkeypatch.setenv("OO_DATA_DIR", str(tmp_path / "given"))
+def test_a_folder_given_for_the_run_wins_and_a_relative_library_leads_from_the_install_folder(install, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    install("export OO_DATA_DIR=/elsewhere\n", OO_DATA_DIR=str(tmp_path / "given"), DATABASE_URL="sqlite:///data/lib.db")
     assert H.use_the_apps_folder() == str(tmp_path / "given")
+    assert os.environ["DATABASE_URL"] == f"sqlite:///{tmp_path / 'install' / 'data' / 'lib.db'}"
 
 
-def test_the_file_is_read_and_never_run(env_file, tmp_path):
-    made = tmp_path / "made"
-    for value in (f"$(touch {made})", f"`touch {made}`", "$'/caf\\303\\251'", "${HOME}/x", "/x/$USER", '"/x/$USER"', "a b", "'unclosed"):
-        env_file.write_text(f"export OO_DATA_DIR={value}\n", encoding="utf-8")
-        with pytest.raises(H.HandRunRefused):
+def test_two_libraries_end_the_run(install, tmp_path):
+    """The app opens the default one there, so map data written in the recorded folder would never be seen, under whatever passphrase."""
+    chosen = tmp_path / "chosen"
+    chosen.mkdir()
+    (tmp_path / "usual").joinpath("open_omniscience.db").write_bytes(b"x")
+    (chosen / "open_omniscience.db").write_bytes(b"x")
+    install(f"export OO_DATA_DIR={shlex.quote(str(chosen))}\n")
+    with pytest.raises(H.HandRunRefused, match="there is also a library in"):
+        H.use_the_apps_folder()
+    (chosen / "open_omniscience.db").unlink()
+    assert H.use_the_apps_folder() == str(tmp_path / "usual"), "only one library: the folder the app opens"
+
+
+def test_a_record_only_a_shell_could_judge_ends_the_run(install, tmp_path):
+    chosen, made = tmp_path / "chosen", tmp_path / "made"
+    chosen.mkdir()
+    for text in (f"if false; then\nexport OO_DATA_DIR={chosen}\nfi\n", f"export OO_DATA_DIR=$(touch {made})\n", "export OO_DATA_DIR=${HOME}/x\n",
+                 "export OO_DATA_DIR='unclosed\n", "export OO_PORT=1 OO_DATA_DIR=/x\n"):
+        install(text)
+        with pytest.raises(H.HandRunRefused, match="could not be read exactly"):
             H.use_the_apps_folder()
-        assert "OO_DATA_DIR" not in os.environ
-    assert not made.exists()
+    assert not made.exists() and not list(chosen.iterdir())
 
 
-def test_a_recorded_folder_that_is_not_there_is_refused_and_not_made(env_file, tmp_path):
+def test_a_recorded_folder_that_is_not_there_is_refused_and_not_made(install, tmp_path):
     gone = tmp_path / "unplugged"
-    env_file.write_text(f"export OO_DATA_DIR={gone}\n", encoding="utf-8")
+    install(f"export OO_DATA_DIR={shlex.quote(str(gone))}\n")
     with pytest.raises(H.HandRunRefused, match="not there now"):
         H.use_the_apps_folder()
     assert not gone.exists()

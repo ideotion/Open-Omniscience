@@ -52,6 +52,7 @@ from src.osm.geometry import Border, BorderError, decode_rings
 from src.osm.ingest import TAG_COLUMNS, IngestReport, country_codes
 from src.osm.lane_work import LaneStopped, lane_work, waited_seconds
 from src.osm.machine import machine_kind
+from src.safety.children import WIPED, may_start
 from src.utils.drive_flush import drive_flush
 
 _LOG = logging.getLogger("osm.block_read")
@@ -64,6 +65,9 @@ STATE_KEY = "read"
 STATE_VERSION = 1
 #: Compressed bytes in one piece. Small enough that a stop loses seconds, large enough that a continent is a few thousand commits.
 PIECE_BYTES = 8 * 1024 * 1024
+#: Blocks of ways or relations in one piece (a published block holds about 8,000 objects). What a piece answers with follows the objects
+#: and their corners, which few compressed bytes can stand for: buildings drawn alike, for one.
+PIECE_BLOCKS = 24
 #: Private memory one reader may use (its mapped work files are the system's to keep or drop). It holds one piece's rows.
 READER_MEMORY = 1024 * 1024 * 1024
 #: What a reader is counted at when deciding how many to start.
@@ -143,6 +147,9 @@ class Reader:
             _LOG.warning("the map reader runs without a memory limit: Windows refused one")
         with _LIVE_LOCK:
             _LIVE.add(self)
+        if not may_start():  # asked after it is on the list: a wipe that began meanwhile has ended it, or is seen here
+            self.close()
+            raise ReadRefused(WIPED)
 
     def _read(self, n: int) -> bytes:
         assert self._proc.stdout is not None
@@ -701,6 +708,29 @@ def missing(country) -> int:
     return n if isinstance(n, int) else 0
 
 
+def sound(counts: Any, blob: Any) -> bool:
+    """What a country's row from a backup says about shared objects and about a read that did not finish has the shape written here:
+    the daily updates and the reads of every other country go through it."""
+    def whole(n: Any) -> bool:
+        return isinstance(n, int) and not isinstance(n, bool) and n >= 0
+
+    def ids(some: Any) -> bool:
+        return isinstance(some, list) and all(whole(i) for i in some)
+
+    for entry in (counts.get("shared") or {}).values():
+        if not (whole(entry["n"]) and whole(entry["w"]) and ids(entry["r"]) and all(t in "nw" and ids(v) for t, v in entry.get("ids", {}).items())):
+            return False
+    if STATE_KEY not in blob:
+        return True
+    state = blob[STATE_KEY]
+    border = state["border"]
+    decode_rings(bytes.fromhex(border["rings_hex"]))
+    return (
+        state["v"] == STATE_VERSION and state["renewal"] is True and whole(state["at"]) and isinstance(state["leave_out"], list)
+        and set(state["leave_out"]) <= set(OPTIONAL_KINDS) and isinstance(state.get("half", False), bool)
+    )
+
+
 def half_done(country) -> bool:
     """A second read of this country stopped after it had changed some of the objects: they stand at two dates until a read ends. A read
     that had to start over (another file, lost work files) carries the mark on, because the objects are still what the first one left."""
@@ -802,17 +832,19 @@ def can_read(path: Path) -> bool:
     return SORTED in pbf.read_header(path).optional_features
 
 
-def _pieces(spans: array, first: int, last: int, start_at: int):
-    """``(start, end)`` offsets of the pieces from blob ``first`` to ``last``, from the byte ``start_at`` on."""
+def _pieces(spans: array, first: int, last: int, start_at: int, most: int | None = None):
+    """``(start, end)`` offsets of the pieces from blob ``first`` to ``last``, from the byte ``start_at`` on, of at most ``most`` blobs."""
     start = end = None
+    blobs = 0
     for i in range(first, last):
         a, b = spans[2 * i], spans[2 * i + 1]
         if a < start_at:
             continue
         if start is None:
-            start = a
+            start, blobs = a, 0
         end = b
-        if end - start >= PIECE_BYTES:
+        blobs += 1
+        if end - start >= PIECE_BYTES or blobs == most:
             yield start, end
             start = None
     if start is not None:
@@ -956,7 +988,7 @@ def read_country(
                 pool = None
             requests = [
                 {"op": "piece", "kind": kind, "start": a, "end": b}
-                for a, b in _pieces(spans, ends[kind], ends[kind + 1], state["at"])
+                for a, b in _pieces(spans, ends[kind], ends[kind + 1], state["at"], None if kind == NODE else PIECE_BLOCKS)
             ]
             if requests:
                 pool = _Pool(min(n, len(requests)), work_dir, {
