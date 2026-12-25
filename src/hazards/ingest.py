@@ -169,7 +169,7 @@ def ingest_hazard_record(session: Session, record: dict, *, extractor=None) -> d
     # leaving the "same event, unchanged body" / "same event, changed body"
     # comparisons below exactly as before (url is constant for one event).
     content_hash = hashlib.sha256(f"{url}\n{body}".encode()).hexdigest()
-    release_hash(session, content_hash)  # row 1313: a row holding another text under this hash gives it up
+    release_hash(session, content_hash, hazard=True)  # row 1313: a row holding another text under this hash gives it up
     event_time = _parse_time(record.get("time"))
     lat, lon = record.get("lat"), record.get("lon")
     try:

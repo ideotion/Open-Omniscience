@@ -6640,6 +6640,7 @@
   "The readable Markdown rendering of the newest sitting: each source passage with every model's answer underneath it. This is the file to read, and the file to send to someone else.": "Die lesbare Markdown-Fassung der neuesten Sitzung: jede Quellpassage mit der Antwort jedes Modells darunter. Das ist die Datei zum Lesen und die Datei zum Weitergeben.",
   "The rebuild did not start": "Der Neuaufbau ist nicht gestartet",
   "The record of the boot repair could not be read in full for: {names}. Sources it withdrew may be counted here as measured, although an imported history decided them.": "Das Protokoll der Reparatur beim Start konnte nicht vollständig gelesen werden für: {names}. Von ihr zurückgezogene Quellen können hier als gemessen gezählt werden, obwohl ein importierter Verlauf über sie entschieden hat.",
+  "The recorded hash could not be checked against the text shown here.": "Der gespeicherte Hash konnte nicht mit dem hier angezeigten Text abgeglichen werden.",
   "The recorded hash is not a hash of this stored text.": "Der gespeicherte Hash ist kein Hash dieses gespeicherten Textes.",
   "The regional targets file on this install could not be read, so no region is compared with a floor.": "Die Datei mit den regionalen Zielwerten auf dieser Installation konnte nicht gelesen werden, daher wird keine Region mit einer Untergrenze verglichen.",
   "The regional targets file on this install was read and sets no floor.": "Die Datei mit den regionalen Zielwerten auf dieser Installation wurde gelesen und legt keine Untergrenze fest.",

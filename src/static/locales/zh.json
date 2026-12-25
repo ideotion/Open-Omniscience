@@ -6640,6 +6640,7 @@
   "The readable Markdown rendering of the newest sitting: each source passage with every model's answer underneath it. This is the file to read, and the file to send to someone else.": "最近一次运行的可读 Markdown 版本：每段原文下方附有每个模型的答案。这是用来阅读的文件，也是可以发送给他人的文件。",
   "The rebuild did not start": "重建未启动",
   "The record of the boot repair could not be read in full for: {names}. Sources it withdrew may be counted here as measured, although an imported history decided them.": "无法完整读取以下内容的启动修复记录：{names}。被该修复撤下的来源可能在此被算作已测量，尽管其结论来自导入的历史。",
+  "The recorded hash could not be checked against the text shown here.": "无法将记录的哈希值与此处显示的正文进行核对。",
   "The recorded hash is not a hash of this stored text.": "记录的哈希值不是这段已保存正文的哈希值。",
   "The regional targets file on this install could not be read, so no region is compared with a floor.": "无法读取此安装中的地区目标文件，因此没有地区与下限进行比较。",
   "The regional targets file on this install was read and sets no floor.": "此安装中的地区目标文件已读取，但未设定任何下限。",

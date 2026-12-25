@@ -448,18 +448,65 @@ def test_a_copy_that_packs_as_no_text_does_is_not_unpacked(monkeypatch):
     assert beside.readable and not beside.whole
 
 
-def test_no_text_can_stand_in_for_a_hazard_event():
-    """Two rows with one good hash are one article, so no two different texts may have the same one."""
-    u = "hazard://usgs/1"
-    event = hashlib.sha256(f"{u}\nquake".encode()).hexdigest()
-    for text in (f"{u}\nquake", f"{u.upper()}\nquake"):
-        assert ah.matching_kind(hashlib.sha256(text.encode()).hexdigest(), text, "https://x.example/") is None
-    assert ah.matching_kind(event, "quake", u) == "url+content"
+EVENT = "hazard://usgs/1"
+EVENT_HASH = hashlib.sha256(f"{EVENT}\nquake".encode()).hexdigest()
+QUOTED = f"{EVENT}\nquake"  # another text, whose own raw hash is the event's
+
+
+def test_a_text_that_begins_with_an_events_address_keeps_its_own_hash_true():
+    assert ah.matching_kind(EVENT_HASH, "quake", EVENT) == "url+content"
+    assert ah.matching_kind(EVENT_HASH, QUOTED, "https://x.example/") == "raw" and ah.hash_note(EVENT_HASH, QUOTED) is None
+    assert ah.reads_as_hazard(ah.row_body(QUOTED, None)) and ah.reads_as_hazard(ah.row_body(QUOTED.upper(), None))
+    assert not any(ah.reads_as_hazard(ah.row_body(t, None)) for t in ("quake", EVENT, f"Said {EVENT}\nquake"))
     # The address cannot take a line of the text for its own.
-    long = hashlib.sha256(f"{u}\nquake\nmore".encode()).hexdigest()
-    assert ah.matching_kind(long, "more", f"{u}\nquake") is None and ah.matching_kind(long, "quake\nmore", u) == "url+content"
-    said = f"The address {u}\nis quoted here."
-    assert ah.matching_kind(ah.text_hash(said), said) == "raw" and ah.matching_kind(ah.text_hash(u), u) == "raw"
+    long = hashlib.sha256(f"{EVENT}\nquake\nmore".encode()).hexdigest()
+    assert ah.matching_kind(long, "more", f"{EVENT}\nquake") is None and ah.matching_kind(long, "quake\nmore", EVENT) == "url+content"
+
+
+@pytest.mark.parametrize("event_is_here", [True, False])
+def test_a_restore_never_takes_that_text_for_the_event(tmp_path, event_is_here):
+    event, quoted = _art(0, "quake", EVENT_HASH, url=EVENT), _art(1, QUOTED, EVENT_HASH)
+    working, staged = _stores(tmp_path, *([[event], [quoted]] if event_is_here else [[quoted], [event]]))
+    for again in (False, True):
+        counts, batch = merge_corpus(staged, working, _BATCH_META)
+        _ok(working, staged, batch)
+        assert counts["articles"]["new"] == (0 if again else 1)
+        rows = _rows(working)
+        assert len(rows) == 2 and rows["quake"][0] == EVENT_HASH and rows[QUOTED][0] == ah.neutral_key(QUOTED)
+
+
+def test_a_new_event_takes_its_hash_back_and_another_writer_finds_its_own_text(tmp_path):
+    from src.ingest.held_text import held_article_id, release_hash
+
+    path = tmp_path / "live.db"
+    _build_corpus(path, [{"domain": "s.example"}], [_art(0, QUOTED, EVENT_HASH)])
+
+    def work(s):
+        assert not release_hash(s, EVENT_HASH) and held_article_id(s, EVENT_HASH) == 1  # the same text again: already held
+        assert release_hash(s, EVENT_HASH, hazard=True)
+
+    _orm(path, work)
+    assert _rows(path)[QUOTED][0] == ah.neutral_key(QUOTED)
+    assert "release_hash(session, content_hash, hazard=True)" in (REPO / "src/hazards/ingest.py").read_text(encoding="utf-8")
+
+
+def test_a_layout_difference_of_such_a_text_is_still_one_article(tmp_path):
+    working, staged = _stores(tmp_path, [_art(0, QUOTED)], [_art(1, QUOTED + "\n")])
+    counts, batch = merge_corpus(staged, working, _BATCH_META)
+    _ok(working, staged, batch)
+    assert counts["articles"]["new"] == 0 and len(_rows(working)) == 1
+
+
+def test_the_carry_step_unpacks_no_more_than_the_check(monkeypatch):
+    from src.utils.compression import database_compressor
+
+    pack = database_compressor.compress_text_for_storage
+    assert merge_mod._stored_text("", pack("a text")) == "a text" and merge_mod._stored_text(None, None) == ""
+    assert merge_mod._stored_text("a text", b"not a copy") == "a text"  # as the app shows it
+    assert merge_mod._stored_text("one", pack("two")) is None and merge_mod._stored_text("", b"not a copy") is None
+    bomb = pack("ab " * 2_000_000)
+    monkeypatch.setattr(type(database_compressor), "decompress_text_from_storage", lambda *a: pytest.fail("unpacked"))
+    assert merge_mod._stored_text("", bomb) is None
 
 
 BIG = 65 * 1024 * 1024  # past what the check unpacks, within what the app shows

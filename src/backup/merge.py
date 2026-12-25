@@ -5996,7 +5996,16 @@ def _plan_article_identity(con, batch_id, results) -> None:
                 tally["duplicate"] += 1  # one text, stored compressed on one side
                 twins.append((old, new))
                 continue
-            if local[3] == "bad":
+            # One good hash is one text up to its spacing, but for a hazard event and a text that begins with its address: the event keeps it.
+            begins = local[3] == "good" and [ah.reads_as_hazard(b) for b in (body, local[1])]
+            if begins and any(begins) and ah.normalised_hash(local[1].text) != ah.normalised_hash(body.text):
+                if begins[0]:
+                    con.execute("INSERT INTO temp.article_bad (old) VALUES (?)", (old,))
+                    continue
+                gives_up = True
+            else:
+                gives_up = local[3] == "bad"
+            if gives_up:
                 claim = ah.claimed_text(claimed)
                 key = _free_neutral_key(con, local[1].identity, claim)
                 if key is not None:
@@ -6638,19 +6647,17 @@ def _inc_has_leading_index(con: sqlite3.Connection, table: str, column: str) -> 
     return False
 
 
-def _stored_text(content, compressed) -> str:
-    """What `Article.get_content()` returns for a raw row (the same fallback, and "" for a text that cannot be read, whose digest
-    then matches no stamp: one damaged row never stops the merge): the decompressed body when one
-    is stored compressed, else the content column. The SAME rule, so the digest agrees
-    with the one index_article computed from the ORM object."""
-    if compressed:
-        from src.utils.compression import database_compressor
+def _stored_text(content, compressed) -> str | None:
+    """What `Article.get_content()` returns for a raw row: the decompressed body when one is stored compressed, else the content
+    column, so the digest agrees with the one index_article computed from the ORM object. ``None``, and no stamp is then believed,
+    for a row that holds two texts or a copy that cannot be read or is not unpacked here (row 1313): one row never stops the merge
+    nor makes it unpack gigabytes."""
+    if not compressed:
+        return content or ""
+    from src.utils.article_hash import row_body
 
-        try:
-            return database_compressor.decompress_text_from_storage(compressed)
-        except Exception:  # noqa: BLE001 - see above
-            return content or ""
-    return content or ""
+    body = row_body(content, compressed)
+    return (body.text or "") if body.whole else None
 
 
 def _carried_country(code: str | None, form: str, canonical) -> str | None:
@@ -7333,7 +7340,7 @@ def _plan_derived_carry(con, batch_id, results) -> None:
             if kw_inputs is not None:
                 text = _stored_text(content, compressed)
                 forms = _self_name_forms(SimpleNamespace(name=src[1], domain=src[2]))
-                digest = index_inputs_digest(
+                digest = None if text is None else index_inputs_digest(
                     text=text, raw_content=content, title=title, language=lang,
                     detected_language=detected, observed=date_part(published or created),
                     country=country, self_forms=forms,

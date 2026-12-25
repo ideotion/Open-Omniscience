@@ -375,7 +375,7 @@ def build_methods_markdown(
         "Content SHA-256 was computed from the stored article body, exactly as stored, when this appendix was made; it "
         "is the `content_sha256` of the article in a signed evidence bundle. The hash kept with the article is the one "
         "the app uses to find duplicates: for some kinds of article it covers the body with its spacing collapsed, or "
-        "the address and the body. An article whose recorded hash was found not to match its own text is kept under a key that starts with "
+        "the address and the body. An article whose recorded hash was found by an import or a fetch not to match its own text is kept under a key that starts with "
         "`unmatched:`, which is not a hash of the body. To verify integrity and provenance independently of this tool, "
         "request a signed evidence bundle for the same selection "
         "(`POST /api/reports/evidence`) and check it with "

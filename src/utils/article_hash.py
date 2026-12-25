@@ -92,13 +92,12 @@ def _normalised_digest(text: str) -> str:
 
 def matching_kind(stored: Any, content: Any, url: Any = None) -> str | None:
     """The formula under which ``stored`` is the hash of ``content``, or ``None``. ``url+content`` is asked only of a hazard
-    row, and an address on one line: any other address in front of the text would be a second way to claim someone else's hash.
-    For the same reason a text that starts with a line holding a hazard address has no raw hash: it would be that event's."""
+    row, and an address on one line: any other address in front of the text would be a second way to claim someone else's hash."""
     if not isinstance(stored, str) or len(stored) != 64:
         return None
     raw = _bytes(content)
     if hashlib.sha256(raw).hexdigest() == stored:
-        return None if _HAZARD_LINE.match(raw) else "raw"
+        return "raw"
     address = _bytes(url)
     if address[:9].lower() == b"hazard://" and b"\n" not in address:
         digest = hashlib.sha256(address + b"\n")  # in two steps: never a second copy of the text
@@ -161,6 +160,12 @@ def row_body(content: Any, compressed: Any) -> Body:
     if not raw or raw == body:
         return Body(shown, body)
     return Body(shown, raw + b"\0oo-second-text\n" + body, whole=False)
+
+
+def reads_as_hazard(body: Body) -> bool:
+    """Whether a text starts with a line holding a hazard address. Its raw hash is its own, and is also the hash of the event of that
+    address whose text is the rest: the one way two different texts can both have a good hash that is the same."""
+    return _HAZARD_LINE.match(_bytes(body.text)) is not None
 
 
 def judge(stored: Any, body: Body, url: Any = None, reason: Any = None) -> str:
@@ -271,5 +276,5 @@ def listed_hash_note(article: Any) -> str | None:
 __all__ = [
     "Body", "CLAIMED_MAX", "CLAIMED_PREFIX", "COPY_NOTE", "HASH_KINDS", "MISMATCH_NOTE", "TWO_TEXTS_NOTE", "UNMATCHED_NOTE", "UNMATCHED_PREFIX", "UNREADABLE_NOTE",
     "article_hash_note", "claimed_text", "claimed_value", "hash_note", "hashes_of", "is_own_neutral_key", "is_stand_in", "is_unmatched",
-    "judge", "listed_hash_note", "matching_kind", "neutral_key", "neutral_keys", "normalised_hash", "row_body", "text_hash",
+    "judge", "listed_hash_note", "matching_kind", "neutral_key", "neutral_keys", "normalised_hash", "reads_as_hazard", "row_body", "text_hash",
 ]

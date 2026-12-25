@@ -6640,6 +6640,7 @@
   "The readable Markdown rendering of the newest sitting: each source passage with every model's answer underneath it. This is the file to read, and the file to send to someone else.": "直近の実施分を読みやすい Markdown で表したものです。各原文の下に、各モデルの回答が並びます。読むためのファイルであり、他の人に送るためのファイルです。",
   "The rebuild did not start": "再構築は開始されませんでした",
   "The record of the boot repair could not be read in full for: {names}. Sources it withdrew may be counted here as measured, although an imported history decided them.": "次の起動時修復の記録を最後まで読み取れませんでした：{names}。修復が取り下げたソースは、判定が取り込んだ履歴によるものでも、ここでは測定済みとして数えられる場合があります。",
+  "The recorded hash could not be checked against the text shown here.": "記録されたハッシュを、ここに表示されている本文と照合できませんでした。",
   "The recorded hash is not a hash of this stored text.": "記録されたハッシュは、この保存された本文のハッシュではありません。",
   "The regional targets file on this install could not be read, so no region is compared with a floor.": "このインストールの地域目標ファイルを読み込めなかったため、どの地域も下限と比較されません。",
   "The regional targets file on this install was read and sets no floor.": "このインストールの地域目標ファイルは読み込まれましたが、下限を定めていません。",

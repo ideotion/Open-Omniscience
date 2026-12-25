@@ -100,7 +100,7 @@ from src.paths import ERASED_WORDS, DataFolderErased
 from src.safety.state_file import BUSY_DETAIL as STATE_BUSY_WORDS
 from src.safety.state_file import StateFileUnavailable
 from src.utils.access_log import install_access_line_filter
-from src.utils.article_hash import article_hash_note, listed_hash_note
+from src.utils.article_hash import UNREADABLE_NOTE, article_hash_note, listed_hash_note
 from src.utils.log_query_scrub import query_shape
 from src.utils.logging_config import setup_logging, uvicorn_log_config
 
@@ -4496,10 +4496,12 @@ def view_article(request: Request, article_id: int, db: Session = Depends(get_db
     captured = a.created_at.date().isoformat() if a.created_at else None
     hash_short = (a.hash[:12] + "…") if a.hash else None
     # Row 1313: shown beside the value, never left for the reader to find out.
-    hash_warning = (
-        "<div class='mnote'><span>The recorded hash is not a hash of this stored text.</span></div>"
-        if hash_short and article_hash_note(a) else ""
-    )
+    hash_note = article_hash_note(a) if hash_short else None
+    hash_warning = ""
+    if hash_note == UNREADABLE_NOTE:
+        hash_warning = "<div class='mnote'><span>The recorded hash could not be checked against the text shown here.</span></div>"
+    elif hash_note:
+        hash_warning = "<div class='mnote'><span>The recorded hash is not a hash of this stored text.</span></div>"
     safe_src = safe_href(a.url)
 
     # TWO metadata classes, clearly differentiated (maintainer-ruled 2026-06-11):

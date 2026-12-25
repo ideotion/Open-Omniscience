@@ -50,18 +50,23 @@ def held_article_id(session: Session, content_hash: str) -> int | None:
     return held[0] if held is not None and held[2] != "bad" else None
 
 
-def release_hash(session: Session, content_hash: str) -> bool:
+def _to_free(held: tuple[int, ah.Body, str], hazard: bool) -> bool:
+    return held[2] == "bad" or (hazard and held[2] == "good" and ah.reads_as_hazard(held[1]))
+
+
+def release_hash(session: Session, content_hash: str, *, hazard: bool = False) -> bool:
     """Before a text is stored: if its hash is held by a row whose text it is not, give that row its neutral key. The text of
-    the row is never touched, nor its date of change. Not committed: it lands or rolls back with the caller's own write."""
+    the row is never touched, nor its date of change. Not committed: it lands or rolls back with the caller's own write. ``hazard``: the text is a
+    hazard event's, so a row whose text only begins with an event's address gives the hash up too (:func:`ah.reads_as_hazard`)."""
     with session.no_autoflush:
         held = _held(session, content_hash)
-        if held is None or held[2] != "bad":
+        if held is None or not _to_free(held, hazard):
             return False
         # Read again with the write window held: another writer may have given the row its true text since.
         had_window = holds_write_window(session)
         hold_write_window(session)
         held = _held(session, content_hash)
-        if held is None or held[2] != "bad":
+        if held is None or not _to_free(held, hazard):
             if not had_window:  # nothing was written: the caller may go on without a commit, and must not keep others waiting
                 release_if_held(session)
             return False

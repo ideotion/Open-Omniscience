@@ -6640,6 +6640,7 @@
   "The readable Markdown rendering of the newest sitting: each source passage with every model's answer underneath it. This is the file to read, and the file to send to someone else.": "Bentuk Markdown yang mudah dibaca dari sesi terbaru: setiap petikan sumber dengan jawaban tiap model di bawahnya. Inilah berkas untuk dibaca, dan berkas untuk dikirim ke orang lain.",
   "The rebuild did not start": "Pembangunan ulang tidak dimulai",
   "The record of the boot repair could not be read in full for: {names}. Sources it withdrew may be counted here as measured, although an imported history decided them.": "Catatan perbaikan saat mulai tidak dapat dibaca sepenuhnya untuk: {names}. Sumber yang ditariknya mungkin dihitung di sini sebagai terukur, padahal diputuskan oleh riwayat yang diimpor.",
+  "The recorded hash could not be checked against the text shown here.": "Hash yang tercatat tidak dapat diperiksa terhadap teks yang ditampilkan di sini.",
   "The recorded hash is not a hash of this stored text.": "Hash yang tercatat bukan hash dari teks tersimpan ini.",
   "The regional targets file on this install could not be read, so no region is compared with a floor.": "Berkas target regional di instalasi ini tidak dapat dibaca, sehingga tidak ada wilayah yang dibandingkan dengan batas bawah.",
   "The regional targets file on this install was read and sets no floor.": "Berkas target regional di instalasi ini telah dibaca dan tidak menetapkan batas bawah apa pun.",

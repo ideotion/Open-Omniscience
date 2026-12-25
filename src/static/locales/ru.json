@@ -6640,6 +6640,7 @@
   "The readable Markdown rendering of the newest sitting: each source passage with every model's answer underneath it. This is the file to read, and the file to send to someone else.": "Читаемая Markdown-версия последнего прогона: каждый исходный фрагмент, а под ним ответ каждой модели. Это файл для чтения и файл, который можно отправить другому человеку.",
   "The rebuild did not start": "Перестройка не началась",
   "The record of the boot repair could not be read in full for: {names}. Sources it withdrew may be counted here as measured, although an imported history decided them.": "Журнал восстановления при запуске не удалось прочитать полностью для: {names}. Источники, которые оно исключило, могут быть учтены здесь как измеренные, хотя решение о них принято по импортированной истории.",
+  "The recorded hash could not be checked against the text shown here.": "Записанный хеш не удалось сверить с показанным здесь текстом.",
   "The recorded hash is not a hash of this stored text.": "Записанный хеш не является хешем этого сохранённого текста.",
   "The regional targets file on this install could not be read, so no region is compared with a floor.": "Файл региональных целей в этой установке не удалось прочитать, поэтому ни один регион не сравнивается с минимумом.",
   "The regional targets file on this install was read and sets no floor.": "Файл региональных целей в этой установке прочитан, но не задаёт ни одного минимума.",

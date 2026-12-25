@@ -6640,6 +6640,7 @@
   "The readable Markdown rendering of the newest sitting: each source passage with every model's answer underneath it. This is the file to read, and the file to send to someone else.": "नवीनतम सत्र का पठनीय Markdown रूप: हर स्रोत अंश के नीचे हर मॉडल का उत्तर। यही वह फ़ाइल है जो पढ़ी जाती है, और यही वह फ़ाइल है जो किसी और को भेजी जाती है।",
   "The rebuild did not start": "फिर से बनाना शुरू नहीं हुआ",
   "The record of the boot repair could not be read in full for: {names}. Sources it withdrew may be counted here as measured, although an imported history decided them.": "इनके लिए स्टार्टअप मरम्मत का रिकॉर्ड पूरा नहीं पढ़ा जा सका: {names}। उसने जिन स्रोतों को हटाया, वे यहाँ मापे हुए गिने जा सकते हैं, जबकि उनका फ़ैसला आयातित इतिहास ने किया था।",
+  "The recorded hash could not be checked against the text shown here.": "दर्ज हैश का यहाँ दिखाए गए पाठ से मिलान करके जाँच नहीं की जा सकी।",
   "The recorded hash is not a hash of this stored text.": "दर्ज हैश इस सहेजे गए पाठ का हैश नहीं है।",
   "The regional targets file on this install could not be read, so no region is compared with a floor.": "इस इंस्टॉल की क्षेत्रीय लक्ष्य फ़ाइल पढ़ी नहीं जा सकी, इसलिए किसी क्षेत्र की तुलना न्यूनतम सीमा से नहीं की जाती।",
   "The regional targets file on this install was read and sets no floor.": "इस इंस्टॉल की क्षेत्रीय लक्ष्य फ़ाइल पढ़ी गई और वह कोई न्यूनतम सीमा तय नहीं करती।",
