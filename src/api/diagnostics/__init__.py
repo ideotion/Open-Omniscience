@@ -596,7 +596,9 @@ from .scan_estimate import _mention_rows, _remember_scan_walls, all_diagnostics_
 # The 0.4 release acceptance run (2026-09-18) -- last, for the same reason the merge
 # action is second-to-last: the split guard pins every earlier route's position.
 from .release_run import (
+    _AIRPLANE_FIRST,
     _RELEASE_RUN_JOB,
+    _press,
     ReleaseRunBody,
     _release_run_worker,
     _status_payload,
@@ -1076,7 +1078,9 @@ __all__ = [
     "windows_locks_report",
     "write_gate_report",
     "ReleaseRunBody",
+    "_AIRPLANE_FIRST",
     "_RELEASE_RUN_JOB",
+    "_press",
     "_release_run_last",
     "_wire_json_len",
     "_chronology_member",

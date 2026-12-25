@@ -17,10 +17,16 @@ HTTP completa) y de la resolución de problemas.
 
 **Compromisos de diseño que determinan todo lo que sigue:**
 
-- **Local y privado.** Todo se ejecuta en `127.0.0.1` (solo loopback). Sin
-  cuentas, sin telemetría, nada sale de su equipo: el único tráfico saliente
-  es el del rastreador ético que obtiene las fuentes que usted le indica (y, si lo
-  acepta expresamente, Wikipedia/OpenTimestamps/Ollama).
+- **Local y privado.** Todo se ejecuta en `127.0.0.1` (solo loopback). Sin cuentas, sin
+  telemetría, y su biblioteca nunca se sube a ningún sitio. Nada se conecta hasta que
+  usted acepte conectarse (o, para instalar un modelo de IA local, lo acepte en la
+  ventana prevista para ello). Entonces la aplicación obtiene las fuentes que usted ha
+  activado y, de forma predeterminada, servicios de datos públicos (Wikidata, Wikipedia,
+  estadísticas, mercados, calendarios, alertas de catástrofes, textos legales). Algunas
+  funciones que usted inicia o activa también envían algo, como un tema que escribe
+  (DuckDuckGo) o los DOI de los artículos médicos que conserva (Crossref). La ventana de
+  consentimiento de red enumera cada tipo de sitio, y `docs/SECURITY.md` ofrece la lista
+  completa.
 - **Solo cifras honestas.** Cada cifra es un `COUNT(*)` real, un tamaño real en bytes
   en disco o un agregado estadístico real con su tamaño de muestra y su advertencia. La
   aplicación prefiere mostrar un error antes que inventar un valor. (Se eliminaron varias
@@ -139,9 +145,9 @@ de diagnóstico nombra el paso que falló.
 Una vez dentro, una **configuración guiada (guided setup)** única dentro de la aplicación (un
 cuadro de diálogo por pasos) puede acompañarle en sus primeras elecciones: se abre en un paso
 **Idioma** y termina en un paso **Finalizar** que indica que la aplicación **arranca sin conexión**
-y ofrece un botón *«Conectarse y empezar a recopilar»*. Conectarse siempre pasa por la ventana
-emergente de consentimiento de red (véase más abajo): la guía solo le invita; nunca se conecta
-por su cuenta. Puede volver a ejecutarla en cualquier momento desde **Ajustes → General → «Volver a
+y ofrece un botón *«Conectarse y empezar a recopilar»*. Ese paso muestra la misma lista de lo que la aplicación
+va a contactar que la ventana emergente de consentimiento de red (véase más abajo), y pulsar el botón es su
+consentimiento; la guía nunca se conecta por su cuenta. Puede volver a ejecutarla en cualquier momento desde **Ajustes → General → «Volver a
 ejecutar la guía de primer inicio».**
 
 Después, la aplicación se abre en **Inicio**, que empieza por su **Resumen**, un flujo de
@@ -321,7 +327,7 @@ El ciclo básico es:
 
 1. **Ajustes → Avanzado → Fuentes**: ya hay cargado un catálogo mundial; añada las suyas si lo desea.
 2. **Ajustes → Avanzado → Recopilación**: obtenga el feed RSS de una fuente o pegue la URL de un solo artículo.
-   O deje que el **planificador (scheduler)** lo haga automáticamente a intervalos. Recopilar necesita la
+   O deje que el **planificador (scheduler)** lo haga por sí solo, pasada tras pasada, mientras esté en línea. Recopilar necesita la
    red: el botón de avión de la barra superior debe estar desactivado, y desactivarlo le pide
    confirmación primero.
 3. **Inicio** y **Flujo**: lea lo que ha llegado: Inicio como señales medidas (Pistas), Flujo como
@@ -413,7 +419,7 @@ peligros: el silencio no es seguridad.*
 
 **Un archivo que la aplicación no pudo leer.** Si el archivo que guarda sus anotaciones, sus
 agrupaciones aplicadas, sus tarjetas descartadas o sus motivos de descarte no se puede leer,
-la aplicación no lo trata como vacío. Lo renombra a `<nombre>.unreadable-<fecha y hora>` en su
+la aplicación no lo trata como vacío. Lo renombra a `<name>.unreadable-<date and time>` en su
 carpeta de datos, empieza un archivo nuevo y una línea en Inicio nombra la copia. No se borra
 nada de ella. La copia no forma parte de una copia de seguridad; muévala o bórrela cuando la
 haya revisado, y la línea desaparece.
@@ -601,10 +607,10 @@ desactivado, sus pestañas de búsqueda abiertas viven solo en la memoria de la 
 cierran con ella, y las pestañas que una versión anterior guardó en el almacenamiento del
 navegador se eliminan. La vista simple guarda entonces solo la vista, el orden y los ámbitos de país e idioma, no sus palabras.
 
-**Un enlace a un sitio externo pregunta primero.** Un clic en él, con el botón izquierdo o el
-central, pregunta primero *¿Abrir este enlace externo en su navegador?* y muestra la dirección
-completa; los lectores de artículos y de leyes preguntan igual antes de cualquier petición en
-vivo.
+**Un enlace a un sitio externo pregunta primero.** Un clic en él, con el botón izquierdo
+o el central, pregunta primero *¿Abrir este enlace externo en su navegador?* y muestra
+la dirección completa; los lectores de artículos y de leyes, y un boletín que usted abra
+desde la aplicación, preguntan igual antes de cualquier petición en vivo.
 
 ### 3.1a Análisis: la ventana de corpus
 
@@ -681,6 +687,8 @@ y muestra el **número de artículos** sobre el que se calculó. Las subpestaña
 La fila de acciones contiene **Apéndice de métodos**, **Exportar evidencia firmada**, **Sintetizar
 resultados** (la ventana de selección de miembros) y las ejecuciones del modelo local en cola
 **Resumir todo / Traducir todo / Ejecutar extractor**: el mismo conjunto que la búsqueda de arriba.
+Si elige un tipo de fuente en **Mostrar**, en la pestaña Artículos, los archivos que exporta
+esta fila contienen solo ese tipo; las ejecuciones del modelo local siguen abarcando todo el conjunto.
 
 ### 3.2 Recopilar *(en Ajustes → Avanzado → Recopilación)*
 
@@ -689,27 +697,36 @@ resultados** (la ventana de selección de miembros) y las ejecuciones del modelo
 
 **Para qué sirve:** incorporar artículos al corpus, de forma automática o manual.
 
-**A. Ingesta automática (el planificador).** Un proceso en segundo plano que ingiere según un
-temporizador. Controles:
+**A. Ingesta automática (el planificador).** Un proceso en segundo plano que recopila mientras usted está en línea, por defecto una pasada tras otra. Controles:
 
 - **Iniciar / Detener / Recopilar ahora**: funcionar de forma continua, detenerse o ejecutar una sola pasada
   de inmediato. La etiqueta de estado muestra `running` / `running — scrape in progress` /
   `stopped` y la hora de la próxima ejecución; la línea de abajo muestra el recuento de la última ejecución.
-- **Intervalo (minutos)** y un control deslizante de **Velocidad de recopilación** (un objetivo de velocidad de descarga). La
+- Control deslizante de **Velocidad de recopilación** (un objetivo de velocidad de descarga). La
   aplicación mide su propia velocidad real de descarga y aumenta o reduce el número de servidores
   consultados a la vez para ajustarse a su objetivo, y se modera automáticamente cuando la CPU, la memoria o el único
   proceso de escritura cifrada pasan a ser el límite; la cortesía con cada servidor nunca se sacrifica a cambio de velocidad.
   *(No hay un límite de «máximo de fuentes por ejecución»: con el tiempo se cubren todas las fuentes, así que ninguna
   queda desatendida.)*
-- **Modo:** *Canales RSS*, *Rastreo recursivo*, *Mercados (reglas de precios)* o *Wikipedia
-  (páginas vigiladas)*. Al elegir **rastreo** aparecen **Profundidad de rastreo** y **Páginas máx. /
-  fuente** (el rastreador se mantiene dentro del dominio propio de cada fuente, respeta robots.txt
+- **Intervalo (minutos)**: la espera entre dos pasadas. Solo aparece mientras la recopilación continua está
+  desactivada en los ajustes guardados; por defecto las pasadas se suceden y este valor no se aplica.
+- **No hay modo que elegir:** los feeds, un rastreo acotado, los mercados, las leyes y Wikipedia funcionan en paralelo. **Profundidad de
+  rastreo** y **Páginas máx. / fuente** limitan el rastreo, que nunca pasa de la profundidad 2 ni de 20 páginas por fuente, indique
+  lo que indique (el rastreador se mantiene dentro del dominio propio de cada fuente, respeta robots.txt
   en modo de fallo cerrado, tiene un límite de frecuencia y unos límites estrictos: *descubre* artículos,
   no hace copias espejo de sitios).
-- **Selección:** **Idiomas**, **Tipos de fuente** y **Etiquetas/palabras clave (coincide cualquiera) (Tags/keywords (match any))**
-  acotan qué fuentes toca una ejecución. **Previsualizar objetivos** muestra exactamente cuántas
-  fuentes coinciden (con un desglose por idioma y tipo) *antes* de ejecutar.
-- **Iniciar automáticamente al arrancar** + **Guardar la programación** conservan la configuración.
+- **Selección:** **Idiomas**, **Tipos de fuente** y **Etiquetas / palabras clave (cualquiera)**
+  acotan qué fuentes toca una ejecución. **Previsualizar objetivos** muestra cuántas
+  fuentes coinciden con los ajustes guardados (con un desglose por idioma y tipo) *antes* de ejecutar.
+- **Guardar la programación** conserva estos ajustes. La aplicación siempre arranca en modo avión, con la
+  recopilación detenida: conéctese para iniciarla.
+- **Volver a comprobar las leyes que sigo en cada pasada** (activado de forma predeterminada). Mientras la recopilación está en
+  marcha, los documentos legales que usted sigue se vuelven a descargar de los servidores de sus editores cuando les toca: cada uno
+  como máximo una vez al día, de 5 a 25 por pasada, y sin un clic por cada página. Si hay un modelo de IA local en ejecución, los
+  cambios en leyes redactadas en uno de los idiomas de la aplicación se resumen después, hasta cinco por pasada. Esto solo ocurre
+  cuando usted está en línea (la única ventana emergente de consentimiento), nunca en modo avión, y mediante el mismo descargador
+  respetuoso con robots.txt que todo lo demás. Desmárquelo para detener la comprobación en segundo plano; **Rastrear cambios ahora**,
+  en Gobiernos → Derecho, sigue funcionando.
 
 **B. Ingesta manual.**
 
@@ -809,6 +826,15 @@ y *Candidatas descubiertas* (todavía desactivadas; véase más abajo), porque m
 un único número hacía que una cola de descubrimiento generada por la máquina, de decenas de miles de candidatas,
 se leyera como si la aplicación ya estuviera recopilando de todas ellas.
 
+**Fuentes y candidatos, allí donde se muestra un recuento (R773):** una *fuente* es un sitio del que la
+aplicación ha recopilado, o del que la recopilación puede tomar ahora (activada **y** calificada). Un
+*candidato aún sin comprobar* es un sitio que la aplicación encontró o recibió pero que todavía no ha juzgado:
+no se recopila de él y no se cuenta como fuente. La cobertura por país, los mínimos regionales,
+el mapa, la tabla por país, la vista simple y los archivos de diagnóstico cuentan solo fuentes
+y muestran los candidatos como una cifra propia a su lado, de modo que un país al que solo llegan
+hallazgos de descubrimiento sin comprobar figura como **sin cobertura**. Los sitios juzgados y rechazados, o
+desactivados, que nunca dieron un artículo no están en ninguna de las dos cifras; los recuadros de la Biblioteca los enumeran.
+
 #### Nueva verificación: un sello no dura para siempre
 
 Un veredicto es una medición, y una medición envejece. **Un sello de calificado se vuelve a comprobar
@@ -872,6 +898,12 @@ es visible y no silencioso.
 `GET /api/diagnostics/source-qualification-export` informa de lo que su instancia sabe sobre
 sus fuentes incluidas —cuántas están calificadas, cuántas descalificadas, cuántas siguen
 pendientes— y `?fmt=yaml` devuelve esa misma lista como el propio archivo de capa.
+En esa lista, el `criteria_version` de una fila descalificada es la versión con la que se registró realmente
+el intento que la descalificó (null cuando no se registró ninguna, y entonces la lectura del archivo recurre a la
+versión propia del archivo; `other` cuando el valor guardado no tiene forma de versión), y su
+`failing_criteria` nombra los criterios que ese intento guardó como fallidos (null cuando no existe tal
+intento, una lista vacía cuando no guardó ninguno como fallido, y los nombres que esta versión no
+conoce se omiten).
 `scripts/merge_source_qualification.py` combina exportaciones de varias instancias en una sola.
 
 Si ya reunió **paquetes de todos los diagnósticos** (all-diagnostics bundles) de esas instancias, no necesita
@@ -1056,7 +1088,18 @@ opcional mediante el extra `[nlp]` de spaCy.)*
   - **Vigilancias**: sus condiciones guardadas de tipo «si ocurre esto, vigilar»: una consulta FTS local + un
     umbral + una ventana. Cuando el corpus incorpora suficientes artículos nuevos que coinciden, aparece una **Pista
     de vigilancia** en Inicio. Solo local, sin notificaciones, sin red, sin telemetría;
-    crear / activar / editar / eliminar, con un historial de coincidencias.
+    crear / activar / editar / eliminar, con un historial de coincidencias. **«Nuevos desde la
+    última activación de la vigilancia» cuenta los artículos añadidos a su biblioteca desde
+    entonces.**
+    (Aquí «activarse» significa que se cumple la condición y
+    aparece la pista en Inicio, no que usted la habilite.) Una vez que una vigilancia se ha activado, un artículo actualizado en su sitio
+    (una página de Wikipedia, una ley, un riesgo o una serie estadística que cambió) conserva su
+    lugar y no cuenta como nuevo, así que una revisión por sí sola no vuelve a activarla. Antes
+    de su primera activación, después de editar su consulta o sus filtros, o si procede de una
+    copia de seguridad fusionada (sus activaciones anteriores se conservan), cada coincidencia
+    cuenta como nueva. El texto emergente de esa cifra en el cálculo exacto de la tarjeta dice
+    lo mismo. Una vigilancia que se activó por última vez antes de la versión 0.7.0 conservó una
+    marca más antigua, así que para ella esto rige a partir de su primera activación en 0.7.0.
 
 Cada cifra es un agregado real con su tamaño de muestra y una advertencia. Consulte
 [`docs/USER_MANUAL.md`](USER_MANUAL.md). Para ajustar qué palabras clave aparecen, use el
@@ -1099,8 +1142,7 @@ zoom ＋/－, zoom con la rueda, desplazamiento arrastrando, ⛶ ampliar y los s
   proxy, no el servidor).
 - **Las costas y fronteras vienen incluidas:** la geometría de países y costas se distribuye con la aplicación
   (Natural Earth, simplificada): no hay nada que generar y no se inventa ninguna frontera.
-- **Datos de OpenStreetMap y calles, con límites publicados:** una vez descargados los datos
-  de OpenStreetMap de un país (en Ajustes), sus objetos aparecen en este mapa, dibujados en este
+- **Datos de OpenStreetMap y calles, con límites publicados:** una vez que el extracto de OpenStreetMap de un país se ha **leído en los datos del mapa de la aplicación** (descargarlo no basta: véase **OpenStreetMap** en Ajustes), sus objetos aparecen en este mapa, dibujados en este
   ordenador a partir de esos datos — sin servidor de teselas ni otro host. Lo que dibuja una vista
   tiene un tope, y los topes se indican, no se ocultan:
   - hasta **8.000 objetos** en una vista se dibujan uno a uno; si hay más, se dibujan como
@@ -1108,7 +1150,7 @@ zoom ＋/－, zoom con la rueda, desplazamiento arrastrando, ⛶ ampliar y los s
   - las formas se simplifican a cerca de un píxel de pantalla y, por encima de **60.000 vértices**
     en una vista, cada forma se dibuja como su punto;
   - al acercarse a una vista de **0,2 grados de ancho o menos**, el mapa dibuja las **calles** a
-    partir de las vías descargadas, con los mismos dos topes (8.000 vías, 60.000 vértices). Si se
+    partir de las vías leídas en los datos del mapa, con los mismos dos topes (8.000 vías, 60.000 vértices). Si se
     supera alguno, se omiten las clases de vía menos importantes, una clase entera cada vez (los
     senderos primero, las autopistas al final), y la línea de estado del mapa nombra cada clase
     omitida.
@@ -1544,16 +1586,25 @@ Tiene seis subpestañas:
     claramente en lugar de mostrar una cifra.
 - **Mapa**: un **mapa de coropletas ooMap** de un indicador seleccionable, con un selector de año e
   historial; haga clic en un país para abrir su detalle en la subpestaña Países.
-- **Derecho**: seguimiento del **derecho** (leyes, boletines oficiales, registros de propiedad intelectual) a partir de fuentes oficiales
-  de todo el mundo, observando cómo cambia con el tiempo (los *cambios son los datos*). Es un **espejo
+- **Derecho**: sigue un **conjunto elegido de documentos jurídicos oficiales** (leyes, boletines oficiales, registros de propiedad intelectual) y registra cómo cambia cada uno con el tiempo (los *cambios son los datos*). Es un **espejo
   de investigación**, nunca la fuente oficial y **no constituye asesoramiento jurídico**: cada registro enlaza
   a su boletín oficial. Por defecto se carga un catálogo mundial de fuentes oficiales reales
   (`legislation.gov.uk`, EUR-Lex, Légifrance, govinfo, WIPO Lex, USPTO, EPO, …).
+  Una fuente de ese catálogo no es una ley seguida: solo lo son los documentos de la lista, salvo los marcados «no rastreado». La pantalla indica, según los recuentos guardados, cuántos documentos contiene la lista (incluidos los que ya no se siguen) y de qué jurisdicciones. La aplicación aún no reúne todas las leyes de un país.
   **Rastrear cambios ahora** descarga los documentos seguidos mediante el descargador
   ético, guardando una referencia y después **diferencias** fieles, con una marca para los cambios grandes; **Cambios
   legales señalados** los enumera (jurisdicción · título · Δ bytes · motivos) con las diferencias y
   un enlace a la fuente oficial. El resumen también muestra una Pista de **legislación modelo**
   cuando aparece un texto casi idéntico en varias jurisdicciones.
+  El texto de una ley publicada como PDF se lee igual que un PDF importado (véase **Documentos PDF** en
+  Ajustes), con los mismos límites y nunca mediante OCR: en un PDF que tiene texto, una página que es solo una imagen
+  falta sin ningún aviso, y un PDF totalmente escaneado se rechaza con el estado «sin texto utilizable». Cuando se rechaza una
+  descarga, no se guarda nada de ella: la última copia buena sigue vigente y no se registra ninguna versión ni ningún cambio nuevos. Si un
+  límite detuvo la lectura, si no se pudo leer una página o si el lector se detuvo de forma inesperada, el estado de la ley dice
+  «la última descarga no se leyó por completo; se conserva la última copia buena», con el momento en que se hizo esa descarga («la
+  última descarga no se leyó por completo; aún no se ha guardado nada» cuando no hay una copia anterior); pase el cursor por
+  encima para ver el motivo. En un PDF cifrado o dañado dice «otros». Los cuatro resúmenes del IPCC
+  (Ajustes → Avanzado → **Informes del IPCC**) se leen igual, también sin OCR.
 - **Estadísticas**: el directorio de productores y las cifras brutas fechadas por versión que hay detrás de las otras
   subpestañas, además de **Añadir las series al corpus** (véase más abajo).
 
@@ -1627,12 +1678,62 @@ Mientras el interruptor siga activado, la escritura de las entradas pendientes (
 las entradas siguen pendientes. Una simple comprobación de huecos sigue respondiendo, y su bloque `drained`
 informa de `refused_offline`.
 
-Verifique un paquete en cualquier lugar, sin esta aplicación:
+Verifique un paquete en cualquier lugar, sin esta aplicación. El verificador falla de forma cerrada: rechaza, nombrándolo, un paquete sin
+entradas, uno cortado a mitad de una entrada, uno cuya clave de firma cambia sin un acta de rotación de clave, uno cuyas entradas no coinciden con la cabecera firmada que
+lleva su exportación, y uno sin ninguna cabecera firmada (las exportaciones hechas antes de la 0.5.1 no llevan ninguna: exporte de nuevo). La cabecera
+firmada se compromete con el hash de cada entrada, así que una entrada sustituida, añadida o eliminada en cualquier parte del paquete se rechaza nombrándola. Un
+paquete de una compilación de desarrollo cuya cabecera solo se compromete con su recuento y su última entrada (un formato de exportación más antiguo) sigue
+verificándose, pero el resultado dice claramente que es el formato más débil, y la línea de comandos sale con 3 en lugar de 0: en un
+paquete de un solo elemento, cualquier entrada salvo la última podría haberse sustituido por otra firmada con la misma clave (los enlaces de un paquete
+del registro completo siguen cubriendo cada entrada). Expórtelo de nuevo para la comprobación completa. El formato se lee de la cabecera firmada,
+nunca del `bundle_format` de nivel superior del paquete, que es informativo. Un
+paquete de un solo elemento se comprueba entrada por entrada, y el resultado dice que no se comprobaron los enlaces entre sus entradas.
+Un paquete verificado demuestra que es coherente y que está firmado por una sola clave, o por una línea de claves en la que cada una pasó a la siguiente
+mediante un acta de rotación de clave. Para saber que la última clave es la del firmante real (y, por tanto, que nadie cortó el registro y lo volvió a firmar
+entero), compare la clave de firmante impresa con una que ya conozca: esa comparación, no la herramienta, es lo que lo detecta.
+
+**Cuando cambia la clave de firma.** Si la carpeta de claves se pierde o se vuelve a crear (tras una restauración en un equipo nuevo, por
+ejemplo), el registro escribe un acta de rotación de clave antes de que la nueva clave firme nada. Esa acta dice con palabras claras
+que la clave anterior no estaba disponible, así que nada salvo el acta vincula las dos claves, y una cola falsificada se
+leería igual: el verificador lo rechaza salvo que pase `--accept-unendorsed-rotation` (o `accept_unendorsed_rotation`
+a la ruta), y entonces nombra la rotación que aceptó. Una rotación hecha mientras la clave antigua sigue a mano
+(`CustodyLog.rotate_signing_key`) está avalada: la clave antigua firma la nueva clave y ese lugar de la cadena, y el
+verificador la sigue sin que se le pida. Un aval solo demuestra que quien tenía la clave antigua aprobó el cambio:
+alguien que se llevó la clave antigua (de un portátil robado, por ejemplo) puede avalar igual de bien una clave propia. Un cambio de clave sin
+acta se rechaza. Una rotación no avalada sigue sin
+avalar: la clave antigua no puede responder por ella más tarde. Todavía no hay ningún botón para una rotación avalada; por ahora es una llamada
+de Python. Cuando un paquete atraviesa una rotación, su línea de alcance lo dice, y con `--pin` cada tramo de la cadena se
+ciñe a la clave que lo introdujo: su clave Ed25519, y su clave poscuántica cuando una entrada está firmada con una. Un
+tramo cuya acta de rotación de clave se escribió con la 0.5.1 o posterior se ciñe exactamente a la identidad que nombra esa acta, y una
+firma de cabecera a la que se le ha quitado su mitad poscuántica se rechaza. En todos los modos, una entrada que abandona o sustituye la
+clave poscuántica que había mostrado su clave de firma, sin acta, se rechaza: alguien que solo tuviera la clave Ed25519 podría firmar
+exactamente eso. Un registro cuya firma poscuántica se desactivó antes de la 0.5.1 muestra esa marca, así que sus paquetes necesitan ahora
+`--accept-unendorsed-rotation` (el botón **Verificar** de la aplicación la nombra en su lugar). Un paquete de un solo elemento lleva todas las actas de rotación de clave, así que un elemento que no se ha tocado desde una rotación sigue
+verificándose. Las propias actas de rotación de clave del registro no se pueden escribir mediante `POST /api/custody/log`. Una exportación hecha después
+de que cambiara la clave, antes de que se registrara nada nuevo, escribe primero el acta, ya que la nueva clave firma la exportación. Un
+paquete verificado que atraviesa una rotación imprime su línea de claves, de la primera a la última: compare cualquier clave que
+ya conozca con esa línea. Con `--accept-unendorsed-rotation`, `--pin` no demuestra nada salvo que ya conozca la
+última clave, porque un registro cortado y vuelto a firmar por otra persona lleva exactamente un acta así. El botón **Verificar** de la aplicación
+sigue la clave a través de las mismas actas y nombra cada rotación. En su propio almacén acepta una no avalada por su
+palabra, y un cambio de clave sin ninguna acta, que es lo que muestra un registro escrito antes de la 0.5.1 cuando su clave se
+volvió a crear entonces (al registro no se le puede dar el acta después); un paquete exportado con un cambio así se rechaza. Desde la 0.5.1,
+cambiar solo la clave poscuántica también escribe un acta de rotación de clave, y cada acta nombra la clave anterior completa,
+incluida su mitad poscuántica. Activar la firma poscuántica se sigue sin que se pida. Desactivarla está
+avalado por la antigua clave poscuántica, que sigue en la carpeta de claves, así que también se sigue, cuando la biblioteca
+poscuántica está instalada (sin ella, el acta no está avalada). Una clave poscuántica
+vuelta a crear no se puede avalar y se rechaza salvo que pase `--accept-unendorsed-rotation`, porque alguien que pudiera falsificar
+solo la clave Ed25519 escribiría la misma acta. Si la firma poscuántica está activada y a este equipo le falta la biblioteca
+poscuántica, no se firma nada hasta que se instale o se desactive el ajuste; mientras tanto, las entradas de la ingesta esperan. Un
+verificador anterior a la 0.5.1 rechaza un registro con un acta así en lugar de leerlo mal.
 
 ```bash
-python scripts/verify_custody.py custody_bundle.json [--pin]
+python scripts/verify_custody.py custody_bundle.json [--pin] [--accept-unendorsed-rotation]
 python scripts/verify_evidence.py bundle.json [signer_pubkey]
 ```
+
+El verificador de custodia sale con 0 cuando verifica, con 3 para el formato de paquete más antiguo y débil, y con 4 cuando solo verificó
+porque usted pasó `--accept-unendorsed-rotation`: su línea VERIFIED dice entonces que el cambio de clave no estaba avalado, nunca un
+simple «verificado», ya que aceptarlo no demuestra nada sobre quién hizo ese cambio.
 
 **El código de salida es el resultado.** Cada verificador sin conexión (`verify_custody.py`, `verify_evidence.py`, `verify_claim_trail.py`) termina con una línea `RESULT` construida solo a partir de su código de salida; su propia línea `VERIFIED` dice lo mismo. Cualquier otra línea que parezca un veredicto es texto citado del paquete, y si algo en la pantalla contradice `RESULT`, la respuesta es `RESULT`.
 
@@ -1655,7 +1756,7 @@ incorporaría sesgos y silenciaría a las fuentes pequeñas, extranjeras, nuevas
 
 - **Antiamplificación (se propone → usted decide):** *Buscar coordinación* encuentra
   avalanchas de casi duplicados publicados de forma sincronizada en muchas fuentes, con sus pruebas
-  (texto compartido, sincronía, servidor). Por defecto solo se **anotan**: nunca se agrupan
+  (texto compartido, sincronía). Por defecto solo se **anotan**: nunca se agrupan
   en silencio. **Aplicar agrupación** cuenta una red como **una sola voz** (en cualquier recuento que
   mida el consenso); sigue marcada, y **Expandir (revertir)** restaura exactamente la vista original en igualdad
   de condiciones. Nunca se agrupa nada sin su intervención. Las Pistas de cámara de eco en Inicio
@@ -1776,6 +1877,7 @@ Las **cifras** oficiales no están aquí en absoluto: son datos, así que viven 
   usted haya configurado y se rechaza en modo avión.
 - **OpenStreetMap:** elija una región del mapa (con una estimación fechada en `~GB`) y descárguela
   como una tarea del administrador de tareas reanudable y que se puede pausar (sujeta a la única ventana de consentimiento de red).
+  **Descargar un extracto no lo añade a los datos del mapa de la aplicación.** La aplicación aún no puede leer un país por primera vez; está previsto para una versión posterior. Mientras no se haya leído ningún país, la descarga solo puede ofrecer una vista previa aproximada en el mapa del mundo. Hoy, la primera lectura es un paso manual de desarrollador, no una función admitida: con la aplicación detenida, desde la carpeta de la aplicación y con su entorno de Python activado, `python scripts/osm_ingest.py --extract PATH --country FR` (las descargas están en la carpeta `osm_regions` de la carpeta de datos de la aplicación; una biblioteca cifrada necesita además la frase de contraseña en `OO_DB_PASSPHRASE`). En la primera lectura, el script no comprueba la frase de contraseña: con una mal escrita, crea datos de mapa que la aplicación no puede abrir. En ese caso, borre `osm.db` en la carpeta de datos de la aplicación y ejecute de nuevo la orden; su biblioteca no se toca. Si eligió otra carpeta para sus datos, indíquela en `OO_DATA_DIR` también para esta orden. Una vez leído un país, sus lugares, carreteras y edificios pueden mostrarse en el mapa.
 - **Boletines:** importe boletines como artículos, **anonimizados en la ingesta** (el
   destinatario nunca se guarda, las repeticiones del destinatario se ocultan, los parámetros de rastreo conocidos se eliminan (los tokens propios de cada destinatario pueden quedar en un enlace)
   y los envoltorios de rastreo del lado del servidor se señalan; **nunca se descarga nada**, así que importar
@@ -1804,6 +1906,33 @@ Las **cifras** oficiales no están aquí en absoluto: son datos, así que viven 
     buzón) del corpus activo, para sustituir un conjunto defectuoso por una reimportación limpia
     (la restauración es aditiva, así que dejar los boletines fuera de una copia de seguridad nunca los elimina; esto
     sí).
+- **Documentos PDF:** **Importar documentos (PDF)** incorpora sus propios archivos PDF a su corpus, como una fuente propia
+  («PDF importados»). Elija archivos y pulse **Importar PDF**, o indique una carpeta de este equipo y pulse
+  **Importar carpeta**. No se descarga nada: cada archivo se lee en este equipo. Si vuelve a importar el mismo documento, se
+  omite.
+  - **Cada PDF se lee en un proceso separado y con límites.** La aplicación lee el texto de un PDF en un programa separado que no
+    tiene ninguna clave, ningún ajuste ni acceso a la red, y que no puede iniciar ningún otro programa. Se detiene al cabo de unos dos
+    minutos. Su memoria está limitada a 1 GB en Linux, y en Windows cuando el sistema permite ese límite; en macOS
+    la memoria no está limitada, y los límites de tiempo, páginas y texto se siguen aplicando. Se leen como máximo
+    dos PDF a la vez; los demás esperan su turno.
+  - **Un PDF cuya lectura falla en alguna página se rechaza entero.** Si un límite detiene la lectura, o si alguna página no se puede
+    leer, se rechaza el archivo entero y no se guarda nada de él. El resultado dice cuántos archivos fueron
+    «rechazados por un límite de seguridad, no importados» y cuántos «con páginas que no se pudieron leer, no importados»,
+    y da el motivo de cada uno de los ocho primeros archivos omitidos, por ejemplo
+    «Rechazado por un límite de seguridad: tiempo», «Rechazado por un límite de seguridad: memoria»,
+    «Rechazado por un límite de seguridad: tamaño del texto», «Rechazado por un límite de seguridad: número de páginas»,
+    «Rechazado por un límite de seguridad: estructura del PDF»,
+    «Rechazado por un límite de seguridad: un límite del lector en una página»,
+    «No se pudieron leer {n} de {m} páginas; no se guardó» o
+    «El lector de PDF se detuvo de forma inesperada (código {code}); no se guardó». Un archivo así tampoco se envía al OCR.
+  - **PDF escaneados.** Un PDF sin capa de texto se lee mediante OCR solo cuando están instalados el extra opcional `[ocr]` y el
+    programa Tesseract; el resultado se marca como leído de un escaneo. El OCR se ejecuta en el propio proceso de la aplicación y
+    en Tesseract, fuera de los límites anteriores. Lee como máximo las 50 primeras páginas y se salta una página que no puede leer, y
+    el resultado no lo dice.
+  - **Páginas que son solo una imagen.** En un PDF que tiene texto, una página que es solo una imagen cuenta como leída: su
+    contenido falta en el texto guardado, y el resultado no lo dice.
+  - **Las copias guardadas por versiones anteriores no se vuelven a comprobar.** Antes de la 0.7, un PDF con algunas páginas ilegibles
+    podía importarse sin esas páginas y sin ningún aviso. Esas copias se quedan como están.
 - **Datos y copia de seguridad: la Exportación / Importación unificada:** un solo lugar para hacer copia de seguridad de todo, con
   **cualquier tamaño de base de datos**. **Exportar / Copia…** abre un diálogo: elija una **carpeta de destino
   o una unidad**, marque qué incluir (corpus, boletines importados, modelos LLM locales,
@@ -1824,11 +1953,20 @@ Las **cifras** oficiales no están aquí en absoluto: son datos, así que viven 
   - **Volver a leer cada volumen tras escribirlo y comprobarlo** (activado por defecto). Cuando llega el último volumen, cada volumen se
     vuelve a leer del destino y su suma de verificación se compara con la registrada cuando se
     escribió. Lee cada byte una segunda vez, lo que aproximadamente duplica lo que tarda una
-    exportación en una unidad lenta; es lo único que detecta una unidad que aceptó
-    la escritura y guardó otra cosa. El panel de finalización indica entonces **"Verificado"** (Verified)
-    y, si no lo indica, dice cuál de los cuatro motivos se aplica: la verificación estaba
-    desactivada, se canceló, el conjunto no se pudo volver a leer, o **falló**, y nombra los
-    volúmenes.
+    exportación en una unidad lenta. La relectura pasa por alto la propia caché de este equipo cuando eso
+    se puede hacer y comprobar (Linux y macOS vacían cada volumen en el disco, descartan sus páginas en caché y
+    luego comprueban que no queda ninguna en memoria; Windows lee sin pasar por su caché de archivos), así que
+    detecta una unidad que aceptó la escritura y guardó otra cosa; el panel de finalización
+    indica entonces **"Verificada"**. Ninguna relectura llega más allá de la caché interna de la propia unidad.
+    Donde no se puede hacer o comprobar (una carpeta compartida en red; una imagen de disco o un contenedor de archivos;
+    ZFS, btrfs, tmpfs, FUSE u otro sistema de archivos cuya caché no se puede comprobar; en
+    Windows, un volumen cuyo tamaño de sector supera 4 KiB, o un archivo comprimido, cifrado (EFS),
+    disperso o deduplicado),
+    la relectura solo puede mostrar los bytes que envió este equipo: el
+    panel indica entonces **"Escrito y releído"**, nunca "Verificada" (la paridad y las sumas de verificación que lee
+    una restauración siguen comprobando la unidad). Si no indica ninguna de las dos cosas, dice cuál de los cuatro
+    motivos se aplica: la verificación estaba desactivada, se canceló, el conjunto no se pudo
+    volver a leer, o **falló**, y nombra los volúmenes.
   - **`BACKUP_SUMMARY.md`** se escribe junto a `volumes.json` al final de cada exportación:
     los mismos datos que muestra el panel de finalización: volúmenes, bytes, filas por tabla con
     los artículos primero, archivos copiados por categoría, tiempo transcurrido, destino, estado del cifrado,
@@ -1860,14 +1998,31 @@ Las **cifras** oficiales no están aquí en absoluto: son datos, así que viven 
     informe viaja en su **próxima** copia de seguridad cifrada, así que acompaña al corpus. Se puede
     descargar mediante `GET /api/backup/import-reports` (lista) y
     `GET /api/backup/import-reports/{filename}` (como JSON, o `?format=md` para una
-    versión legible en Markdown); todavía no hay una pantalla específica en la aplicación para ello,
-    así que use esos puntos de acceso (o el navegador) para leer uno.
+    versión legible en Markdown); o léalos en **Ajustes → Datos y copia de seguridad → Historial de importaciones**, los más
+    recientes primero, cada uno con un enlace **abrir el informe**.
+  - **Copias de seguridad que una importación excluyó.** Cuando una importación contiene varias copias de seguridad y la frase de
+    contraseña indicada no abre una de ellas (o el primer volumen de una copia no se abre y su lista de volúmenes no se pudo
+    comprobar), esa copia se excluye: no se importa nada de ella, las demás copias no la esperan, y los datos grandes de
+    su carpeta y los modelos de Hugging Face que contiene se excluyen con ella. Mientras la importación está en marcha, el
+    administrador de tareas muestra cuántas se excluyeron (**Excluido**: N). Después siguen figurando por su nombre:
+    **Ajustes → Datos y copia de seguridad → Historial de importaciones** las muestra como una entrada propia, con el motivo, lo que
+    se excluyó con cada una y un enlace **abrir el informe** a un informe breve; la línea **Última importación** de la ventana
+    **Importar** las cuenta. Ese informe viaja en sus copias de seguridad como cualquier otro informe de importación. Los archivos de
+    Diagnóstico y de Datos de campo cuentan las copias excluidas, pero nunca las nombran. Para incorporar una, vuelva a importarla con la
+    frase de contraseña correcta; si su lista de volúmenes no se pudo comprobar, es posible que la propia copia haya cambiado, y la frase
+    de contraseña puede no bastar. Si no queda ninguna copia que importar, no se inicia nada y el mensaje dice por qué.
   - **Filtrado de no artículos.** Cada restauración por fusión e importación de boletines desde una carpeta
     revisa automáticamente los artículos que acaba de traer y **pone en cuarentena** —conservados,
     nunca borrados, y de forma reversible— los que cumplan los mismos criterios de validez de extracción
     que usa la prueba de cualificación de fuentes (una página de menú de navegación, una lista de enlaces, un
     raspado fallido). Un artículo en cuarentena queda excluido de la búsqueda y de los análisis, pero
     permanece en la base de datos y viaja en sus copias de seguridad; el recuento figura en el informe de importación.
+    Desde la 0.5.1, "análisis" incluye todas las cifras de palabras clave (los recuentos, las ventanas, las
+    tendencias, sea cual sea el almacén que las responda), las series por idioma de la Biblioteca y el
+    ajuste de equilibrio de idiomas que marca el ritmo de la recopilación: antes, esos todavía lo contaban. Los
+    almacenes más rápidos que hay detrás de los gráficos de palabras clave se ponen al día tras su siguiente reconstrucción
+    en segundo plano y, hasta entonces, la aplicación responde desde las tablas activas, que ya lo dejan fuera. Una
+    selección marcada con el pincel en un gráfico de tendencia dice cuántos artículos en cuarentena dejó fuera.
   > **Vías heredadas / de migración (conservadas para copias antiguas).** Un panel aparte restaura un
   > archivo **antiguo de un solo fichero `oo-backup-2`** con la misma **vista previa** de fusión aditiva
   > (nuevo / duplicado / conflicto) antes de **Aplicar** (Apply) (sobre una copia preparada y verificada, con intercambio atómico
@@ -1917,9 +2072,9 @@ Las **cifras** oficiales no están aquí en absoluto: son datos, así que viven 
 
   | Exportación o miembro del archivo | Qué es |
   |---|---|
-  | **Diagnóstico** (y su casilla **Exhaustivo**) | UN archivo con todo lo que esta instalación puede decir de sí misma, construido en segundo plano (la aplicación sigue siendo utilizable) y luego entregado: **un archivo** cuando cabe en 4 MB; si no, **archivos numerados de 4 MB como máximo cada uno** (`…-part-03-of-12.zip`) más un pequeño `…-manifest.zip` que lista cada archivo con su tamaño y su SHA-256. Cada archivo se abre por sí solo en cualquier herramienta de descompresión. **Rápido** (Quick) (el modo por defecto) escribe primero los registros, con la recopilación aún en marcha, y luego tantos análisis de su corpus como quepan en diez minutos, empezando por los más cortos; un análisis que no cupo queda **nombrado en el archivo** como no ejecutado, con el motivo, nunca descartado en silencio. **Exhaustivo** (la casilla junto al botón, que vuelve a estar vacía cada vez que se abre el panel) ejecuta todos los análisis, cada uno hasta cinco minutos, con la recopilación en pausa mientras se ejecutan (de 27 a 47 minutos medidos en un corpus grande). El `manifest.json` del archivo dice qué modo se ejecutó, el equipo en que se ejecutó (compilación, versiones de bibliotecas, nivel de memoria, los nombres de los interruptores `OO_*` que estaban definidos, nunca sus valores) y, para cada miembro, su área (memoria, almacenamiento, base de datos, sesiones, ejecuciones, palabras clave, interfaz, fuentes, IA, autopruebas, compilación). Vea "Guardar los archivos numerados" más abajo |
+  | **Diagnóstico** (y su casilla **Exhaustivo**) | UN archivo con todo lo que esta instalación puede decir de sí misma, construido en segundo plano (la aplicación sigue siendo utilizable) y luego entregado: **un archivo** cuando cabe en 200 KB; si no, **archivos numerados de 200 KB como máximo cada uno** (`…-part-03-of-12.zip`) más un pequeño `…-manifest.zip` que lista cada archivo con su tamaño y su SHA-256. Cada archivo se abre por sí solo en cualquier herramienta de descompresión. **Rápido** (Quick) (el modo por defecto) escribe primero los registros, con la recopilación aún en marcha, y luego tantos análisis de su corpus como quepan en diez minutos, empezando por los más cortos; un análisis que no cupo queda **nombrado en el archivo** como no ejecutado, con el motivo, nunca descartado en silencio. **Exhaustivo** (la casilla junto al botón, que vuelve a estar vacía cada vez que se abre el panel) ejecuta todos los análisis, cada uno hasta cinco minutos, con la recopilación en pausa mientras se ejecutan (de 27 a 47 minutos medidos en un corpus grande). No tiene límite total salvo que usted fije uno en el campo que hay a su lado (para esta ejecución) o en `OO_DIAG_THOROUGH_BUDGET_S`, en segundos (para toda la instalación); un análisis que detiene un límite figura en el archivo como "not finished, budget reached", nunca como superado ni como fallido, y `manifest.json` empieza con `scan_limits`: los límites que usó esa ejecución y dónde se cambia cada uno. El `manifest.json` del archivo dice qué modo se ejecutó, el equipo en que se ejecutó (compilación, versiones de bibliotecas, nivel de memoria, los nombres de los interruptores `OO_*` que estaban definidos, nunca sus valores) y, para cada miembro, su área (memoria, almacenamiento, base de datos, sesiones, ejecuciones, palabras clave, interfaz, fuentes, IA, autopruebas, compilación). Vea "Guardar los archivos numerados" más abajo |
   | **Guardar de nuevo el último Diagnóstico** (un enlace bajo el botón, que aparece cuando existe una compilación) | el mismo archivo terminado, guardado de nuevo (escriba antes un número de parte en "Empezar en la parte número" y empezará ahí, para que pueda reenviar solo las que no se pudieron subir). Solo reutiliza un archivo que usted ya haya construido; nunca inicia una compilación nueva. Si un registro individual es demasiado grande para caber en un archivo, se corta en los límites entre registros en piezas numeradas, y el manifiesto dice cuáles (un corte por bytes, `.part0001of0003`, es el último recurso y se nombra en `volumes.json`) |
-  | **Todas las palabras clave** (un enlace) | la lista por palabra clave: todas las palabras clave del corpus (no solo las principales por idioma), sin límite de tamaño total, en archivos numerados de 4 MB como máximo cada uno. Los primeros archivos contienen las 5000 principales de cada idioma, así que, si no puede enviarlos todos, envíelos en orden numérico. Se escribe en el disco por lotes, de modo que la memoria de la aplicación se mantiene estable sea cual sea el tamaño del corpus; un corpus grande genera muchos archivos (la página dice cuántos antes de que guarde ninguno) y tarda minutos, y la exportación se detiene con un mensaje claro (y elimina sus archivos parciales, cuando la unidad lo permite) si falta memoria o disco. Todo lo demás que contenía el registro de palabras clave está, cuando la compilación de Diagnóstico lo ejecutó, en el archivo de Diagnóstico como `keyword-log-digest.json`: las familias (las 1000 principales impresas, todas las familias contadas en el resumen del archivo), sus correcciones, los supergrupos, la concentración por fuente, los candidatos a palabra vacía y a anillo y los recuentos del corpus, tal como los contenía el registro de palabras clave, más las 100 palabras clave principales por menciones con el número de las omitidas. Una compilación Rápida en un corpus grande puede nombrar el resumen como no ejecutado porque no cupo en los diez minutos (marque **Exhaustivo**), un equipo sin memoria suficiente lo nombra como rechazado, y un resumen que supera su propio límite de cinco minutos se nombra como omitido (Exhaustivo mantiene ese límite); en esos casos, este enlace es el camino hacia las palabras clave, y su propio resumen se construye sobre todas las palabras clave, no solo sobre las 5000 primeras de cada idioma. En un equipo con poca memoria que aun así ejecuta el resumen, las familias se agrupan solo sobre las primeras palabras clave de cada idioma, y el archivo lo indica y remite a este enlace. No hay botón para guardar de nuevo el último conjunto de archivos de palabras clave: después de recargar la página, pulse el enlace para construir un conjunto nuevo |
+  | **Todas las palabras clave** (un enlace) | la lista por palabra clave: todas las palabras clave del corpus (no solo las principales por idioma), sin límite de tamaño total, en archivos numerados de 200 KB como máximo cada uno. Los primeros archivos contienen las 5000 principales de cada idioma, así que, si no puede enviarlos todos, envíelos en orden numérico. Se escribe en el disco por lotes, de modo que la memoria de la aplicación se mantiene estable sea cual sea el tamaño del corpus; un corpus grande genera muchos archivos (la página dice cuántos antes de que guarde ninguno) y tarda minutos, y la exportación se detiene con un mensaje claro (y elimina sus archivos parciales, cuando la unidad lo permite) si falta memoria o disco. Todo lo demás que contenía el registro de palabras clave está, cuando la compilación de Diagnóstico lo ejecutó, en el archivo de Diagnóstico como `keyword-log-digest.json`: las familias (las 1000 principales impresas, todas las familias contadas en el resumen del archivo), sus correcciones, los supergrupos, la concentración por fuente, los candidatos a palabra vacía y a anillo y los recuentos del corpus, tal como los contenía el registro de palabras clave, más las 100 palabras clave principales por menciones con el número de las omitidas. Una compilación Rápida en un corpus grande puede nombrar el resumen como no ejecutado porque no cupo en los diez minutos (marque **Exhaustivo**), un equipo sin memoria suficiente lo nombra como rechazado, y un resumen que supera su propio límite de cinco minutos se nombra como omitido (Exhaustivo mantiene ese límite); en esos casos, este enlace es el camino hacia las palabras clave, y su propio resumen se construye sobre todas las palabras clave, no solo sobre las 5000 primeras de cada idioma. En un equipo con poca memoria que aun así ejecuta el resumen, las familias se agrupan solo sobre las primeras palabras clave de cada idioma, y el archivo lo indica y remite a este enlace. No hay botón para guardar de nuevo el último conjunto de archivos de palabras clave: después de recargar la página, pulse el enlace para construir un conjunto nuevo |
   | **Autoprueba de palabras clave (.json)** | una comprobación con casos de referencia de que la preselección de palabras clave sigue funcionando (p. ej., *WHO* ≠ *who*) |
   | **Informe del motor de palabras clave (.json)** | composición, precisión de entidades, cobertura de traducciones/etiquetas, estado por idioma |
   | **Curva de crecimiento de palabras clave / (.json)** | palabras clave distintas acumuladas frente a palabras añadidas (¿se está saturando el vocabulario?) |
@@ -1931,14 +2086,14 @@ Las **cifras** oficiales no están aquí en absoluto: son datos, así que viven 
   | **Informe de rendimiento / Prueba de escalado / Banco de la acumulación (.json)** | tiempos y comprobaciones de escalado |
   | **Paquete de depuración (.json)** | un paquete de soporte consolidado |
 
-  **Guardar los archivos numerados.** La página dice cuántos archivos están listos ("13 archivos de 4 MB como máximo están listos (manifiesto: 1, partes numeradas: 12)")
+  **Guardar los archivos numerados.** La página dice cuántos archivos están listos ("13 archivos de 0.2 MB como máximo están listos (manifiesto: 1, partes numeradas: 12)"; el nombre de cada archivo dice su lugar, `…-part-03-of-12.zip`)
   y los entrega a su navegador **de cinco en cinco por clic**, el manifiesto primero, porque cinco es lo que admite un mensaje de subida y un clic es lo que hace que un
   navegador acepte una descarga. Puede que su navegador le pregunte una vez si permite varias descargas: permítalas. Tras los cinco primeros, el botón dice "Guardar los 5 siguientes";
   "Guardar todos los demás" se ofrece siempre que quedan más de cinco archivos, para un solo clic que lo hace todo. Un paquete de cinco archivos o menos, que es el caso habitual, lo
   entrega la propia página a su navegador cuando termina la compilación (el clic que la inició ya quedó muy atrás); "Guardar de nuevo el último Diagnóstico" envía otra vez los mismos archivos. La página solo puede *pedir a su navegador* que guarde
   un archivo, así que dice "Se pidió a su navegador que guardara 5 de 13 archivos", nunca que están guardados: mire en su carpeta de descargas (un navegador que rechazó la
   pregunta sobre varias descargas no guarda nada y no se lo dice a la página). Mientras los archivos están en camino, los botones aparecen en gris y un segundo clic no hace
-  nada. Cada archivo ocupa como máximo 4 000 000 bytes (el tamaño en el que divide esta aplicación) y se abre por sí solo, así que puede enviar algunos ahora y
+  nada. Cada archivo de Diagnóstico ocupa como máximo 200 000 bytes, y cada archivo de la lista de palabras clave también como máximo 200 000 (el tamaño en el que divide esta aplicación; `OO_DIAG_VOLUME_MAX_MB` cambia solo el de Diagnóstico) y se abre por sí solo, así que puede enviar algunos ahora y
   el resto más tarde. Para enviar de nuevo solo algunos archivos, escriba un número de parte en "Empezar en la parte número" y pulse "Guardar desde esta parte": entrega cinco archivos
   a partir de esa parte (el manifiesto no se vuelve a guardar), y un número posterior a la última parte empieza en la última y lo indica. Un número que usted escriba en la misma casilla también indica a
   "Guardar de nuevo el último Diagnóstico" dónde empezar (un número que la propia página escribió allí se ignora, así que "de nuevo" con la casilla sin tocar
@@ -1962,9 +2117,34 @@ Las **cifras** oficiales no están aquí en absoluto: son datos, así que viven 
     funcionando sin cambios; **Ajustes → Avanzado → Seguridad → "Cifrar este corpus…"** convierte
     uno *in situ* (consentimiento explícito, verificación completa antes del intercambio y una
     instantánea en texto plano conservada deliberadamente como vía de escape: bórrela cuando
-    haya desbloqueado correctamente). El **doctor** (`GET /api/system/doctor`,
+    haya desbloqueado correctamente). Cifrar no borra el disco de forma segura: el archivo anterior
+    en texto plano se sobrescribe una vez y luego se elimina donde el sistema de archivos lo permite (uno que
+    no puede crear un segundo enlace, como FAT, solo lo deja eliminado), pero
+    los SSD y los sistemas de archivos de copia en escritura pueden conservar sus bloques antiguos, y los
+    archivos temporales de la aplicación (incluidas las carpetas temporales donde los análisis vuelcan datos al disco) se eliminan, no se
+    sobrescriben, así que su contenido puede seguir siendo recuperable del disco hasta que este
+    se reutilice, y lo mismo el de la instantánea después de que la borre. El cifrado de disco completo que estuviera activado cuando
+    se escribieron los protege; sobrescribir el espacio libre (que se ofrece tras un
+    borrado de emergencia) puede ayudar, pero no de forma fiable en SSD ni en sistemas de archivos de copia
+    en escritura. Cifre
+    desde este panel y no con `scripts/encrypt_db.py` mientras la aplicación se ejecuta. El **doctor** (`GET /api/system/doctor`,
     y el mismo panel) certifica el estado *real* de cada almacén leyendo las
     cabeceras de los archivos (corpus, registro de custodia, claves de firma), nunca por suposición.
+    "Cifrar" abarca varios almacenes con una sola frase de contraseña, la biblioteca primero. Si
+    un almacén posterior no se puede cifrar (un archivo que tiene otro programa, un disco
+    lleno), la biblioteca sigue cifrada y abierta con esa frase de contraseña, el panel
+    dice qué almacenes siguen sin cifrar, y se terminan en el siguiente
+    desbloqueo o cuando vuelva a pulsar el botón de cifrar con la misma frase de contraseña.
+    El panel nunca dice que todos los almacenes están cifrados mientras uno no lo está, y nombra
+    cualquier copia en texto plano previa al cifrado que siga en el disco. También abre cada uno de los demás
+    almacenes con la frase de contraseña que tiene la aplicación: un almacén cifrado con otra
+    frase de contraseña (o dañado) se muestra como tal, se nombra y se deja como está; un almacén
+    que otro programa tiene abierto en ese momento se muestra como en uso (vuelva a intentarlo en un
+    momento), nunca como sin cifrar; un almacén aún no comprobado se nombra en una línea
+    propia; y un almacén que no se puede leer dice por qué (permiso denegado, demasiado
+    corto para ser una base de datos, un error de lectura). Un guardado que ya estaba en curso en un
+    almacén cuando se cifró se rechaza en lugar de escribirse en el archivo
+    sustituido; vuelva a hacerlo.
     **El límite honesto:** el cifrado en reposo protege un *archivo incautado o
     copiado*. No puede proteger una sesión en ejecución comprometida (la clave reside en
     memoria mientras la aplicación se ejecuta), y es independiente del cifrado de disco completo
@@ -2000,27 +2180,124 @@ Las **cifras** oficiales no están aquí en absoluto: son datos, así que viven 
     la política de API de Wikimedia pide que cada herramienta se identifique, así que en modo protegido esas
     peticiones siguen llevando el User-Agent propio de la herramienta, a través del mismo proxy y solo por
     https. Cualquier otra cosa obtenida de un sitio de Wikimedia (un artículo recopilado como cualquier otra
-    página) recibe el genérico. Tres cosas se conectan directamente incluso en modo protegido, como
-    indica para cada una el texto emergente de la ventana de consentimiento de red: la extracción del buzón de boletines,
-    el anclaje con OpenTimestamps y las descargas de la IA local.
+    página) recibe el genérico. Dos cosas se conectan directamente incluso en modo protegido, como
+    indica para cada una el texto emergente de la ventana de consentimiento de red: la extracción del buzón de boletines
+    y el anclaje con OpenTimestamps. Las descargas de la IA local tampoco pasan por el proxy,
+    así que la aplicación se niega a iniciarlas mientras el modo protegido está activado.
     El modo protegido **no puede garantizar el anonimato**: usted mismo debe ejecutar el proxy y confiar
     en él; se niega a activarse sin una URL de proxy. Los proxies SOCKS como Tor no necesitan
     instalar nada más.
+    En el modo protegido, el proxy busca el nombre de cada sitio al que se llega a través de
+    él, nunca la propia aplicación: una dirección `socks5://` se usa como `socks5h://`, y una
+    dirección `socks4://` como `socks4a://`. En el modo transparente no se usa el proxy y
+    este ordenador busca los nombres por sí mismo.
   Las dos acciones **irreversibles** están una sección más abajo, en **Avanzado →
   Desinstalar y borrar**, deliberadamente lejos de todo lo anterior:
 
-  - **Borrado de emergencia**: borra de forma irreversible el corpus y las claves de este equipo, y lo que esta página guardaba en el almacenamiento del navegador (sus pestañas de búsqueda, entre otras cosas)
+  - **Borrado de emergencia**: borra de forma irreversible el corpus y las claves de este equipo, los archivos de registro de la aplicación (en un checkout de git, cada archivo del nivel superior de su propia carpeta `audit/`; en otros casos, como una carpeta fijada con `OO_AUDIT_DIR` o una instalación empaquetada, solo los archivos con los nombres de registro de la aplicación; una subcarpeta se deja y se nombra), y lo que esta página guardaba en el almacenamiento del navegador (sus pestañas de búsqueda, entre otras cosas)
     (con doble confirmación). **El historial y la caché propios de su navegador están fuera del alcance de la aplicación:** su historial guarda las direcciones de las páginas que abrió, búsquedas incluidas, y las versiones hasta la 0.6.0 también dejaban que su caché guardara los artículos que leyó. Bórrelos en el propio navegador (*Borrar datos de navegación*: historial de navegación y archivos en caché). **Límite:** sobrescribir in situ *no* garantiza
     que los datos sean irrecuperables en SSD/flash; para eso, use cifrado de disco completo (LUKS/Qubes/Tails)
     y destruya la clave. También hay una CLI `panic` y un modo de ejecución `--ephemeral`
     (datos solo en RAM, borrados al salir).
     **El borrado solo es completo cuando ningún otro programa tiene la base de datos abierta.** Un programa que aún la tenga abierta (una segunda copia de la aplicación, una herramienta de bases de datos) puede volver a escribir en el disco el material de clave de la base mientras el borrado se ejecuta. En Linux y macOS el borrado lo busca, sigue sobrescribiendo hasta dos segundos mientras está ahí y, si sigue ahí al final, el resultado dice que el borrado puede estar incompleto. Un programa que tiene la base de datos abierta pero no tiene ningún bloqueo sobre ella en ese momento no se puede ver, así que la comprobación puede pasarlo por alto. En Windows, y dondequiera que esa comprobación falle, el borrado no puede saberlo, y el resultado lo dice.
   - **Desinstalar la aplicación**: elimina el **entorno virtual** (virtualenv) y los **lanzadores de escritorio** de la aplicación,
-    y luego detiene el servidor (confirmación escribiendo). Sus **datos se conservan** (use antes el Borrado de emergencia para
-    destruirlos); la carpeta de la aplicación se deja en su sitio para que la borre manualmente. Equivale a
+    y luego detiene el servidor (confirmación escribiendo). En el modo predeterminado, **Mínimo**, sus **datos se conservan** (use antes
+    el Borrado de emergencia para destruirlos) y la carpeta de la aplicación se deja en su sitio para que la borre manualmente. Es similar a
     `./install.sh --uninstall` o al icono de escritorio **“Desinstalar Open Omniscience”** (Uninstall Open Omniscience) que el
     instalador crea junto a los dos lanzadores de la aplicación.
+    Estos (y `install.ps1 -Uninstall` en Windows) nombran primero la carpeta en la que están sus datos, y solo
+    ofrecen borrarla cuando nada de lo que contiene parece, por su nombre, de usted (un archivo que usted haya
+    puesto dentro de una de las carpetas propias de la aplicación, como `annotations`, se borraría con ella).
+    Los modos que borran la carpeta de la aplicación solo la borran cuando es la carpeta de
+    instalación propia de la aplicación: contiene el `install.sh` de la aplicación, su código y un
+    `pyproject.toml` que nombra `open-omniscience`. Aun así, se conserva cuando se cumple cualquiera
+    de estas condiciones: es una carpeta de paquetes de Python o está dentro de una; contiene en su
+    nivel superior el `.dist-info` de un paquete instalado; contiene una carpeta de paquetes de
+    Python u otro entorno de Python; está dentro de la carpeta de instalación del Python que ejecuta
+    la aplicación; es, o contiene, su carpeta personal o la raíz de una unidad. El `.venv` propio de
+    la aplicación, y el Python que su instalador puso en la carpeta para ella, no cuentan en estas
+    comprobaciones. Tampoco cuenta un entorno que esté dentro de su carpeta de datos o de su almacén
+    columnar: se conserva o se borra igual que esa carpeta.
+    Los archivos de usted que estén en la carpeta de la aplicación se borran con ella: sáquelos
+    antes.
+    La vista previa y el resultado dicen por qué se conserva una carpeta (mientras la aplicación
+    está bloqueada no hay vista previa: lo dice el resultado).
+    El entorno virtual propio de la aplicación se borra en todos los modos, también cuando la
+    carpeta de la aplicación se conserva, excepto cuando esa carpeta no contiene los archivos
+    propios de la aplicación; es una carpeta de paquetes de Python o está dentro de una; contiene en
+    su nivel superior el `.dist-info` de un paquete instalado; contiene la carpeta de paquetes del
+    Python que ejecuta la aplicación (sin contar el `.venv` propio de la aplicación ni el Python de
+    su instalador); o es, o contiene, su carpeta personal o la raíz de una unidad.
+    Un `.venv` que es un enlace solo se elimina junto con la carpeta de la aplicación, y como
+    enlace. El entorno virtual al que apunta nunca se elimina a través de él; cuando ese entorno
+    virtual está dentro de la carpeta de la aplicación, y no en su carpeta de datos ni en su almacén
+    columnar, se conservan tanto la carpeta de la aplicación como el enlace.
+    Si su carpeta de datos o su almacén columnar está dentro de la carpeta de la aplicación y
+    permanece, incluso después de un borrado de los datos, el resto de la carpeta de la aplicación
+    se borra a su alrededor; en Windows se conserva entonces toda la carpeta de la aplicación,
+    excepto el entorno virtual.
+    Si instaló la aplicación con pip desde un wheel o un archivo de código fuente de la página
+    Releases, elimínela con `pip uninstall open-omniscience` (0.7, fila 1288; las versiones
+    anteriores borraban allí toda la carpeta de paquetes).
+    La desinstalación nunca pasa a otro disco: todo lo que, dentro de una carpeta que elimina, esté
+    en otro disco o sistema de archivos, sea un punto de montaje o, en Windows, sea una unión
+    (junction) o un punto de montaje de volumen se conserva intacto, y la vista previa y el registro
+    de desinstalación lo nombran (0.7, fila 1289).
+    La desinstalación propia de los instaladores (`./install.sh --uninstall`, el icono **“Desinstalar Open
+    Omniscience”** (Uninstall Open Omniscience) e `install.ps1 -Uninstall`) nunca borra la carpeta de la aplicación.
+    Tras una pregunta, elimina el entorno virtual y los lanzadores. El Python que `install.ps1` descargó para su
+    cuenta se queda, y el script lo nombra, porque otra copia de la aplicación puede usarlo. Solo ofrece borrar la
+    carpeta de datos en el caso descrito arriba, y eso exige dos respuestas más, ambas afirmativas
+    (`install.ps1 -Yes` nunca las da). Entonces se borra todo lo que hay en esa carpeta, y no se sobrescribe nada
+    antes. El script nunca borra ninguna otra carpeta de datos, ni un almacén columnar guardado fuera de ella: para
+    borrar esos datos, use en su lugar la desinstalación propia de la aplicación en el modo seguro. Si el script no
+    puede determinar dónde están sus datos, o su unidad no está conectada, no borra ningún dato.
+    Todo lo que, dentro de las carpetas que elimina, esté en otro disco, sea un punto de montaje o,
+    en Windows, sea una unión (junction) o un punto de montaje de volumen, o cuya identidad no se
+    pueda leer, se conserva, junto con las carpetas que lo contienen. Un enlace se elimina como
+    enlace, y nunca se sigue; una carpeta de datos que es ella misma un enlace se conserva, junto
+    con aquello a lo que apunta. Al final, el script enumera lo que conservó y por qué (0.7, fila
+    1305).
+    En macOS, ni la aplicación ni el script reconocen un montaje del mismo disco.
+    Los datos de la aplicación en su carpeta de datos y en su almacén columnar se borran en el modo
+    seguro, y en el modo **Personalizar** cuando usted marca **Borrar también mis datos y claves**,
+    estén donde estén, incluso en otro disco, ya que usted eligió esos lugares. Si la carpeta de
+    datos es la predeterminada, se llama `OOS data` o no contiene más que archivos y carpetas con
+    los nombres de la aplicación (`cache`, `keys`, `leases`, `models` y `runtime` no cuentan como
+    tales), se borra todo lo que contiene, incluidos los archivos de usted, salvo los elementos que
+    la aplicación no reconoce dentro de algunas de sus propias carpetas (como `keys` y `models`),
+    que se dejan y se cuentan. Cualquier otra carpeta que también contenga archivos que la
+    aplicación no escribió pierde solo los archivos y carpetas que llevan los nombres de la
+    aplicación (algunas de estas carpetas, por ejemplo `diagnostics`, se borran con todo lo que
+    contienen). Lo mismo vale en todos los casos para la raíz de una unidad, un punto de montaje, su
+    carpeta personal, una carpeta situada por encima de ella o una de sus carpetas estándar (como
+    Documentos), y para una carpeta cuyo contenido la aplicación no puede enumerar. En un almacén
+    columnar situado fuera de la carpeta de datos, solo se borran los archivos propios de la
+    aplicación.
+    La excepción es una carpeta de datos predeterminada que sea un enlace a una carpeta situada en otro lugar:
+    también ella pierde solo los archivos y carpetas que llevan los nombres de la aplicación. Si esta instalación
+    tiene una segunda carpeta de datos con una biblioteca dentro, un borrado hecho en la aplicación solo alcanza la
+    carpeta en uso, con todo lo que hay de la aplicación en ella. Para borrar las dos, detenga la aplicación, abra un
+    terminal en la carpeta de la aplicación y ejecute `.venv/bin/open-omniscience panic --both` (en Windows,
+    `.venv\Scripts\open-omniscience panic --both`). El borrado empieza de inmediato, sin pedir confirmación, y no se
+    puede deshacer; sin `--both`, la orden pregunta qué carpeta borrar.
+    En Windows, un marcador de posición de OneDrive, un archivo deduplicado o uno comprimido
+    cuentan como un archivo normal: es posible que la sobrescritura segura de un archivo
+    sincronizado con la nube solo alcance la copia local, y las copias ya sincronizadas con la nube no se
+    tocan.
     Si elige un modo que también borra sus datos, ese borrado se ejecuta después de que la aplicación se haya detenido y registra lo que hizo en `.open-omniscience-uninstall.log`, en su carpeta personal. También él solo es completo cuando ningún otro programa tiene la base de datos abierta: el registro dice cuándo otro programa aún la tenía abierta, o cuándo el borrado no pudo comprobarlo (en Windows nunca puede). Un programa que tiene la base de datos abierta pero no tiene ningún bloqueo sobre ella en ese momento no se puede ver, así que la comprobación puede pasarlo por alto.
+
+  **Ambas funcionan también mientras la aplicación está bloqueada, sin la frase de contraseña** (0.7, R1032): la
+  pantalla de desbloqueo muestra **Borrar sin desbloquear**, con el borrado de emergencia y la desinstalación y
+  las mismas confirmaciones que dentro de la aplicación. Es deliberado: un borrado de emergencia es para el
+  momento en que no puede o no debe desbloquear, y cualquiera que esté ante el
+  equipo puede borrar los archivos de todos modos. Cualquiera que pueda usar el navegador de este equipo mientras la aplicación se ejecuta
+  puede, por tanto, borrarla. El servidor acepta estas dos acciones, y el rechazo de los documentos legales,
+  solo desde la propia página de la aplicación (la dirección propia de la página y un código que la aplicación genera de nuevo en
+  cada arranque); un programa que no envía ninguna de las dos cosas se rechaza. Ejecutado con la aplicación bloqueada, el borrado no puede
+  usar la clave, así que solo considera cifrada la base de datos a partir de pruebas que puede leer sin
+  la clave y, en caso contrario, dice que no se pudo confirmar que estuviera cifrada y la sobrescribe como un archivo que puede
+  estar sin cifrar; la pantalla de desbloqueo muestra el resumen propio del borrado, no el panel de resultados completo.
 
   La gobernanza y las líneas rojas de doble uso que delimitan todo esto están en
   [`GOVERNANCE.md`](GOVERNANCE.md) (también en **Ayuda y documentación**).
@@ -2066,16 +2343,17 @@ esquema de la API sin procesar está en `/openapi.json`.
 
 **Reunir noticias sobre un tema y buscar en ellas**
 1. **Ajustes → Avanzado → Fuentes** → confirme que las fuentes pertinentes están activadas (filtre por país/etiqueta).
-2. **Ajustes → Avanzado → Recopilación** → haga clic en **Obtener feed** en cada fuente, o configure el
-   **programador (scheduler)** en modo RSS con sus **Etiquetas / palabras clave (Tags/keywords)** y pulse **Iniciar** (o simplemente conéctese
-   — la recopilación se ejecuta automáticamente).
+2. **Ajustes → Avanzado → Recopilación** → simplemente conéctese: la recopilación funciona por sí sola. Para acotarla, abra
+   **Avanzado (heredado)**, defina sus **Etiquetas / palabras clave (cualquiera)** y pulse **Guardar la programación**. Para leer una
+   sola fuente ahora, use **Obtener feed** en **Heredado: ingesta manual**.
 3. Busque desde la **omnibarra (omnibar)** → consulta booleana → **Exportar CSV/JSON** si lo necesita.
 
 **Vigilar un tema de forma continua en segundo plano**
-1. **Ajustes → Avanzado → Recopilación** → programador en **Modo: Canales RSS**, defina **Idiomas**/**Etiquetas**,
-   **Previsualizar objetivos**, fije un **Intervalo**, marque **Iniciar automáticamente al arrancar** y pulse
-   **Guardar (Save)**.
-2. Si lo desea, active **Evidencia y custodia → Registro automático al ingerir** para que cada captura se
+1. **Ajustes → Avanzado → Recopilación** → abra **Avanzado (heredado)**, defina **Idiomas** y
+   **Etiquetas / palabras clave (cualquiera)**, y pulse **Guardar la programación**: la página muestra entonces cuántas fuentes
+   coinciden.
+2. Conéctese: la recopilación funciona hasta que la detenga o se desconecte. Tras un reinicio, conéctese de nuevo.
+3. Si lo desea, active **Evidencia y custodia → Registro automático al ingerir** para que cada captura se
    firme en cuanto llega.
 
 **Obtener una prueba de un artículo que resista ante un tribunal o un editor**
@@ -2234,6 +2512,7 @@ e indica adónde moverlos, y no se mueve ni se borra nada por usted.
 | `OO_AUTOSEED` | Carga el catálogo mundial en el primer arranque (activado de forma predeterminada; `0` para desactivarlo). |
 | `OO_NO_SCHEDULER` | Defina `1` para que el programador en segundo plano no se inicie nunca automáticamente; la aplicación arranca entonces conectada en lugar de en modo avión. La protección de sockets del modo avión se instala de todos modos (solo `OO_AIRPLANE_SOCKET_GUARD=0` la omite), así que activar el modo avión más tarde sigue bloqueando las conexiones externas a nivel de socket (las pocas excepciones residuales se enumeran en SECURITY.md). |
 | `OO_NO_INDEX` | Defina `1` para omitir la indexación automática de Perspectivas. |
+| `OO_TRIM_CLOSING_TAIL` | Defina `0` para conservar las líneas finales de tipo «síganos» al final de un artículo recién recopilado (activado de forma predeterminada: se cortan antes de guardar el artículo; los artículos guardados nunca se modifican). |
 | `OO_CUSTODY_ON_INGEST` | Valor predeterminado heredado para el registro automático de custodia al ingerir (la preferencia de la interfaz lo sustituye una vez guardada). |
 | `OO_KEY_PASSPHRASE` | Cifra en reposo las claves privadas de custodia (AES-256-GCM mediante scrypt). Sin ella, las envuelve la frase de contraseña de la base de datos; sin ninguna de las dos, las claves se escriben `0600` en claro y se indican honestamente como `plaintext-0600`. |
 | `OO_FETCH_TIMEOUT` / `OO_FETCH_MIN_INTERVAL` | Ajustan el tiempo de espera del recolector ético y el intervalo mínimo por host. |
@@ -2273,7 +2552,7 @@ La aplicación es un servidor FastAPI en `127.0.0.1:8000`; la interfaz web es un
 de terceros, así que un desarrollador que las quiera inicia la aplicación con `OO_API_DOCS=1`. Métricas de Prometheus en `/metrics`. **No hay autenticación**, por diseño
 (solo bucle local, un único usuario). Unas setenta de las rutas tienen **límite de solicitudes**, elegido según lo costosa que sea cada una (por ejemplo 100/h para una lectura pesada, 50/h para una escritura o una exportación, 20/h para un borrado, 10/h para una importación masiva); las demás no tienen ninguno. Una llamada desde la propia interfaz de este equipo (bucle local) recibe diez veces cada límite. Pasado un límite, la respuesta es `429` con `Retry-After`.
 
-**Toda petición que cambia algo** (`POST`, `PUT`, `PATCH`, `DELETE`) debe llevar el token de acción que la aplicación crea en cada arranque, en la cabecera `X-OO-Action-Token`; si no, se rechaza con `403`. Las páginas de la aplicación y el panel de terminal lo envían solos; un script lo lee primero de `GET /api/legal/action-token` y lo vuelve a leer tras reiniciarse la aplicación. `QUICKSTART.md` muestra la línea de shell.
+**Toda petición que cambia algo** (`POST`, `PUT`, `PATCH`, `DELETE`) debe llevar el token de acción que la aplicación crea en cada arranque, en la cabecera `X-OO-Action-Token`; si no, se rechaza con `403`. Las páginas de la aplicación y el panel de terminal lo envían solos; un script lo lee primero de `GET /api/legal/action-token` y lo vuelve a leer tras reiniciarse la aplicación. `docs/QUICKSTART.md` muestra la línea de shell.
 
 Un inventario resumido (consulte `/openapi.json`, o `/docs` con `OO_API_DOCS=1`, para el esquema autorizado y siempre actualizado, y
 `docs/ARCHITECTURE.md` para la descripción en prosa):
@@ -2294,7 +2573,7 @@ CSV en `/api/catalog/sources`, `/export.csv`, `/template.csv`, `POST /import`.
 `PUT /api/scheduler/config`; `POST /api/scheduler/start|stop|run-now`.
 
 **Base de datos y copia de seguridad** — `GET /api/database/stats|coverage|countries`;
-`GET /api/database/backup` (instantánea `.db` en bruto; con un nombre que usted haya incluido en `OO_ALLOWED_HOSTS`, una solicitud que no indique de qué página procede debe añadir la cabecera `X-OO-Download: 1`, como hace `curl -H "X-OO-Download: 1" …`; escribir la dirección en un navegador, o abrir un marcador, con un nombre de ese tipo en HTTP simple no envía nada de lo que un navegador añadiría en bucle local o HTTPS, así que ahí se rechaza). Las copias de seguridad las **crea** la tarea única del diálogo Exportar, en `POST /api/backup/export/start` (+ `/pause`, `/resume`, `/cancel`, `GET /export/status`), que escribe los volúmenes cifrados + paridad y la copia de carpeta para grandes volúmenes de datos. Toda restauración, de un conjunto de volúmenes o de un archivo antiguo de un solo fichero, pasa por la **cola de importación** y es la **fusión aditiva**: `POST /api/backup/import-queue/start` (+ `/stop`, `/clear`, `GET /import-queue/status`); `GET /api/backup/v2/batches` enumera lo que añadieron las importaciones anteriores. (`POST /api/backup/v2/volumes/start` y `/folder/start` siguen respondiendo a un script que las llame; `/restore` y `/cancel` de los volúmenes no tienen botón.) *(Se eliminaron los destructivos `POST /api/database/restore` y
+`GET /api/database/backup` (instantánea `.db` en bruto; con un nombre que usted haya incluido en `OO_ALLOWED_HOSTS`, una solicitud que no indique de qué página procede debe añadir la cabecera `X-OO-Download: 1`, como hace `curl -H "X-OO-Download: 1" …`; escribir la dirección en un navegador, o abrir un marcador, con un nombre de ese tipo en HTTP simple no envía nada de lo que un navegador añadiría en bucle local o HTTPS, así que ahí se rechaza). Las copias de seguridad las **crea** la tarea única del diálogo Exportar, en `POST /api/backup/export/start` (+ `/pause`, `/resume`, `/cancel`, `GET /export/status`), que escribe los volúmenes cifrados + paridad y la copia de carpeta para grandes volúmenes de datos. Toda restauración, de un conjunto de volúmenes o de un archivo antiguo de un solo fichero, pasa por la **cola de importación** y es la **fusión aditiva**: `POST /api/backup/import-queue/start` (+ `/stop`, `/clear`, `GET /import-queue/status`); `GET /api/backup/v2/batches` enumera lo que añadieron las importaciones anteriores. (`POST /api/backup/v2/volumes/start` y `/folder/start` siguen respondiendo a un script que las llame; un destino de volúmenes que ya contiene algo recibe la copia en una subcarpeta fechada nueva `YYYYMMDDHHMM_OpenOmniscience_Backup`, de modo que una copia anterior allí nunca se sobrescribe, y `GET /volumes/status` nombra la carpeta escrita; `/restore` y `/cancel` de los volúmenes no tienen botón.) *(Se eliminaron los destructivos `POST /api/database/restore` y
 `/api/safety/restore/encrypted`.)*
 
 **Sistema y red** — `GET /api/system/vitals|network|interfaces`;
@@ -2349,7 +2628,7 @@ nombre nativo; `region` se conserva solo como metadato descriptivo — sin `grou
 `?scope=dumps` añade estimaciones de tamaño `~GB` en línea); volcados en `/api/wiki/dumps…`.
 
 **Cadena de custodia** — `POST /api/custody/log`; `GET /api/custody/{item}` (+
-`/verify`); `POST /api/custody/verify`; `GET /api/custody/export`;
+`/verify`); `POST /api/custody/verify`; `POST /api/custody/export`;
 `GET /api/custody/providers`; `POST /api/custody/anchor`;
 `GET/PUT /api/custody/settings`; `POST /api/custody/reconcile` (una entrada INGEST que
 no se pudo escribir cuando se guardó su artículo se pone en cola y se escribe más tarde, al final
@@ -2405,8 +2684,8 @@ fuentes predeterminadas importadas a través de Tor en una pasada):
   el anonimato — usted ejecuta el proxy y confía en él; lo que hace la aplicación es encaminar sus obtenciones
   web a través de él con un User-Agent genérico, salvo en sus solicitudes de API y de volcados
   a los servidores de Wikimedia, que siguen nombrando la herramienta (la política de la API de Wikimedia
-  lo pide). La descarga del buzón de boletines, el anclaje con OpenTimestamps y
-  las descargas de la IA local se conectan directamente.
+  lo pide). La descarga del buzón de boletines y el anclaje con OpenTimestamps se conectan
+  directamente; las descargas de la IA local se rechazan mientras el modo protegido está activado.
 
 ---
 
@@ -2646,6 +2925,18 @@ de la auditoría 07). Ninguno es un fallo; cada uno condiciona cómo leer un res
   diseño: debe ser una copia de seguridad auténtica de Open Omniscience, y **Aplicar (Apply)**
   sigue desactivado si falla la verificación preparada. Su corpus actual no se toca en ningún
   caso; la restauración solo *añade*, nunca reemplaza.
+- **Una importación se detuvo antes de leer una copia de seguridad.** La importación copia primero la biblioteca de la copia de
+  seguridad a un archivo privado preparado y trabaja sobre esa copia. Si la copia no se puede usar, esa copia de seguridad no se importa
+  y nada de ella llega a su biblioteca. En una importación de varias copias de seguridad las siguientes continúan, pero también se
+  descartan las que se fusionaron justo antes y aún no se habían guardado: la lista dice cuáles, y volver a importarlas es
+  seguro. El mensaje da el motivo; tres de los posibles son:
+  - «La copia preparada de la copia de seguridad estaba abierta en otra parte de esta aplicación, así que no se leyó nada de ella.»: otra
+    parte de la aplicación aún tenía la copia abierta. Puede que la suelte en un momento, o solo cuando se reinicie la aplicación. La
+    aplicación no lo reintenta por sí sola.
+  - «Otro programa está usando la copia preparada de la copia de seguridad.»: otro programa tiene la copia en uso. Ciérrelo y vuelva a
+    importar.
+  - «No se pudo preparar la copia de la copia de seguridad para la importación, así que no se leyó nada de ella.»: la aplicación no pudo
+    dejar lista la copia, por ejemplo porque este sistema no le da ninguna forma de comprobar qué archivos tiene abiertos.
 - **El volcado de Wikipedia es enorme.** `enwiki` ocupa decenas de GB. Use primero **Estimar
   tamaño (Estimate size)**; la mayoría de las ediciones son mucho más pequeñas, y no necesita un
   volcado para el seguimiento de cambios.
@@ -2788,7 +3079,7 @@ motivo** (degradación visible); nunca fabrica una tarjeta.
 | **Precio ↔ relato (Price ↔ narrative)** | contexto | correlación honesta con scipy (coef. + p + n) | ya¹ |
 | **Datos obsoletos** | integridad de datos | `last_run_at` / `last_status` de la regla de extracción de mercados | ya |
 | **Autoauditoría de la dieta informativa (Diet self-audit)** | contexto | `signals.concentration` (Gini + proporción de las 3 primeras sobre sus fuentes) | ya |
-| **Cámara de eco** | sobrecontado | grafo de actores de `signals.coordination` (casi duplicados + sincronía + host) | nuevo |
+| **Cámara de eco** | sobrecontado | grafo de actores de `signals.coordination` (casi duplicados + sincronía) | nuevo |
 | **Señal aislada** | infracontado | grupo de casi duplicados de una sola fuente que no tuvo eco | nuevo |
 | **Capacidad inverosímil (Capacity implausible)** | investigar | artículos/día frente a la mediana del corpus | nuevo |
 | **Perfil emocional** | contexto | léxico de emociones sobre las ventanas de contexto de una palabra clave | nuevo² |
@@ -2941,12 +3232,53 @@ Nos situamos estrictamente en la mitad **permitida** de la distinción del §6:
 |---|---|---|
 | `concentration` | Gini + proporción de las N primeras | concentración de la propiedad/de la dieta informativa, prominencia |
 | `near_dup` | grupos de casi duplicados con MinHash + LSH | detección de eco / sindicación |
-| `coordination` | grafo de actores a partir de casi duplicados + sincronía al unísono + host compartido | agrupación de actores |
+| `coordination` | grafo de actores a partir de casi duplicados + sincronía al unísono | agrupación de actores |
 | `novelty` | proporción de secuencias de palabras nuevas para el corpus | ponderación de quién origina frente a quién hace eco |
 
 Las cuatro son **puras** (sin BD, sin red), están probadas con pruebas de propiedades y llevan
 método + advertencia.
 
+#### Cómo se encuentra el texto casi idéntico y con qué frecuencia falla
+
+Cada artículo se corta en secuencias de cinco palabras. El solapamiento de dos artículos es el
+número de secuencias que comparten, dividido por el número total de secuencias distintas de los dos
+artículos juntos. La aplicación estima ese solapamiento a partir de 128 valores hash por artículo,
+así que cada cifra tiene un error. Dos artículos se unen cuando la estimación llega a 0,5, 0,6 o
+0,7, según la vista. El error se midió con 3000 pares de textos inventados de 600 palabras en cada
+fila:
+
+| Solapamiento real | 19 de cada 20 estimaciones se apartaron como máximo | Unidos con 0,5 (%) | Unidos con 0,6 (%) | Unidos con 0,7 (%) |
+|---|---|---|---|---|
+| 0 % | 0,00 | 0 | 0 | 0 |
+| 10 % | 0,05 | 0 | 0 | 0 |
+| 30 % | 0,08 | 0 | 0 | 0 |
+| 50 % | 0,09 | 49 | 1 | 0 |
+| 70 % | 0,08 | 100 | >99 | 54 |
+| 80 % | 0,07 | 100 | 100 | >99 |
+| 90 % | 0,05 | 100 | 100 | 100 |
+| 100 % | 0,00 | 100 | 100 | 100 |
+
+Cerca del propio umbral, el resultado es casi como lanzar una moneda: un par con un solapamiento
+real del 70 % se une con 0,7 más o menos la mitad de las veces. Los artículos reales varían en
+longitud y se repiten, así que tome la tabla como orientación. Varios artículos unidos en cadena (A
+con B, B con C) forman un solo grupo aunque A y C sean diferentes. Puede repetir la medición con
+`python scripts/near_dup_error_table.py`.
+
+Los cambios pequeños repartidos por un texto reducen deprisa el solapamiento: si cambia una palabra
+de cada veinte, queda alrededor del 60 %, así que esa copia normalmente no se une con 0,7. El chino
+y el japonés se escriben sin espacios, de modo que ahí una secuencia son cinco tramos de texto entre
+signos de puntuación, y una copia editada se pasa por alto más a menudo. En hindi y bengalí las
+palabras también se cortan en los signos vocálicos, así que las secuencias son más cortas.
+
+**Desde la versión 0.2.0 hasta esta corrección, la aplicación usaba un método anterior con errores
+mucho mayores.** En la misma prueba, con 0,7, unía el 3 % de los pares con un solapamiento de solo
+el 10 % y el 32 % de los pares con el 50 %, y pasaba por alto el 11 % de los pares con el 90 %. Por
+eso los grupos que se encuentran ahora pueden diferir de los mostrados antes. Una agrupación que
+usted aplicó antes se conserva y se señala en el panel; nunca se deshace automáticamente. Una pista
+fijada en el borrador y un boletín guardado conservan su texto, con una señal al lado. Un paquete
+con el rastro de una afirmación exportado por una versión anterior sigue superando la verificación,
+porque ese archivo es el que se firmó, pero la comprobación indica que se hizo con el método
+anterior.
 ### La antiamplificación está **guiada por el usuario** (propone → usted dispone)
 
 La antiamplificación **nunca** es una transformación silenciosa que la aplicación realiza y que
@@ -2964,7 +3296,7 @@ usted se limita a *deshacer*: eso convertiría a la aplicación en el árbitro q
 
 Este es el **panel de integridad de fuentes** (Ajustes → Avanzado → Seguridad → «Abrir el panel de
 integridad de fuentes»): *Buscar coordinación* enumera los actores propuestos con su evidencia
-(texto compartido, sincronía al unísono, host compartido); *Aplicar agrupación* / *Expandir
+(texto compartido, sincronía al unísono); *Aplicar agrupación* / *Expandir
 (revertir)* son decisión suya. Las Pistas de cámara de eco de Inicio incluyen la misma acción
 *Agrupar en un solo actor*.
 
@@ -3011,8 +3343,8 @@ vista igualitaria bruta siempre a un clic.
 
 - **Carrera armamentística / Goodhart**: toda señal publicada es un objetivo de optimización; esto
   es defensa en profundidad, nunca una pretensión de exhaustividad.
-- **Las fusiones erróneas perjudican a inocentes**: la detección es de alta precisión, sesgada
-  hacia agrupar *de menos*, siempre muestra la evidencia y siempre es reversible.
+- **Las fusiones erróneas perjudican a inocentes**: el solapamiento es una estimación y un grupo
+  puede ser erróneo (vea la tabla de errores más arriba), así que la evidencia siempre se muestra y una agrupación siempre es reversible.
 - **Captura**: publicamos *mecanismos, no veredictos*; lo predeterminado es la vista igualitaria
   transparente; usted puede anularlo todo.
 - **El objetivo** no es «detectar toda la basura» (imposible, y afirmarlo sería lo deshonesto),
@@ -3153,6 +3485,7 @@ ingest an article ──► extract (baseline / opt-in spaCy) ──► KeywordM
 | Tendencias | `GET /trending`, `GET /top` | Términos en ascenso (**cociente** reciente frente a anterior, una medida etiquetada) y términos principales, filtrables por ventana / tipo / país |
 | Mapa | `GET /map?days=&kind=` | Palabras clave principales **por país y por ciudad** (señal regional basada en la fuente) |
 | Indexación | `GET /status`, `POST /reindex?limit=` | Recuentos de indexados/pendientes; relleno del corpus por bloques |
+| Países que faltan | `GET /mention-places`, `POST /mention-places` | Solo se muestra cuando una importación o una reindexación hecha por una versión anterior a la 0.7.0 dejó palabras clave sin el país de su fuente, o cuando a una fuente se le asignó su país después de indexar sus artículos: indica qué cifras están afectadas y las completa con lo que está almacenado (unos 3 segundos por millón de menciones de palabras clave, medidos en un disco rápido; se puede detener y continuar). También se ofrece en Inicio hasta que se descarta, y cuando termina una importación |
 
 Filtros de `kind`: `term`, `entity`, `person`, `org`, `location`.
 
@@ -3245,8 +3578,8 @@ custodia** existente para obtener evidencia firmada y con sello de tiempo.
 - **Hecho:** esquema (`wiki_pages`, `wiki_revisions`; migración `d4e5f6a7b8c9`); el analizador de
   la API de MediaWiki + el cliente en vivo (`mediawiki.py`, `client.py`); la lógica de marcado de
   ediciones (`flagging.py`); el cliente de ORES (`ores.py`); el orquestador de seguimiento
-  (`track.py`, almacenamiento de base de referencia + diferencias); el modo `wiki` del
-  planificador; la **API** (`/api/wiki/*`) y **Ajustes → Wikipedia** (lista de seguimiento,
+  (`track.py`, almacenamiento de base de referencia + diferencias); el canal de
+  Wikipedia junto a la recopilación de feeds; la **API** (`/api/wiki/*`) y **Ajustes → Wikipedia** (lista de seguimiento,
   seguir ahora, canal de cambios marcados, visor de diferencias); el **descargador de bases de
   referencia sin conexión** (`dumps.py`: por idioma, reanudable, con sondeo de tamaño), ahora
   controlado por un **selector de idioma** (`languages.py`, `GET /api/wiki/languages`) trasladado
@@ -3267,12 +3600,11 @@ almacenamos datos públicos de revisiones; no se obtiene nada hasta que se ejecu
 
 ## Derecho mundial: seguimiento de cambios en leyes, boletines oficiales y PI
 
-> **Estado:** `0.06` Fase E: publicada. La vertical del §5: una «Wikipedia del derecho».
+> **Estado:** `0.06` Fase E. El seguimiento de cambios de un conjunto elegido de documentos está publicado; reunir todas las leyes de un país aún no está construido (véase más abajo).
 > Reutiliza el motor de seguimiento de cambios (`src/wiki`) y los motores compartidos de
 > `src/signals/`.
 
-Reunir el **derecho** (leyes, legislación, boletines oficiales, registros de PI) a partir de
-fuentes oficiales de todo el mundo, y **seguir cómo cambia con el tiempo**. El derecho es público en
+Seguir un conjunto elegido de **documentos jurídicos oficiales** (leyes, legislación, boletines oficiales, registros de PI) y **cómo cambia cada uno con el tiempo**. El derecho es público en
 muchos países y cambia mediante enmiendas, así que los datos *son la diferencia*: qué cambió y
 cuándo.
 
@@ -3307,7 +3639,8 @@ Para cada documento seguido, la primera obtención correcta es la **base de refe
 normalizado* difiera registra una revisión con la variación de bytes, una **diferencia** unificada
 y acotada respecto de la base de referencia, y una **marca de cambio grande** honesta (que
 reutiliza los umbrales de marcado de la wiki). Ejecútelo desde la **pestaña Gobiernos → subpestaña
-Derecho** («Rastrear cambios ahora») o con el planificador en segundo plano (modo `law`). Toda
+Derecho** («Rastrear cambios ahora») o en segundo plano mientras la recopilación está en marcha (Ajustes →
+Avanzado → Recopilación → **Volver a comprobar las leyes que sigo en cada pasada**). Toda
 obtención pasa por la vía **ética, con robots.txt en modo de fallo cerrado**.
 
 ### Leer una ley desde el XML del propio editor (fuentes estructuradas)
@@ -3605,11 +3938,11 @@ Un libro de registro SQLite de **solo anexado**. Cada acción (`ingest`, `access
 los hashes de cada entrada, las firmas y los resúmenes de las marcas de tiempo. Las exportaciones se verifican sin conexión:
 
 ```bash
-python scripts/verify_custody.py custody_bundle.json [--pin]
+python scripts/verify_custody.py custody_bundle.json [--pin] [--accept-unendorsed-rotation]
 ```
 
 REST: `POST /api/custody/log`, `GET /api/custody/{item}`, `.../verify`,
-`GET /api/custody/export`, `POST /api/custody/verify`.
+`POST /api/custody/export`, `POST /api/custody/verify`.
 
 Registro automático opcional en la ingesta: establezca `OO_CUSTODY_ON_INGEST=1`
 (`Config.custody_on_ingest`). Está **desactivado por defecto**: es una elección probatoria explícita
@@ -3756,9 +4089,17 @@ sin él recibe un mensaje honesto de "no accesible".
 
 - Las exportaciones legibles por máquina llevan ahora un contrato estable (`oo-export-1`): las exportaciones JSON son
   envoltorios autodescriptivos (esquema, versión de la aplicación, fecha de generación, la consulta exacta, recuento);
-  las columnas CSV mantienen su orden, con la misma procedencia que las cabeceras HTTP `X-OO-*`. La última
-  columna, **Fetched From Host** (Host de descarga) (`fetched_host` en JSON), es el host desde el que realmente se
+  las columnas CSV mantienen su orden, con la misma procedencia que las cabeceras HTTP `X-OO-*`. Las columnas nuevas
+  solo se añaden al final. **Fetched From Host** (Host de descarga) (`fetched_host` en JSON) es el host desde el que realmente se
   descargó la página tras sus redirecciones; está vacía para un artículo almacenado antes de que se registrara.
+  **Feed Entry Date** (Fecha de la entrada del feed) la sigue. Las dos últimas, **Cap Applied** (Tope aplicado) y
+  **Matches Total** (Total de coincidencias), dicen en cada fila si la búsqueda alcanzó su tope (el archivo contiene solo
+  sus candidatos más pertinentes; los filtros aún pueden haber dejado todas las coincidencias entre ellos), o si un
+  conjunto elegido de más de 1.000 ids se recortó a sus primeros 1.000 (un id posterior que repite uno ya incluido no
+  cuenta), y cuántos artículos coincidieron en total (un id repetido cuenta una vez; vacía cuando ese recuento no pudo
+  hacerse, cuando se recortó un conjunto elegido o cuando no se leyeron partes de la biblioteca: "false" con un total
+  vacío significa que al archivo aún pueden faltarle artículos guardados en una parte). En cualquiera de los dos casos
+  con tope, el archivo se llama `articles-capped.csv`.
 - El **grafo de citas** (qué dominios externos citan sus artículos almacenados, solo recuentos,
   sin credibilidad inferida) se exporta como GraphML (`/api/links/export.graphml`) para
   Gephi/yEd/NetworkX, o como JSON.
@@ -3785,7 +4126,9 @@ defecto** y protegida tras Ajustes → Avanzado → Seguridad (véase más abajo
 ## El descubrimiento externo por tema es opcional (Ajustes → Avanzado → Seguridad)
 
 *Descubrimiento por tema* es la única función que **envía una consulta de búsqueda en texto libre a un motor
-de búsqueda**: envía su consulta de tema a DuckDuckGo. (Las demás acciones en línea, como la recopilación,
+de búsqueda**: envía su consulta de tema a DuckDuckGo y luego visita cada sitio que devuelve la búsqueda (su
+robots.txt, la página del resultado, los enlaces a feeds que nombra y las direcciones de feed habituales, como `/rss` y
+`/feed`, además de cualquier sitio al que redirija una de estas direcciones) para buscar un feed, así que cada uno de esos sitios también ve la visita. (Las demás acciones en línea, como la recopilación,
 las descargas de mercados/estadísticas, las descargas de modelos de Ollama u OpenTimestamps, también requieren consentimiento y se nombran;
 esta es la que transmite una consulta que usted escribió.) Está **desactivada por defecto** y
 se niega con un mensaje honesto

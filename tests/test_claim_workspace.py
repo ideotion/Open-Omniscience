@@ -284,6 +284,19 @@ def test_the_timeline_is_publication_order_with_the_first_seen_marked(corpus):
     assert all(r["path"] for r in ws["timeline"])
 
 
+def test_the_timeline_marks_no_first_within_a_day_it_cannot_order(corpus):
+    """A13a-15: an article with a date but no time may have come before or after any other of that day."""
+    TS, ids = corpus
+    with TS() as s:
+        first = s.get(Article, ids["stat"])
+        s.get(Article, ids["indep"]).published_at = datetime.combine(first.published_at.date(), datetime.min.time())
+        s.commit()
+        ws = cw.build_workspace(s, CLAIM)
+    assert not any(r["first_in_corpus"] for r in ws["timeline"])
+    assert {r["id"] for r in ws["timeline"] if r["may_be_first"]} == {ids["stat"], ids["indep"]}
+    assert ws["timeline_order_note"]["vars"] == {"n": 1, "total": 6, "address": 0}
+
+
 def test_whats_missing_names_the_silent_countries_languages_and_types(corpus):
     TS, _ids = corpus
     with TS() as s:

@@ -641,8 +641,12 @@ class DuckDuckGoSearch:
         query = f"{topic} site:news OR site:media OR site:journal"
 
         try:
+            from src.ingest import transport_stopped
+            from src.safety.fetcher import make_fetcher
+
             # Perform search
             results = cls.search(query, max_results=50, region=region)
+            fetcher = make_fetcher()
 
             for result in results:
                 domain = result.get("domain", "")
@@ -651,8 +655,10 @@ class DuckDuckGoSearch:
 
                 seen_domains.add(domain)
 
-                # Discover RSS feeds
-                rss_urls = cls.discover_rss_feeds(result.get("url", ""))
+                # Discover RSS feeds (one fetcher for the run, so a change of the fetch mode ends it: row 1349)
+                rss_urls = cls.discover_rss_feeds(result.get("url", ""), fetcher=fetcher)
+                if transport_stopped(fetcher):
+                    break  # not asked, or cut: this site is not one "without a feed"
 
                 # Create source info
                 source_info = {
@@ -701,6 +707,7 @@ class DuckDuckGoSearch:
             fetcher = make_fetcher()
 
         results = []
+        from src.ingest import transport_stopped
 
         for source in sources:
             domain = source.get("domain", "")
@@ -717,6 +724,8 @@ class DuckDuckGoSearch:
 
             # Try to discover RSS feeds (shared fetcher = shared rate-limit state)
             rss_urls = cls.discover_rss_feeds(url, timeout=timeout, fetcher=fetcher)
+            if transport_stopped(fetcher):
+                break  # row 1349: this source and the rest were not asked, so they are not in the answer
 
             # Update source
             updated_source = source.copy()

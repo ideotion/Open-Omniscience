@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-24,wiki,Row 1388: wiki text is read by position,shipped,PR #2807,src/wiki/corpus.py; src/wiki/located.py; src/wiki/sections.py; tests/test_wiki_located.py; tests/test_wiki_text_scans.py,"Headings, links and template names are read once, in order, with the same results"

@@ -404,7 +404,7 @@ def load_rings_from_wikidata(
                 # R618 (R614): the Stop refused or cut this candidate's request, still engaged or cleared again: not the candidate's
                 # failure, so it is not counted as an error, and the load ends here. The cost: a genuine failure sharing the window is
                 # asked again on the next load.
-                log_failure(_LOG, f"ring load: {cand.normalized} ({cand.language}) stopped by the network kill switch", exc, level=logging.INFO)
+                log_failure(_LOG, f"ring load: {cand.normalized} ({cand.language}) stopped by the network kill switch or a change of the fetch mode", exc, level=logging.INFO)
                 stopped = True
                 break
             skipped[SKIP_ERROR] = skipped.get(SKIP_ERROR, 0) + 1

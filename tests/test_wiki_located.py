@@ -11,6 +11,7 @@ Each must yield no point AND the right counter, never a silent drop and never a 
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from types import SimpleNamespace
 
 import pytest
 
@@ -242,6 +243,31 @@ def test_the_scan_is_incremental_and_says_how_far_it_got(lane, scope):
     assert rep["complete"] is False and rep["texts_read"]["hot"] < 5 and rep["texts_held"]["hot"] == 5
     rep = L.located_report(lane, budget=5.0)
     assert rep["complete"] is True and rep["texts_read"]["hot"] == 5
+
+
+@pytest.mark.parametrize("tier", ["hot", "warm"])
+def test_the_budget_is_looked_at_after_each_text_and_a_loaded_batch_gets_its_share(lane, scope, monkeypatch, tier):
+    for n in range(5):
+        if tier == "hot":
+            _page(lane, "en", f"Hall {n}", HALL, n)
+        else:
+            lane.add(WikiWarmPage(edition="en", page_id=n, title=f"Hall {n}", latest_revid=n + 1, latest_text=HALL))
+    lane.commit()
+    scope("[]", [], lambda q, limit=5, **_: {})
+    now = [0.0]
+    monkeypatch.setattr(L, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    monkeypatch.setattr(L, "BATCH_READ_SECONDS", 2.0)
+    real = L._offer
+
+    def slow(*a):
+        now[0] += 1.0  # each text takes a second
+        return real(*a)
+
+    monkeypatch.setattr(L, "_offer", slow)
+    rep = L.located_report(lane, budget=0.5)
+    assert rep["texts_read"][tier] == 2 and rep["complete"] is False, "two seconds for the batch, one a text"
+    rep = L.located_report(lane, budget=60.0)
+    assert rep["texts_read"][tier] == 5 and rep["complete"] is True
 
 
 def test_a_busy_scan_answers_with_the_last_report_instead_of_waiting(lane, scope):

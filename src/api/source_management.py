@@ -1892,6 +1892,9 @@ _DISCOVERY_OFFLINE = (
     "The network kill switch (airplane mode) is engaged: nothing was asked, so this is not a finding that there is nothing to find. "
     "Turn the network on and run it again."
 )
+_DISCOVERY_MODE_CHANGED = (
+    "The fetch mode was changed or the safety settings could not be read while this ran: the rest was not asked. Run it again."
+)
 
 
 @router.post("/discover/rss", response_model=dict)
@@ -1909,7 +1912,7 @@ def discover_rss_feeds(
     - source_ids: Optional list of source IDs to check. If None, checks all sources without RSS URLs.
     - timeout: Request timeout in seconds
     """
-    from src.ingest import kill_switch_active
+    from src.ingest import fetch_mode_changed_since, kill_switch_active, kill_switch_epoch
 
     logger.info(f"Discover RSS feeds request: source_ids={source_ids}")
 
@@ -1925,6 +1928,7 @@ def discover_rss_feeds(
                 **({"skipped_offline": not_asked} if not_asked else {}),  # the verify_due_feeds idiom: only when non-zero
                 "message": _DISCOVERY_OFFLINE,
             }
+        epoch = kill_switch_epoch()
         results = manager.discover_rss_feeds(source_ids, timeout=timeout)
 
         # Count how many got RSS feeds
@@ -1940,6 +1944,9 @@ def discover_rss_feeds(
             # Engaged DURING the run (the Stop button): the sources after that point were refused, not found to have no feed.
             out["stopped_by_kill_switch"] = True
             out["message"] += f". {_DISCOVERY_OFFLINE}"
+        elif fetch_mode_changed_since(epoch):
+            out["fetch_mode_changed"] = True
+            out["message"] += f". {_DISCOVERY_MODE_CHANGED}"
         return out
 
 
@@ -1980,7 +1987,7 @@ def discover_sources_by_topic(
             ),
         )
 
-    from src.ingest import kill_switch_active
+    from src.ingest import fetch_mode_changed_since, kill_switch_active, kill_switch_epoch
 
     logger.info(f"Discover sources by topic: {topic}")
 
@@ -2000,6 +2007,7 @@ def discover_sources_by_topic(
     from src.services.duckduckgo import SearchDisallowedByRobots, SearchRefusedByRobots
 
     with SourceManager(session=db) as manager:
+        epoch = kill_switch_epoch()
         try:
             sources = manager.discover_sources_by_topic(topic, max_sources, region=region)
         except SearchRefusedByRobots as refused:
@@ -2027,6 +2035,9 @@ def discover_sources_by_topic(
         if kill_switch_active():
             out["stopped_by_kill_switch"] = True
             out["message"] += f". {_DISCOVERY_OFFLINE}"
+        elif fetch_mode_changed_since(epoch):
+            out["fetch_mode_changed"] = True
+            out["message"] += f". {_DISCOVERY_MODE_CHANGED}"
         return out
 
 

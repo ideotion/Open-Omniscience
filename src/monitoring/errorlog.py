@@ -25,7 +25,7 @@ import threading
 import time
 import traceback
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -45,6 +45,8 @@ from src.monitoring.secret_scrub import (
 )
 from src.paths import data_dir_path, erased_folder_of
 from src.safety.file_lock import atomic_replace, file_lock, locked_append
+
+_LOG = logging.getLogger(__name__)
 
 _CAP = 2000  # newest records kept; the file is trimmed when it doubles that
 _LOCK = threading.Lock()
@@ -238,6 +240,71 @@ def _marked() -> Iterator[None]:
             held, _IN_APPEND.pending, _IN_APPEND.busy = _IN_APPEND.pending, [], False
             for later in held:
                 _append(later)
+
+
+def _tidied(value: Any, clean: Callable[[str], str], kept: frozenset[str] = frozenset()) -> Any:
+    """``value`` with every string in it passed through ``clean``, but for the fields named in ``kept``."""
+    if isinstance(value, str):
+        return clean(value)
+    if isinstance(value, dict):
+        return {k: v if k in kept else _tidied(v, clean) for k, v in value.items()}
+    return [_tidied(v, clean) for v in value] if isinstance(value, list) else value
+
+
+def _tidied_line(line: str, clean: Callable[[str], str]) -> str:
+    """One line of the journal under the current record rules: the same bytes when nothing in it changes."""
+    try:
+        entry = json.loads(line)
+        kept = _STRUCTURAL_FIELDS
+        if isinstance(entry, dict) and entry.get("path_kind") == "route":
+            kept |= {"method", "path"}
+        new = _tidied(entry, clean, kept)
+        if new == entry:
+            return line
+        out = json.dumps(new, ensure_ascii=False)
+        try:
+            out.encode("utf-8")
+        except UnicodeEncodeError:
+            out = json.dumps(new)
+        return out
+    except Exception:  # noqa: BLE001 - not a record this can read: the text it is
+        return clean(line)
+
+
+def tidy_records() -> int | None:
+    """Apply the current rules for what a record may hold to the lines already on disk, and return how many changed, or ``None`` when
+    the journal could not be read or rewritten: it is left whole and the next start tries again. Called by the startup upkeep once the
+    store is open; a run that changes nothing costs one read of a file :func:`_append` keeps bounded. Every line that does not change
+    keeps its bytes. The count is logged, never a value."""
+    changed = 0
+    try:
+        from src.monitoring.secret_scrub import without_proxy_secrets
+        from src.safety.settings import load_settings
+
+        load_settings()  # what the stored addresses carry is held from here on
+        clean = without_proxy_secrets()
+        path = _log_path()
+        if not path.is_file():
+            return 0
+        with _marked():
+            if not _LOCK.acquire(timeout=_LOCK_WAIT_S):
+                return None
+            with contextlib.ExitStack() as held:
+                held.callback(_LOCK.release)
+                if erased_folder_of(path):
+                    return None
+                with file_lock(path, create_folder=False):
+                    before = path.read_bytes().decode("utf-8", "surrogateescape").split("\n")
+                    after = [_tidied_line(line, clean) for line in before]
+                    changed = sum(a != b for a, b in zip(before, after, strict=True))
+                    if changed:
+                        atomic_replace(path, "\n".join(after).encode("utf-8", "surrogateescape"))
+    except Exception as exc:  # noqa: BLE001 - a log that cannot be tidied must not stop the start; the class only, never its words
+        _LOG.warning("the error log could not be tidied (%s); the next start tries again", type(exc).__name__)
+        return None
+    if changed:
+        _LOG.warning("%d record(s) of the error log were tidied", changed)
+    return changed
 
 
 def _flags(message: str, traceback_tail: str) -> dict[str, bool]:

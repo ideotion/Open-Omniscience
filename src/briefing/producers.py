@@ -27,6 +27,7 @@ from sqlalchemy import func, true
 from src.analytics.quarantine_scope import not_counted
 from src.analytics.queries import resolve_keyword
 from src.briefing.card import Card, frame, frames_text, numeric_frames
+from src.briefing.typed_text import WATCH_EVIDENCE, WATCH_EVIDENCE_URL
 from src.database.derived_views import KeywordMentionRead
 from src.database.models import (
     Article,
@@ -39,6 +40,7 @@ from src.database.models import (
 from src.database.outlet import OutletMap, outlet_key
 from src.database.stand_in import not_a_stand_in_article_id
 from src.monitoring.secret_scrub import log_failure
+from src.utils.publish_day import order_note
 
 _LOG = logging.getLogger(__name__)
 
@@ -1246,9 +1248,10 @@ def echo_chamber(session) -> list[Card]:
     # untouched behaviour is byte-identical to the old module constants.
     from src.briefing.catalog import settings_for
     from src.integrity.actors import corpus_actors
-    from src.integrity.collapse import is_applied
+    from src.integrity.collapse import EARLIER_METHOD_NOTE, applied_with_earlier_method, is_applied
 
     cfg = settings_for("echo_chamber")
+    earlier = applied_with_earlier_method()
     min_sources, max_cards = cfg["min_sources"], cfg["max_cards"]
     result = corpus_actors(session, days=cfg["days"])
     cards: list[Card] = []
@@ -1268,12 +1271,6 @@ def echo_chamber(session) -> list[Card]:
         n = len(actor.sources)
         summary = [
             frame(
-                "{n} sources published near-identical text on {stories} story(ies), sharing "
-                "host {host}.",
-                n=n, stories=actor.shared_stories, host=actor.shared_hosts[0],
-            )
-            if actor.shared_hosts
-            else frame(
                 "{n} sources published near-identical text on {stories} story(ies).",
                 n=n, stories=actor.shared_stories,
             ),
@@ -1281,6 +1278,8 @@ def echo_chamber(session) -> list[Card]:
             if applied
             else frame("Apply a collapse to count it as one voice, or expand to inspect."),
         ]
+        if applied and sig in earlier:
+            summary.append(frame(EARLIER_METHOD_NOTE))
         math_rows = [
             ("Sources that published near-identical text", str(n)),
             ("Stories they shared", str(actor.shared_stories)),
@@ -1306,6 +1305,8 @@ def echo_chamber(session) -> list[Card]:
                         else frame("Coordinated actor ({n} sources) — collapsed", n=n)
                     ],
                     summary=summary,
+                    caveat=[frame(result.caveat)]
+                    + ([frame(actor.order_note["template"], **actor.order_note["vars"])] if actor.order_note else []),
                 ),
                 bucket="overtold",
                 signal={
@@ -1314,12 +1315,10 @@ def echo_chamber(session) -> list[Card]:
                     "shared_stories": actor.shared_stories,
                     "signature": sig,
                     "sources": actor.sources,
-                    "shared_hosts": actor.shared_hosts,
                     "median_span_hours": actor.median_span_hours,
                     "collapse_applied": applied,
                 },
                 method=result.method,
-                caveat=result.caveat,
                 evidence=evidence,
                 # The EXACT coordinated article set, so the card opens the analysis
                 # window over precisely these articles (the actor's near-duplicates).
@@ -1864,11 +1863,18 @@ def law_change(session) -> list[Card]:
     """Recently flagged changes to tracked legal documents (a watch signal, never a verdict)."""
     from src.catalog.countries import country_display_code
     from src.database.models import LawDocument, LawRevision
+    from src.law.track import (
+        MOVED_REASON,
+        REORDERED_REASON,
+        law_flag_reasons,
+        law_flagged_clause,
+        law_reorder_kind,
+    )
 
     rows = (
         session.query(LawRevision, LawDocument)
         .join(LawDocument, LawDocument.id == LawRevision.document_id)
-        .filter(LawRevision.flagged.is_(True))
+        .filter(law_flagged_clause())  # R1136: a reorder-only revision is flagged too
         .filter(LawRevision.observed_at >= datetime.now(UTC) - timedelta(days=_LAW_DAYS))
         .order_by(LawRevision.observed_at.desc(), LawRevision.id.desc())
         .limit(_MAX_LAW)
@@ -1876,8 +1882,10 @@ def law_change(session) -> list[Card]:
     )
     cards: list[Card] = []
     for rev, doc in rows:
-        reasons = (rev.flag_reasons or "").replace(",", ", ")
-        reason_count = len([r for r in (rev.flag_reasons or "").split(",") if r])
+        reason_codes = law_flag_reasons(rev.flag_reasons, rev.diff)
+        kind = law_reorder_kind(rev.flag_reasons, rev.diff)
+        reasons = ", ".join(reason_codes)
+        reason_count = len(reason_codes)
         # The jurisdiction as every surface shows it (Q301 step 1): `FRA`, `GBR` for the
         # law `uk`, `EUU` -- the card printed the stored `fr`, on Home and, through the
         # signal, in the bulletin (L6). The title is a keyed frame so it translates, the
@@ -1894,6 +1902,22 @@ def law_change(session) -> list[Card]:
                 type="law_change",
                 trigger=_trigger(
                     "A legal document you track changed compared with the version stored "
+                    "before: its lines were only reordered, so no line was added or removed, "
+                    "and the order was not compared. The flag only means a human should read "
+                    "it — it is never a judgement about the law.",
+                    math_rows,
+                )
+                if kind == REORDERED_REASON
+                else _trigger(
+                    "A legal document you track changed compared with the version stored "
+                    "before: its lines were only moved, so no line was added or removed; the "
+                    "stored diff shows each moved line as removed and added. The flag only "
+                    "means a human should read it — it is never a judgement about the law.",
+                    math_rows,
+                )
+                if kind == MOVED_REASON
+                else _trigger(
+                    "A legal document you track changed compared with the version stored "
                     "before, and the size of the change tripped a flag. The flag only means "
                     "a human should read the diff — it is never a judgement about the law.",
                     math_rows,
@@ -1903,7 +1927,19 @@ def law_change(session) -> list[Card]:
                 title_vars={"jurisdiction": jur, "title": doc_title},
                 **_fx(
                     summary=[
+                        # R1136: a text that was only reordered has a 0 byte delta; the card
+                        # says what happened instead of "changed by +0 bytes".
                         frame(
+                            "A tracked legal document was only reordered: no line was added or "
+                            "removed, and the order was not compared."
+                        )
+                        if kind == REORDERED_REASON
+                        else frame(
+                            "A tracked legal document's lines were only moved: no line was added "
+                            "or removed."
+                        )
+                        if kind == MOVED_REASON
+                        else frame(
                             "A tracked legal document changed by {delta} bytes vs its baseline "
                             "— {reasons}.",
                             delta=f"{rev.delta_bytes:+}", reasons=reasons,
@@ -1921,7 +1957,7 @@ def law_change(session) -> list[Card]:
                     "value": rev.delta_bytes,
                     "jurisdiction": jur,
                     "category": doc.category,
-                    "flag_reasons": (rev.flag_reasons or "").split(",") if rev.flag_reasons else [],
+                    "flag_reasons": reason_codes,
                 },
                 method="Baseline → normalised-text diff on re-fetch; large-change flag (reused wiki thresholds).",
                 caveat=(
@@ -2028,23 +2064,23 @@ def story_lineage(session) -> list[Card]:
     cutoff = datetime.now(UTC) - timedelta(days=_LINEAGE_DAYS)
     rows = (
         session.query(Article.id, Source.name, Article.title, Article.content, Article.published_at,
-                      Article.source_id, Source.domain)
+                      Article.source_id, Source.domain, Article.url, Article.canonical_url)
         .outerjoin(Source, Source.id == Article.source_id)
-        .filter(func.coalesce(Article.published_at, Article.created_at) >= cutoff)
+        .filter(func.coalesce(Article.published_at, Article.created_at) >= cutoff, not_counted(Article.id))
         .order_by(Article.id.desc())
         .limit(2000)
         .all()
     )
     by_id = {}
     texts = {}
-    for aid, name, title, content, pub, source_id, domain in rows:
+    for aid, name, title, content, pub, source_id, domain, url, canonical in rows:
         text = content or title or ""
         if len(text) < 200:
             continue
         sid = str(aid)
         texts[sid] = text
         by_id[sid] = {"id": sid, "source": name, "outlet": outlet_key(source_id, domain), "text": text,
-                      "published_at": pub}
+                      "published_at": pub, "addresses": (url, canonical)}
     if len(texts) < _LINEAGE_MIN_SOURCES:
         return []
     nd = near_duplicate_clusters(texts, threshold=0.6)
@@ -2055,8 +2091,17 @@ def story_lineage(session) -> list[Card]:
         if len(sources) < _LINEAGE_MIN_SOURCES:
             continue
         lin = trace_lineage(docs)
-        if lin.primary is None:
+        # Copies that share the earliest day and cannot be ordered within it (one gives no time): the sentence then names them
+        # all and no first. Two of them from ONE outlet still say which outlet was first.
+        tied: list[str] = []
+        first = lin.primary
+        if first is None and lin.firsts:
+            first = lin.firsts[0]
+            if len({by_id[i.doc_id]["outlet"] for i in lin.firsts}) > 1:
+                tied = sorted({i.source for i in lin.firsts if i.source}) or ["?"]
+        if first is None:
             continue
+        note = order_note([(d["published_at"], d["addresses"]) for d in docs])
         ev = _articles_by_id(session, [i.doc_id for i in lin.chain[:5]])
         evidence = [ev[i.doc_id] for i in lin.chain[:5] if i.doc_id in ev]
         # The four shapes of the lineage sentence as whole keyed frames: dated or not
@@ -2064,12 +2109,22 @@ def story_lineage(session) -> list[Card]:
         # name is the keyed phrase "an unknown source", not data.
         lineage_vars = {
             "n": len(sources),
-            "source": lin.primary.source or "an unknown source",
+            "source": first.source or "an unknown source",
         }
-        lineage_tr = () if lin.primary.source else ("source",)
+        lineage_tr = () if first.source else ("source",)
         if lin.wire_origin:
             lineage_vars["wire"] = lin.wire_origin
-        if lin.primary.published_at is not None:
+        if tied:
+            lineage_vars = {k: v for k, v in lineage_vars.items() if k != "source"}
+            lineage_vars["names"] = ", ".join(tied[:5]) + (", …" if len(tied) > 5 else "")
+            lineage_tr = ()
+            lineage_template = (
+                "A story echoed across {n} sources, attributed to the wire **{wire}**. Its earliest copies share a day and "
+                "their order is not known: {names}."
+                if lin.wire_origin
+                else "A story echoed across {n} sources. Its earliest copies share a day and their order is not known: {names}."
+            )
+        elif first.published_at is not None:
             lineage_template = (
                 "A story echoed across {n} sources traces earliest to {source}, attributed to "
                 "the wire **{wire}**."
@@ -2095,11 +2150,16 @@ def story_lineage(session) -> list[Card]:
             ("Minimum similarity to cluster", f"≥ {nd.threshold:.2f}"),
             ("Attributed to a named wire agency", "✓" if lin.wire_origin else "—"),
         ]
+        if tied:
+            math_rows.append(("Copies that may be the earliest", str(len(lin.firsts))))
         return [
             Card(
                 type="story_lineage",
                 article_ids=[int(m) for m in cluster.members],  # F1: carry the echoed cluster so the click opens it
                 trigger=_trigger(
+                    "Many of your outlets ran near-identical text on one story. Several copies share the earliest day and "
+                    "their order within it is not known, so no single earliest copy is named."
+                    if tied else
                     "Many of your outlets ran near-identical text on one story. Ordering the "
                     "copies by publication time points back toward the earliest one — a "
                     "candidate origin to foreground, not a proven first source.",
@@ -2111,20 +2171,20 @@ def story_lineage(session) -> list[Card]:
                         frame(lineage_template, tr=lineage_tr, **lineage_vars),
                         frame("Foreground the original; weigh the echoes."),
                     ],
+                    caveat=[frame(lin.caveat)] + ([frame(note["template"], **note["vars"])] if note else []),
                 ),
                 bucket="context",
                 signal={
                     "metric": "echoing_sources",
                     "value": len(sources),
-                    "primary_source": lin.primary.source,
+                    "primary_source": None if tied else first.source,
                     "wire_origin": lin.wire_origin,
                     "chain": [i.to_dict() for i in lin.chain[:20]],
                 },
                 method=lin.method,
-                caveat=lin.caveat,
                 evidence=evidence,
                 n=len(sources),
-                key=f"lineage:{lin.primary.doc_id}",
+                key=f"lineage:{first.doc_id}",
             )
         ]
     return []
@@ -3255,7 +3315,7 @@ def severity_alerts(session) -> list[Card]:
                 }
             )
         for w in watches[:4]:
-            evidence.append({"title": f"Watch: {w.get('name')}", "url": "/#home", "source": None})
+            evidence.append({"title": f"{WATCH_EVIDENCE}{w.get('name')}", "url": WATCH_EVIDENCE_URL, "source": None})
         for c in convergences[:4]:
             place = c.get("place") or "a place"
             evidence.append(
@@ -3419,6 +3479,8 @@ def story_propagation(session) -> list[Card]:
     cards: list[Card] = []
     for it in found.get("items", [])[:_MAX_PROPAGATION]:
         cascade = it["cascade"]
+        firsts, note = it["first_sources"], it["order_note"]
+        first_names = ", ".join(firsts[:5]) + (", …" if len(firsts) > 5 else "")
         cards.append(
             Card(
                 type="story_propagation",
@@ -3436,7 +3498,16 @@ def story_propagation(session) -> list[Card]:
                             term=it["term"], n=it["distinct_sources"], days=it["span_days"],
                             source=it["first_source"], date=it["first_seen"],
                         )
+                        if it["first_source"] is not None
+                        else frame(
+                            "Coverage of “{term}” propagated across {n} sources over {days} days. The first to carry it "
+                            "share one day, {date}, and their order is not known: {names}. A shared wire or independent "
+                            "coverage can look the same — a shape to read, never a cause.",
+                            term=it["term"], n=it["distinct_sources"], days=it["span_days"],
+                            names=first_names, date=it["first_seen"],
+                        )
                     ],
+                    caveat=[frame(STORY_PROPAGATION_CAVEAT)] + ([frame(note["template"], **note["vars"])] if note else []),
                 ),
                 bucket="context",
                 signal={
@@ -3444,22 +3515,26 @@ def story_propagation(session) -> list[Card]:
                     "value": it["distinct_sources"],
                     "span_days": it["span_days"],
                     "first_source": it["first_source"],
+                    "first_sources": firsts,
                     "first_seen": it["first_seen"],
                     "cascade": cascade,
                 },
                 method=found.get("method", ""),
-                caveat=STORY_PROPAGATION_CAVEAT,
                 article_ids=list(it.get("article_ids", [])),
                 n=it["n_articles"],
                 key=f"propagation:{it['keyword_id']}:{it['first_seen']}",
                 trigger=_trigger(
+                    "A topic showed up in several sources on one day, then rippled out to others over "
+                    "the following days. That spread is a shape to read — a shared newswire or "
+                    "independent coverage both look like this, and it is never proof of a cause."
+                    if it["first_source"] is None else
                     "A topic showed up in one source first, then rippled out to others over "
                     "the following days. That spread is a shape to read — a shared newswire or "
                     "independent coverage both look like this, and it is never proof of a cause.",
                     [
                         ("Distinct sources reached", str(it["distinct_sources"])),
                         ("Days from first to last source", str(it["span_days"])),
-                        ("First carried by", f"{it['first_source']} ({it['first_seen']})"),
+                        ("First carried by", f"{first_names} ({it['first_seen']})"),
                         ("Sources in the cascade", str(len(cascade))),
                     ],
                 ),

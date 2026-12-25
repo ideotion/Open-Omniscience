@@ -10,8 +10,8 @@
 > tanpa anggaran**: dokumen ini **tidak akan ditinjau maupun divalidasi oleh profesional
 > hukum** — ini adalah pilihan yang disadari, bukan sekadar tahap yang ditunda.
 
-**Versi:** 1.0
-**Tanggal berlaku:** 2026-07-16
+**Versi:** 1.1
+**Tanggal berlaku:** 2026-12-24
 **Kontak:** open-omniscience@ideotion.com
 
 ---

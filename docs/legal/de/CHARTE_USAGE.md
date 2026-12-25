@@ -13,8 +13,8 @@
 > freigegeben** — dies ist eine bewusste Entscheidung und keine lediglich
 > aufgeschobene Etappe.
 
-**Version:** 1.0
-**Datum des Inkrafttretens:** 2026-07-16
+**Version:** 1.1
+**Datum des Inkrafttretens:** 2026-12-24
 **Kontakt:** open-omniscience@ideotion.com
 
 ---

@@ -48,10 +48,10 @@
     Run the health check (open-omniscience doctor) against an existing install and exit.
 
 .PARAMETER Uninstall
-    Remove .venv and the launchers. Your data is KEPT unless you separately confirm.
+    Remove .venv and the launchers. Your data is KEPT unless you separately confirm at the keyboard.
 
 .PARAMETER Yes
-    Assume yes for prompts (unattended).
+    Assume yes for prompts (unattended). Never for deleting data: that always takes an answer typed at the keyboard.
 
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File install.ps1
@@ -110,6 +110,15 @@ function Confirm-Action {
     if ($DefaultYes) { $suffix = '[Y/n]' } else { $suffix = '[y/N]' }
     $answer = Read-Host "$Question $suffix"
     if ([string]::IsNullOrWhiteSpace($answer)) { return $DefaultYes }
+    return ($answer.Trim().ToLowerInvariant() -in @('y', 'yes'))
+}
+
+# Row 1325: deleting data takes a yes typed at the keyboard. -Yes and a redirected input both mean no.
+function Confirm-DataDeletion {
+    param([string] $Question)
+    if ([Console]::IsInputRedirected) { return $false }
+    $answer = Read-Host "$Question [y/N]"
+    if ([string]::IsNullOrWhiteSpace($answer)) { return $false }
     return ($answer.Trim().ToLowerInvariant() -in @('y', 'yes'))
 }
 
@@ -565,11 +574,227 @@ function New-Shortcut {
 
 function Get-ShortcutPaths {
     $desktop   = [Environment]::GetFolderPath('Desktop')
-    $startMenu = Join-Path ([Environment]::GetFolderPath('StartMenu')) 'Programs'
+    $startMenu = [Environment]::GetFolderPath('StartMenu')
+    if ($startMenu) { $startMenu = Join-Path $startMenu 'Programs' }
     $paths = @()
     if ($desktop)   { $paths += (Join-Path $desktop   "$AppName.lnk") }
     if ($startMenu) { $paths += (Join-Path $startMenu "$AppName.lnk") }
     return $paths
+}
+
+# --------------------------------------------------------------------------- #
+# Bounded removal (row 1305, the row 1289 one-disk rule)
+# --------------------------------------------------------------------------- #
+# -Uninstall removes a folder only on the volume it sits on. Kept, with the
+# folders holding them, and named at the end with the reason: a junction, a
+# volume mount point or any other name-surrogate reparse point, an entry on
+# another volume, and one whose reparse tag or identity cannot be read. A
+# symbolic link is removed as a link, never followed. A cloud placeholder, a
+# deduplicated or a compressed file is an ordinary file (as R779). The identity
+# read when the removal was offered is compared again just before it. The walk
+# goes by path (PowerShell has no folder handles), and each folder is checked
+# again just before it is listed.
+$script:OoKept = New-Object System.Collections.Generic.List[object]
+$script:OoFsReady = $false
+$script:OoFsSource = @'
+using System;
+using System.Runtime.InteropServices;
+public static class OoFs {
+    // Pack = 4: FILETIME is two 32-bit halves, aligned to 4 as in the native structs (8 would shift every later field)
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode, Pack = 4)]
+    public struct FindData {
+        public uint Attributes; public long Created, Accessed, Written; public uint SizeHigh, SizeLow, Reserved0, Reserved1;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string Name;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 14)] public string ShortName;
+    }
+    [StructLayout(LayoutKind.Sequential, Pack = 4)]
+    public struct HandleInfo {
+        public uint Attributes; public long Created, Accessed, Written; public uint Serial, SizeHigh, SizeLow, Links, IndexHigh, IndexLow;
+    }
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern IntPtr FindFirstFileW(string name, out FindData data);
+    [DllImport("kernel32.dll")] static extern bool FindClose(IntPtr h);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern IntPtr CreateFileW(string name, uint access, uint share, IntPtr sec, uint disposition, uint flags, IntPtr template);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool GetFileInformationByHandle(IntPtr h, out HandleInfo info);
+    [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+    // The layout as marshalled, for the tests: WIN32_FIND_DATAW is 592 bytes with dwReserved0 at 36, BY_HANDLE_FILE_INFORMATION
+    // 52 bytes with dwVolumeSerialNumber at 28 and nFileIndexLow at 48.
+    public static string Layout() {
+        return Marshal.SizeOf(typeof(FindData)) + "," + Marshal.OffsetOf(typeof(FindData), "Reserved0") + ","
+            + Marshal.SizeOf(typeof(HandleInfo)) + "," + Marshal.OffsetOf(typeof(HandleInfo), "Serial") + ","
+            + Marshal.OffsetOf(typeof(HandleInfo), "IndexLow");
+    }
+    // The reparse tag of the entry itself (0 when it is no reparse point), or -1 when it cannot be read.
+    public static long Tag(string path) {
+        FindData d;
+        IntPtr h = FindFirstFileW(path, out d);
+        if (h == new IntPtr(-1)) return -1;
+        FindClose(h);
+        if ((d.Attributes & 0x400) == 0) return 0;
+        return d.Reserved0;
+    }
+    // "volume:index" of the entry itself, never through a link or junction (FILE_FLAG_OPEN_REPARSE_POINT), or null.
+    public static string Ident(string path) {
+        IntPtr h = CreateFileW(path, 0, 7, IntPtr.Zero, 3, 0x02000000 | 0x00200000, IntPtr.Zero);
+        if (h == new IntPtr(-1)) return null;
+        try {
+            HandleInfo i;
+            if (!GetFileInformationByHandle(h, out i)) return null;
+            return i.Serial.ToString() + ":" + (((ulong)i.IndexHigh << 32) | i.IndexLow).ToString();
+        } finally { CloseHandle(h); }
+    }
+}
+'@
+function Initialize-OoFs {   # once, at -Uninstall only (compiling the helper costs a second or two)
+    if ($script:OoFsReady -or $env:OS -ne 'Windows_NT') { return }
+    try {
+        Add-Type -ErrorAction Stop -TypeDefinition $script:OoFsSource
+        $script:OoFsReady = $true
+    } catch {
+        $script:OoFsReady = $false   # no identity or tag can be read: every reparse point but a symbolic link is kept
+    }
+}
+
+function Add-OoKept {
+    param([string] $Path, [string] $Why)
+    $script:OoKept.Add([pscustomobject]@{ Path = $Path; Why = $Why })
+}
+
+# 'link' (removed as a link), 'dir', 'file', or 'keep:<why>'.
+function Get-OoKind {
+    param([IO.FileSystemInfo] $Item)
+    try { $Item.Refresh(); $attr = $Item.Attributes } catch { return 'keep:unreadable' }
+    if ([int]$attr -eq -1) { return 'gone' }
+    if ($attr -band [IO.FileAttributes]::ReparsePoint) {
+        if ($script:OoFsReady) {
+            $tag = [OoFs]::Tag($Item.FullName)
+            if ($tag -lt 0) { return 'keep:unreadable' }
+            if ($tag -eq 2684354572) { return 'link' }   # IO_REPARSE_TAG_SYMLINK, 0xA000000C
+            if ($tag -band 536870912) { return 'keep:reparse_point' }   # the name-surrogate bit, 0x20000000
+            # not a name surrogate (a cloud placeholder, a deduplicated file): an ordinary entry
+        } else {
+            if ($Item.LinkType -eq 'SymbolicLink') { return 'link' }
+            return 'keep:unreadable'
+        }
+    }
+    if ($attr -band [IO.FileAttributes]::Directory) { return 'dir' }
+    return 'file'
+}
+
+function Get-OoIdent {
+    param([string] $Path)
+    if (-not $script:OoFsReady) { return 'unknown' }   # no identity to read: none is compared (stated)
+    return [OoFs]::Ident($Path)
+}
+
+# What the removal compares with later: 'absent', 'link', 'reparse' (kept), 'unreadable' or the entry's identity.
+function Get-OoAskId {
+    param([string] $Path)
+    try { $attr = [IO.File]::GetAttributes($Path) }
+    catch [IO.FileNotFoundException], [IO.DirectoryNotFoundException] { return 'absent' }
+    catch { return 'unreadable' }
+    $item = if ($attr -band [IO.FileAttributes]::Directory) { [IO.DirectoryInfo]::new($Path) } else { [IO.FileInfo]::new($Path) }
+    $kind = Get-OoKind $item
+    if ($kind -eq 'link') { return 'link' }
+    if ($kind -like 'keep:*') { return 'reparse' }   # a junction or mount point: kept whatever is asked
+    $id = Get-OoIdent $Path
+    if (-not $id) { return 'unreadable' }
+    return $id
+}
+
+function Remove-OoLink {
+    param([IO.FileSystemInfo] $Item)
+    if ($Item -is [IO.DirectoryInfo] -and $env:OS -eq 'Windows_NT') { [IO.Directory]::Delete($Item.FullName, $false) }
+    else { [IO.File]::Delete($Item.FullName) }
+}
+
+# Empties the folder $Dir; $Volume is the volume of the folder removed ('' when it cannot be read). $true when emptied.
+function Remove-OoTree {
+    param([string] $Dir, [string] $Volume)
+    $clean = $true
+    try { $entries = @(([IO.DirectoryInfo]::new($Dir)).EnumerateFileSystemInfos()) }
+    catch { Add-OoKept $Dir 'unenterable'; return $false }
+    foreach ($e in $entries) {
+        $kind = Get-OoKind $e
+        if ($kind -eq 'gone') { continue }
+        if ($kind -like 'keep:*') { Add-OoKept $e.FullName $kind.Substring(5); $clean = $false; continue }
+        try {
+            if ($kind -eq 'link') { Remove-OoLink $e; continue }
+            if ($kind -eq 'dir') {
+                if ($Volume) {
+                    $id = Get-OoIdent $e.FullName
+                    if (-not $id) { Add-OoKept $e.FullName 'unreadable'; $clean = $false; continue }
+                    if ($id -ne 'unknown' -and $id.Split(':')[0] -ne $Volume) { Add-OoKept $e.FullName 'other_device'; $clean = $false; continue }
+                }
+                # checked again just before it is listed: another entry under the name now is never entered
+                if ((Get-OoKind $e) -ne 'dir') { Add-OoKept $e.FullName 'changed_since_asked'; $clean = $false; continue }
+                if (Remove-OoTree $e.FullName $Volume) { [IO.Directory]::Delete($e.FullName, $false) } else { $clean = $false }
+                continue
+            }
+            if ($e.Attributes -band [IO.FileAttributes]::ReadOnly) {
+                $e.Attributes = $e.Attributes -band (-bnot [IO.FileAttributes]::ReadOnly)
+            }
+            [IO.File]::Delete($e.FullName)
+        } catch {
+            Add-OoKept $e.FullName 'could_not_remove'; $clean = $false
+        }
+    }
+    return $clean
+}
+
+# Removes $Path under the rule above; $true when it went. -OwnTop: the folder the operator chose to delete (the data
+# folder), whatever volume it is on; otherwise $Path itself is kept when it crosses from the folder holding it.
+# -Want: what Get-OoAskId read when the removal was offered.
+function Remove-OoBounded {
+    param([string] $Path, [switch] $OwnTop, [string] $Want = '')
+    try { $attr = [IO.File]::GetAttributes($Path) }
+    catch [IO.FileNotFoundException], [IO.DirectoryNotFoundException] { return $true }
+    catch { Add-OoKept $Path 'unreadable'; return $false }
+    $item = if ($attr -band [IO.FileAttributes]::Directory) { [IO.DirectoryInfo]::new($Path) } else { [IO.FileInfo]::new($Path) }
+    $kind = Get-OoKind $item
+    if ($kind -eq 'gone') { return $true }
+    if ($kind -eq 'link') {
+        if ($Want -and $Want -ne 'link') { Add-OoKept $Path 'changed_since_asked'; return $false }
+        try { Remove-OoLink $item; return $true } catch { Add-OoKept $Path 'could_not_remove'; return $false }
+    }
+    if ($Want -eq 'unreadable') { Add-OoKept $Path 'unreadable'; return $false }
+    if ($Want -eq 'absent' -or $Want -eq 'link') { Add-OoKept $Path 'changed_since_asked'; return $false }
+    if ($kind -like 'keep:*') { Add-OoKept $Path $kind.Substring(5); return $false }
+    $id = Get-OoIdent $Path
+    if (-not $id) { Add-OoKept $Path 'unreadable'; return $false }
+    if ($Want -and $id -ne $Want) { Add-OoKept $Path 'changed_since_asked'; return $false }
+    try {
+        if ($kind -eq 'file') { [IO.File]::Delete($Path); return $true }
+        $volume = if ($id -eq 'unknown') { '' } else { $id.Split(':')[0] }
+        if (-not $OwnTop -and $volume) {
+            $pid_ = Get-OoIdent ([IO.Path]::GetDirectoryName(([IO.Path]::GetFullPath($Path))))
+            if (-not $pid_) { Add-OoKept $Path 'unreadable'; return $false }
+            if ($pid_.Split(':')[0] -ne $volume) { Add-OoKept $Path 'other_device'; return $false }
+        }
+        if (Remove-OoTree $Path $volume) { [IO.Directory]::Delete($Path, $false) }
+    } catch {
+        Add-OoKept $Path 'could_not_remove'
+    }
+    try { [void][IO.File]::GetAttributes($Path); return $false } catch { return $true }
+}
+
+function Write-OoKept {
+    if ($script:OoKept.Count -eq 0) { return }
+    Write-Host ''
+    Write-Caution 'Kept, so that nothing on another volume or behind a link or junction is touched:'
+    foreach ($k in $script:OoKept) {
+        $why = switch ($k.Why) {
+            'other_device'        { 'on another volume' }
+            'reparse_point'       { 'a junction, mount point or other link: never entered' }
+            'unreadable'          { 'its identity could not be read' }
+            'unenterable'         { 'it could not be opened' }
+            'changed_since_asked' { 'another entry is there now than when you were asked' }
+            default               { 'could not be removed' }
+        }
+        Write-Caution "  $($k.Path)  ($why)"
+    }
+    Write-Caution 'The folders holding them were kept too. Delete them yourself if they are yours to delete.'
 }
 
 # --------------------------------------------------------------------------- #
@@ -609,14 +834,100 @@ if ($Path) {
 # --------------------------------------------------------------------------- #
 # --Uninstall
 # --------------------------------------------------------------------------- #
+# Row 1325: -Path may name any folder, and what is removed below is the app's only in the app's own folder: the installer's
+# scripts, the app's code and its project file together say it is one.
+function Test-OoAppFolder {
+    param([string] $Folder)
+    foreach ($f in @('install.ps1', 'install.sh', 'src/safety/uninstall.py', 'pyproject.toml')) {
+        if (-not (Test-Path -LiteralPath (Join-Path $Folder $f) -PathType Leaf)) { return $false }
+    }
+    return [bool](Select-String -LiteralPath (Join-Path $Folder 'pyproject.toml') -Pattern '^name = "open-omniscience"\s*$' -Quiet)
+}
+
+# Rows 1324, 1333: which folder holds the data, answered by the app's own Python before anything is removed
+# (src/safety/script_uninstall_data.py): state own | shared | link | missing | unresolved, path, why, and also (the other places that
+# may hold the app's data). No answer, or one that cannot be read, is "unresolved": nothing is deleted.
+function Get-OoDataFolder {
+    param([string] $Folder)
+    $none = [pscustomobject]@{ state = 'unresolved'; path = ''; why = "the app's own Python could not say"; also = @() }
+    $py = Join-Path $Folder '.venv\Scripts\python.exe'
+    $data = Join-Path $Folder 'data'
+    if (Test-Path -LiteralPath $data) { $none.also = @($data) }
+    if ($env:OO_DATA_DIR) { $none.also = @($none.also) + $env:OO_DATA_DIR }
+    $envFile = Join-Path $Folder 'oo.env'
+    if (Test-Path -LiteralPath $envFile) { $none.also = @($none.also) + "the folder named in $envFile, if it names one" }
+    if (-not (Test-Path -LiteralPath $py)) { return $none }
+    $old = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'   # Windows PowerShell turns a native stderr line into an error record
+    Push-Location -LiteralPath $Folder
+    try {
+        $global:LASTEXITCODE = 0
+        $out = @(& $py '-m' 'src.safety.script_uninstall_data' '--json' 2>$null)
+        if ($LASTEXITCODE -ne 0 -or $out.Count -lt 1) { return $none }
+        $got = $out[-1] | ConvertFrom-Json
+        if ($got.state -notin @('own', 'shared', 'link', 'missing', 'unresolved')) { return $none }
+        return $got
+    } catch {
+        return $none
+    } finally {
+        Pop-Location
+        $ErrorActionPreference = $old
+    }
+}
+
+function Write-OoDataFolder {   # where the data is and what this script will do about it, in words that claim no deletion
+    param($Data)
+    $where = $Data.path -replace '\p{Cc}', '?'   # for display: a character a terminal could act on is a "?"
+    switch ($Data.state) {
+        'own' {
+            Write-Caution "Your corpus, signing keys and settings are in: $where"
+            Write-Caution 'They are kept unless you type yes twice when asked at the end.'
+        }
+        'shared' {
+            Write-Caution "Your data is in $where, which this script never deletes: $($Data.why)."
+            Write-Caution "To remove only the app's files from it, stop here and use the uninstall inside the app, in Secure mode."
+        }
+        'link' {
+            Write-Caution "Your data folder $where is a link or junction. The uninstall never follows it:"
+            Write-Caution 'the folder it points to is kept; delete it yourself if you mean to.'
+        }
+        'missing' {
+            $why = if ($Data.why) { " ($($Data.why))" } else { '' }
+            Write-Caution "The data folder $where was not found$why. Nothing there will be deleted."
+            Write-Caution 'If it is on a drive that is not connected, your data is still on that drive.'
+        }
+        default { Write-Caution "Where your data is could not be worked out ($($Data.why)), so no data will be deleted." }
+    }
+    if (@($Data.also).Count -gt 0) {
+        Write-Caution 'These places may also hold data of the app. They are not deleted:'
+        foreach ($p in @($Data.also)) { Write-Host "        $($p -replace '\p{Cc}', '?')" }
+    }
+}
+
 if ($Uninstall) {
+    $target = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($target)
     Write-Step "Uninstalling from $target"
+    if (-not (Test-OoAppFolder $target)) {
+        Stop-WithError "$target is not a folder Open Omniscience was installed in. Nothing was removed." @(
+            'Give the folder that holds install.ps1 and the src folder with -Path.'
+        )
+    }
+    Initialize-OoFs
+    $data = Get-OoDataFolder $target
+    $dataWant = if ($data.state -eq 'own') { Get-OoAskId $data.path } else { 'absent' }   # which folder it is now, before any question
+    Write-OoDataFolder $data
+    if (-not (Confirm-Action -Question 'Remove the .venv and the shortcuts?' -DefaultYes $true)) {
+        Write-Ok 'Stopped. Nothing was removed.'
+        exit 0
+    }
     $venvPath = Join-Path $target '.venv'
-    if (Test-Path -LiteralPath $venvPath) {
-        Remove-Item -LiteralPath $venvPath -Recurse -Force
+    $venvWant = Get-OoAskId $venvPath
+    if ($venvWant -eq 'absent') {
+        Write-Note 'No .venv to remove.'
+    } elseif (Remove-OoBounded -Path $venvPath -Want $venvWant) {
         Write-Ok 'Removed .venv'
     } else {
-        Write-Note 'No .venv to remove.'
+        Write-Caution 'The .venv was not removed whole: what was kept is listed below.'
     }
     foreach ($lnk in (Get-ShortcutPaths)) {
         if (Test-Path -LiteralPath $lnk) {
@@ -624,29 +935,33 @@ if ($Uninstall) {
             Write-Ok "Removed shortcut $lnk"
         }
     }
-    # The bundled x64 interpreter lives outside the checkout, so removing the app
-    # folder never reclaims it. It is ours and nothing else uses it.
+    # The bundled x64 interpreter lives outside the checkout and any other copy of the app on this account uses the same one, so
+    # nothing here can show that it is this copy's to remove (row 1334): it is left, and named.
     $vendoredRoot = Get-VendoredRoot
-    if (Test-Path -LiteralPath $vendoredRoot) {
-        try {
-            Remove-Item -LiteralPath $vendoredRoot -Recurse -Force -ErrorAction Stop
-            Write-Ok "Removed the bundled interpreter at $vendoredRoot"
-        } catch {
-            Write-Caution "Could not remove $vendoredRoot -- $($_.Exception.Message)"
-        }
+    if ((Get-OoAskId $vendoredRoot) -ne 'absent') {
+        Write-Note "Left in place, because another copy of the app may use it: the Python the installer downloaded, at $vendoredRoot"
+        Write-Note 'If you have no other copy of the app, you can delete that folder yourself.'
     }
-    $dataPath = Join-Path $target 'data'
-    if (Test-Path -LiteralPath $dataPath) {
+    if ($data.state -eq 'own' -and $dataWant -notin @('absent', 'link', 'reparse')) {
+        $shown = $data.path -replace '\p{Cc}', '?'
         Write-Host ''
-        Write-Caution "Your corpus, signing keys and settings are in: $dataPath"
+        Write-Caution "Your corpus, signing keys and settings are in: $shown"
         Write-Caution 'Deleting it is IRREVERSIBLE and there is no passphrase recovery.'
-        if (Confirm-Action -Question 'Delete that data folder too?' -DefaultYes $false) {
-            Remove-Item -LiteralPath $dataPath -Recurse -Force
-            Write-Ok 'Data deleted.'
+        if ((Confirm-DataDeletion 'Delete that data folder too?') -and
+            (Confirm-DataDeletion "Are you sure? Permanently delete $shown ?")) {
+            if (Remove-OoBounded -Path $data.path -OwnTop -Want $dataWant) {
+                Write-Ok "Data deleted: $shown"
+            } else {
+                Write-Caution 'The data folder was not deleted whole: what was kept is listed below.'
+            }
         } else {
-            Write-Ok "Data kept at $dataPath"
+            Write-Ok "Data kept at $shown"
+            if ($Yes) { Write-Note '-Yes never deletes data. Run -Uninstall without it to be asked, or delete the folder yourself.' }
         }
+    } else {
+        Write-Caution 'No data was deleted. See above for where it is.'
     }
+    Write-OoKept
     Write-Host ''
     Write-Host 'Uninstalled. The source checkout itself was left in place.' -ForegroundColor Green
     exit 0
@@ -911,6 +1226,10 @@ if (-not (Test-Path -LiteralPath $venvPython)) {
 # 5. Dependencies
 # --------------------------------------------------------------------------- #
 Push-Location -LiteralPath $target
+# pip sends each host it contacts a login saved for it in .netrc or _netrc. This installer sends none: a package mirror that needs a
+# login takes it from its address in your own pip settings. Put back below, since `irm | iex` runs in your own window.
+$savedNetrc = $env:NETRC
+$env:NETRC = 'nul'
 try {
     Write-Step 'Upgrading pip'
     Invoke-Native -File $venvPython -Arguments @(
@@ -942,6 +1261,7 @@ try {
     } else {
         $installedExtras = $requested
     }
+    $env:NETRC = $savedNetrc
     Write-Ok "Installed (extras: $installedExtras)"
 
     # ----------------------------------------------------------------------- #
@@ -961,6 +1281,7 @@ try {
     if ($null -eq $routeLine) { $routeLine = '?' }
     Write-Ok "App imports cleanly ($($routeLine.ToString().Trim()) routes)"
 } finally {
+    $env:NETRC = $savedNetrc
     Pop-Location
 }
 

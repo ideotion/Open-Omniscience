@@ -8,11 +8,15 @@
   "accept_btn": "Aceitar e continuar",
   "decline_btn": "Recusar",
   "download_btn": "Descarregar os documentos",
-  "decline_warn": "Recusar irá DESINSTALAR a aplicação e apagar permanentemente todos os seus ficheiros e dados neste computador. Esta ação é irreversível. (Poderá sempre reinstalá-la mais tarde.)",
+  "decline_warn": "Recusar irá DESINSTALAR a aplicação: ela remove os seus próprios ficheiros neste computador (o seu ambiente virtual, os seus atalhos de ambiente de trabalho e a sua pasta de instalação) e sobrescreve e apaga os seus dados e chaves, onde quer que estejam. O que ela mantém (uma pasta que não é da aplicação, ou outro disco ou ponto de montagem encontrado dentro de uma pasta que ela remove) é indicado quando a desinstalação começa, e o registo de desinstalação da sua pasta pessoal anota o que ela removeu. Se instalou a aplicação com pip, remova o próprio programa com pip uninstall open-omniscience. Esta ação é irreversível. (Poderá sempre reinstalá-la mais tarde.)",
   "decline_type": "Para confirmar, escreva UNINSTALL:",
-  "decline_confirm_btn": "Desinstalar e apagar tudo",
+  "decline_confirm_btn": "Desinstalar e apagar os dados da aplicação",
   "decline_cancel_btn": "Cancelar",
   "uninstalling": "A desinstalar — a aplicação está a encerrar e os seus ficheiros estão a ser removidos. Pode fechar esta janela.",
   "error": "Não foi possível carregar os documentos jurídicos.",
-  "decline_refused": "O aplicativo recusou desinstalar a partir desta solicitação: ele só aceita isso a partir da sua própria página de primeira execução. Recarregue esta página e tente de novo."
+  "decline_refused": "O aplicativo recusou desinstalar a partir desta solicitação: ele só aceita isso a partir da sua própria página de primeira execução. Recarregue esta página e tente de novo.",
+  "update_heading": "Os documentos jurídicos mudaram",
+  "update_what": "O que mudou: a política de privacidade e as menções legais indicam agora que sítios a aplicação contacta depois de o utilizador aceitar ficar online, e o que lhes envia; a versão 1.0 referia apenas as suas próprias fontes.",
+  "update_same": "A forma como a aplicação se liga não mudou e as suas escolhas de rede mantêm-se. Escolha “Agora não” para abrir a aplicação sem aceitar; ela voltará a perguntar no próximo arranque.",
+  "update_later_btn": "Agora não"
 }

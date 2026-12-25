@@ -757,6 +757,7 @@ def observe_producers(session) -> list[ProducerOutcome]:
         _release_transaction,
         _wal_guard,
     )
+    from src.briefing.typed_text import without_typed_text
 
     entries = list(_REGISTRY)
     # Execution order is NOT registration order: a producer known to spend a whole statement budget when the rollup
@@ -814,7 +815,8 @@ def observe_producers(session) -> list[ProducerOutcome]:
             )
             _release_transaction(session)
             continue
-        cards = [c for c in produced if isinstance(c, Card)]
+        # row 1234: here, before any part of the report reads a card, so no part of it can carry a watch's name or query
+        cards = [without_typed_text(c) for c in produced if isinstance(c, Card)]
         done[idx] = ProducerOutcome(
             name=name,
             outcome="ok" if cards else "no-signal",

@@ -30,19 +30,26 @@ from src.ingest import (
     DEFAULT_USER_AGENT,
     BlockedTarget,
     EthicalFetcher,
+    NoSavedLoginSession,
     _register_fetcher_session,
     kill_switch_active,
 )
 from src.ingest.fetch_verdict import KILL_SWITCH_REFUSAL
-from src.ingest.ssrf_guard import BlockedConnectTarget, connect_scope
+from src.ingest.ssrf_guard import (
+    BlockedConnectTarget,
+    connect_scope,
+    names_at_proxy,
+    refuse_local_through_proxy,
+)
 from src.monitoring.secret_scrub import record_text
+from src.safety import proxy_address
 from src.safety.settings import GENERIC_USER_AGENT, SafetySettings, load_settings
 from src.safety.transport_watch import TransportStopped, TransportWatch, current_run  # noqa: F401 - TransportStopped re-exported for the downloads
 
 # The SOCKS proxy schemes requests[socks]/PySocks understand. Shared by the
 # stream-isolation helper below and the C10 (2026-07-24 throughput brief)
 # operator-run proxy POOL -- both need "is this actually a SOCKS proxy".
-SOCKS_SCHEMES = ("socks5", "socks5h", "socks4", "socks4a")
+SOCKS_SCHEMES = proxy_address.SOCKS_SCHEMES
 
 
 def is_socks_proxy(proxy_url: str | None) -> bool:
@@ -79,6 +86,11 @@ class TransportUnavailable(requests.exceptions.ConnectionError):
 NO_PROXY_REFUSAL = (
     "protected fetch mode is on but no proxy is configured, so this request was refused "
     "instead of being sent directly (a lane never downgrades Tor -> clearnet)"
+)
+#: How the refusal of a proxy address that cannot be used begins; the reason (``proxy_address.PROBLEMS``) follows. No address is quoted.
+BAD_PROXY_REFUSAL = (
+    "protected fetch mode is on but the proxy address cannot be used, so this request was refused "
+    "instead of being sent directly."
 )
 
 
@@ -316,8 +328,8 @@ def _proxy_used(url: str, proxies: object) -> dict[str, str] | None:
     return {"selected": chosen} if chosen else None
 
 
-class GuardedSession(requests.Session):
-    """A ``requests.Session`` that consults the global kill switch on EVERY verb.
+class GuardedSession(NoSavedLoginSession):
+    """A ``requests.Session`` (one that sends no saved login, row 1534) that consults the global kill switch on EVERY verb.
 
     The non-EthicalFetcher network paths (Wikipedia dumps, the MediaWiki API
     client, ORES, the gated DuckDuckGo discovery) historically built their own
@@ -369,6 +381,14 @@ class GuardedSession(requests.Session):
     #: redirect hop and every chunk of every body, so a download that started direct does not go on direct once protected mode is
     #: switched on, and nothing goes on once the settings cannot be read. ``None`` on a session built without a snapshot.
     transport_watch: TransportWatch | None = None
+
+    def rebuild_proxies(self, prepared_request, proxies):
+        """The library's, called for each redirect hop: its ``Proxy-Authorization`` header stays only where an HTTP proxy reads it."""
+        rebuilt = super().rebuild_proxies(prepared_request, proxies)
+        used = requests.utils.select_proxy(prepared_request.url, rebuilt) or ""
+        if not used.lower().startswith(("http://", "https://")):
+            prepared_request.headers.pop("Proxy-Authorization", None)
+        return rebuilt
 
     def request(self, method, url, *args, **kwargs) -> requests.Response:  # type: ignore[override]
         # NOTE for anyone writing a test here: this reads the MODULE-LEVEL
@@ -431,6 +451,9 @@ class GuardedSession(requests.Session):
 
         ensure_connect_guard_installed()
         try:
+            if self.proxy_pool or self.transport_proxy:
+                # Protected mode: the proxy looks the name up, so the host's TEXT is what can be refused here (row 1327).
+                refuse_local_through_proxy(urlparse(request.url or "").hostname or "")
             with connect_scope(enabled=True, proxies=_proxy_used(request.url or "", kwargs.get("proxies")), prechecked=False):
                 return super().send(request, **kwargs)
         except BlockedConnectTarget as exc:
@@ -499,8 +522,8 @@ _ISOLATION_KEY = secrets.token_bytes(32)
 def _isolation_credential(token: str) -> str:
     """The SOCKS username (and password) that names ``token``'s Tor circuit: distinct tokens, distinct credentials.
 
-    A short token made only of ``[A-Za-z0-9_.-]`` is used as written, as before: a host key (which a ``socks5h`` proxy is told
-    anyway; a ``socks5`` or ``socks4`` one is told the address instead, and learns the name from this credential), or a fixed
+    A short token made only of ``[A-Za-z0-9_.-]`` is used as written, as before: a host key (which the proxy is told
+    anyway: in protected mode it looks the name up, row 1327), or a fixed
     label such as ``dl-1``. Any other token (a URL, a segment's ``url#seg-a-b``, a host key with a port or
     an IPv6 bracket, a Unicode name, anything longer than 32 characters) is named by ``oo.`` and the first 32 hex digits of an
     HMAC-SHA256 of the WHOLE token under :data:`_ISOLATION_KEY`: 128 bits, and 35 characters, so it can never equal an
@@ -555,13 +578,14 @@ def _with_stream_isolation(proxy_url: str, token: str | None) -> str:
 
 
 def validate_socks_pool(proxies: list[str]) -> None:
-    """Raise ``ValueError`` naming the first non-SOCKS entry -- never silently
-    drop or partially apply a pool with a bad member (transport honesty)."""
-    for p in proxies:
-        if not is_socks_proxy(p):
-            raise ValueError(
-                f"proxy pool entry is not a SOCKS proxy (refused, no downgrade): {p!r}"
-            )
+    """Raise ``ValueError`` naming by its place the first entry that is not SOCKS or cannot be used -- never silently
+    drop or partially apply a pool with a bad member (transport honesty). The entry itself is
+    never quoted: it can hold a password."""
+    for n, p in enumerate(proxies, 1):
+        why = proxy_address.problem_text(p) if is_socks_proxy(p) else ""
+        if why is not None:
+            what = f"cannot be used (refused, no downgrade). {why}" if why else "is not a SOCKS proxy (refused, no downgrade)"
+            raise ValueError(f"proxy pool entry {n} {what}")
 
 
 def shard_host_to_proxy(host: str, proxies: list[str]) -> str:
@@ -597,6 +621,9 @@ def _protected_transport(settings: SafetySettings) -> tuple[str | None, tuple[st
     else a refusal. A pool with a non-SOCKS member is refused WHOLE, as ``save_settings``
     refuses to store one: "all-Tor or refused", never a per-host downgrade.
 
+    Every address comes back spelled so that the PROXY looks site names up
+    (``names_at_proxy``, row 1327): protected mode never does it on this computer.
+
     Before 2026-09-25 ``guarded_session`` read ``http_proxy`` alone, so protected mode with
     only a pool -- a configuration ``save_settings`` accepts -- sent every session this
     module builds (the MediaWiki API and its stream, dumps, ORES, OSM downloads, official
@@ -613,10 +640,26 @@ def _protected_transport(settings: SafetySettings) -> tuple[str | None, tuple[st
             validate_socks_pool(list(pool))
         except ValueError as exc:
             return None, (), record_text(exc)
-        return None, pool, None
+        return None, tuple(names_at_proxy(p) for p in pool), None
     if settings.http_proxy:
-        return settings.http_proxy, (), None
+        why = proxy_address.problem_text(settings.http_proxy)
+        if why:
+            return None, (), f"{BAD_PROXY_REFUSAL} {why}"
+        return names_at_proxy(settings.http_proxy), (), None
     return None, (), NO_PROXY_REFUSAL
+
+
+def proxies_in_use(settings: SafetySettings) -> list[str]:
+    """The proxy addresses protected mode sends through, spelled as they are used and without any user name or password: what the
+    Settings page shows beside the address the user typed. Empty when no proxy is used (transparent mode, or a refusal)."""
+    if not settings.is_protected:
+        return []
+    single, pool, _refusal = _protected_transport(settings)
+    out = []
+    for address in pool or ((single,) if single else ()):
+        scheme, sep, rest = address.partition("://")
+        out.append(f"{scheme}{sep}{rest.rpartition('@')[2]}" if sep else address.rpartition("@")[2])
+    return out
 
 
 def transport_summary(settings: SafetySettings) -> dict[str, Any]:
@@ -632,9 +675,8 @@ def transport_summary(settings: SafetySettings) -> dict[str, Any]:
     configured" in transparent mode, where that proxy is ignored.
 
     The token carries no address of its own. A refusal's ``reason`` is a CODE
-    (``no-proxy``, or ``pool-not-socks`` for a pool refused whole), never the refusal's
-    text: that text comes from an exception and quotes the stored entry it refused, and
-    the popup draws its own translated sentence for each kind anyway.
+    (``no-proxy``, ``bad-address`` for one that cannot be used, or ``pool-not-socks`` for a pool
+    refused whole), never the refusal's text: the popup draws its own translated sentence for each kind.
     """
     if getattr(settings, "read_failed", False):
         return {"kind": "unknown", "reason": "unreadable"}  # the UI's own "settings could not be read" line
@@ -642,7 +684,8 @@ def transport_summary(settings: SafetySettings) -> dict[str, Any]:
         return {"kind": "direct"}
     _single, pool, refusal = _protected_transport(settings)
     if refusal is not None:
-        out: dict[str, Any] = {"kind": "refused", "reason": "no-proxy" if refusal == NO_PROXY_REFUSAL else "pool-not-socks"}
+        reason = "no-proxy" if refusal == NO_PROXY_REFUSAL else "bad-address" if refusal.startswith(BAD_PROXY_REFUSAL) else "pool-not-socks"
+        out: dict[str, Any] = {"kind": "refused", "reason": reason}
     elif pool:
         out = {"kind": "pool", "members": len(pool)}
     else:
@@ -796,7 +839,13 @@ def _fetcher_for(s: SafetySettings, **overrides) -> EthicalFetcher:
     if os.getenv("OO_FETCH_BODY_DEADLINE"):
         params["body_deadline_s"] = float(os.environ["OO_FETCH_BODY_DEADLINE"])
     params.update(overrides)
-    return EthicalFetcher(**params)
+    fetcher = EthicalFetcher(**params)
+    # Row 1349: the fetch mode it was built under, checked as it goes; inside a download run, the run's ONE watch (as ``_session_for``)
+    run = current_run()
+    if run is not None:
+        run.bind(s)
+    fetcher.transport_watch = run or TransportWatch.for_settings(s)
+    return fetcher
 
 
 # --------------------------------------------------------------------------- #
@@ -897,8 +946,10 @@ def following_fetcher(owner: str) -> EthicalFetcher:
     with _FOLLOWING_LOCK:
         held = _FOLLOWING.get(owner)
         if getattr(s, "read_failed", False) and held is not None:
-            return held[1]  # the setting could not be read: keep the transport this was built with, never a direct one
-        if held is None or held[0] != key:
+            held[1].transport_watch.bind(s)  # the setting could not be read: this fetcher refuses from now on, whatever it was built with (row 1349)
+            return held[1]
+        if held is None or held[0] != key or (held[1].transport_watch.latched and not getattr(s, "store_unreadable", False)):
+            # Once stopped it never goes on; when the settings read again, a fresh one is built under them (as ``following_session``).
             held = (key, _fetcher_for(s))
             _FOLLOWING[owner] = held
         return held[1]

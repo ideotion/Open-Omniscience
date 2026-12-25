@@ -534,10 +534,10 @@ async function test(name, fn) { await fn(); n++; console.log("ok  - " + name); }
     OPENED.length = 0;
     I18N.cur = "fr";
     M.bulletinOpenFile("20260926-OOS-weekly.json");
-    assert.strictEqual(OPENED[0], "/api/bulletin/editions/20260926-OOS-weekly.json/render?lang=fr&fmt=html");
+    assert.strictEqual(OPENED[0], "/api/bulletin/editions/20260926-OOS-weekly.json/render?lang=fr&fmt=html&ask_links=true");
     I18N.cur = "en";
     M.bulletinOpenFile("x.json");
-    assert.strictEqual(OPENED[1], "/api/bulletin/editions/x.json/render?fmt=html", "English is the server default");
+    assert.strictEqual(OPENED[1], "/api/bulletin/editions/x.json/render?fmt=html&ask_links=true", "English is the server default");
     I18N.cur = "fr";
   });
 

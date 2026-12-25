@@ -101,6 +101,9 @@
   "observed {when}": "observé le {when}",
   "{n} bytes changed": "{n} octets modifiés",
   "flagged as large": "signalé comme important",
+  "reordered; order not compared": "réordonné ; ordre non comparé",
+  "{n} ({flagged} flagged as large, {reordered} with lines only moved or reordered)": "{n} ({flagged} signalées comme importantes, {reordered} aux lignes seulement déplacées ou réordonnées)",
+  "lines moved; none added or removed": "lignes déplacées ; aucune ajoutée ni supprimée",
   "Which documents changed": "Quels documents ont changé",
   "Law revisions": "Révisions législatives",
   "Wikipedia revisions": "Révisions Wikipédia",
@@ -405,5 +408,8 @@
 
   "Among this country's places with metadata (objects kept as 'poi' by the OSM lane), the count carrying each tag. A tag counts when it, or its contact:* twin (contact:website, contact:email, contact:phone), has a non-empty value. The four keys are counted separately and never combined.": "Parmi les lieux de ce pays dotés de métadonnées (objets conservés comme « poi » par la voie OSM), le nombre portant chaque balise. Une balise compte lorsqu’elle, ou sa jumelle contact:* (contact:website, contact:email, contact:phone), a une valeur non vide. Les quatre clés sont comptées séparément et jamais combinées.",
 
-  "A missing tag means OpenStreetMap does not record it, not that the place lacks it. Completeness varies with how actively a region is mapped. The figures describe the extract at its vintage.": "Une balise absente signifie qu’OpenStreetMap ne l’enregistre pas, non que le lieu en soit dépourvu. La complétude varie selon l’activité de cartographie d’une région. Les chiffres décrivent l’extrait à la date de son millésime."
+  "A missing tag means OpenStreetMap does not record it, not that the place lacks it. Completeness varies with how actively a region is mapped. The figures describe the extract at its vintage.": "Une balise absente signifie qu’OpenStreetMap ne l’enregistre pas, non que le lieu en soit dépourvu. La complétude varie selon l’activité de cartographie d’une région. Les chiffres décrivent l’extrait à la date de son millésime.",
+
+  "Built with the earlier near-identical text method, which could join articles that share only a passage and miss real copies. The text is kept as it was saved: check the sources.": "Établi avec l'ancienne méthode de détection des textes quasi identiques, qui pouvait réunir des articles ne partageant qu'un passage et manquer de vraies copies. Le texte est conservé tel qu'il a été enregistré : vérifiez les sources.",
+  "The host it names as shared was one source's own website.": "L'hôte présenté comme partagé était le site web propre à l'une des sources."
 }

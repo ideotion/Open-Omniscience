@@ -41,8 +41,8 @@ def test_the_resolver_behaviour_is_executed():
 
 def test_the_analysis_window_passes_the_corpus_not_just_its_query():
     """``anQuery()`` cannot carry an id set; ``anParams()`` is the one that can."""
-    assert 'data-on-click="exportMethods(anParams())"' in _HTML
-    assert 'data-on-click="exportEvidence(anParams())"' in _HTML
+    assert 'data-on-click="exportMethods(anExportParams())"' in _HTML
+    assert 'data-on-click="exportEvidence(anExportParams())"' in _HTML
     assert 'data-on-click="exportMethods(anQuery())"' not in _HTML, (
         "anQuery() is empty for a Lead / facet / card corpus, which is precisely when "
         "a Methods appendix is worth exporting"

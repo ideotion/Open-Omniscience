@@ -46,6 +46,7 @@ import time
 from pathlib import Path
 
 from src import pid_probe
+from src.safety import python_envs
 
 _LOG = logging.getLogger(__name__)
 
@@ -324,7 +325,7 @@ DIRF = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0
 def _mount_points():
     out = set()
     try:
-        with open("/proc/self/mountinfo", encoding="utf-8", errors="surrogateescape") as f_:
+        with open("/proc/self/mountinfo", encoding="utf-8", errors="surrogateescape", newline="\n") as f_:
             for ln in f_:
                 parts_ = ln.split(" ")
                 if len(parts_) > 4:
@@ -1087,8 +1088,11 @@ def roots():
     except FileNotFoundError: tops = []
     except OSError as e: unlisted(e); tops = []
     return app_keys(os.path.join(wd, "keys")) + hf_tokens() + tops + shaped_roots()   # R807 (3): in shared scope too, exact names only, never a suffix
+store_was_there = os.path.isdir(plan.get("wipe_store_dir") or "")   # row 1391: before a data folder it may be in goes whole
 if wd and not os.path.isdir(wd) and there(wd):
     rec("could not check the data folder %s: THE ERASE MAY BE INCOMPLETE" % tok(wd))   # there, but not a folder it can look at
+elif wd and not os.path.isdir(wd):   # row 1391: it was there when the uninstall was asked for; never passed over in silence
+    rec("the data folder %s was not there when the erase ran: nothing in it was overwritten or removed; THE ERASE MAY BE INCOMPLETE" % tok(wd))
 if kstate == "unlisted":
     unlisted(OSError(13, "could not list the keys folder", os.path.join(wd, "keys")))
 if wd and os.path.isdir(wd) and planned_elsewhere(wd):
@@ -1413,7 +1417,9 @@ elif wd and os.path.isdir(wd):
 # the plan when it actually differs from wd -- head-wipe the two known files there (never
 # rmtree an externally-configured directory we don't otherwise own).
 sd = plan.get("wipe_store_dir")
-if sd and os.path.isdir(sd) and planned_elsewhere(sd):
+if sd and not store_was_there:   # row 1391
+    rec("the columnar store's folder %s was not there when the erase ran: nothing in it was overwritten or removed; THE ERASE MAY BE INCOMPLETE" % tok(sd))
+elif sd and os.path.isdir(sd) and planned_elsewhere(sd):
     say_changed(sd)
 elif sd and os.path.isdir(sd):
     sd_wiped = sd_failed = sd_linked = sd_elsewhere = sd_keyed = sd_parent = sd_gone = 0; sd_nonreg = {"link": 0, "other": 0}
@@ -1537,7 +1543,8 @@ def remove_around(af_real, af_id, keep_ids, cnt):   # empties the app folder by 
 # Row 1288: a second check here, as the plan's own (app_folder_refusal): a Python packages folder, a folder holding installed
 # packages' .dist-info, a root, a folder holding the home folder, one without the app's install.sh, src/safety/uninstall.py and
 # pyproject.toml naming open-omniscience, or a folder that is not the one planned (by identity) is never removed, whatever the
-# plan says.
+# plan says. Row 1302 (R1145): nor is one holding a Python environment other than the app's own (the folders the plan names).
+__PYTHON_ENVS__
 def _app_folder_ok(path):
     try:
         real = os.path.realpath(path); home = os.path.realpath(os.path.expanduser("~")).casefold()
@@ -1557,14 +1564,19 @@ def _app_folder_ok(path):
         st = os.lstat(real)
         if not want or [st.st_dev, st.st_ino] != [int(want[0]), int(want[1])]:
             return False
-        return True
+        own = set()
+        for p, d, i in plan.get("app_env_skip") or ():  # one gone since (its number may be another folder's by now) skips nothing
+            if os.path.isdir(p) and (os.stat(p).st_dev, os.stat(p).st_ino) == (int(d), int(i)):
+                own.add((int(d), int(i)))
+        return python_environment_in(real, own, boundary) is None
     except Exception:
         return False
 if af and _app_folder_ok(af):
     af = os.path.realpath(af)  # from here the folder checked, by its resolved place, not the spelling handed over
 elif af:
     rec("app folder KEPT %s: it is not positively the folder planned as the app's own install folder (a Python packages "
-        "folder, a root, your home folder, another folder now at that place, or not the app's own install files), so it was "
+        "folder, a root, your home folder, another folder now at that place, or not the app's own install files), or it holds a "
+        "Python environment other than its own .venv, so it was "
         "not removed" % tok(af))
     af = None
 if af and os.path.isdir(af):
@@ -1640,8 +1652,10 @@ write_log()
 # process cannot import src. Its old inline os.kill(pid, 0) was TerminateProcess on Windows: it killed the server it waited for.
 try:
     _WATCHER_SRC = _WATCHER_SRC.replace("__PID_PROBE__\n", textwrap.dedent(inspect.getsource(pid_probe.pid_alive)), 1)
+    # row 1302: and looks for another Python environment in the app folder with the plan's own function
+    _WATCHER_SRC = _WATCHER_SRC.replace("__PYTHON_ENVS__\n", textwrap.dedent(inspect.getsource(python_envs.python_environment_in)), 1)
 except (OSError, TypeError) as _exc:  # an install without the .py sources: the module still imports, and _default_spawn refuses
-    _LOG.warning("uninstall: the liveness probe's source could not be read (%s); the uninstall watcher cannot be started", type(_exc).__name__)
+    _LOG.warning("uninstall: the watcher's shared sources could not be read (%s); the uninstall watcher cannot be started", type(_exc).__name__)
 
 
 
@@ -1679,6 +1693,33 @@ def _launcher_paths() -> list[Path]:
     return out
 
 
+def _other_data_folders(data: str | None) -> list[str]:
+    """The recorded and the default data folder that are not ``data`` and hold a library, keys or another store of the app, and the
+    folders of a database or columnar store that ``oo.env`` names and this start did not use. Each once, and never ``data``."""
+    from src.launch_env import same_folder
+    from src.paths import LAUNCH
+    from src.safety.data_scope import stores_in
+
+    found = [f for f in (LAUNCH.recorded, LAUNCH.default) if f is not None and f.is_dir() and stores_in(f) != []]
+    found += [p if p.is_dir() else p.parent for _name, p in LAUNCH.elsewhere if p.exists()]
+    out: list[str] = []
+    for f in found:
+        if not any(same_folder(f, seen) for seen in [*out, *([data] if data else [])]):
+            out.append(str(f))
+    return out
+
+
+def _open_database_folder() -> str | None:
+    """The folder of the library in use (``DATABASE_URL`` can put it outside the data folder); None when that cannot be told."""
+    try:
+        from src.api.unlock import main_db_path
+
+        db = main_db_path()
+        return str(db.resolve().parent) if db is not None and db.exists() else None
+    except Exception:  # noqa: BLE001 - as for the data folder above: the plan is still made
+        return None
+
+
 def _mode_label(*, remove_folder: bool, wipe_data: bool) -> str:
     if wipe_data and remove_folder:
         return "secure"
@@ -1696,11 +1737,6 @@ def plan_uninstall(src_dir: Path | None = None, *, remove_folder: bool = False,
     ``remove_folder``/``wipe_data`` widen the plan beyond the always-removed venv +
     launchers. The data dir is reported for honesty whether or not it is wiped."""
     root = Path(src_dir) if src_dir else repo_root()
-    # Row 1288: the venv inside it, and the folder itself, go only when ``root`` is positively the app's own install folder.
-    root_refused = app_folder_refusal(root)
-    venv = root / ".venv"
-    # the venv goes when the folder holds the app's install files and is not a packages folder, the home folder or a root
-    venv_ok = _is_real_venv(str(venv)) and root_refused not in ("python_packages", "installed_packages", "home", "root") and _has_app_files(root)
     launchers = [p for p in _launcher_paths() if p.exists()]
     erased_earlier = False
     try:
@@ -1726,6 +1762,15 @@ def plan_uninstall(src_dir: Path | None = None, *, remove_folder: bool = False,
             store = s
     except Exception:  # pragma: no cover - columnar extra may be absent
         store = None
+    # Row 1288: the venv inside it, and the folder itself, go only when ``root`` is positively the app's own install folder.
+    # Row 1302: the data folder and the store are not looked into for environments (the app's own vLLM one lives in the data
+    # folder): what happens to them is their own choice, whether or not the app folder goes.
+    app_env_skip = _app_env_skip(root, [data, store])
+    skip_idents = {(d, i) for _p, d, i in app_env_skip}
+    root_refused = app_folder_refusal(root, skip=skip_idents, environments=remove_folder)
+    venv = root / ".venv"
+    # the venv goes when the folder holds the app's install files and is not a packages folder, the home folder or a root
+    venv_ok = _is_real_venv(str(venv)) and root_refused not in ("python_packages", "installed_packages", "home", "root") and _has_app_files(root)
     install_script = root / "install.sh"
     # Row 1288 (coordinator ruling 12-23): the folder goes only when it is positively the app's own install. On a wheel or pip
     # install ``root`` is the Python packages folder (site-packages), shared with every other program installed there: never removed.
@@ -1752,11 +1797,16 @@ def plan_uninstall(src_dir: Path | None = None, *, remove_folder: bool = False,
     removable = bool(
         venv_ok or launchers or (app_folder and root.exists()) or wipe_data_dir
     )
+    if not removable and root_refused is None:  # nothing goes in any mode: never "delete it manually" of a folder holding one
+        root_refused = app_folder_refusal(root, skip=skip_idents)
     # Row 524 (R867): what is kept inside the app folder (a source checkout keeps its data in <repo>/data): named in the preview
     # before the user confirms, and never removed with the folder.
     # A wiped folder is named too when the wipe leaves the folder itself: the store's (only its four files are wiped) and a broad
     # data folder's (only the app's own names go, R711). With no folder handles here the app folder is kept whole (R867 (c)).
     kept_inside: list[dict] = []
+    # Another data folder of this install inside the one that is wiped whole goes with it: named before anyone confirms.
+    also_wiped = [o for o in _other_data_folders(data) if wipe_data_dir and not (data_scope and data_scope.get("broad"))
+                  and _inside(o, wipe_data_dir)]
     if app_folder:
         broad = bool(data_scope and data_scope.get("broad"))
         # the store's folder stays after its wipe, unless it is inside a data folder that is wiped whole with everything in it
@@ -1765,7 +1815,16 @@ def plan_uninstall(src_dir: Path | None = None, *, remove_folder: bool = False,
                                       ("store", store, wipe_store_dir, not store_goes)):
             if p and Path(p).is_dir() and (not wiped or stays) and _inside(p, app_folder):
                 kept_inside.append({"what": what, "path": p, "wiped": bool(wiped)})
-    app_folder_kept = bool(kept_inside) and not _folder_handles()
+        # this install's other data folder (src/launch_env.py): not the one in use, and as precious; kept, and named, in every mode
+        for other in _other_data_folders(data):
+            if other not in also_wiped and _inside(other, app_folder) and other not in [k["path"] for k in kept_inside]:
+                kept_inside.append({"what": "data", "path": other, "wiped": False})
+        # the library in use, when it is neither in the data folder nor wiped: "your data is kept" is said of it too
+        used = None if wipe_data else _open_database_folder()
+        if used and _inside(used, app_folder) and not any(_inside(used, k["path"]) for k in kept_inside):
+            kept_inside.append({"what": "data", "path": used, "wiped": False})
+    # kept whole too when what is kept is the app folder itself: nothing can then be deleted around it
+    app_folder_kept = bool(kept_inside) and (not _folder_handles() or any(_inside(str(app_folder), k["path"]) for k in kept_inside))
     folder_goes = bool(app_folder) and not app_folder_kept
     venv_link = _venv_link(venv, root, folder_goes, [k["path"] for k in kept_inside])
     # Row 1289 (R1135): what the removal will keep because it never crosses a device boundary, looked for now so the preview names
@@ -1809,12 +1868,14 @@ def plan_uninstall(src_dir: Path | None = None, *, remove_folder: bool = False,
         "install_script": str(install_script) if install_script.exists() else None,
         "remove_folder": remove_folder,
         "app_folder": app_folder,               # the folder removed in full/secure
+        "app_env_skip": app_env_skip if app_folder else [],   # row 1302: the watcher's own look skips them
         "app_folder_ident": app_folder_ident,   # row 1288: [st_dev, st_ino] of the folder planned, checked by the watcher
         # row 1288: why the folder asked for is kept (``APP_FOLDER_REFUSALS``), with its path; None when it goes or was not asked for
         "app_folder_refused": {"path": str(root), "why": app_folder_refused} if app_folder_refused else None,
         # row 1288: why the app's folder would be kept, in every mode (said when nothing goes, never "delete it manually")
         "install_refused": {"path": str(root), "why": root_refused} if root_refused else None,
         "wipe_data": wipe_data,
+        "also_wiped": also_wiped,               # this install's other data folder, when it is inside the one wiped whole
         "wipe_data_dir": wipe_data_dir,         # the data dir wiped in secure
         # R802: the data was erased by a wipe earlier in this process and its folder is gone: never "kept", never made again.
         "data_erased_earlier": bool(erased_earlier and not data_exists),
@@ -1842,15 +1903,16 @@ _BOUNDARY_MAX_SECONDS = 2.0
 def _mount_points() -> set[str]:
     """Row 1289: the system's mount points from /proc/self/mountinfo (none where it is not there); a mount of the same disk shows no
     other device, so it is found here only."""
-    out: set[str] = set()
     try:
-        with open("/proc/self/mountinfo", encoding="utf-8", errors="surrogateescape") as f:
-            for line in f:
-                parts = line.split(" ")
-                if len(parts) > 4:
-                    out.add(re.sub(r"\\([0-7]{3})", lambda m: chr(int(m.group(1), 8)), parts[4]))
+        with open("/proc/self/mountinfo", encoding="utf-8", errors="surrogateescape", newline="\n") as f:
+            text = f.read()
     except OSError:
-        pass
+        return set()
+    out: set[str] = set()
+    for line in text.split("\n"):
+        parts = line.split(" ")
+        if len(parts) > 4:
+            out.add(re.sub(r"\\([0-7]{3})", lambda m: chr(int(m.group(1), 8)), parts[4]))
     out.discard("/")
     return out
 
@@ -2107,13 +2169,32 @@ def _venv_base(real: str) -> str | None:
     return None
 
 
-def app_folder_refusal(root: Path) -> str | None:
+def _app_env_skip(root: Path, others: list[str | None] | None = None) -> list[list]:
+    """Row 1302 (R1145): ``[path, st_dev, st_ino]`` of the folders in the app folder that are not looked into for a Python
+    environment somebody else made: its own ``.venv`` (a real folder at that place) and the installer's Python that ``.venv`` was
+    built on, and ``others`` (the data folder and the columnar store). One with no file number (0, as some network drives say) is
+    left out: every folder there would match it."""
+    real = os.path.realpath(root)
+    own = os.path.join(real, ".venv")
+    out: list[list] = []
+    for p in ([own, _venv_base(real)] if _is_real_venv(own) else []) + (others or []):
+        if p:
+            with contextlib.suppress(OSError):
+                st = os.stat(p)
+                if st.st_ino:
+                    out.append([os.path.realpath(p), st.st_dev, st.st_ino])
+    return out
+
+
+def app_folder_refusal(root: Path, *, skip: set[tuple[int, int]] | None = None, environments: bool = True) -> str | None:
     """Row 1288: None when ``root`` is positively the app's own install folder and may be removed whole; otherwise why it may not
     (one of :data:`APP_FOLDER_REFUSALS`). Positively the app's: it holds the app's ``install.sh``, ``src/safety/uninstall.py`` and
     a ``pyproject.toml`` naming ``open-omniscience``, and no installed package's ``*.dist-info`` (a ``pip install --target``
     folder); it is not a Python packages folder nor inside one, it is not inside an interpreter's folder and holds none other
-    than its own ``.venv``'s, and it is not, nor holds, the home folder or a drive or file system root. Fails safe: a check that
-    cannot be made refuses."""
+    than its own ``.venv``'s, and it is not, nor holds, the home folder or a drive or file system root. Row 1302 (R1145): nor does
+    it hold any other Python environment, running or not (:func:`src.safety.python_envs.python_environment_in`; ``skip`` as
+    :func:`_app_env_skip` gives it; ``environments=False`` where the folder is not to be removed, so nothing in it is looked for).
+    Fails safe: a check that cannot be made refuses."""
     try:
         real = os.path.realpath(root)
         own_venv = os.path.join(real, ".venv")
@@ -2144,6 +2225,11 @@ def app_folder_refusal(root: Path) -> str | None:
             return "python_packages" if "python_packages" in matched else "interpreter_folder"
         if not _has_app_files(Path(real)):
             return "not_identified"
+        if environments:
+            mounts = _mount_points()
+            if python_envs.python_environment_in(real, {(d, i) for _p, d, i in _app_env_skip(root)} if skip is None else skip,
+                                                 lambda p, st, dev: _boundary_why(p, st, dev, mounts)):
+                return "interpreter_folder"
         return None
     except Exception:  # noqa: BLE001 - fail safe: a folder that cannot be checked is kept
         return "not_identified"
@@ -2177,7 +2263,9 @@ def _keep_dirs(plan: dict) -> list:
     """Row 524 (R867): the data folder and the columnar store with their identity now, for the watcher, which keeps either one
     that is inside the app folder and still there after the wipe (kept on purpose, or left by the erase)."""
     out = []
-    for what, p in (("data", plan.get("data_dir")), ("store", plan.get("store_dir"))):
+    named = [("data", plan.get("data_dir")), ("store", plan.get("store_dir"))]
+    named += [(k["what"], k["path"]) for k in plan.get("kept_inside") or () if k["path"] not in (named[0][1], named[1][1])]
+    for what, p in named:  # with this install's other data folder, when the plan says it is kept
         if not p:
             continue
         try:
@@ -2446,10 +2534,14 @@ def _confirm_on_its_own(proc, wait_s: float = _ON_ITS_OWN_WAIT_S) -> bool:
 
 def _default_spawn(plan: dict, server_pid: int) -> None:
     """Launch the detached watcher that removes the planned paths after the server exits."""
+    if any(p and not os.path.isabs(p) for p in (plan.get("wipe_data_dir"), plan.get("wipe_store_dir"))):
+        # row 1391: the watcher works from the home folder, so it would look for such a folder there, or not find it
+        raise RuntimeError("the uninstall watcher cannot be started: a folder to erase has no full path; nothing was erased or removed")
     payload = {
         "files": plan["launchers"],
         "venv": plan["venv"],
         "app_folder": plan.get("app_folder"),
+        "app_env_skip": plan.get("app_env_skip") or [],  # row 1302: the app's own environments, by identity
         "app_folder_ident": plan.get("app_folder_ident"),  # row 1288: the watcher removes the folder only if it is still this one
         "keep_dirs": _keep_dirs(plan) if plan.get("app_folder") else [],  # row 524: never removed with the app folder
         "wipe_data_dir": plan.get("wipe_data_dir"),
@@ -2468,7 +2560,7 @@ def _default_spawn(plan: dict, server_pid: int) -> None:
     payload.update(_db_evidence(plan["wipe_data_dir"]) if plan.get("wipe_data_dir") else {})
     payload["confirm_on_its_own"] = True   # row 595
     payload["base_idents"] = _base_idents(payload)
-    if "__PID_PROBE__" in _WATCHER_SRC:
+    if "__PID_PROBE__" in _WATCHER_SRC or "__PYTHON_ENVS__" in _WATCHER_SRC:
         # Without the probe the watcher cannot wait for the server, and erasing while the server still writes is the one outcome
         # this must never have: nothing is started, nothing is erased, and the caller reports the failure.
         raise RuntimeError("the uninstall watcher cannot be started: its liveness probe's source is missing from this install")
@@ -2756,7 +2848,8 @@ def request_uninstall(*, confirm: bool, remove_folder: bool = False, wipe_data: 
     limit = overwrite_limit_fields(plan["wipe_data_dir"], bool((plan.get("data_scope") or {}).get("broad"))) if plan.get("wipe_data_dir") else {"overwrite_limit": None, "overwrite_limit_parts": []}
     # R861 (e), row 499: said when the erase is SCHEDULED, so it says what will be done, never the outcome (the erase can still end
     # partly overwritten or INCOMPLETE; the uninstall log says which). Sent as keyed sentences the page translates.
-    no_venv = bool(plan.get("venv_kept") or plan.get("venv_link") or plan.get("venv_boundary"))  # a .venv is there and does not go: never "the virtualenv ... removed"
+    # no virtualenv goes (one kept, a link, one on another disk, or none at all, as on a pip install): never "the virtualenv ... removed"
+    no_venv = not (plan.get("venv") or plan.get("venv_in_folder"))
     folder_goes = plan.get("app_folder") and not plan.get("app_folder_kept")
     parts = [_part((NOTE_STOP_LAUNCHERS_AND_FOLDER if no_venv else NOTE_STOP_AND_FOLDER) if folder_goes
                    else NOTE_STOP_LAUNCHERS if no_venv else NOTE_STOP)]

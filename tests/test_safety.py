@@ -117,8 +117,8 @@ def test_make_fetcher_protected_uses_proxy_and_generic_ua(monkeypatch, tmp_path)
     from src.safety.fetcher import make_fetcher
 
     f = make_fetcher()
-    assert f.proxy == "socks5://127.0.0.1:9050"
-    assert f.session.proxies.get("https") == "socks5://127.0.0.1:9050"
+    assert f.proxy == "socks5h://127.0.0.1:9050"  # the proxy looks names up
+    assert f.session.proxies.get("https") == "socks5h://127.0.0.1:9050"
     assert "OpenOmniscience" not in f.user_agent  # generic UA, does not name the tool
 
 
@@ -154,6 +154,20 @@ def test_api_settings_get_and_protected_requires_proxy(client):
         json={"fetch_mode": "protected", "http_proxy": "socks5://127.0.0.1:9050"},
     )
     assert ok.status_code == 200 and ok.json()["fetch_mode"] == "protected"
+    # What was typed is kept, and the address in use is said beside it.
+    now = client.get("/api/safety/settings").json()
+    assert now["http_proxy"] == "socks5://127.0.0.1:9050" and now["proxies_in_use"] == ["socks5h://127.0.0.1:9050"]
+
+
+def test_the_answer_to_a_save_describes_the_settings_in_force(client, monkeypatch):
+    """An environment variable that overrides the saved choice (headless use) decides what is used, so it decides the answer too."""
+    monkeypatch.setenv("OO_FETCH_MODE", "transparent")
+    monkeypatch.setenv("OO_HTTP_PROXY", "socks5://127.0.0.1:9150")
+    saved = client.put("/api/safety/settings", json={"fetch_mode": "protected", "http_proxy": "socks5h://127.0.0.1:9050"})
+    now = client.get("/api/safety/settings").json()
+    assert saved.status_code == 200 and now["fetch_mode"] == "transparent"
+    for field in ("fetch_mode", "http_proxy", "transport", "proxies_in_use"):
+        assert saved.json()[field] == now[field], field
 
 
 def test_api_encrypted_backup_create_works_and_replace_restore_is_gone(client):

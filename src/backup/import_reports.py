@@ -558,6 +558,19 @@ def render_import_report_markdown(report: dict[str, Any]) -> str:
             lines.append(f"- and {_fmt_count(len(refused_side) - _REFUSED_SIDE_LISTED)} more, not listed one by one")
         lines.append("")
 
+    # Row 1487 (R1188): an import never changes this computer's settings, so the settings files it left are named
+    left_settings = _settings_files_left(side if isinstance(side, dict) else {})
+    if left_settings:
+        lines.append("## Settings not restored")
+        lines.append("")
+        lines.append(
+            "An import never changes this computer's settings, so these settings files were left in the backup. Set your "
+            "connection, proxy and other choices on this computer yourself."
+        )
+        lines.append("")
+        lines.extend(f"- {_md_code(n)}" for n in left_settings)
+        lines.append("")
+
     # R613: on an install that holds no passphrase a carried encrypted key is placed exactly as carried, never in the
     # clear, and it cannot sign here until it is unlocked; that is said where the outcome is read, with what stops
     # meanwhile, the backup export first (a backup is the operator's safety net, and every backup is signed).
@@ -1047,6 +1060,21 @@ def _living_sources_markdown(lines: list[str], living: dict[str, Any]) -> None:
 
 #: Row 603: how many refused side files the report lists by name (the count covers every one).
 _REFUSED_SIDE_LISTED = 50
+
+
+def _settings_files_left(side: dict) -> list[str]:
+    """The settings files of the backup a restore left there, as its report recorded them. Only names this app writes: a report can
+    itself come from a backup."""
+    from src.backup.artifact import _SETTINGS_FILES
+
+    state = side.get("state")
+    state = state if isinstance(state, dict) else {}
+    out = []
+    for name in _SETTINGS_FILES:
+        entry = state.get(name)
+        if isinstance(entry, dict) and entry.get("action") in ("not_restored", "kept-local"):
+            out.append(name)
+    return out
 
 
 def _refused_side_files(side: dict) -> list[str]:

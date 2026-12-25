@@ -668,7 +668,7 @@ class FeedFetchState(Base):
     )
     etag: Mapped[str | None] = mapped_column(String(512))  # opaque If-None-Match token
     last_modified: Mapped[str | None] = mapped_column(String(128))  # opaque If-Modified-Since
-    last_status: Mapped[int | None] = mapped_column(Integer)  # last feed HTTP status seen
+    last_status: Mapped[int | None] = mapped_column(Integer)  # last feed HTTP status seen; 0 = none, -1 = answered but not read (row 1341)
     last_checked_at: Mapped[datetime | None] = mapped_column(DateTime)
     # De-churn backoff: consecutive 200-but-no-new-articles passes, and the
     # capped UTC deadline before which the feed is skipped (NULL = no backoff).

@@ -54,7 +54,7 @@ The **`0.7` cycle, medical papers and subnational law, set the version to `0.7.0
 [`docs/product/RELEASE_0.7_GATE.md`](product/RELEASE_0.7_GATE.md), whose rows close on the operator steps named there,
 and the `0.8` gate is [`docs/product/RELEASE_0.8_GATE.md`](product/RELEASE_0.8_GATE.md); the scale work below (§1–§5) remains the standing backlog.
 
-- `pyproject` version is **`0.7.0`** (the `v0.6.0` tag, on `cd65cb990`, and the `v0.7.0` tag are the maintainer's; `v0.5.0` was tagged 2026-11-02, `v0.4.0` 2026-09-28); the default branch is **`main`** (permanent since
+- `pyproject` version is **`0.7.0`** (the `v0.6.0` tag, on `a5dd03dd1`, and the `v0.7.0` tag are the maintainer's; `v0.5.0` was tagged 2026-11-02, `v0.4.0` 2026-09-28); the default branch is **`main`** (permanent since
   2026-07-15 — branch name and version are independent).
 - The **`v0.4.0` tag is DONE** (2026-09-28 — see `docs/CHANGES.md` 0.4.0 and the gate
   [`docs/product/RELEASE_0.4_GATE.md`](product/RELEASE_0.4_GATE.md)). The `v0.3.0` tag

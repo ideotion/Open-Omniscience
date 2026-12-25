@@ -8,11 +8,15 @@
   "accept_btn": "Terima dan lanjutkan",
   "decline_btn": "Tolak",
   "download_btn": "Unduh dokumen",
-  "decline_warn": "Menolak akan MEN-COPOT-PASANG aplikasi dan menghapus secara permanen semua berkas dan datanya di komputer ini. Tindakan ini tidak dapat dibatalkan. (Anda selalu dapat memasangnya kembali nanti.)",
+  "decline_warn": "Menolak akan MENCOPOT PEMASANGAN aplikasi: aplikasi menghapus berkasnya sendiri di komputer ini (lingkungan virtualnya, peluncur desktopnya, dan folder pemasangannya) serta menimpa dan menghapus data dan kuncinya, di mana pun berada. Apa yang dipertahankan (folder yang bukan milik aplikasi, atau disk lain atau titik kait yang ditemukan di dalam folder yang dihapusnya) disebutkan saat pencopotan dimulai, dan log pencopotan di folder pribadi Anda mencatat apa yang dihapusnya. Jika Anda memasang aplikasi dengan pip, hapus programnya sendiri dengan pip uninstall open-omniscience. Tindakan ini tidak dapat dibatalkan. (Anda selalu dapat memasangnya kembali nanti.)",
   "decline_type": "Untuk mengonfirmasi, ketik UNINSTALL:",
-  "decline_confirm_btn": "Copot pasang dan hapus semuanya",
+  "decline_confirm_btn": "Copot pemasangan dan hapus data aplikasi",
   "decline_cancel_btn": "Batal",
   "uninstalling": "Mencopot pemasangan — aplikasi sedang ditutup dan berkasnya sedang dihapus. Anda dapat menutup jendela ini.",
   "error": "Tidak dapat memuat dokumen hukum.",
-  "decline_refused": "Aplikasi menolak mencopot pemasangan dari permintaan ini: aplikasi hanya menerimanya dari halaman peluncuran pertamanya sendiri. Muat ulang halaman ini lalu coba lagi."
+  "decline_refused": "Aplikasi menolak mencopot pemasangan dari permintaan ini: aplikasi hanya menerimanya dari halaman peluncuran pertamanya sendiri. Muat ulang halaman ini lalu coba lagi.",
+  "update_heading": "Dokumen hukum telah berubah",
+  "update_what": "Yang berubah: kebijakan privasi dan pemberitahuan hukum kini menyebutkan situs mana yang dihubungi aplikasi setelah Anda setuju untuk online, dan apa yang dikirimkannya; versi 1.0 hanya menyebutkan sumber Anda sendiri.",
+  "update_same": "Cara aplikasi tersambung tidak berubah, dan pilihan jaringan Anda tetap. Pilih “Nanti saja” untuk membuka aplikasi tanpa menerima dokumen ini; aplikasi akan bertanya lagi saat dimulai berikutnya.",
+  "update_later_btn": "Nanti saja"
 }

@@ -41,7 +41,12 @@ from sqlalchemy.orm import Session
 
 from src.database.models import Article, Source
 from src.database.source_lookup import source_for_domain
-from src.ingest import DEFAULT_USER_AGENT, kill_switch_active
+from src.ingest import (
+    DEFAULT_USER_AGENT,
+    kill_switch_active,
+    kill_switch_engaged_since,
+    kill_switch_epoch,
+)
 from src.ingest.fetch_verdict import NETWORK_REFUSED
 from src.ingest.held_text import held_article_id, release_hash
 from src.monitoring.secret_scrub import log_failure
@@ -247,11 +252,14 @@ def ingest_spm(
 
     Returns ``{status: imported|duplicate|changed|skipped, ...}``.
     """
-    from src.ingest.pdf import extract_pdf_text
+    from src.ingest.pdf import extract_pdf_text, reader_ended
 
     entry = spm_entry(key)
+    epoch = kill_switch_epoch()
     text, reason = extract_pdf_text(data, ocr=False)
     if not text:
+        if reader_ended(reason) and kill_switch_engaged_since(epoch):
+            reason = NETWORK_REFUSED  # row 1337: going offline ended the reader; nothing is wrong with the file
         return {"status": "skipped", "key": key, "reason": reason}
 
     content_hash = hashlib.sha256(text.encode()).hexdigest()

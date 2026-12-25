@@ -12,6 +12,18 @@
  * once more; that refusal comes before any route runs, so nothing is done twice. A body that can be read only once (a
  * stream, or a Request object) is not sent again: the refusal is returned as it came.
  *
+ * Row 1337: a browser keeps six connections to one address, shared by every tab, and a request past the sixth waits INSIDE the
+ * browser: six slow reads held the airplane button for as long as they ran. So for the controls in PRESS (and the token read that
+ * goes with one) every tab drops the reads it is still waiting for, the control goes out on a free connection, and the dropped
+ * reads are sent again as soon as it has answered, or after HOLD_MS. The code that asked for a read sees none of this: it gets
+ * the second answer. (A dropped read may still be running on the server, which can then call itself busy to the second one: api() in
+ * app-core.js tries again, as it does for any busy answer.) Only a GET or HEAD whose answer has not begun is dropped; a write is not (one exception: OPENS), nor the few
+ * exports the server makes one at a time (KEPT).
+ *
+ * Going offline also ends what was asked for BEFORE it and could still open the network (OPENS): such a request may be waiting inside
+ * the browser, where the server cannot tell that it is the older one, so every tab drops the ones it is waiting for and answers their
+ * callers with a refusal (OVERTAKEN).
+ *
  * The token is kept in this closure only: never in a URL, storage, the console or the DOM.
  */
 (function () {
@@ -23,9 +35,118 @@
   var plain = window.fetch.bind(window);
   var pending = null;
 
+  // the task manager's Stop is the job "collect:current", whose colon encodeURIComponent writes as %3A
+  var PRESS = { "/api/jobs/collect:current/cancel": 1, "/api/jobs/collect%3Acurrent/cancel": 1, "/api/system/network": 1, "/api/scheduler/stop": 1, "/api/system/shutdown": 1, "/api/safety/panic": 1 };
+  var TOKEN_PATH = "/api/legal/action-token";
+  // The server runs one of each at a time and refuses the next at once, so in all tabs together they cannot take all six.
+  var KEPT = { "/api/articles/export": 1, "/api/diagnostics/source-quality": 1, "/api/diagnostics/keywords": 1 };
+  var OPENS = { "/api/system/network": 1, "/api/scheduler/start": 1, "/api/scheduler/run-now": 1, "/api/system/unattended/start": 1, "/api/system/egress-window": 1, "/api/diagnostics/release-run": 1, "/api/diagnostics/release-run/resume": 1 };
+  // two sentences the pages translate; they say what was pressed, not that the server has accepted it, which is not known yet
+  var OVERTAKEN = { detail: { error: "Cancelled.", network: "Going offline — cutting new network requests…" } };
+  var HOLD_MS = 1500;
+  var waiting = new Set();   // the reads whose answer has not begun
+  var opening = new Set();   // the requests that open the network and have no answer yet
+  var presses = 0;           // the controls this tab is waiting on
+  var hold = null;           // while reads stay off the connections: {over, end, timer}
+  var tabs = null;
+  try {
+    tabs = new BroadcastChannel("oo-make-room");
+    tabs.onmessage = function (e) {
+      if (e.data === "offline") overtake(); else if (e.data === "press") makeRoom(); else if (!presses) goOn();
+    };
+  } catch (_e) { /* no such channel in this browser: this tab's own reads still make room */ }
+
+  function tell(what) { try { if (tabs) tabs.postMessage(what); } catch (_e) { /* the control goes out all the same */ } }
+
+  function makeRoom() {
+    if (hold) clearTimeout(hold.timer);
+    else { hold = {}; hold.over = new Promise(function (end) { hold.end = end; }); }
+    hold.timer = setTimeout(goOn, HOLD_MS);
+    Array.from(waiting).forEach(function (r) { r.drop(); });
+  }
+
+  function goOn() {
+    if (!hold) return;
+    var h = hold;
+    hold = null;
+    clearTimeout(h.timer);
+    h.end();
+  }
+
+  function overtake() { Array.from(opening).forEach(function (r) { r.drop(); }); }
+
+  // A request that opens the network: an answer, or OVERTAKEN when the app is sent offline from a page before there is one.
+  function open(send, init) {
+    var own = new AbortController(), overtaken = false;
+    var mine = { drop: function () { overtaken = true; own.abort(); } };
+    var next = {};
+    if (init) for (var k in init) next[k] = init[k];
+    next.signal = both(init && init.signal, own);
+    opening.add(mine);
+    return send(next).then(function (res) { opening.delete(mine); return res; }, function (e) {
+      opening.delete(mine);
+      if (!overtaken) throw e;
+      return new Response(JSON.stringify(OVERTAKEN), { status: 409, headers: { "Content-Type": "application/json" } });
+    });
+  }
+
+  function press(send) {
+    presses++;
+    makeRoom();
+    tell("press");
+    function settled() { if (--presses === 0) { goOn(); tell("done"); } }
+    var p;
+    try { p = send(); } catch (e) { settled(); throw e; }
+    p.then(settled, settled);
+    return p;
+  }
+
+  // The caller's signal (if any) and ours: either ends the request, its body too. AbortSignal.any leaves nothing behind on a signal that outlives the request.
+  function both(signal, own) {
+    if (!signal) return own.signal;
+    if (typeof AbortSignal !== "undefined" && AbortSignal.any) return AbortSignal.any([signal, own.signal]);
+    if (signal.aborted) own.abort(signal.reason);
+    else signal.addEventListener("abort", function () { own.abort(signal.reason); }, { once: true });
+    return own.signal;
+  }
+
+  // what a fetch the caller aborted fails with; older browsers keep no reason on the signal
+  function why(signal, e) { return signal.reason !== undefined ? signal.reason : (e || new DOMException("The operation was aborted.", "AbortError")); }
+
+  function read(input, init, signal) {
+    // resolves when `on` does, or as soon as the caller aborts; no listener stays behind on a signal that outlives the read
+    function orLeft(on) {
+      if (!signal) return on;
+      return new Promise(function (go) {
+        signal.addEventListener("abort", go, { once: true });
+        on.then(function () { signal.removeEventListener("abort", go); go(); });
+      });
+    }
+    function go() {
+      if (signal && signal.aborted) return Promise.reject(why(signal));
+      if (hold) return orLeft(hold.over).then(go);
+      var own = new AbortController(), dropped = false;
+      var mine = { drop: function () { dropped = true; own.abort(); } };
+      var next = {};
+      if (init) for (var k in init) next[k] = init[k];
+      next.signal = both(signal, own);
+      waiting.add(mine);
+      return plain(input, next).then(function (res) {
+        waiting.delete(mine);
+        return res;
+      }, function (e) {
+        waiting.delete(mine);
+        if (signal && signal.aborted) throw why(signal, e);
+        if (!dropped) throw e;
+        return go();
+      });
+    }
+    return go();
+  }
+
   function readToken(again) {
     if (again || !pending) {
-      var p = plain("/api/legal/action-token", { cache: "no-store", credentials: "same-origin" })
+      var p = plain(TOKEN_PATH, { cache: "no-store", credentials: "same-origin" })
         .then(function (r) { return r.ok ? r.json() : null; })
         .then(function (d) { return (d && typeof d.token === "string") ? d.token : ""; })
         .catch(function () { return ""; });
@@ -48,7 +169,26 @@
     var isRequest = typeof Request !== "undefined" && input instanceof Request;
     var method = String((init && init.method) || (isRequest ? input.method : "GET")).toUpperCase();
     var url = isRequest ? input.url : String(input);
-    if (SAFE[method] || !sameOrigin(url)) return plain(input, init);
+    if (!sameOrigin(url)) return plain(input, init);
+    var path = new URL(url, window.location.href).pathname;
+    if (SAFE[method]) {
+      if (typeof AbortController === "undefined" || method === "OPTIONS" || KEPT[path]) return plain(input, init);
+      // The token read by a page is the first half of a wipe; ooNow marks the state read behind a click on the airplane button.
+      if (path === TOKEN_PATH || (init && init.ooNow)) return press(function () { return plain(input, init); });
+      return read(input, init, (init && init.signal) || (isRequest ? input.signal : null));
+    }
+    if (typeof AbortController === "undefined") return write(input, init, isRequest);
+    // the one address that goes both ways: only a body that says online is a request to open
+    var online = path === "/api/system/network" && /"online"\s*:\s*true/.test(String((init && init.body) || ""));
+    var opens = path === "/api/system/network" ? online : OPENS[path] && method === "POST";
+    var send = opens ? function () { return open(function (next) { return write(input, next, isRequest); }, init); }
+      : function () { return write(input, init, isRequest); };
+    if (!PRESS[path]) return send();
+    if (!opens && path !== "/api/system/shutdown") { overtake(); tell("offline"); }
+    return press(send);
+  }
+
+  function write(input, init, isRequest) {
     var headers = new Headers((init && init.headers) || (isRequest ? input.headers : undefined));
     if (headers.has(HEADER)) return plain(input, init);
     var body = init && init.body;

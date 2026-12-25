@@ -243,9 +243,10 @@ def _prefix_corpus():
     ])
     s.commit()
     now = datetime.now(UTC)
-    lede = ("The government today unveiled a sweeping new economic package as inflation "
-            "pressures mounted across the region. Officials described the measures in "
-            "detail at a lengthy press briefing. ") * 20  # ~4k+ chars -> spans the prefix
+    # Varied sentences, ~3.7k chars: the two prefixes truly overlap 0.94. (One repeated sentence is only ~30 different
+    # five-word runs, so the differing tails left a true overlap of 0.53, which only the old estimate's error joined.)
+    lede = " ".join(f"Officials described measure {i} of the new economic package at a lengthy press briefing on "
+                    f"day {i + 3}." for i in range(38))
     tail_x = (" A completely unrelated closing section about sports fixtures. ") * 40
     tail_y = (" A different unrelated closing about weather patterns and rainfall. ") * 40
     shared_tail = (" IDENTICAL TAIL BOILERPLATE that only appears late in the body. ") * 40
@@ -356,7 +357,7 @@ def test_neardup_prefix_bounds_the_comparison_window(monkeypatch):
     assert {1, 2} <= set(_ids(small)), "at the tiny prefix the distinct openings are not folded"
     assert small["collapse_prefix_chars"] == 500
 
-    monkeypatch.setenv("OO_LATEST_NEARDUP_PREFIX_CHARS", "6000")
+    monkeypatch.setenv("OO_LATEST_NEARDUP_PREFIX_CHARS", "16000")  # the whole body: a true overlap of 0.85 (0.64 at 6000)
     large = latest_articles(s, limit=20)
     assert 2 not in _ids(large), "with the shared body inside the prefix, the reprint collapses"
     assert large["articles"][0]["duplicates_collapsed"] == 1

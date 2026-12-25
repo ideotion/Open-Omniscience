@@ -180,12 +180,23 @@ def test_a_failed_check_is_never_reached_or_fresh_and_carries_its_reason_class(d
     assert news["total"] == 5
     assert news["reached"] == 1 and news["fresh"] == 1  # the three recent FAILED checks count as neither
     assert news["failed"] == 3
-    assert news["failed_by_reason"] == {"http_4xx": 1, "http_5xx": 1, "no_http_status": 1, "other": 0}
+    assert news["failed_by_reason"] == {"http_4xx": 1, "http_5xx": 1, "no_http_status": 1, "not_parsed": 0, "other": 0}
     assert news["not_read"] == 1
     assert news["reached"] + news["failed"] + news["not_read"] == news["total"]
     assert news["reach_pct"] == round(1 / 5, 4)
     # the oldest READ age is the 200's, never a failed check's
     assert news["oldest_reached_age_seconds"] >= 3500
+
+
+def test_a_feed_the_app_did_not_read_has_its_own_reason_class(db):
+    from src.ingest.pipeline import FEED_STATUS_NOT_READ
+
+    a = _src(db, "a", tags="news")
+    _state(db, a.id, checked=datetime.now(UTC), status=FEED_STATUS_NOT_READ)
+    db.commit()
+    news = next(t for t in tag_coverage(db)["tags"] if t["tag"] == "news")
+    assert news["failed"] == 1 and news["reached"] == 0
+    assert news["failed_by_reason"] == {"http_4xx": 0, "http_5xx": 0, "no_http_status": 0, "not_parsed": 1, "other": 0}
 
 
 def test_a_record_with_no_check_time_is_not_read(db):

@@ -51,6 +51,9 @@
 
     // ---- First-launch legal step (chrome strings come from the endpoint) ---- //
     let _legalLang = "en", _legalVersion = "", _legalWord = "UNINSTALL", _legalDeclineToken = "", _legalRefused = "";
+    // Row 1470: true while the page asks an installation that accepted an EARLIER version of the documents. It then says what
+    // changed, offers "Not now", and never the first launch's decline: that one erases the library, and here there is one.
+    let _legalUpdate = false;
     function escHtml(s) {
       return String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
     }
@@ -106,8 +109,18 @@
       flushPara(); closeList(); closeQuote();
       return html;
     }
-    async function showLegalStep(code) {
+    async function legalUpdatePending() {
+      try { return !!(await (await fetch("/api/legal/consent")).json()).update; } catch (e) { return false; }
+    }
+    function legalUpdateDone() {
+      const card = document.querySelector(".card"); if (card) card.classList.remove("wide");
+      $("view-legal").classList.add("hidden");
+      _legalUpdate = false;
+      boot(true);
+    }
+    async function showLegalStep(code, update) {
       _legalLang = code;
+      _legalUpdate = !!update;
       try {
         const data = await (await fetch("/api/legal/documents?lang=" + encodeURIComponent(code))).json();
         _legalVersion = data.version || "";
@@ -117,6 +130,14 @@
         _legalRefused = ui.decline_refused || "";
         $("lg-heading").textContent = ui.heading || "Legal documents";
         $("lg-intro").textContent = ui.intro || "";
+        if (_legalUpdate) {
+          $("lg-heading").textContent = ui.update_heading || "The legal documents have changed";
+          $("lg-intro").textContent = "";
+          $("lg-update-what").textContent = ui.update_what || "";
+          $("lg-update-same").textContent = ui.update_same || "";
+          $("lg-update").classList.remove("hidden");
+        }
+        if (ui.update_later_btn) $("lg-later").textContent = ui.update_later_btn;  // else the page's own words stay
         $("lg-draft").textContent = ui.draft_note || "";
         const trans = $("lg-trans");
         if (data.is_translation) { trans.textContent = ui.translation_note || ""; trans.classList.remove("hidden"); }
@@ -127,7 +148,7 @@
         $("lg-download").textContent = ui.download_btn || "Download the documents";
         $("lg-decline-warn").textContent = ui.decline_warn || "";
         $("lg-decline-type").textContent = ui.decline_type || "To confirm, type UNINSTALL:";
-        $("lg-decline-confirm").textContent = ui.decline_confirm_btn || "Uninstall and delete everything";
+        $("lg-decline-confirm").textContent = ui.decline_confirm_btn || "Uninstall and erase the app's data";
         $("lg-decline-cancel").textContent = ui.decline_cancel_btn || "Cancel";
         const docs = (data.documents || []).map((d, i) =>
           (i ? '<div class="doc-sep"></div>' : "") + renderLegalMarkdown(d.markdown || "")).join("");
@@ -136,8 +157,10 @@
         $("lg-msg").textContent = (e && e.message) || "Could not load the legal documents.";
       }
       const card = document.querySelector(".card"); if (card) card.classList.add("wide");
+      $("lg-later").classList.toggle("hidden", !_legalUpdate);
+      $("lg-decline").classList.toggle("hidden", _legalUpdate);
       $("view-legal").classList.remove("hidden");
-      $("lg-docs").focus();
+      (_legalUpdate ? $("lg-update") : $("lg-docs")).focus();  // a screen reader starts at what changed, not past it
     }
     function legalToPassphrase() {
       const card = document.querySelector(".card"); if (card) card.classList.remove("wide");
@@ -328,7 +351,7 @@
       const segShort = Math.max(n(seg.partially_overwritten) + n(seg.not_overwritten) + n(seg.left),
         (seg.corpus === "not_overwritten" || seg.corpus === "partially_overwritten") ? 1 : 0);
       const shapedN = Object.keys(shaped).filter((f) => n(shaped[f]) > 0).reduce((a, f) => a + n(shaped[f]), 0);
-      return (r.other_holder || "unknown") === "none" && n(r.unlisted_folders) === 0 && n(r.partially_overwritten) === 0
+      return (r.other_holder || "unknown") === "none" && n(r.unlisted_folders) === 0 && !(Array.isArray(r.mounts_left) && r.mounts_left.length) && n(r.partially_overwritten) === 0
         && n(r.not_overwritten) === 0 && !back && !notRemoved && r.keys_link !== true
         && !((r.not_removed || []).length > 0 || n(r.keys_left) > 0) && !shapedN
         && !(Array.isArray(r.hf_token_left) && r.hf_token_left.length) && !n(lf.left) && !n(lf.refused) && !n(lf.keys)
@@ -342,6 +365,7 @@
       const clean = _eraseClean(r);
       const driveAbsent = r.drive_absent === true;
       const lines = [t(driveAbsent ? "erase failed" : clean ? "crypto-erased" : "erase may be incomplete")];
+      if (r.offline === true && !clean) lines.push(t("Offline — every new network request is refused. One in-flight request may finish."));
       if (driveAbsent) {
         lines.push(t(r.drive_unidentified === true
           ? "The data drive could not be identified. Nothing on it was checked or erased. The data on that drive still exists."
@@ -371,6 +395,10 @@
           + (left.length ? " " + t("These are still in it, so the erase of the logs is not complete: remove them by hand.") + " " + names(left) : "")
           + (kept.length ? " " + t("Not the app’s, left untouched:") + " " + names(kept) : ""));
       }
+      // Row 1326: what is mounted inside the data folder from another place, left alone and named (at most 20, then how many more)
+      const mountsLeft = Array.isArray(r.mounts_left) ? r.mounts_left.map(String) : [];
+      if (mountsLeft.length) lines.push(t("These are mounted inside the data folder from another place, so the erase did not remove them. It erased in them only files it knows by the app’s own names: check them by hand.") + " \u2066" + mountsLeft.slice(0, 20).join(", ") + "\u2069"
+        + (mountsLeft.length > 20 ? " " + tfl("+ {n} more (not shown)", { n: String(mountsLeft.length - 20) }) : ""));
       if (r.drive_lost === true) lines.push(t("The data drive disconnected during the erase: it was only partially erased, and what was left on it could not be checked."));
       const enc = {
         encrypted: "The main database was encrypted, and its key was destroyed.",
@@ -438,7 +466,11 @@
         const lines = _lockPanicLines(r);
         const box = $("lw-result"); box.textContent = "";
         for (const l of lines) { const p = document.createElement("p"); p.textContent = l; box.appendChild(p); }
-      } catch (e) { _lockWipeFailed("Panic wipe failed: {error}", e); btn.disabled = false; }
+      } catch (e) {
+        _lockWipeFailed("Panic wipe failed: {error}", e); btn.disabled = false;
+        // Row 1337: 500 is an erase that failed after it was accepted, and the app went offline before it began; a refusal (4xx) changed nothing.
+        if (e && e.status === 500) $("lw-msg").textContent += " " + t("Offline — every new network request is refused. One in-flight request may finish.");
+      }
     }
     async function lockUninstall(btn) {
       const mode = ($("lw-mode") || {}).value || "minimal";
@@ -513,10 +545,16 @@
       } catch (_e) { /* nothing to add */ }
     }
 
-    async function boot() {
+    async function boot(legalAnswered) {
       try {
         const s = await (await fetch("/api/system/lock-state")).json();
         if (s.state === "fresh") { showLanguageStep(); return; }  // first launch: language first
+        // Row 1470: the documents changed since they were accepted here. Asked before the library opens, except while an
+        // encryption already runs (that one is waited for, and "/" asks afterwards).
+        if (!legalAnswered && !s.encrypting && await legalUpdatePending()) {
+          await showLegalStep((window.OOI18N && OOI18N.current) ? OOI18N.current() : "en", true);
+          return;
+        }
         // Row 1021 (R1062): a plaintext library this start was asked to encrypt; nothing is open until the answer
         if (s.state === "encrypt-at-start" && s.encrypting) { await _afterAtStartFailure(""); return; }  // the run goes on: wait it out
         if (s.state === "encrypt-at-start") { $("view-at-start").classList.remove("hidden"); $("as-pw1").focus(); return; }
@@ -526,6 +564,7 @@
           let st = null;
           try { st = await (await fetch("/api/system/startup-status")).json(); } catch (e) { st = null; }
           if (st && !st.queryable && (st.state === "running" || st.state === "error")) { waitReadyThenEnter(false, true); return; }
+          if (legalAnswered) { location.replace("/" + location.search); return; }  // it is open already, and "/" sent us here
         }
         const view = s.state === "locked" ? "view-unlock" : "view-open";
         // R821: "encrypted" only on this installation's record naming this very file; a header alone only looks encrypted
@@ -856,7 +895,13 @@
       if (id === "lg-accept") {
         const b = ev.target; b.disabled = true; $("lg-msg").textContent = "";
         post("/api/legal/consent", { version: _legalVersion })
-          .then(() => legalToHistory())
+          .then(() => { if (_legalUpdate) legalUpdateDone(); else legalToHistory(); })
+          .catch((e) => { $("lg-msg").textContent = e.message; b.disabled = false; });
+      }
+      if (id === "lg-later") {
+        const b = ev.target; b.disabled = true; $("lg-msg").textContent = "";
+        post("/api/legal/consent/later", {})
+          .then(() => legalUpdateDone())
           .catch((e) => { $("lg-msg").textContent = e.message; b.disabled = false; });
       }
       if (id === "lg-decline") { $("lg-decline-panel").classList.remove("hidden"); $("lg-decline-input").focus(); }
@@ -868,7 +913,11 @@
         const b = ev.target; b.disabled = true; $("lg-msg").textContent = "";
         post("/api/legal/decline", { confirm: true, word: $("lg-decline-input").value.trim() },
           { "X-OO-Action-Token": _legalDeclineToken })
-          .then((r) => showUninstalling((r && r.note) || "Uninstalling — you can close this window."))
+          // row 1290: what the uninstall removes and keeps, said in the page's language (the keyed sentences, as the lock-screen
+          // uninstall says them), the English note only when there are none
+          .then((r) => showUninstalling((r && Array.isArray(r.note_parts) && r.note_parts.length
+            ? r.note_parts.concat(Array.isArray(r.overwrite_limit_parts) ? r.overwrite_limit_parts : [])
+              .map((p) => tfl(p.i18n, p.vars || {})).join(" ") : (r && r.note)) || "Uninstalling — you can close this window."))
           .catch((e) => { $("lg-msg").textContent = (e.status === 403 && _legalRefused) || e.message; b.disabled = false; });
       }
     });

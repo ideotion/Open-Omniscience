@@ -339,6 +339,9 @@
       <!-- Row 1028 (R1024): a state file of the user's own (annotations, collapses, dismissed cards) that could not be read was kept
            aside under a dated name, never read as empty. Painted by loadSetAsideNotice() (app-home.js) until the copy is moved or deleted. -->
       <div id="home-set-aside" class="hint card-caveat" role="status" data-i18n-dyn hidden></div>
+      <!-- Keywords an earlier version left without the country of their source: offered here until dismissed, and never beside an
+           unfinished import (app-insights.js, loadMentionPlaces). The Insights page keeps the notice while any is missing. -->
+      <div id="home-places" class="hint card-caveat" role="status" data-i18n-dyn hidden></div>
 
       <!-- Severity alert layer (info / watch / urgent) — GET /api/signals/alerts, LOCAL,
            no network. 'Urgent' is ONLY ever a provider-declared RED hazard alert (never a
@@ -720,10 +723,11 @@
       </div>
       <div class="an-export" style="margin-top:12px;padding-top:10px;border-top:1px solid var(--border,#3334);display:flex;gap:8px;flex-wrap:wrap;align-items:center">
         <span class="muted">Export this analysis:</span>
-        <button class="ghost tiny" data-on-click="exportResults('csv', anParams())">Export CSV</button>
-        <button class="ghost tiny" data-on-click="exportResults('json', anParams())">Export JSON</button>
-        <button class="ghost tiny" data-on-click="exportMethods(anParams())" title="Signed, reproducible record of the query + method behind this analysis">Methods appendix</button>
-        <button class="ghost tiny" data-on-click="exportEvidence(anParams())" title="Signed, tamper-evident bundle of the analysed articles">Export signed evidence</button>
+        <span id="an-export-show" class="muted" hidden></span>
+        <button class="ghost tiny" data-on-click="exportResults('csv', anExportParams())">Export CSV</button>
+        <button class="ghost tiny" data-on-click="exportResults('json', anExportParams())">Export JSON</button>
+        <button class="ghost tiny" data-on-click="exportMethods(anExportParams())" title="Signed, reproducible record of the query + method behind this analysis">Methods appendix</button>
+        <button class="ghost tiny" data-on-click="exportEvidence(anExportParams())" title="Signed, tamper-evident bundle of the analysed articles">Export signed evidence</button>
         <button class="ghost tiny" data-on-click="synthesizeResults(this, anParams())" title="Synthesize a chosen set of these articles with your local model — shared facts, disagreements, open questions, citing article numbers. You pick the members; assistance, never a verdict.">Synthesize results</button>
         <button class="ghost tiny" data-on-click="bulkLlm('summarize','an')" title="Summarize every matched article with your local model — stored with its model and date, never analysed for keywords.">Summarize all</button>
         <button class="ghost tiny" data-on-click="bulkLlm('translate','an')" title="Translate every matched article with your local model — stored with its model and date, never analysed for keywords.">Translate all</button>
@@ -1076,8 +1080,8 @@
       <!-- Law: the existing change-tracker, now a subtab. -->
       <div class="gov-view" id="gov-law" style="display:none">
       <section class="panel">
-        <h2>World law — change tracking</h2>
-        <p class="hint"><span>Aggregate the law — statutes, gazettes, IP records — from official sources worldwide and track how it changes over time (the data is the diff).</span>
+        <h2>Law — change tracking</h2>
+        <p class="hint"><span>Follows a chosen set of official legal documents and records how each one changes over time (the data is the diff).</span>
           <b>A research mirror, never the authoritative source and not legal advice:</b>
           <span>every record links back to its official gazette. Fetched only through the ethical, robots-respecting path.</span>
           <a href="#" data-on-click="showTab('help');openDoc('user-manual');return false">See the User Manual (law chapter).</a></p>
@@ -1087,6 +1091,9 @@
           <button class="secondary" data-on-click="loadLaw()" style="margin-top:0">Refresh</button>
         </div>
         <div id="law-status" class="stat-grid" style="margin-top:12px"><div class="muted">Loading…</div></div>
+        <!-- The real coverage, from the stored counts (loadLaw), never from fixed text. -->
+        <p id="law-coverage" class="hint" style="margin-top:8px"></p>
+        <p class="card-caveat">The app does not collect all the laws of a country yet: a law that is not in the list below is followed only if you add it by URL.</p>
       </section>
       <section class="panel">
         <div class="phead"><h2>Legal changes</h2><span class="sp"></span>
@@ -1450,6 +1457,10 @@
         ingested article text (people, companies and places are single units). Trends,
         associations (PMI) and context are real aggregates with sample sizes — nothing is invented.</p>
       <div id="ins-status" class="hint">Loading…</div>
+      <!-- Mentions an import or a re-index of a version before 0.7.0 left without their source's country, or whose
+           source was given it later: shown while any is found, with the one button that fills them in
+           (app-insights.js, loadMentionPlaces). -->
+      <div id="ins-places" class="card-caveat" data-i18n-dyn hidden role="status" style="margin-top:8px"></div>
       <nav class="tabs" id="ins-subtabs" style="position:static;padding:0;border:0;margin-top:10px">
         <!-- "Keyword explorer", not "Explore": since R47 the sidebar's Explore is Search and
              the analysis, and two different things under one name cost a wrong turn. -->
@@ -2352,7 +2363,8 @@
          below, behind the one online consent. Filled by loadOsmPicker() in app-map.js. -->
     <section class="panel" id="osm-lane-picker">
       <h2>Countries for the map data</h2>
-      <p class="muted" style="margin-top:0">Choose the countries whose places, roads and buildings this app reads from OpenStreetMap into its own local database. Extracts are published per continent, so a country is read from its continent's download: the size shown is that download's.</p>
+      <p class="muted" style="margin-top:0">Choose the countries whose places, roads and buildings you want from OpenStreetMap. Extracts are published per continent, so a country comes from its continent's download: the size shown is that download's.</p>
+      <p class="card-caveat">Downloading an extract does not add it to the app's map data: the app cannot read a country for the first time yet; this is planned for a later version. Until a first country is read, the download can only give a rough preview on the world map. Today the first read is a manual developer step, described in the User Manual.</p>
       <div id="osm-pick-state"><div class="muted">Loading…</div></div>
       <div id="osm-pick-suggest" style="margin-top:8px"></div>
       <div style="display:flex;gap:8px;align-items:end;flex-wrap:wrap;margin-top:8px">
@@ -2365,13 +2377,13 @@
     </section>
     <section class="panel" id="osm-history">
       <h2>Full history</h2>
-      <p class="muted" style="margin-top:0">The whole planet's past, every version of every object, in one file from the OpenStreetMap planet mirror. It is read for the countries already read above, so later trends can state what happened before this app started watching.</p>
+      <p class="muted" style="margin-top:0">The whole planet's past, every version of every object, in one file from the OpenStreetMap planet mirror. With it, trends can state what happened before this app started watching. Downloading it does not add it to the app: adding a country's history is a manual developer step today, and only for a country that has already been read.</p>
       <div id="osm-hist-body"><div class="muted">Loading…</div></div>
-      <div class="hint">A country's history is read with scripts/osm_history_ingest.py, with the app stopped, once its continent extract has been read.</div>
     </section>
     <section class="panel">
       <h2>OpenStreetMap regions</h2>
       <p class="muted" style="margin-top:0">Download OpenStreetMap region extracts for offline use — managed like the Wikipedia dumps (resumable, with pause/resume, and a download queue). Regions are listed largest first; the size shown is a dated estimate from a bundled catalogue (no network) — the exact size is read from the mirror when the download starts. Continents come from Geofabrik; the whole planet from the OpenStreetMap planet mirror. These can be very large (a continent is several GB; the planet is tens of GB).</p>
+      <p class="card-caveat">Downloading an extract does not add it to the app's map data: the app cannot read a country for the first time yet; this is planned for a later version. Until a first country is read, the download can only give a rough preview on the world map. Today the first read is a manual developer step, described in the User Manual.</p>
       <!-- Available maps as a LIST, not a dropdown (field test 2026-06-19 #15): every
            region visible at once with its size + a direct Download button. -->
       <div id="osm-region-list" class="osm-region-list"><div class="muted">Loading regions…</div></div>
@@ -2851,7 +2863,8 @@
 
       <hr>
 
-      <div class="row">
+      <!-- Row 1312: shown only while the saved settings have continuous collection off; otherwise it changes nothing. -->
+      <div class="row" id="sch-interval-row" hidden>
         <div><label for="sch-interval">Interval (minutes)</label>
           <input id="sch-interval" type="number" min="1" max="10080" step="1"></div>
       </div>
@@ -2920,12 +2933,7 @@
       </div>
       <div id="sched-targets" class="hint" style="margin-top:6px"></div>
 
-      <div class="row" style="margin-top:8px">
-        <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
-          <input type="checkbox" id="sch-autostart" style="width:auto"> Start automatically on launch
-        </label>
-      </div>
-      <button data-on-click="saveScheduler()">Save schedule</button>
+      <button data-on-click="saveScheduler()" style="margin-top:8px">Save schedule</button>
       <div class="hint">Recursive crawl stays inside each source's own domain, honours robots.txt
         (fail-closed), is rate-limited, and is bounded by the depth / page caps above — it discovers
         articles, it does not mirror sites.</div>
@@ -3493,6 +3501,8 @@
         <button class="secondary" id="field-data-btn" data-on-click="downloadFieldData(this)" title="Saves this machine's field data as one or more files, to send back.">Field data</button>
         <span id="field-data-status" class="small" role="status" aria-live="polite"></span>
       </div>
+      <!-- What the Diagnostics archive and the Field data files still name (row 1234; coordinator ruling 2026-12-24): visible, not a hover. -->
+      <p id="shared-files-note" class="small card-caveat" style="margin:4px 0 0">These files name the sources, Wikipedia pages and laws you follow. They can also hold newsletter senders and subjects, names you gave to merged keywords, other names, tags and notes you typed, and folder paths with your computer's user name. Check them before you share them.</p>
       <!-- KPI BARS (S08-02 S2, R1085): each measure beside the bar it is judged against, read from the one KPI GET
            (/api/diagnostics/kpi: in-process instruments and what each recorded, never a scan or a fetch). A bar is a
            number only when a recorded run set it, with that run on hover; otherwise "no bar set yet", and a measure no
@@ -3824,11 +3834,14 @@
             <option value="protected">Protected (generic UA + proxy)</option>
           </select></div>
         <div style="flex:2"><label for="http-proxy">Proxy URL <span class="muted">(required for protected)</span></label>
-          <input id="http-proxy" placeholder="socks5://127.0.0.1:9050 (e.g. Tor)"></div>
+          <input id="http-proxy" placeholder="socks5h://127.0.0.1:9050 (e.g. Tor)"></div>
         <div style="flex:0 0 auto;align-self:end"><button data-on-click="saveFetchMode(this)">Save fetch mode</button></div>
       </div>
       <div class="hint" style="color:var(--warn)">Protected mode cannot guarantee anonymity — you must
         run and trust the proxy yourself. SOCKS proxies such as Tor need nothing extra installed.</div>
+      <div class="hint" id="proxy-problem" role="status" style="color:var(--warn)" data-i18n-dyn hidden></div>
+      <div class="hint" id="proxy-in-use" data-i18n-dyn hidden></div>
+      <div class="hint" id="proxy-names-note">In protected mode the proxy looks up the name of every site reached through it, never the app itself: a socks5:// address is used as socks5h://, and a socks4:// address as socks4a://. The app refuses private addresses and common local names; a site name that points to a private address is for the proxy to refuse: Tor does so by default, another proxy may not. In transparent mode the proxy is not used, and this computer looks names up itself.</div>
 
       <hr>
       <h3 style="margin-bottom:6px">External topic discovery</h3>
@@ -4093,6 +4106,8 @@
              keyed on ITEM STATE, never on a live phase, so nothing here rests on where
              a straddling phase is filed. -->
         <div id="ux-imp-statements" class="hint" style="margin-top:6px"></div>
+        <!-- The same offer once the import has finished (app-insights.js, loadMentionPlaces). -->
+        <div id="ux-imp-places" class="card-caveat" role="status" data-i18n-dyn hidden style="margin-top:6px"></div>
         <div class="imp-section-h imp-detail">Backups in this import</div>
         <div id="ux-imp-queue-rows" style="display:flex;flex-direction:column;gap:4px;margin-top:6px"></div>
         <div class="imp-section-h imp-detail">This import in figures</div>
@@ -4149,6 +4164,7 @@
         <input id="ux-pass" type="password" style="width:100%"></div>
       <!-- R637, amended 2026-11-09 06:13Z: the same caveat as the Backup panel's, here where the backup is made, because "Back up
            first" and "Download a backup first" open this dialog without passing the panel (the independent read of R637). -->
+      <p class="card-caveat" id="ux-export-plain" style="margin:6px 0 0" hidden>Your library is not encrypted on this computer, so the export may place a temporary unencrypted copy of it on the destination drive and delete it at the end. A drive can keep traces of deleted files.</p>
       <p class="card-caveat" id="ux-backup-feed-logins" style="margin:6px 0 0" title="Everywhere the app shows a feed address, a user name and password written into it are shown as ***@. The CSV export and the backups keep the address as written, so a re-import or a restore can still fetch a feed that needs that login. The export, like a backup made without encryption, is a plain file, so keep it private.">A backup keeps each feed address as you wrote it, a user name and password in it included, so a restore can still fetch that feed. A backup made without encryption is a plain file, so keep it private.</p>
       <label class="switch" style="margin-top:8px" title="Every volume is read back off the destination and its checksum checked against the one recorded when it was written. It reads every byte a second time, which roughly doubles the time an export takes on a slow drive. Where this system can read past its own cache, it catches a drive that accepted the write and stored something else, and the panel says &quot;Verified&quot;; where it cannot, it says &quot;Written and re-read&quot; instead. No re-read reaches past the drive's own internal cache."><input type="checkbox" id="ux-verify" checked> Re-read every volume after writing and check it (verify)</label>
       <div class="hint" style="margin-top:6px">The corpus is written as encrypted volumes plus parity. Parity (corruption recovery) requires the analysis extra (numpy); otherwise the backup is volumes only.</div>
@@ -4228,6 +4244,17 @@
     <div style="margin-top:12px;display:flex;gap:8px;justify-content:flex-end">
       <button class="secondary" data-on-click="ooOpenUrl('/api/system/floor-cleared.csv')">Download the list (CSV)</button>
       <button data-on-click="floorClearedDismiss()">Got it</button>
+    </div>
+  </dialog>
+
+  <!-- Row 1487 (R1188): the ONE-TIME notice of settings an earlier version's import may have brought in from a backup. The areas
+       come from GET /api/system/adopted-settings; "Got it" records the dismissal, Escape only closes it for now. -->
+  <dialog id="adopted-settings" aria-labelledby="adopted-settings-h" style="max-width:560px;padding:18px">
+    <h3 id="adopted-settings-h" style="margin:0 0 8px">Some settings here may come from a backup</h3>
+    <p>An earlier version of this app could take settings from a backup it imported. The settings below are not the app's defaults. Check in Settings that they are your own choice. Nothing was changed.</p>
+    <ul id="adopted-settings-list" data-i18n-dyn style="font-weight:600"></ul>
+    <div style="margin-top:12px;display:flex;justify-content:flex-end">
+      <button data-on-click="adoptedSettingsDismiss()">Got it</button>
     </div>
   </dialog>
 
@@ -4429,6 +4456,9 @@
         <!-- A7, the metadata shadow: what THIS action's request tells the host it asks,
              set by the caller (ensureOnline's opts.shadow) and hidden when none is given. -->
         <div id="net-consent-shadow" class="hint" style="margin-top:4px" hidden></div></div>
+      <!-- ONE element for every screen that asks (app-core.js _netDisclose moves it): this popup, and the first-launch guide's
+           last step (#gw-disclosure). Never write a second copy of it. -->
+      <div id="net-consent-disclosure"><div id="net-disclosure">
       <!-- Q1002: the body names the lanes that are ON; each line's hover lists the
            hosts that lane will contact, read from the ONE table in net-hosts.js that
            docs/SECURITY.md's own guard also reads. The hover is the LAYER (invariant
@@ -4442,6 +4472,7 @@
         itself be a network call.</div>
       <div class="hint" style="margin-bottom:12px">Airplane mode here controls only this app's network — it does
         not switch off your device's network or stop other apps. A userspace app can never equal a hardware switch.</div>
+      </div></div>
     </div>
     <div class="row" style="justify-content:flex-end;gap:8px;padding:12px 18px 16px;border-top:1px solid var(--line)">
       <button class="secondary" id="net-consent-cancel">Stay offline</button>
@@ -4485,11 +4516,8 @@
        sources-by-theme are placeholder steps for the next slices. The Language
        step is unreachable dead DOM (dropped 2026-06-21 -- unlock.html already
        asks first, and a permanent top-bar switcher covers changing it later; see
-       app.js's _GW_STEPS comment). The finish step's own screen carries the
-       informed-consent disclosure (local interface IPs, the same wording
-       #net-consent uses) INLINE, so "Go online & start collecting" flips the
-       network directly instead of re-opening a second identical dialog (product
-       feedback 2026-07-17: two consecutive screens for the same decision).
+       app.js's _GW_STEPS comment). The finish step carries the consent popup's own
+       disclosure (#net-disclosure), so its "Go online" is the one decision.
        Zero-network on load by construction (only localStorage + the existing
        language list are read before the user acts). -->
   <dialog id="guide-wizard" aria-labelledby="gw-title" style="width:min(560px,94vw);padding:0">
@@ -4522,7 +4550,7 @@
              step, so the depth question still opens the guide (Q1121) and _GW_STEPS is
              unchanged. Each line is a fact the app enforces, never a promise it cannot keep. -->
         <ul class="gw-intro" tabindex="-1" aria-label="What this app does">
-          <li>It gathers public news, Wikipedia pages and laws, and keeps a copy on this computer.</li>
+          <li>It gathers public news, Wikipedia pages and a chosen set of laws, and keeps a copy on this computer.</li>
           <li>It goes online only when you say so, to read public websites. No account, no cloud, no tracking.</li>
           <li>Then you search and compare who reports what, where and when. The app shows counts and how it got them; you draw the conclusions.</li>
         </ul>
@@ -4572,29 +4600,17 @@
           <span>Trust a backup's scraping history by default</span></label>
         <p class="note" id="gw-trust-note" style="margin:4px 0 0">Trusting it skips re-fetching what the history says was already fetched; not trusting it re-fetches everything from scratch. You can change this for any single import.</p>
       </section>
-      <!-- Step: Finish / start collecting. The consent info (local interface IPs +
-           the same disclosure #net-consent shows) is now INLINE here -- product
-           feedback 2026-07-17: showing this on a SEPARATE dialog after this step's
-           own "Go online" button was a redundant extra screen for the same
-           decision. Reusing the EXACT #net-consent strings verbatim (already keyed
-           ×12) means this needs no new locale entries. "Go online" still routes
-           through ensureOnline (app.js) -- the ONE function that ever POSTs
-           /api/system/network -- but passes skipDialog:true so it does not
-           re-open #net-consent: this screen already carries the same disclosure
-           + the confirming click, so a second identical dialog would only
-           repeat it. -->
+      <!-- Step: Finish / start collecting. #gw-disclosure is where app-core.js puts THE consent popup's own disclosure
+           (#net-disclosure: the lanes and their hosts, the transport, the local addresses, both caveats), so this step's
+           button is the informed click and no second dialog repeats the question (product feedback 2026-07-17). "Go online"
+           goes through ensureOnline, which opens the popup if the disclosure is not on this screen. The buttons stay in
+           view while the disclosure scrolls, as the popup's do, except on a small screen, where they would cover it. -->
       <section class="gw-step" data-step="finish" hidden>
         <h3 style="margin:0 0 6px">Ready to begin</h3>
-        <p style="margin-top:0">The app starts offline. Nothing connects until you choose to go online — and you confirm before anything connects.</p>
-        <div class="muted" style="margin-bottom:4px">Your machine presents these local network addresses:</div>
-        <div id="gw-ifaces" style="font-family:var(--mono,monospace);font-size:12.5px;margin-bottom:8px;white-space:pre-line">…</div>
-        <div class="hint" style="margin-bottom:8px">Beyond these local addresses, the internet sees whatever
-          public address your ISP or VPN presents — this app does not check it, because checking would
-          itself be a network call.</div>
-        <div class="hint" style="margin-bottom:8px">Airplane mode here controls only this app's network — it does
-          not switch off your device's network or stop other apps. A userspace app can never equal a hardware switch.</div>
-        <div class="row" style="margin-top:12px">
-          <button id="gw-go-online">Go online &amp; start collecting</button>
+        <p style="margin-top:0">The app starts offline. Nothing connects until you choose to go online.</p>
+        <div id="gw-disclosure"></div>
+        <div class="row gw-go-row">
+          <button id="gw-go-online" disabled>Go online &amp; start collecting</button>
           <button class="secondary" id="gw-stay-offline">Stay offline</button>
         </div>
         <div id="gw-finish-note" class="hint" style="margin-top:8px"></div>
