@@ -9,6 +9,7 @@ Copyright (C) 2026 Ideotion. GPL-3.0-or-later.
 from __future__ import annotations
 
 import ast
+import time
 from pathlib import Path
 
 import pytest
@@ -99,9 +100,23 @@ def test_a_temporary_name_made_without_tempfile_is_owned_too(name):
     assert is_app_owned(name) and is_app_owned(name, shared=True)
 
 
-@pytest.mark.parametrize("name", ["notes.tmp", "notes.json.0a1b2c3d.tmp", "film.mkv.1.2.part", "models.tmp", "oo-snapshot-mine"])
+@pytest.mark.parametrize("name", ["notes.tmp", "notes.json.0a1b2c3d.tmp", "film.mkv.1.2.part", "models.tmp", "runs.tmp", "volumes.tmp", "oo-snapshot-mine"])
 def test_a_person_s_temporary_name_is_not_claimed(name):
     assert not is_app_owned(name, shared=True)
+
+
+def test_every_writer_whose_temp_drops_the_json_is_listed():
+    """Each ``with_suffix(".tmp")`` in ``src``: its names are in ``_SHORT_TEMPS``, or it writes outside the top of the data folder."""
+    known = {"src/backup/import_queue.py", "src/database/fts_reindex.py", "src/analytics/keyword_fold.py",  # listed by name
+             "src/safety/data_volume.py", "src/ai_layer/model_bench.py"}  # the state folder; the bench folder
+    found = {f.relative_to(_SRC.parent).as_posix() for f in _SRC.rglob("*.py") if '.with_suffix(".tmp")' in f.read_text(encoding="utf-8")}
+    assert found <= known, f"list the names in data_scope._SHORT_TEMPS: {found - known}"
+
+
+def test_a_long_name_with_many_endings_is_read_at_once():
+    began = time.perf_counter()
+    assert not is_app_owned("notes" + ".tmp.1.1.part" * 200 + "x", shared=True)
+    assert time.perf_counter() - began < 2
 
 
 @pytest.mark.parametrize("prefix", data_scope._WORK_FOLDERS)

@@ -273,7 +273,8 @@ WHOLE_DIRS: tuple[str, ...] = tuple(sorted(APP_DIRS - set(SHAPED_DIRS) - {"keys"
 #: ``<name>.tmp.<pid>.<thread>``), a lock sidecar (``file_lock._SIDECAR``), a damaged or partial copy, a state file kept aside as
 #: ``<name>.unreadable-<UTC time>[-n]``, ``<name>.<8 hex>.tmp`` (merge.py's re-index mark), ``<name>.<pid>.<thread>.part`` (collect_perf.py) (``src/safety/state_file.py``, row 1028). Stripped before the
 #: name is looked up, so ``app_settings.json.tmp`` is the app's because ``app_settings.json`` is.
-STRIP_RE = r"(?:(?:\.[0-9a-f]{8})?\.tmp(?:\.\d+\.\d+)?|\.lock|\.damaged|(?:\.\d+\.\d+)?\.part|\.partial|\.unreadable(?:-[0-9]{8}T[0-9]{6}Z(?:-[0-9]+)?)?)+$"
+STRIP_RE = (r"(?:(?:\.tmp(?:\.\d+\.\d+)?|\.lock|\.damaged|\.part|\.partial|\.unreadable(?:-[0-9]{8}T[0-9]{6}Z(?:-[0-9]+)?)?)+"
+            r"|\.[0-9a-f]{8}\.tmp|\.\d+\.\d+\.part)$")  # these two outside the repeated group: a name is then read in one way only
 
 #: Databases whose ``-wal``, ``-shm`` and ``-journal`` are the app's too (the lane files are added at run time).
 _DB_NAMES = ("open_omniscience.db", "custody_log.db", "anchors.db")
@@ -284,6 +285,8 @@ _WORK_FOLDERS = (".oo-snapshot-", ".oo-backup-", ".restore-", ".merge-probe-", "
 #: Name shapes the app gives its copies and staging: a retained pre-restore snapshot, a pre-encryption copy, a repair's
 #: salvage and damaged copies, a backup or restore staging folder, a reassembling archive part, a free-space scrub file.
 _PREFIXES = ("pre-restore-", "pre-encrypt-", ".encrypt-at-next-start.", *_WORK_FOLDERS, ".oo-vllm-pip-build", ".oo_scrub_", "oo-osm-reference-run-", ".oo-linkprobe-")
+#: Row 1615: the temps written ``with_suffix(".tmp")``, which drops the ``.json``. These only: a person may have a ``runs.tmp``.
+_SHORT_TEMPS = frozenset({"import_queue.tmp", "search_reindex_job.tmp", "search_reindex_report.tmp", "keyword_fold_job.tmp", "keyword_fold_report.tmp"})
 _INFIXES = (".salvage-", ".damaged-", ".rebuild-", ".pre-rebuild-")
 _SUFFIXES = (".oopart", ".reassembling")
 
@@ -316,8 +319,7 @@ def owned_spec(lanes: tuple[str, ...] | None = None, *, shared: bool = False) ->
     names = APP_FILES | APP_DIRS | set(dbs) | {db + s for db in dbs for s in ("-wal", "-shm", "-journal")}
     if shared:
         names = names - COMMON_NAMES
-    # row 1615: some writers name their temp ``with_suffix(".tmp")``, which drops the ``.json``: ``import_queue.tmp``
-    names |= {n.rsplit(".", 1)[0] + ".tmp" for n in names if n.endswith((".json", ".jsonl"))}
+    names |= _SHORT_TEMPS
     prefixes = [*_PREFIXES]
     for db in dbs:
         stem = db.rsplit(".", 1)[0]
