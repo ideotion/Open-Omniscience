@@ -827,7 +827,7 @@ def test_the_raise_sites_left_unconverted_are_the_recorded_ones_to_the_count():
 #: before row 850. Pinned to the count so a new one is looked at.
 _HANDED_ON_RAISES = {
     "src/backup/artifact.py": 2,
-    "src/backup/country_codes.py": 4,
+    "src/backup/country_codes.py": 5,  # row 1369: StagedSchemaRefused(_DEFINITION_UNKNOWN_KIND), a module constant
     "src/backup/country_migration.py": 1,
     "src/backup/export_job.py": 12,
     "src/backup/folder_backup.py": 7,  # row 776: _TempCreateRefused(num) is handed the errno only; its sentence is fixed
@@ -837,7 +837,7 @@ _HANDED_ON_RAISES = {
     "src/backup/newsletter_export.py": 2,
     "src/backup/own_net.py": 2,  # row 1046: OSError(ELOOP, fixed words, the copy's own name), never a value
     "src/backup/runlog.py": 1,
-    "src/backup/staged_key.py": 13,  # row 1019: StagedKeyError(NOT_PREPARED), a module constant; row 1185 added six: raise _unknown_collation(...) x3, StagedSchemaRefused(_SCHEMA_UNREAD), and the two _DEFINITION_ sentences
+    "src/backup/staged_key.py": 14,  # row 1500: a third _DEFINITION_ sentence; row 1019: StagedKeyError(NOT_PREPARED), a module constant; row 1185 added six: raise _unknown_collation(...) x3, StagedSchemaRefused(_SCHEMA_UNREAD), and the two _DEFINITION_ sentences
     "src/backup/unbuffered_read.py": 1,  # row 1031: OSError(err, fixed words): the Windows error number, never a path or value
     "src/backup/stream_backup.py": 5,
     "src/database/connect.py": 4,
