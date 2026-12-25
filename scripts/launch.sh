@@ -36,9 +36,9 @@ if [ -f "$DIR/oo.env" ]; then
                 if [ -n "${!OO_N:-}" ]; then OO_PLACES+=("$OO_N=${!OO_N}"); fi
             done
         fi
-        # Run as the check ran it, without this script's own options: a command in it that fails, or an unset name it reads, is no
-        # damage and empties nothing ("|| true" alone is not enough in bash 3.2, macOS's).
-        set +euo pipefail
+        # Under the options the check ran it under: a command in it that fails is no damage ("|| true" alone is not enough in
+        # bash 3.2, macOS's); a name it reads that is not set is ("set -u", which stays on), and the check has refused the file.
+        set +e +o pipefail
         # shellcheck disable=SC1091
         . "$DIR/oo.env" || true
         set -euo pipefail
@@ -54,7 +54,7 @@ if [ -f "$DIR/oo.env" ]; then
         # file would be dropped and the next fetch would show this computer's own address.
         echo "Open Omniscience can't start: its settings file is damaged, or does not say clearly where your data is or which proxy to use:" >&2
         echo "    $DIR/oo.env" >&2
-        echo "Look for a quote that is never closed, a missing \"export\", or a folder name with a space and no quotes." >&2
+        echo "Look for a quote that is never closed, a missing \"export\", a folder name with a space and no quotes, or a \$NAME that is not set." >&2
         echo "Correct the file, then start the app again. Nothing was changed." >&2
         read -r -p "Press Enter to close..." _ || true
         exit 1

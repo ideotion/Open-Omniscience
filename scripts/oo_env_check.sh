@@ -12,6 +12,7 @@
 
 _oo_file="$1"
 "$BASH" -n "$_oo_file" 2>/dev/null || exit 1
+set -u  # as in the launcher: "/drive/$NAME" is another folder when NAME is not set (a start from an icon has fewer names than a terminal)
 # shellcheck disable=SC1090
 . "$_oo_file" >/dev/null 2>&1 </dev/null
 set +euo pipefail  # options the file switched on are not this check's: with pipefail every name below would count as not there
