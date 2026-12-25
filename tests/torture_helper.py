@@ -21,6 +21,7 @@ Commands:
 from __future__ import annotations
 
 import argparse
+import faulthandler
 import hashlib
 import json
 import os
@@ -48,6 +49,18 @@ def _close_engine() -> None:
     engine = getattr(mod, "engine", None)
     if engine is not None:
         engine.dispose()
+
+
+def _wait_for_the_parts_start() -> None:
+    """Let the library parts' start (its own thread, begun at the end of ``init_db``) end before this process does.
+
+    The app's shutdown waits for it in ``dispose_engine``; a run here that does not dispose had nothing that did, and its
+    interpreter could end under a thread still reading the store. Seen once on macOS: a ``dump`` that had printed its whole
+    answer ended with SIGSEGV. The wait closes nothing and writes nothing, so the files are left as they were.
+    """
+    mod = sys.modules.get("src.database.segment_open")
+    if mod is not None and not mod.wait_started(60):
+        raise RuntimeError("the library parts' start was still running after 60 s")
 
 
 def _h(text: str) -> str:
@@ -497,7 +510,9 @@ def main() -> None:
         # the tests that hash the live file around it compare it with the settled file the build left.
         if args.cmd in ("build", "build-scoped", "make-old", "settle"):
             _close_engine()
+        _wait_for_the_parts_start()
 
 
 if __name__ == "__main__":
+    faulthandler.enable()  # a native crash prints where it was, and the caller shows this process's stderr
     main()

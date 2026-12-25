@@ -336,9 +336,12 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
   the folder the app uses, asks which one when two folders hold a library (or erases both with `--both`), and never
   reports success when it erased nothing or when the library is still there. If you ran that command on an install
   with a custom data folder, check that the folder is gone. No start opens another library than before: when the
-  default folder already holds one, it keeps opening, and a notice in 12 languages names both folders. The emergency
-  wipe inside the app was not affected. Affected: installs given a folder at install time, 0.2.0 to 0.6.0; folders
-  chosen at first launch, 0.4.0 to 0.6.0.
+  default folder already holds one, it keeps opening, and a notice in 12 languages names both folders. One exception,
+  as in 0.6.0: when both folders hold a library and the app was started on Linux or macOS with the `open-omniscience`
+  command, the restart after an update made inside the app can open the recorded one, without a message. Nothing is
+  deleted; close the app, then start it with the command again to open the other. The emergency wipe inside the app
+  was not affected. Affected: installs given a folder at install time, 0.2.0 to 0.6.0; folders chosen at first launch,
+  0.4.0 to 0.6.0.
 - **Countries missing after an import** (row 1401; #2797): importing a backup, a full re-index and the indexing of
   left-over articles did not store the country and city of each keyword's source. Figures by country left those
   articles out: Trends and top lists filtered by country, the country and city tables of the Insights map, the World
@@ -489,8 +492,9 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
   pypdf advisory (CVE-2026-150312), and the text layer of every PDF (files you import, PDF pages of laws you track,
   the IPCC summaries) is read in a separate process that holds no key, settings or network, is stopped after about two
   minutes, and is capped at 1 GB of memory on Linux and Windows (on macOS the time limit is the only bound); at most
-  two are read at once. A PDF that earlier versions imported with some pages silently missing is now refused as a
-  whole, and the import report says why; for a law you track, the last good copy stays current and the law's status
+  two are read at once. A PDF of more than 5,000 pages, or with more than 4,000,000 characters of text, is now refused
+  as a whole, with the reason. A PDF that earlier versions imported with some pages silently missing is now refused as
+  a whole, and the import report says why; for a law you track, the last good copy stays current and the law's status
   says its latest fetch was not fully read. Costs: about 0.2 s more per PDF in one test on one machine; a scanned PDF
   with such a page is not sent to OCR either. Stated limits: copies stored by earlier versions may be missing pages
   and are not re-checked; with the optional OCR extra, an imported PDF with no text layer is still rendered in the
@@ -569,7 +573,11 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
 - **The custody key comes back from a backup at default settings** (row 1304): an import now restores the custody
   signing key when post-quantum signing was never on, which is the default, and marks it as restored without a
   post-quantum half, in the import report and on the Custody tab. Before, it refused the key as half of a pair. As
-  with every restored signing key, nothing it signed is called this installation's own.
+  with every restored signing key, nothing it signed is called this installation's own. In an install that is not
+  encrypted, a custody key restored from an encrypted backup stays encrypted: new custody records wait until you set
+  `OO_KEY_PASSPHRASE` to the passphrase of the installation that made the backup and restart the app. Keep it set at
+  every start, because the app then encrypts its other signing keys with it too. The import report names the keys;
+  nothing is lost.
 - **Backups whose tables cannot be read** (rows 1184, 1185, 1193 to 1196, 1200, 1207, 1208): a backup the app did not
   make, or a damaged one, whose tables cannot be read the way the app writes them is refused before anything is
   written, in words that name the table and, where it applies, the column; before, such a backup could stop the

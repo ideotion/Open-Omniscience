@@ -427,7 +427,8 @@ def test_an_accepted_wipe_ends_the_reader_and_none_starts_again(stand_in):
         children.end_every_child()
         thread.join(20)
         assert not thread.is_alive() and out[0].not_read == "stopped"
-        assert read_feed(_RSS).not_read == "stopped" and not feed_reader._LIVE
+        assert read_feed(_RSS).not_read == "stopped"
+        assert _wait(lambda: not feed_reader._LIVE)  # the ended reader's own thread takes it out, a moment later
     finally:
         children._NO_MORE.clear()
 
