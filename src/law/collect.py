@@ -303,6 +303,10 @@ def _outcome_of(res: dict) -> str:
         return "robots"
     if res.get("no_answer") or res.get("robots"):  # "unread": the site gave no robots.txt, so nothing may be asked of it
         return "no-answer"
+    from src.law.track import _no_answer_text
+
+    if res.get("status") == "error" and _no_answer_text(res.get("detail")):  # also while other sites answer: this one is asked again in an hour
+        return "no-answer"
     return "not-the-law" if res.get("status") == "empty" else "failed"
 
 

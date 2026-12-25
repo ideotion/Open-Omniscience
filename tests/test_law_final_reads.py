@@ -33,6 +33,7 @@ from src.law.corpus import sync_law_to_corpus
 from src.law.lists import ListRefusal, parse_gii_toc
 from src.law.track import REORDER_ONLY_DIFF, _document_text, auto_track_due
 from src.law.xml_read import safe_xml_root
+from src.versioned.store import create_lane, lane_session
 from tests.test_law_collections_row1367 import GG, HOST, KEY, T0, TOC, _on, _Site, _zip, db  # noqa: F401 - db is the fixture
 from tests.test_law_slice_r1179 import _library, _no_rollup_left_over  # noqa: F401 - the second is a fixture used by every test here
 
@@ -83,6 +84,8 @@ def test_the_same_files_without_the_trick_are_read():
 def test_a_list_of_more_tags_than_any_list_has_is_refused_unread():
     with pytest.raises(ListRefusal, match="too many tags"):
         parse_gii_toc(b"<items>" + _ITEM + b"<a/>" * 500_001 + b"</items>")
+    with pytest.raises(ListRefusal, match="too many tags"):
+        parse_gii_toc(b"<items>" + _ITEM + b"<a " + b" ".join(b'a%d=""' % i for i in range(500_000)) + b"/></items>")
     assert parse_gii_toc(TOC).laws
 
 
@@ -187,6 +190,41 @@ def test_a_dead_site_is_asked_once_in_a_pass_even_right_after_another_site_answe
     site.fetch = fetch
     auto_track_due(db, site, batch=10)
     assert len(site.asked) == 1
+
+
+def test_a_collection_asks_a_dead_site_once_in_a_pass_and_blames_no_law(db):  # noqa: F811
+    from src.ingest.pipeline import _note_feed_read
+
+    site = _on(db, "all")
+    _note_feed_read()  # another site answered a moment ago, as in any working pass
+    site.acts, site.other = {}, FetchFailed(f"cannot resolve host for https://{HOST}/x: [Errno -3] Temporary failure in name resolution")
+    site.asked.clear()
+    for hour in range(4):
+        collect.collect_due(db, site, now=T0 + timedelta(hours=hour, minutes=hour))
+    assert len(site.asked) == 4
+    assert _block(db)["pause_reason"] and "failed" not in _block(db)["failures"]
+
+
+def test_a_long_heading_is_not_kept_once_for_each_section_under_it(db):  # noqa: F811
+    import tracemalloc
+
+    from src.law.adapters import Provision
+    from src.law.model import provisions_for, store_provisions
+
+    create_lane("law")
+    heading = "x" * 1_000_000
+    made = (Provision(path=(heading,), number=f"§ {i}", heading=None, text=f"word {i}") for i in range(200))
+    with lane_session("law") as lane:
+        tracemalloc.start()
+        assert store_provisions(lane, document_lane_key="d", revision_lane_key="r", provisions=made) == 200, "refused whole before: one cut address"
+        peak = tracemalloc.get_traced_memory()[1]
+        tracemalloc.stop()
+        kept = [p.address for p in provisions_for(lane, "r")]
+        assert len(set(kept)) == 200 and max(map(len, kept)) == 512
+        store_provisions(lane, document_lane_key="d", revision_lane_key="one", provisions=[Provision("§ 1", None, "t", (heading,))])
+        assert provisions_for(lane, "one")[0].address == "x" * 512, "an address no other shares stays as it was stored before"
+        lane.rollback()
+    assert peak < 60_000_000, "200 MB when each section's address was kept whole"
 
 
 def test_a_law_a_person_follows_during_its_first_reading_is_not_removed_when_that_fails(db):  # noqa: F811
