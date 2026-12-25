@@ -96,6 +96,14 @@ def test_an_answer_from_before_the_clock_was_set_back_loses_to_a_newer_one(large
     assert not _loaded(large)["https://a.example"][0].can_fetch("x", "https://a.example/new")
 
 
+@pytest.mark.parametrize("bad", [None, 5, [1], {"body": 7}])
+def test_a_damaged_entry_costs_only_itself(tmp_path, bad):
+    path = tmp_path / "robots_cache.json"
+    path.write_text(json.dumps({"https://bad.example": bad, "https://b.example": _entry()}), encoding="utf-8")
+    _add(path, "https://a.example")
+    assert sorted(json.loads(path.read_text(encoding="utf-8"))) == ["https://a.example", "https://b.example"]
+
+
 def test_the_rules_kept_are_bounded_in_all_the_oldest_out_first(tmp_path, monkeypatch):
     monkeypatch.setattr(ingest, "_ROBOTS_KEPT_MAX_CHARS", 1000)
     path = tmp_path / "robots_cache.json"

@@ -4,6 +4,7 @@ to one, only as a refusal that is not kept as the host's answer; anywhere else p
 from __future__ import annotations
 
 import json
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -107,6 +108,15 @@ def test_an_answer_an_older_build_kept_is_asked_for_again_where_the_fetch_is_kep
         fetcher.fetch(_SITE + "/page", redirect_scope=_KEPT)
     assert caught.value.cause == "off_site" and session.asked == [_SITE + "/robots.txt"]
     assert fetcher.fetch(_SITE + "/page").content == "hello" and session.asked == [_SITE + "/robots.txt", _SITE + "/page"]
+
+
+def test_a_refusal_an_older_build_kept_still_has_its_waiting_time(web, tmp_path):
+    entry = {"kind": "disallow_all", "body": None, "fetched_at": time.time(), "cause": "refused", "fails": 3, "ttl": 7200.0}
+    (tmp_path / "robots.json").write_text(json.dumps({_SITE: entry}), encoding="utf-8")
+    session, fetcher = web(_off_site_pages())
+    with pytest.raises(RobotsUnavailable) as caught:
+        fetcher.fetch(_SITE + "/page", redirect_scope=_KEPT)
+    assert caught.value.cause == "refused" and session.asked == []
 
 
 def test_what_is_kept_on_disk_names_the_site_and_not_the_address(web, tmp_path):

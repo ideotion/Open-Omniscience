@@ -56,6 +56,30 @@ def test_a_stop_ends_the_read(site):  # noqa: F811
     assert time.monotonic() - started < 5 and str(caught.value) == ingest.KILL_SWITCH_REFUSAL
 
 
+@pytest.mark.parametrize("which", ["page", "robots.txt"])
+def test_a_stop_pressed_just_before_the_read_and_cleared_during_it_is_seen(site, monkeypatch, which):  # noqa: F811
+    served, fetcher = _fetch(site, lambda: _http(b"<p>hello", Content_Type="text/html"))
+    if which == "robots.txt":
+        served.answer = lambda path: _http(b"User-agent: *\nAllow: /\n")
+    held, owner, name = ingest._held_to_time, *((fetcher, "_read_body") if which == "page" else (ingest, "_read_within"))
+    read = getattr(owner, name)
+
+    def pressed(*args, **kwargs):
+        if served.asked[-1] == f"/{which}":
+            ingest.activate_kill_switch()
+        return read(*args, **kwargs)
+
+    def cleared(*args):
+        ingest.clear_kill_switch()
+        return held(*args)
+
+    monkeypatch.setattr(owner, name, pressed)
+    monkeypatch.setattr(ingest, "_held_to_time", cleared)
+    with pytest.raises(FetchFailed) as caught:
+        fetcher.fetch(served.base + "/page")
+    assert str(caught.value) == ingest.KILL_SWITCH_REFUSAL
+
+
 def test_a_body_cut_short_by_the_server_is_a_failure_as_before(site):  # noqa: F811
     served, fetcher = _fetch(site, lambda: _http(b"<p>half", Content_Type="text/html", Content_Length="5000"))
     with pytest.raises(requests.exceptions.ChunkedEncodingError):

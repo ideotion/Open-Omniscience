@@ -1360,3 +1360,4 @@ with the sheet's `Q11xx` rows is in each row; the confirmation round is `docs/de
 | R1112 | 2026-12-21 | rows 1238-1241 (audit logs) + 1237 Known line accepted | web project register (full text) | [`rulings.d/ruling-R1112-2026-12-21.md`](rulings.d/ruling-R1112-2026-12-21.md) |
 | R1113 | 2026-12-22 | row 1242, pillow 13.0.0 CVE-2026-137940 (pip-audit) | web project register (full text) | [`rulings.d/ruling-R1113-2026-12-22.md`](rulings.d/ruling-R1113-2026-12-22.md) |
 | R1114 | 2026-12-22 | row 1250, R1108 condition 1 scope | web project register (full text) | [`rulings.d/ruling-R1114-2026-12-22.md`](rulings.d/ruling-R1114-2026-12-22.md) |
+| R1197 | 2026-12-24 | row 1522, where a robots.txt redirect may lead | web project register (full text) | [`rulings.d/ruling-R1197-2026-12-24.md`](rulings.d/ruling-R1197-2026-12-24.md) |

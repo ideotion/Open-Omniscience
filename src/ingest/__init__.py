@@ -679,9 +679,9 @@ def _drop_unkeyed_robots(raw: dict) -> dict:
 
 
 def _robots_body_fits(entry) -> bool:
-    """Whether a persisted entry's body is one :func:`robots_get` would read today: an older build kept any size."""
-    body = entry.get("body") if isinstance(entry, dict) else None
-    return not isinstance(body, str) or len(body) <= _ROBOTS_MAX_BYTES
+    """Whether a persisted entry is one, and its body, if any, one :func:`robots_get` would read today: an older build kept any size."""
+    body = entry.get("body") if isinstance(entry, dict) else 0
+    return body is None or (isinstance(body, str) and len(body) <= _ROBOTS_MAX_BYTES)
 
 
 def _stamp_of(entry) -> tuple[float, float] | None:
@@ -765,8 +765,8 @@ def _scrub_sidecar(path: Path, lock: threading.Lock, is_normal, scrub) -> None:
 #: wins) instead of rewriting everything kept: at 4,096 hosts that was some 10 MB, under one lock, for each host read.
 _ROBOTS_REWRITE_MAX_BYTES = 256 * 1024
 
-#: The most the kept files' rules may hold together, in characters, the oldest answers out first: 4,096 hosts of 1 MiB would be 4 GiB,
-#: read whole by each new fetcher.
+#: The most rules the file written whole may hold, in characters, the oldest answers out first: 4,096 hosts of 1 MiB would be 4 GiB,
+#: read by each new fetcher. The added ones come on top, up to as much again.
 _ROBOTS_KEPT_MAX_CHARS = 64 * 1024 * 1024
 
 #: An answer dated further ahead than this was written before the clock was set back: how old it is cannot be known, and it would
@@ -1851,7 +1851,8 @@ class EthicalFetcher:
         self._robots_cause: dict[str, str] = {}
         #: the sites a host's robots.txt redirects led to, and until when that is known (row 1522, ``_RobotsWalk``)
         self._robots_led: dict[str, tuple[tuple[str, ...], float]] = {}
-        #: hosts whose kept answer an older build wrote, without saying where it was read: a caller that keeps to a site asks again
+        #: hosts whose kept answer an older build wrote, without saying where it was read: a caller that keeps to a site asks again. Not
+        #: for a kept refusal, whose waiting time stands: nothing is fetched on it either way
         self._robots_led_unsaid: set[str] = set()
         #: the site EVERY fetch of this fetcher keeps to, where its owner holds it to one (``require_robots_allow``)
         self._kept_to: Callable[[str], bool] | None = None
@@ -1904,7 +1905,7 @@ class EthicalFetcher:
                     (key, (led, self._robots[key][1]))
                     for key, led in _persisted_robots_led(self._robots_cache_path, raw).items() if key in self._robots
                 )
-                self._robots_led_unsaid = {key for key in self._robots if "led" not in raw.get(key, {})}
+                self._robots_led_unsaid = {key for key in self._robots if self._robots[key][0] is not None and "led" not in raw[key]}
             except Exception:  # noqa: BLE001 - a bad cache load must never break construction
                 pass
 
