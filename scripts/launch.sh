@@ -884,6 +884,8 @@ if { [ "$STOP_REQUESTED" = 0 ] || [ "$crashed_in_stop" = 1 ]; } && [ "$status" -
         # told apart on the next boot, but no alarm: the window closes as it always did.
         129|130|143) ;;
         *)
+            # Rows 1358/1493: an emergency wipe ends every copy of the app on its folder. The person asked for it, so it is no crash and no memory killer.
+            if [ "$status" = 137 ] && _oo_rec_erased "$(oo_data_dir)/diagnostics/x"; then exit "$status"; fi
             echo
             case "$status" in
                 137) echo "${bold}Open Omniscience was ended from outside without warning (SIGKILL).${rst}"

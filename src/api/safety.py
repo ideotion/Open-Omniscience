@@ -236,14 +236,13 @@ def panic(body: PanicBody) -> dict:
     if not body.confirm:
         raise HTTPException(status_code=400, detail=_PANIC_UNCONFIRMED)
     from src.safety import panic_wipe
-
-    from src.safety.wipe_marker import WipeRunning
+    from src.safety.wipe_marker import STILL_RUNNING, WipeRunning
 
     _PANIC_RUNNING.set()
     try:
         report = panic_wipe(confirm=True)
-    except WipeRunning as exc:  # row 1358: another process is erasing this folder already
-        raise HTTPException(status_code=409, detail=str(exc)) from None
+    except WipeRunning:  # row 1358: another process is erasing this folder already
+        raise HTTPException(status_code=409, detail=STILL_RUNNING) from None
     finally:
         _PANIC_RUNNING.clear()
     from src.ingest import kill_switch_active
@@ -326,10 +325,9 @@ def uninstall(body: UninstallBody) -> dict:
         raise HTTPException(status_code=400, detail="passes must be one of (1, 3, 8)")
     rf, wd = _uninstall_flags(body)
     from src.safety.uninstall import request_uninstall
-
-    from src.safety.wipe_marker import WipeRunning
+    from src.safety.wipe_marker import STILL_RUNNING, WipeRunning
 
     try:
         return request_uninstall(confirm=True, remove_folder=rf, wipe_data=wd, passes=body.passes)
-    except WipeRunning as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from None
+    except WipeRunning:
+        raise HTTPException(status_code=409, detail=STILL_RUNNING) from None

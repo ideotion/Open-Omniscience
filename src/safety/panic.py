@@ -89,7 +89,8 @@ def _panic_wipe(base: Path, data_dir: Path | None, off_drive_only: bool) -> dict
 
     def take_the_folder() -> None:
         """Before the erase's first step in the folder: at once, or from the erase itself when it finds a drive back that was away at the look below."""
-        nonlocal others
+        nonlocal others, cut_before
+        cut_before = cut_before or wipe_marker.says_deleted(base)  # a drive that was away at the look above: read before that file is written again
         with erase_owned():  # the latch refuses every other write from here on
             # Row 1358: a wipe cut before its end is asked about at the next start; the erase removes the file last.
             if not wipe_marker.write(base, deleted=bool(cut_before), unknown=cut_before == "unknown") and base.is_dir():

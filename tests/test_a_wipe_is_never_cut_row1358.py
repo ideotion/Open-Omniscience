@@ -302,6 +302,39 @@ def test_a_wipe_cut_on_a_marked_drive_still_finds_the_drive(tmp_path):
     assert r.returncode == 9 and r.stdout.split() == ["ok", "True"], r.stdout + r.stderr
 
 
+_BACK_AFTER_THE_LOOK = """
+import json, os
+from pathlib import Path
+from src.paths import erase_owned
+from src.safety import crypto_erase, data_volume, panic_wipe, wipe_marker
+base, away = Path(os.environ["OO_DATA_DIR"]), Path(os.environ["OO_DATA_DIR"] + ".away")
+(base / "keys").mkdir(parents=True)
+os.environ["OO_DATA_VOLUME_ID"] = data_volume.write_marker(base)
+assert wipe_marker.write(base, deleted=True)  # an earlier wipe was cut while it overwrote the deleted library
+base.rename(away)
+looks, real = [], crypto_erase._drive_state
+def state(b):
+    looks.append(1)
+    if len(looks) > 1:
+        return real(b)
+    with erase_owned():  # the drive comes back by itself, not through this process
+        away.rename(base)  # it is back right after the first look
+    return "absent"
+crypto_erase._drive_state = state
+print(json.dumps(panic_wipe(confirm=True).get("plaintext_store")))
+"""
+
+
+def test_a_drive_that_comes_back_still_says_what_an_earlier_wipe_left_unwritten(tmp_path):
+    """What that wipe's file said was read before the drive was there, and the file was then written again without it: nobody was told."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("OO_", "DATABASE_URL"))}
+    env |= {"OO_DATA_DIR": str(tmp_path / "data"), "OO_AUDIT_DIR": str(tmp_path / "logs"), "OO_AUDIT_EARLIER_DIR": str(tmp_path / "logs"), "PYTHONPATH": str(_ROOT)}
+    r = subprocess.run([sys.executable, "-c", _BACK_AFTER_THE_LOOK], env=env, cwd=tmp_path, capture_output=True, text=True, timeout=120)
+    assert r.returncode == 0, r.stderr
+    store = json.loads(r.stdout.strip().splitlines()[-1])
+    assert store and (store["state"], store["reason"], store["deleted"]) == ("first_page", "stopped", True)
+
+
 def test_a_wipe_of_what_is_off_a_missing_drive_writes_nothing(tmp_path, monkeypatch):
     wrote: list[Path] = []
     monkeypatch.setattr(wipe_marker, "write", wrote.append)

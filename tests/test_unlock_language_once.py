@@ -80,6 +80,7 @@ def test_the_six_lines_are_still_the_ones_this_reason_covers():
         "tick",
         "waitReadyThenEnter",
         "wipeKeep",  # row 1358: "Keep it" on the unfinished wipe's question, same page, same reason
+        "wipePhase",  # row 1358: what the page says of a wipe that still runs or has ended, drawn again every 2 s, same page, same reason
     ]
     assert "tests/test_unlock_language_once.py" in listed, (
         "the list names the test that pins why these lines stay"

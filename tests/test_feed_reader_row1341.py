@@ -441,7 +441,7 @@ def test_the_shutdown_ends_the_readers_before_and_after_the_scheduler():
 
 def test_the_panic_wipe_lets_go_of_the_reader_before_anything_else():
     tree = ast.parse((_ROOT / "src/safety/panic.py").read_text(encoding="utf-8"))
-    fn = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "panic_wipe")
+    fn = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "_panic_wipe")
     lines = {ast.unparse(n.func): n.lineno for n in ast.walk(fn) if isinstance(n, ast.Call)}
     assert lines["reader.stop_all"] < lines["_latch"]
 

@@ -180,9 +180,9 @@ def test_no_caller_in_src_runs_the_holder_check_twice_on_one_report():
     the erase's own site is not taken on that route; the temporary session's end (row 1392) passes neither and makes no check itself. Each report therefore gets exactly one check. A new
     call site fails here: it must be shown not to make a second check on a report (section 2 below says what one does)."""
     checks = sorted((f, fn) for f, fn, _c in _sites("finish_holder_check"))
-    assert checks == [("safety/crypto_erase.py", "quick_crypto_erase"), ("safety/panic.py", "panic_wipe")], checks
+    assert checks == [("safety/crypto_erase.py", "quick_crypto_erase"), ("safety/panic.py", "_panic_wipe")], checks
     erases = _sites("quick_crypto_erase")
-    assert sorted((f, fn) for f, fn, _c in erases) == [("safety/ephemeral.py", "erase"), ("safety/panic.py", "panic_wipe")], erases
+    assert sorted((f, fn) for f, fn, _c in erases) == [("safety/ephemeral.py", "erase"), ("safety/panic.py", "_panic_wipe")], erases
     by = {f: {k.arg: getattr(k.value, "value", None) for k in c.keywords} for f, _fn, c in erases}
     assert set(by["safety/ephemeral.py"]) == {"confirm", "data_dir", "audit_dir"}, by
     kw = by["safety/panic.py"]

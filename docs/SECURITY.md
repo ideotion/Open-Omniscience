@@ -1400,12 +1400,14 @@ imply a protection we cannot deliver.
   encryption (LUKS/Qubes/Tails) plus key destruction does. Also exposed as a `panic` CLI and
   an `--ephemeral` mode (row 1392): the app on a data folder and a log folder of its own, erased with the emergency
   wipe's own steps when the session ends, also when the terminal is closed, the launcher is stopped or the launcher is
-  killed; what a power cut or a hard kill of both leaves (and, on Windows, a console closed
+  killed, and with every other file saved in its folder overwritten too; what a power cut or a hard kill of both leaves (and, on Windows, a console closed
   before the erase has finished) is erased at the start of the next such session. On Linux the
   folder is in memory (`/dev/shm`) when that has room, otherwise, and always on macOS and Windows, on the disk; the first
   line printed says which. In memory is not "never on disk": a computer that uses swap can write parts of its memory there.
-  **Several copies of the app on one data folder (row 1493):** each keeps a small record there (process number and start
-  time), and an emergency wipe ends the others at once before it destroys a key, since a copy still running would write
+  On Windows it cannot be told whether another program had the session's database open, and the last line does not say so.
+  **Several copies of the app on one data folder (row 1493):** each keeps a small unencrypted record there while it runs (process number and
+  start time, the computer's name, and hashes or numbers for the computer, its last start and the folder), left behind by a hard kill or an unplugged
+  drive, so a drive can name the computer it was used on; and an emergency wipe ends the others at once before it destroys a key, since a copy still running would write
   the database's first page back. Only a process that matches its record and was started as this app is ended, with what it started (an AI engine, for example). One that
   cannot be ended or told (another user's, another computer's or container's) is named in the result, which is then never
   a clean one. **A wipe that was cut**: the app waits for a wipe before it closes, but the system can end it first (logout, shutdown, a closed

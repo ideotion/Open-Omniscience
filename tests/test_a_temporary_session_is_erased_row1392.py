@@ -111,6 +111,31 @@ def test_its_temporary_files_are_overwritten_with_the_rest(places, monkeypatch):
     assert ino in written
 
 
+@pytest.mark.parametrize("name", ["open_omniscience.csv", "my-backup/lib.oobak", "exports/a.json", "models/x.gguf", "../saved beside.txt"])
+def test_what_the_person_saved_in_it_is_overwritten_too(places, monkeypatch, name):
+    """The erase leaves an entry that is not the app's own. Here the whole folder is the session's: it was deleted unwritten, and the last line still said "erased"."""
+    from src.safety import crypto_erase
+
+    root, _ = ephemeral._make()
+    saved = Path(os.path.normpath(root / "data" / name))
+    saved.parent.mkdir(exist_ok=True)
+    saved.write_bytes(b"a private sentence" * 1000)
+    written, real, ino = [], crypto_erase._rewrite_fd, saved.stat().st_ino
+    monkeypatch.setattr(crypto_erase, "_rewrite_fd", lambda fd, **k: (written.append(os.fstat(fd).st_ino), real(fd, **k))[1])
+    assert ephemeral.erase(root) == [] and not root.exists()
+    assert ino in written
+
+
+def test_a_saved_file_that_could_not_be_overwritten_is_said(places, monkeypatch):
+    from src.safety import crypto_erase
+
+    root, _ = ephemeral._make()
+    (root / "data" / "mine.csv").write_text("a private sentence", encoding="utf-8")
+    monkeypatch.setattr(crypto_erase, "quick_crypto_erase", lambda **_k: {})
+    monkeypatch.setattr(crypto_erase, "_overwrite", lambda *_a, **_k: False)
+    assert ephemeral.erase(root) == ["other files in its folder deleted without being overwritten in full: 1"] and not root.exists()
+
+
 # -- what it reaches --------------------------------------------------------------------------------------------------
 
 
@@ -188,6 +213,8 @@ def test_what_the_erase_fell_short_of_is_said(places, monkeypatch, capsys):
     ({"plaintext_store": {"state": "overwritten", "deleted": False}}, "its unencrypted database could not be deleted"),
     ({"copies_not_overwritten": {"backup": 2}, "corpus_segments": {"left": 1}}, "database files not overwritten in full: 3"),
     ({"audit_logs": {"left": ["x.log"]}}, "log files not overwritten or not deleted"),
+    ({"other_holder": "held"}, "another program had its database open"),
+    ({"other_holder": "unknown"}, "it could not be checked whether another program had its database open" if os.name == "posix" else None),
     ({"plaintext_store": {"state": "overwritten", "deleted": True}, "corpus_segments": {"left": 0}, "audit_logs": {"left": [], "overwritten": 2}}, None),
 ])
 def test_a_database_that_was_not_overwritten_is_said(places, monkeypatch, report, words):

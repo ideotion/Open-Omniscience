@@ -142,8 +142,11 @@ def erase(root: Path) -> list[str]:
                                ("unlisted_folders", "folders that could not be listed")):
                 if report.get(key):
                     short.append(f"{words}: {report[key]}")
-            if report.get("other_holder") == "held":
+            holder = report.get("other_holder")
+            if holder == "held":
                 short.append("another program had its database open")
+            elif holder == "unknown" and os.name == "posix":  # Windows never tells, so it would be said of every session there (docs/SECURITY.md)
+                short.append("it could not be checked whether another program had its database open")
             store = report.get("plaintext_store")
             if store and (store.get("state") != "overwritten" or store.get("deleted") is not True):
                 short.append("its unencrypted database was deleted without being overwritten in full" if store.get("deleted") else "its unencrypted database could not be deleted")
@@ -161,10 +164,24 @@ def erase(root: Path) -> list[str]:
     from src.paths import erase_owned
 
     with contextlib.suppress(OSError), erase_owned():
+        if left_over := _overwrite_the_rest(root):
+            short.append(f"other files in its folder deleted without being overwritten in full: {left_over}")
         _remove(root)
     if root.exists():
         short.append(f"something is left in {root}: remove it by hand")
     return short
+
+
+def _overwrite_the_rest(root: Path) -> int:
+    """Overwrite every file the erase left because it is not the app's own: an export or a backup saved in this folder is the session's too. How many were not, in full."""
+    from src.safety import crypto_erase
+
+    missed = 0
+    for top, _dirs, names in os.walk(root):  # follows no link
+        for p in (Path(top, name) for name in names if name != MARK):
+            seen, overwritten, _gone = crypto_erase._shred(p, keyed=False) if not p.is_symlink() else (False, None, False)
+            missed += seen and overwritten is not True
+    return missed
 
 
 def _remove(root: Path) -> None:
