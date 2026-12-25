@@ -1,11 +1,12 @@
-"""Why the thirteen unlock.js lines stay on the frozen-renderer list (row 367, Plan's ruling).
+"""Why the fifteen unlock.js lines stay on the frozen-renderer list (row 367, Plan's ruling).
 
 ``configs/i18n_frozen_renderers.txt`` keeps ``unlock.js dlCheck``, ``dlContinue``, ``dlRestartRequired``, ``go``, ``tick``
 and ``waitReadyThenEnter``, (row 1034) the lock-screen wipe's ``_lockWipeFailed``, ``lockPanic`` and ``lockUninstall``, and (row 1021) the encrypt-at-start
-view's ``doAtStart``, ``_afterAtStartFailure``, ``_sayStartError`` and ``_waitOutTheRun``: they write translated words once, and nothing on the lock page could ask them to redraw.
-That is safe only while the lock page changes language ONCE, in the first-launch language step, before any of those
-thirteen has drawn anything: it has no language switcher, and its one ``setLang`` is inside ``pickLanguage``. If either
-fact changes, those lines freeze in the wrong language and must be held through ooLive like the app's own.
+view's ``doAtStart``, ``_afterAtStartFailure``, ``_sayStartError``, ``_waitOutTheRun``, ``sayBeforeEntering`` and ``watch`` (rows 1021, 1604):
+they write translated words once, and nothing on the lock page could ask them to redraw.
+That is safe only while the lock page's language is settled before any of those fifteen has drawn anything: ``OOI18N.init`` reads the saved
+choice once when the page loads, and the first-launch language step may set it (its one ``setLang`` is inside ``pickLanguage``). There is no
+switcher on the page and no listener for a change made in another tab. If any of these facts changes, those lines freeze in the wrong language and must be held through ooLive like the app's own.
 """
 
 from __future__ import annotations
@@ -35,7 +36,7 @@ def test_the_lock_page_sets_its_language_only_in_the_first_launch_step():
     )
     assert "setLang" in _body("pickLanguage"), "and that place is the first-launch language step"
     # ... reached only from the language step's own buttons, and that step only from the first-launch branch, before the
-    # thirteen lines can draw (they draw after the passphrase).
+    # fifteen lines can draw.
     assert len(re.findall(r"\bpickLanguage\(", _JS)) == 2, (
         "pickLanguage is declared and called once"
     )
@@ -48,6 +49,11 @@ def test_the_lock_page_sets_its_language_only_in_the_first_launch_step():
     assert len(calls) == 1 and '"fresh"' in calls[0], (
         "the language step opens only on a first launch"
     )
+    # ... and nothing the page loads sets it again, or follows another tab
+    for name in ("data-volume.js", "i18n.js"):
+        js = (_STATIC / name).read_text(encoding="utf-8")
+        assert '"storage"' not in js, name + " follows a language changed in another tab"
+        assert name == "i18n.js" or "setLang" not in js, name + " sets the page's language"
     assert "oo:langchange" not in _JS, (
         "a lock page that listens for a switch must hold its lines through ooLive"
     )
@@ -55,12 +61,12 @@ def test_the_lock_page_sets_its_language_only_in_the_first_launch_step():
 
 def test_the_lock_page_has_no_language_switcher():
     for switcher in ("oo-lang-select", "lang-switch", "lang-menu"):
-        assert f'id="{switcher}"' not in _HTML, (
-            switcher + " on the lock page would leave the thirteen unlock.js lines frozen"
+        assert f'id="{switcher}"' not in _HTML and switcher not in _JS, (
+            switcher + " on the lock page would leave the fifteen unlock.js lines frozen"
         )
 
 
-def test_the_six_lines_are_still_the_ones_this_reason_covers():
+def test_the_listed_lines_are_still_the_ones_this_reason_covers():
     listed = (
         pathlib.Path(__file__).resolve().parents[1] / "configs" / "i18n_frozen_renderers.txt"
     ).read_text(encoding="utf-8")
@@ -77,8 +83,10 @@ def test_the_six_lines_are_still_the_ones_this_reason_covers():
         "go",
         "lockPanic",
         "lockUninstall",
+        "sayBeforeEntering",  # row 1604: what a start asked to encrypt ended with, until Continue
         "tick",
         "waitReadyThenEnter",
+        "watch",  # row 1604: the phase line while "Start without encrypting" waits behind another window's encryption
     ]
     assert "tests/test_unlock_language_once.py" in listed, (
         "the list names the test that pins why these lines stay"
