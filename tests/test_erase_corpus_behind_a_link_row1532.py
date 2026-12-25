@@ -186,16 +186,16 @@ def test_a_name_a_handle_kept_goes_once_it_is_closed(base, tmp_path, monkeypatch
     real = crypto_erase._unlink_same
     monkeypatch.setattr(crypto_erase, "_unlink_same", lambda p, ident, dfd=None: p not in held and real(p, ident, dfd))
     seen: dict = {}
-    retry = crypto_erase._retry_linked
+    retry = crypto_erase.rescrub_linked
 
-    def closed(generation):
+    def closed(generation, **kw):
         seen["names"] = sorted(p.name for p in away.iterdir())
         os.rename(away / "seg-1.db-wal", tmp_path / "gone.wal")
         (away / "seg-1.db-wal").write_bytes(b"another file")
         held.clear()
-        retry(generation)
+        retry(generation, **kw)
 
-    monkeypatch.setattr(crypto_erase, "_retry_linked", closed)
+    monkeypatch.setattr(crypto_erase, "rescrub_linked", closed)
     _erase(base)
     assert seen["names"] == ["seg-1.db", "seg-1.db-wal"]
     assert [p.name for p in away.iterdir()] == ["seg-1.db-wal"]
@@ -235,8 +235,8 @@ def test_the_uninstall_s_watcher_never_calls_a_junction_clean(base, tmp_path):
 def stuck(monkeypatch: pytest.MonkeyPatch):
     """A drive that does not answer, until ``release``; the waits made short."""
     release = threading.Event()
-    monkeypatch.setattr(crypto_erase, "_BEHIND_ANSWER_S", 0.3)
-    monkeypatch.setattr(crypto_erase, "_BEHIND_STALL_S", 0.3)
+    monkeypatch.setattr(crypto_erase, "_BEHIND_ANSWER_S", 1.0)
+    monkeypatch.setattr(crypto_erase, "_BEHIND_STALL_S", 1.0)
     yield release
     release.set()
     _helpers_end()
@@ -328,16 +328,61 @@ def test_a_drive_that_stops_during_the_last_rewrite_is_not_asked_again(base, tmp
     report = _erase(base)
     _not_reached(report, base, key)
     assert held_at_the_stop
-    left = {fd for entries in crypto_erase._HELD.values() for fd, _kind, _cap in entries}
+    left = {fd for kept in (crypto_erase._HELD, crypto_erase._LINKED_HELD) for entries in kept.values() for fd, _kind, _cap in entries}
     assert not left & set(held_at_the_stop)  # the late pass asks about none of them
     stuck.set()
     _helpers_end()
     assert old.exists() and b"plaintext-row" in old.read_bytes()  # its first page went; the rest is not written later
 
 
+def test_a_drive_that_stops_after_the_last_rewrite_does_not_hold_the_report(base, tmp_path, monkeypatch, stuck):
+    """The kept descriptors there are in no pass over the others, and the pass over them is given up like the first look."""
+    _behind(base, tmp_path)
+    key = _key_file(base)
+    real, settled, asked = crypto_erase._corpus_settle, [], []
+    page = crypto_erase._linked_first_page
+
+    def _settle(sweep, raws):
+        real(sweep, raws)
+        settled.extend(f["fd"] for f in sweep["files"])
+        assert not {e[0] for entries in crypto_erase._HELD.values() for e in entries} & set(settled)
+
+    def _page(fd, size, **kw):
+        if fd in settled:
+            asked.append(fd)
+            stuck.wait(60)
+        return page(fd, size, **kw)
+
+    monkeypatch.setattr(crypto_erase, "_corpus_settle", _settle)
+    monkeypatch.setattr(crypto_erase, "_linked_first_page", _page)
+    started = time.monotonic()
+    report = _erase(base)
+    assert time.monotonic() - started < 30 and not key.exists()
+    assert report["corpus_segments"]["destroyed"] == 1 and settled and (asked or os.name != "posix")
+    _never_clean(report, base)
+
+
+def test_a_helper_that_wakes_up_removes_no_name(base, tmp_path, monkeypatch, stuck):
+    away = _behind(base, tmp_path)
+    (away / "seg-1.db-wal").write_bytes(b"w" * 9000)
+    key = _key_file(base)
+    real = crypto_erase._retry_ident
+
+    def _slow(path):
+        if path.name == "seg-1.db-wal":
+            stuck.wait(60)
+        return real(path)
+
+    monkeypatch.setattr(crypto_erase, "_retry_ident", _slow)
+    _not_reached(_erase(base), base, key)
+    stuck.set()
+    _helpers_end()
+    assert (away / "seg-1.db-wal").exists() and (away / "seg-1.db").exists()
+
+
 def test_a_slow_drive_that_gets_on_is_not_cut(stuck):
     def _slow() -> str:
-        for _ in range(8):
+        for _ in range(15):
             crypto_erase._moving()
             time.sleep(0.1)
         return "done"

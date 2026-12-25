@@ -1088,7 +1088,7 @@ imply a protection we cannot deliver.
   (a junction, or a symbolic link), the wipe lists the folder it leads to and erases in it only this library's files: a part the
   app's record of its encrypted files names by the file's own identity, never by its name, and beside such a part its log, journal and index and
   the files its rewrite or recovery leaves. The link stays, everything else there is untouched, the result names the folder, counts the parts erased and the
-  files that look like parts but were not, and is never a clean one. This look comes after the keys and the passphrase are gone, and never holds the wipe: a drive that gives no answer within 2 seconds, or
+  files that look like parts but were not, and is never a clean one. This look comes after the keys and the passphrase are gone. A drive that gives no answer within 2 seconds there, or
   makes no progress for 10, is left, and the folder is named as not erased (row 1613). A part of a library that is not encrypted, or one the app has not recorded, is
   not named by any record: it is left, and counted. A transaction already under way can still commit into the
   unlinked files; the wipe keeps a descriptor on each and rewrites them once the pool is closed and again 15 s later, and

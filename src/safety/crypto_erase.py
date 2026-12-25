@@ -425,7 +425,7 @@ def retry_names_left(generation: int | None, *, last: bool = False) -> int:
     the callers and changes nothing). Never raises."""
     if generation is None:
         return 0
-    _retry_linked(generation)
+    rescrub_linked(generation, close=True)
     entry = _RETRY_NAMES.pop(generation, None)
     if not _open_names_stay() or not entry:
         return 0
@@ -628,6 +628,7 @@ def _masked(paths: list[str], root: Path | None = None) -> list[str]:
 #: Row 1613: how long the erase waits for the first answer of the drive behind the ``corpus`` link, and then for its next progress.
 _BEHIND_ANSWER_S = 2.0
 _BEHIND_STALL_S = 10.0
+_BEHIND_CHUNK = 1024 * 1024  # what counts as progress in a rewrite there
 
 
 class _GivenUp(Exception):  # noqa: N818 - the erase went on without this helper
@@ -685,16 +686,19 @@ def _behind_link(job: Callable[[], Any]) -> tuple[bool, Any]:
         helper.start()
     except RuntimeError:  # no thread to be had: not looked at
         return False, None
-    while True:
-        with behind.lock:
-            wait = behind.last + behind.limit - time.monotonic()
-        helper.join(max(wait, 0.0))
-        if not helper.is_alive():
-            return bool(got), got[0] if got else None
-        with behind.lock:
-            if time.monotonic() - behind.last >= behind.limit:
-                behind.given_up = True
-                return False, None
+    try:
+        while True:
+            with behind.lock:
+                wait = behind.last + behind.limit - time.monotonic()
+            helper.join(max(wait, 0.0))
+            if not helper.is_alive():
+                return bool(got), got[0] if got else None
+            with behind.lock:
+                if time.monotonic() - behind.last >= behind.limit:
+                    behind.given_up = True  # under the lock its helper asks under
+                    return False, None
+    finally:
+        behind.given_up = True  # also when the wait itself was interrupted: nobody waits for the helper any more
 
 
 class _NotThePinned(Exception):  # noqa: N818 - a refusal, not an error
@@ -778,6 +782,7 @@ def _overwrite(path: Path, *, keyed: bool | Callable[[os.stat_result], bool], re
                     break
                 n = min(_CHUNK, limit - written)
                 chunk = bytes(n) if zeros else os.urandom(n)
+                _moving()
                 f.write(chunk)
                 written += len(chunk)
             f.flush()
@@ -899,14 +904,15 @@ def _rewrite_fd(fd: int, *, zeros: bool = False, capped: bool = True, limit: int
             os.lseek(fd, start, os.SEEK_SET)
             pos = start
             while True:
-                if _moving():
-                    os.fsync(fd)  # row 1613: chunk by chunk, so that a slow drive is seen to get on
+                behind = _moving()
+                if behind:
+                    os.fsync(fd)  # row 1613: a small chunk at a time, so that a slow drive is seen to get on
                 if pos >= end:
                     break
                 if deadline is not None and time.monotonic() >= deadline:
                     stop = "deadline"
                     break
-                n = min(_CHUNK, end - pos)
+                n = min(_BEHIND_CHUNK if behind else _CHUNK, end - pos)
                 head = pos < _SQLCIPHER_PAGE1
                 if head:
                     n = min(n, _SQLCIPHER_PAGE1 - pos)  # the first page alone, never held to the reserve (R797 (a))
@@ -917,6 +923,7 @@ def _rewrite_fd(fd: int, *, zeros: bool = False, capped: bool = True, limit: int
                     if free is None or free - n < _DISK_RESERVE:
                         stop = "reserve"
                         break
+                _moving()
                 done = os.write(fd, bytes(n) if zeros else os.urandom(n))
                 if done <= 0:
                     raise OSError("nothing written")
@@ -1966,7 +1973,6 @@ def _forget_held(taken: dict[int, int]) -> None:
         if not kept:
             _HELD.pop(g, None)
             _WHOLE_HEADS.pop(g, None)
-            _LINKED_HELD.pop(g, None)
             _HELD_SHORT.pop(g, None)
             _HELD_SHORT_SAID.pop(g, None)
 
@@ -2922,19 +2928,15 @@ def _linked_unreached(sweep: dict) -> dict:
     """Row 1613: the ``corpus`` link's drive did not answer, or stopped answering: the folder is said as not reached, whatever was done
     there before, and no later step of this erase, nor its late pass, asks about a file there."""
     generation = sweep["generation"]
-    behind = _LINKED_HELD.pop(generation, set())
-    if behind:
-        _HELD[generation] = [e for e in _HELD.get(generation, []) if e[0] not in behind]  # a new list: the helper has the old one
-        _WHOLE_HEADS.get(generation, set()).difference_update(behind)
+    _LINKED_HELD.pop(generation, None)
     _RETRY_LINKED.pop(generation, None)
     return {"state": "unreached", "dfd": None, "files": [], "foreign": 1, "left": 0, "generation": generation, "linked": True}
 
 
 def _hold_linked(generation: int, entry: tuple[int, str, int]) -> None:
-    """A descriptor on a file behind the ``corpus`` link, kept with this wipe's own and known as one of those (row 1613)."""
+    """A descriptor on a file behind the ``corpus`` link, kept as this wipe's others are (R789) but apart from them (row 1613)."""
     _moving()  # before it is kept: the erase may have gone on while this file was opened or judged
-    _LINKED_HELD.setdefault(generation, set()).add(entry[0])
-    _HELD.setdefault(generation, []).append(entry)
+    _LINKED_HELD.setdefault(generation, []).append(entry)
 
 
 def _linked_take(path: Path, out: dict, kind: str, seg: str, raws: list[bytes] | None, *, extra: bool = False) -> bool:
@@ -3007,8 +3009,9 @@ def _linked_first_page(fd: int, size: int, *, zeros: bool = False) -> bool:
 #: Row 1532 (Windows): per erase, the files behind the ``corpus`` link whose names a handle kept: ``(path, identity, kind)``.
 _RETRY_LINKED: dict[int, list[tuple[Path, tuple[int, int, int | None], str]]] = {}
 
-#: Row 1613: per erase, which of its kept descriptors (:data:`_HELD`) are on files behind the ``corpus`` link.
-_LINKED_HELD: dict[int, set[int]] = {}
+#: Row 1613: per erase, the kept descriptors on files behind the ``corpus`` link, as :data:`_HELD` holds the others (kind ``body``: a
+#: part's file rewritten whole and held to the disk reserve). Apart from them, so that no pass over those ever waits for that drive.
+_LINKED_HELD: dict[int, list[tuple[int, str, int]]] = {}
 
 
 def _linked_unlink(f: dict, generation: int) -> bool:
@@ -3016,33 +3019,53 @@ def _linked_unlink(f: dict, generation: int) -> bool:
     closed first, and a name another handle still keeps is recorded for :func:`retry_names_left`."""
     _moving()
     born = _retry_ident(f["path"])
+    _moving()
     if not f.get("closed"):
         f["closed"] = True
         _let_go(f["fd"])
     if _unlink_same(f["path"], f["ident"]):
         return True
+    _moving()
     if born is not None and born[:2] == f["ident"] and _open_names_stay():
         _RETRY_LINKED.setdefault(generation, []).append((f["path"], born, f["kind"]))
     return False
 
 
-def _retry_linked(generation: int) -> None:
-    """Row 1532 (Windows), once the pool is closed: a recorded file's first page (or its whole log) written once more, for what the
-    pool wrote since, then its name removed; only while the name holds the very file recorded. Never raises."""
-    left = _RETRY_LINKED.pop(generation, [])
-    if left:
-        _behind_link(lambda: _retry_linked_now(left))  # row 1613: a drive that stopped answering since is not waited for
+def rescrub_linked(generation: int, *, close: bool) -> None:
+    """Row 1613: what :func:`rescrub_held` does for the erase's other files, for those behind the ``corpus`` link: each written once more
+    through its kept descriptor, for what a transaction already under way put back; and, with ``close`` (the pool is closed), the names a
+    handle kept removed on Windows (row 1532) and the descriptors let go. On a helper, never waited for beyond its limits: a drive that
+    stopped answering is not asked again. Never raises."""
+    held = list(_LINKED_HELD.get(generation, ()))
+    left = _RETRY_LINKED.pop(generation, []) if close else []
+    if close:
+        _LINKED_HELD.pop(generation, None)
+    if (held or left) and not _behind_link(lambda: _rescrub_linked_now(held, left, close))[0]:
+        _LINKED_HELD.pop(generation, None)
 
 
-def _retry_linked_now(left: list[tuple[Path, tuple[int, int, int | None], str]]) -> None:
+def _rescrub_linked_now(held: list[tuple[int, str, int]], left: list[tuple[Path, tuple[int, int, int | None], str]], close: bool) -> None:
+    """:func:`rescrub_linked`'s work, on its helper. A recorded name's file has its first page (or its whole log) written once more, then
+    the name removed; only while it holds the very file recorded."""
+    for fd, kind, cap in sorted(held, key=lambda e: e[1] not in ("head", "shm")):  # first pages before any long rewrite
+        if kind in ("head", "shm"):
+            with contextlib.suppress(OSError):
+                _linked_first_page(fd, min(os.fstat(fd).st_size, cap), zeros=kind == "shm")
+        elif kind not in ("keep", "park"):
+            _rewrite_fd(fd, zeros=kind == "shm_whole", capped=kind != "whole", limit=cap)
     for path, ident, kind in left:
         _moving()
         with contextlib.suppress(OSError, _NotThePinned):
             if not _open_names_stay() or _kind(path) != "file" or _retry_ident(path) != ident:
                 continue
+            _moving()
             _overwrite(path, keyed=True, head_bytes=None if kind == "whole" else _SQLCIPHER_PAGE1, zeros=kind == "shm",
                        capped=False, pin=ident[:2])
             _unlink_same(path, ident[:2])
+    for fd, _, _ in held if close else ():
+        _moving()
+        with contextlib.suppress(OSError):
+            os.close(fd)
 
 
 def _leftover_match(name: str) -> tuple[str, str] | None:
@@ -3290,7 +3313,8 @@ def _corpus_settle(sweep: dict, raws: list[bytes]) -> None:
         if f["kind"] == "head" and f["head_ok"] and any(
                 record_names_identity(raw, f["ident"], f["head16"], name=SEGMENT_PREFIX + f["seg"]) for raw in raws):
             proven.add(f["seg"])
-    held = _HELD.get(sweep.get("generation", -1), [])
+    linked = bool(sweep.get("linked"))
+    held = (_LINKED_HELD if linked else _HELD).get(sweep.get("generation", -1), [])
     dfd = sweep.get("dfd")
     for f in sweep["files"]:
         if f["kind"] != "head":
@@ -3317,7 +3341,9 @@ def _corpus_settle(sweep: dict, raws: list[bytes]) -> None:
         # Security reads (row 402): a holder (this process's pool, another process) can write plaintext pages back into it after
         # this rewrite, so the late pass rewrites it WHOLE, never its page 1 only (as the plaintext main store's body, R817/R818).
         for i, (fd, kind, cap) in enumerate(held):
-            if fd == f["fd"] and kind == "head":
+            if fd == f["fd"] and kind == "head" and linked:
+                held[i] = (fd, "body", cap)
+            elif fd == f["fd"] and kind == "head":
                 # still a main file for the late shut-out pass, which takes its lock bytes after every open and close (Opus read)
                 _WHOLE_HEADS.setdefault(sweep.get("generation", -1), set()).add(fd)
                 held[i] = (fd, "whole", cap)
@@ -3472,6 +3498,7 @@ def _unlink_same(p: Path, ident: tuple[int, int], dfd: int | None = None) -> boo
         now = os.lstat(where, **kw)
         if (now.st_dev, now.st_ino) != ident:
             return False
+        _moving()  # row 1613: a helper given up while it looked removes nothing
         os.unlink(where, **kw)
         return True
     except OSError:
