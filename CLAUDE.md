@@ -181,7 +181,7 @@ finding things, or it finds so much that every answer is the same answer).
   `v0.3.0` (2026-08-23, the 0.3 close per `RC01`), `v0.4.0` (2026-09-28) and `v0.5.0` (on `8cbb54ef4`, R408).** `v0.4.0` was
   first cut where pyproject still read `0.3.0`, and `release.yml` refuses a tag ≠ the version:
   the fix is the `0.4.0` flip + the tag moved onto it (`RELEASE_0.4_GATE.md` row G); `v0.5.0` sits on
-  `8cbb54ef4` (the 2026-11-02 merge of #1701, R408), 227 merges after the flip PR's `eea913e7a`; `0.6.0` set 2026-12-10, its tag the maintainer's on `cd65cb990` (the release line); `0.7.0` set 2026-12-19. 0.6.1 open items: `RELEASE_0.6_GATE.md` §1c.
+  `8cbb54ef4` (the 2026-11-02 merge of #1701, R408), 227 merges after the flip PR's `eea913e7a`; `0.6.0` set 2026-12-10, its tag the maintainer's on `a5dd03dd1` (the release line); `0.7.0` set 2026-12-19. 0.6.1 open items: `RELEASE_0.6_GATE.md` §1c.
 - No bundling of Ollama/models in the repo (GitHub 100 MB limit). Model catalog
   stays date-stamped (`CATALOG_AS_OF` + freshness test); clearnet is a stated
   install prerequisite for model downloads.
@@ -378,7 +378,7 @@ finding things, or it finds so much that every answer is the same answer).
    imports, so it was blind to `opentimestamps.calendar` — and equally to imaplib,
    poplib, http.client and bare `socket`. It now covers 16 socket-capable libraries,
    every allowlisted module carrying a written reason. Measured, not assumed: a new
-   `import imaplib` PASSES the old ratchet and FAILS the new one.
+   `import imaplib` PASSES the old ratchet and FAILS the new one. **EXTENDED #14g (audit A13a-4, 2026-12-24): EVERY WAY OF GOING ONLINE SHOWS THE ONE DISCLOSURE** (`#net-disclosure`, drawn by `_netDisclose`: lanes and hosts, transport, local addresses, both caveats) before the click. The first-launch guide's last step went online under a shorter text of its own, without the hosts; it now BORROWS the popup's element, and `ensureOnline` skips the popup only where the complete disclosure is visible on the caller's screen (`shownIn`, checked, never taken on trust); the popup's own OK counts only beside its complete list, and a click taken back (closed, Back) before the request is sent stays taken back (`still`). Enforced by tests/test_go_online_one_disclosure.py, whose two tables name every server function and page function that opens the network: a new one fails until it asks first and is listed.
    **REFINED #14c (UI_SHELL §3, SHIPPED #133):** the transition flash is now
    DIRECTION-AWARE — go-on = live accent, go-off = calm/grounded (never the old
    single red wash that conflated both meanings); consent/semantics unchanged.

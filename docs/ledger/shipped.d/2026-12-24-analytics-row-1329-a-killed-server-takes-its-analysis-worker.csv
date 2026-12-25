@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-24,analytics,row 1329 a killed server takes its analysis workers with it,shipped,PR #2793,src/monitoring/parent_watch.py;src/analytics/reindex_parallel.py;tests/test_workers_end_with_the_app_row1329.py,"Workers of a re-index and of an import's analysis end when the server is killed (parent sentinel in every pool worker; on Linux the kernel's SIGIO on the same pipe ends a busy one). Measured with kill -9 on 6,000 articles: 5 processes and about 2.1 GiB left before in both phases, none after 0.5 s."

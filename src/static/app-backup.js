@@ -327,7 +327,11 @@
           ? `<div class="muted" style="margin-top:4px;font-size:11px;overflow-wrap:anywhere">${esc(t("A summary of these facts was written beside the backup:"))} <code dir="ltr">${esc(facts.summary_path)}</code></div>`
           : (facts.summary_error
             ? `<div style="color:var(--err);margin-top:4px;font-size:11px;overflow-wrap:anywhere">${esc(t("The backup is written, but its summary file could not be:"))} ${esc(facts.summary_error)}</div>`
-            : ""));
+            : "")) +
+        // Row 1331: build folders of earlier exports that the app left alone, each named.
+        ((facts.leftover_build_folders || []).length
+          ? `<div class="card-caveat" id="ux-export-left" style="margin-top:6px;overflow-wrap:anywhere">${esc(t("An earlier export left temporary files on this drive. The app could not delete them, or could not tell whether another computer is still using them. They may hold unencrypted files, your signing key and annotations among them. If no export is running, delete these folders yourself:"))}${facts.leftover_build_folders.map((p) => ` <code dir="ltr">${esc(p)}</code>`).join("")}</div>`
+          : "");
       // A listener, not an inline handler: the button is re-drawn on every repaint.
       const again = host.querySelector ? host.querySelector("[data-ux-complete]") : null;
       if (again) again.addEventListener("click", () => _uxCompleteExport(again));
@@ -399,6 +403,8 @@
       const box = document.getElementById("ux-checklist");
       if (!box || !inv) return;
       _uxInv = inv;
+      const plain = document.getElementById("ux-export-plain");
+      if (plain) plain.hidden = inv.library_encrypted !== false;
       const kept = {};
       for (const el of (keep ? Array.from(box.querySelectorAll("input[type=checkbox]")) : [])) {
         if (el.id) kept[el.id] = el.checked;
@@ -3459,6 +3465,7 @@
     // is the FIRST item of the status cluster, so appearing or leaving moves nothing to
     // its right.
     let _ooImpPillHideT = null;
+    let _ooImpRunSeen = false;  // a run was read as running on this page: its end is said once
     function _ooImportPillPaint(st, unread) {
       const pill = document.getElementById("imp-pill");
       if (!pill) return;
@@ -3483,6 +3490,15 @@
       }
       if (!st || !(st.items || []).length) { pill.hidden = true; return; }
       const m = _uxImRunModel(st);
+      if (m.running) {
+        if (!_ooImpRunSeen && typeof mentionPlacesImportStarts === "function") mentionPlacesImportStarts();
+        _ooImpRunSeen = true;
+      }
+      else if (_ooImpRunSeen) {
+        _ooImpRunSeen = false;
+        // The import ended: if earlier ones left keywords without their country, offer the fill in this import's report and on Home.
+        if (typeof loadMentionPlaces === "function") { loadMentionPlaces("home"); loadMentionPlaces("import"); }
+      }
       if (!m.running && pill.hidden) return;        // a finished run never brings the pill back
       const tone = m.running ? "run" : (m.state === "done" && !m.tally.failed && !m.tally.unknown) ? (m.tally.leftOut ? "warn" : "ok") : m.state === "stopped" ? "warn" : "err";
       pill.className = "imp-pill imp-pill-" + tone;
@@ -5249,8 +5265,24 @@
         if ($("fetch-mode")) $("fetch-mode").value = s.fetch_mode || "transparent";
         if ($("http-proxy")) $("http-proxy").value = s.http_proxy || "";
         if ($("discovery-external")) $("discovery-external").checked = !!s.discovery_external_enabled;
+        _proxiesInUse = s.proxies_in_use || [];
+        _proxyProblem = s.proxy_problem || "";
+        _paintProxyInUse();
         onFetchModeChange();
       } catch (e) { /* safety API unavailable -> leave defaults */ }
+    }
+    //: The proxy addresses protected mode uses, as the server spells them (row 1327): beside the field, which keeps what was typed.
+    let _proxiesInUse = [];
+    //: Why the stored proxy address cannot be used: one of the server's fixed sentences (src/safety/proxy_address.py), a key of every locale.
+    let _proxyProblem = "";
+    function _paintProxyInUse() {
+      const box = $("proxy-in-use");
+      if (!box) return;
+      const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
+      const bad = $("proxy-problem");
+      if (bad) { bad.hidden = !_proxyProblem; bad.textContent = _proxyProblem ? t(_proxyProblem) : ""; }
+      box.hidden = !_proxiesInUse.length;
+      box.textContent = _proxiesInUse.length ? t("Proxy in use now: {proxy}").replace("{proxy}", () => _proxiesInUse.join(", ")) : "";
     }
     function onFetchModeChange() {
       const protectedMode = $("fetch-mode") && $("fetch-mode").value === "protected";
@@ -5272,12 +5304,15 @@
           !confirm(t("Send every fetch through this proxy? You must run and trust the proxy yourself; protected mode cannot guarantee anonymity."))) return;
       try {
         const r = await api("/api/safety/settings", {method: "PUT", body: JSON.stringify(body)});
+        _proxiesInUse = (r && r.proxies_in_use) || [];
+        _proxyProblem = (r && r.proxy_problem) || "";
+        _paintProxyInUse();
         toast("Fetch mode saved.");
         // R765: the switch stopped an AI install that was downloading over a direct connection. Said, never silent.
         if (r && Array.isArray(r.stopped_ai_installs) && r.stopped_ai_installs.length) {
           toast(t("Protected mode is on, so the AI install that was running was stopped: it was downloading over a direct connection, not through your proxy. Switch protected mode off and start it again to finish."), "warn");
         }
-      } catch (e) { toast(_failMsg("Save failed: {error}", e), "err"); }
+      } catch (e) { toast(_failMsg("Save failed: {error}", {message: t(e && e.message ? e.message : String(e))}), "err"); }
     }
     //: The state the discovery result line last reported (null: nothing saved yet), so a
     //: language switch can redraw it. The line is `data-i18n-dyn`: it is written through
@@ -5419,14 +5454,19 @@
       // A busy store whose header could not be read is in "busy" but not in "unchecked": both are "not checked yet".
       const unchecked = [...new Set([].concat(Array.isArray(ar.unchecked) ? ar.unchecked : [], Array.isArray(ar.busy) ? ar.busy : []))];
       const snaps = Array.isArray(ar.plaintext_snapshots) ? ar.plaintext_snapshots : [];
-      // R742: the whole set first, and never "every store is encrypted" while one is not; a plaintext pre-encrypt copy still on
+      // R742: the whole set first, and never "encrypted" while one of its stores is not; a plaintext pre-encrypt copy still on
       // the disk is said beside it, so "encrypted" is never read as "no plaintext anywhere".
       let overall = "";
       if (d.corpus.state === "encrypted" && pending.length) {
         overall = `<div class="caveat"><b>${esc(tfw("Not finished: {n} store(s) still unencrypted beside the encrypted library. They are finished at the next unlock, or type your passphrase below and press the encrypt button to finish now.", { n: fmtNum(pending.length, 0) }))}</b></div>`;
       } else if (ar.complete) {
-        overall = `<div><b>${esc(t("Every store is encrypted."))}</b></div>`;
+        overall = `<div><b>${esc(t("Your library, its custody log and its source stores are encrypted."))}</b></div>`;
       }
+      // Row 1390: "encrypted" above is about those stores only. Older copies are not looked for, and ordinary files are never
+      // encrypted, so an encrypted library always says both, never behind a click.
+      const besides = ["plaintext", "absent", "n/a"].includes(d.corpus.state) ? "" :
+        `<div class="caveat">${esc(t("The app does not look for every older copy. If your library was ever unencrypted, unencrypted copies of it may still be in the data folder: files named pre-encrypt-….db and pre-restore-….db, and copies left by a repair or a rebuild. A backup or restore that was cut short can also have left one, there or in the backup's folder. Delete a pre-encrypt file only when the store it is a copy of is shown above as encrypted; its name ends with that store's own file name, for example open_omniscience.db for your library. For the pre-restore files, see Import, Safety copies: keep every one made since the last import that completed and whose check found no problem. Deleted files can stay recoverable on the disk. Keep anchors.db and the keys folder: the app uses them, and they may be unencrypted too."))}</div>` +
+        `<div class="caveat">${esc(t("Not encrypted: ordinary files in the app's folders, which anyone who can read this disk can read. They are your annotations; bulletins and drafts; the Home briefing (article titles and links); your word lists and calendars, and some settings files; files saved by Diagnostics; logs, reports and working files, which can name sources and articles; and downloads such as Wikipedia dumps, maps and AI models, with the sign-in token for model downloads if one was saved. Only full-disk encryption protects these files."))}</div>`;
       // R821: a library that only LOOKS encrypted while a key is held is "not checked yet" too, never counted as encrypted
       if (ar.key_held && d.corpus.state === "looks_encrypted" && !unchecked.includes("corpus")) unchecked.unshift("corpus");
       if (ar.key_held && (d.corpus.state === "encrypted" || d.corpus.state === "looks_encrypted") && unchecked.length) {
@@ -5437,7 +5477,7 @@
         overall += `<div class="caveat">${esc(tfw("These stores do not open with this passphrase (another passphrase, or a damaged file) and are left as they are: {names}.", { names: names(foreign) }))}</div>`;
       }
       if (snaps.length) {
-        overall += `<div class="caveat">${esc(tfw("Plaintext pre-encrypt copies still on the disk: {names}. Delete them once you have unlocked and are satisfied.", { names: snaps.join(", ") }))}</div>`;
+        overall += `<div class="caveat">${esc(tfw("Plaintext pre-encrypt copies still on the disk: {names}. Delete one only when the store it is a copy of is shown below as encrypted.", { names: snaps.join(", ") }))}</div>`;
       }
       // Row 1048 (R1036): what an interrupted encryption left; the stores' own state is read from their files on the lines below
       const leftovers = Array.isArray(ar.export_leftovers) ? ar.export_leftovers : [];
@@ -5450,7 +5490,7 @@
         `<div>${ooLabelHtml(esc(t("Corpus")), `<b>${esc(word(d.corpus))}</b>`)}` +
         (d.corpus.cipher ? ` <span class="muted">${esc(d.corpus.cipher)}</span>` : "") + `</div>` +
         `<div>${ooLabelHtml(esc(t("Custody log")), `<b>${esc(word(d.custody_log))}</b>`)}</div>` +
-        lanes.map((k) => `<div>${ooLabelHtml(esc(tfw("Source store ({kind})", { kind: laneWord(k) })), `<b>${esc(word(d.lanes[k]))}</b>`)}</div>`).join("");
+        lanes.map((k) => `<div>${ooLabelHtml(esc(tfw("Source store ({kind})", { kind: laneWord(k) })), `<b>${esc(word(d.lanes[k]))}</b>`)}</div>`).join("") + besides;
       // The panel stays for a plaintext library, and (R742) for an encrypted one whose other stores are not finished.
       $("atrest-encrypt").style.display = (d.corpus.state === "plaintext" || (d.corpus.state === "encrypted" && pending.length)
         || (ar.key_held && d.corpus.state === "looks_encrypted")) ? "" : "none";
@@ -5559,6 +5599,8 @@
         const holder = r.other_holder || "unknown";
         // R798: a folder the erase could not list holds files it never checked, so that result is never clean either.
         const unlisted = Number(r.unlisted_folders) || 0;
+        // Row 1326: what is mounted inside the data folder from another place is left alone and named, so that result is never clean.
+        const mountsLeft = Array.isArray(r.mounts_left) ? r.mounts_left.map(String) : [];
         // R797 (row 332): a file whose rewrite stopped short (to keep free disk space, or on an error) was only partially overwritten.
         const partial = Number(r.partially_overwritten) || 0;
         // Row 332, Revision 3: a file it could not overwrite at all (a read-only key file), counted once, apart from the two above.
@@ -5615,7 +5657,7 @@
         // Security reads (row 402): a corpus folder that could not be reached counts too (the server says "not_overwritten" with no file)
         const segShort = Math.max((Number(seg.partially_overwritten) || 0) + (Number(seg.not_overwritten) || 0) + (Number(seg.left) || 0),
           (seg.corpus === "not_overwritten" || seg.corpus === "partially_overwritten") ? 1 : 0);
-        const clean = holder === "none" && unlisted === 0 && partial === 0 && failed === 0 && !back && !notRemoved && !keysLink && !leftOver && !shapedN && !hfTokenLeft.length && !linkedLeft && !linkedRefused && !linkedKeys && !driveAbsent && !driveLost && !plaintext && !keyLeft && !recordLeft && !copiesShort && !segShort && !auditLeft.length && !auditUnwritten.length;
+        const clean = holder === "none" && unlisted === 0 && partial === 0 && failed === 0 && !back && !notRemoved && !keysLink && !leftOver && !shapedN && !hfTokenLeft.length && !mountsLeft.length && !linkedLeft && !linkedRefused && !linkedKeys && !driveAbsent && !driveLost && !plaintext && !keyLeft && !recordLeft && !copiesShort && !segShort && !auditLeft.length && !auditUnwritten.length;
         // R815 (2)/(4): the plaintext main database kept outside the data folder, said apart from the file count, never in it.
         const tfwNow = (window.OOI18N && OOI18N.tf)
           ? OOI18N.tf
@@ -5715,6 +5757,8 @@
             : t("The main database could not be confirmed as encrypted, so this erase cannot promise it is unreadable: old pages of it may remain on the disk after the overwrite and delete. Full-disk encryption is the remedy."))}</div>` : "") +
           (clean ? `${esc(t("The corpus key is destroyed — the encrypted store is now permanently unrecoverable."))} ` : "") +
           `<span class="muted">${esc(r.limit)}</span>` +
+          // Row 1337: the app went offline when the wipe was asked for, and stays so whatever the erase answered.
+          (r.offline === true && !clean ? `<div class="hint">${esc(t("Offline — every new network request is refused. One in-flight request may finish."))}</div>` : "") +
           (holder === "none" ? "" : `<div class="card-caveat">${esc(holderNote())}</div>`) +
           // R806 (4): one of two outcomes for the folder, a count and never the names of what was kept.
           (keptForeign
@@ -5754,6 +5798,7 @@
           (failed ? `<div class="card-caveat">${esc(tfw("Some files could not be overwritten before they were deleted (files: {n}; the app log names them), so the erase may be incomplete. Make them writable, then run the wipe again and a full overwrite of free disk space below.", { n: fmtNum(failed, 0) }))}</div>` : "") +
           (partial ? `<div class="card-caveat">${esc(tfw("Some files were only partially overwritten before they were deleted (files: {n}; {done} of {known}): the rewrite stopped to keep free disk space, or on an error, so the erase may be incomplete. Free some disk space, then run a full overwrite of free disk space below.", { n: fmtNum(partial, 0), done: humanBytes(Number(r.partial_bytes_done) || 0), known: humanBytes(Number(r.partial_bytes_known) || 0) }))}</div>` : "") +
           (unlisted ? `<div class="card-caveat">${esc(tfw("The erase could not list {n} of the folders it was to erase, so it could not check the files in them: the erase may be incomplete. Make those folders readable (the app log names them), then run the wipe again and a full overwrite of free disk space below.", { n: fmtNum(unlisted, 0) }))}</div>` : "") +
+          (mountsLeft.length ? `<div class="card-caveat">${esc(t("These are mounted inside the data folder from another place, so the erase did not remove them. It erased in them only files it knows by the app’s own names: check them by hand."))} <bdi translate="no" dir="ltr">${auditNames(mountsLeft)}</bdi></div>` : "") +
           // R711: in a folder the app does not own, only its files went; the folder and the rest stayed, and the names are in the report.
           (r.scope === "app-only"
             ? `<div class="card-caveat" title="${esc(leftUntouched.join(", "))}">${esc(tfw("Your data folder is not the app’s own: only the app’s files were removed, and {n} other entries were left untouched.", { n: fmtNum(leftUntouched.length, 0) }))}</div>` +
@@ -5775,7 +5820,15 @@
         toast(clean ? t("Local data crypto-erased. Restart the app.")
           : driveAbsent ? t("The erase failed. Read the notice under the wipe button.")  // R809: a failure, never "may be incomplete"
           : t("The erase may be incomplete. Read the notice under the wipe button."), clean ? "warn" : "err");
-      } catch (e) { toast(_failMsg("Panic wipe failed: {error}", e), "err"); }
+      } catch (e) {
+        toast(_failMsg("Panic wipe failed: {error}", e), "err");
+        // Row 1337: a wipe that failed after it was accepted leaves the app offline; one refused before that changed nothing. Read, never assumed.
+        try {
+          const nm = await api("/api/system/network");
+          _paintNetwork(nm.online);
+          if (nm.online === false) toast(t("Offline — every new network request is refused. One in-flight request may finish."), "err");
+        } catch (_e) { /* the server does not answer: nothing is claimed about it */ }
+      }
     }
 
     // The panic wipe's result and the free-space overwrites run under it (row 366(c)): one render, kept for a language switch.
@@ -5916,9 +5969,10 @@
       const refused = p.app_folder_refused && _APP_FOLDER_REFUSED[p.app_folder_refused.why];
       if (refused) lines.push(`<strong>${withPath(refused, p.app_folder_refused.path)}</strong>`);
       if (p.wipe_data_dir) lines.push(`<strong>${withPath("Will overwrite and delete your data and keys at {path}.", p.wipe_data_dir)}</strong>`);
+      for (const w of (Array.isArray(p.also_wiped) ? p.also_wiped : [])) lines.push(`<strong>${withPath("Will overwrite and delete your data and keys at {path}.", w)}</strong>`);
       // Row 524 (R867): a data folder or columnar store inside the app folder is kept, and the line says where, before confirming.
       const inside = Array.isArray(p.kept_inside) && !p.app_folder_kept ? p.kept_inside : [];
-      const dataInside = inside.some((k) => k.what === "data");
+      const dataInside = inside.some((k) => k.what === "data" && k.path === p.data_dir);
       if (!p.wipe_data_dir && p.data_dir && !dataInside) lines.push(withPath("Your data at {path} is kept.", p.data_dir));
       for (const k of inside) {
         lines.push(`<strong>${withPath(k.wiped
@@ -6056,6 +6110,8 @@
         st.textContent = "Importing market data (official price feeds)…";
         await api("/api/markets/feeds/import-all", {method: "POST"}).catch(() => null);
         st.textContent = "Running a first news ingestion (bounded; may take a moment)…";
+        // Asked again after the seed and the import: the app may have been sent offline since (row 1337). Online still, it asks nothing.
+        if (!await ensureOnline(t9("Start a collection pass (RSS, crawl, markets, watched Wikipedia pages)"))) { st.textContent = ""; if (btn) btn.disabled = false; return; }
         await api("/api/scheduler/run-now", {method: "POST"});
         let n = 0;
         const poll = setInterval(async () => {

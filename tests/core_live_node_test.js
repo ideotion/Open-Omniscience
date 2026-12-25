@@ -108,7 +108,7 @@ let REGISTRY = null;
 const CORE = ["_ooLiveWatch", "_ooLiveMark", "_ooLiveForeign", "_ooLiveDrop", "_ooLiveDraw", "_ooLiveTake", "ooLive", "ooLiveHtml",
   "ooLiveRepaint"];
 const FNS = ["_paintHealth", "_paintCrashScreen", "_airplanePopup", "_renderNetLanes", "_laneState", "_transportKind",
-  "_storeUnreadable", "_transportHint", "_laneHostTitle", "_laneLine", "_gwT", "_gwRenderFinish", "ensureAiEgress", "_ensureAiEgressAsk",
+  "_storeUnreadable", "_transportHint", "_laneHostTitle", "_laneLine", "_gwT", "_gwRenderFinish", "_netDisclose", "_netConsentConfig", "ensureAiEgress", "_ensureAiEgressAsk",
   "repaintTaskManager", "_paintJobs", "_jobRow", "_renderSchedule", "_renderCoverage", "loadTagCoverage",
   "_renderEquilibrium", "_covBar", "_planNoteHtml", "_storagePausedText", "_resumeQueueLabel",
   "_resumeAllButton", "_resumeAllLabel", "_retryLine"];
@@ -119,7 +119,7 @@ function harness(answers) {
   const OOI18N = engine(map, () => lang);
   const nodes = {};
   REGISTRY = { fresh(id, el) { if (nodes[id]) nodes[id]._connected = false; nodes[id] = el; } };
-  for (const id of ["health", "net-consent-lanes", "gw-ifaces", "jobs-body", "queue-body", "sched-tm-body", "cov-tm-body"]) {
+  for (const id of ["health", "net-consent-lanes", "net-consent-ifaces", "gw-go-online", "guide-wizard", "jobs-body", "queue-body", "sched-tm-body", "cov-tm-body"]) {
     nodes[id] = new El("DIV");
   }
   const egress = new El("DIALOG");
@@ -148,6 +148,7 @@ function harness(answers) {
     "const _ooLiveNodes = new Set();", "let _ooLiveObs = null;",
     "let _serverDown = false, _lastReachableAt = Date.now();",
     "let _jobsData = null, _actData = null, _covData = null, _covLoading = false, _covEq = null;",
+    "const _NET_CONSENT_READ_MS = 2000, _GW_STEPS = ['finish'], _gwIdx = 0; let _netConsentGen = 0, _netDisclosedIn = null;",
     extractConst("_CRASH_WHAT"), extractConst("_CRASH_UNKNOWN"), extractConst("_CRASH_CORPUS"),
     ...CORE.map(extract), ...FNS.map(extract),
     "return { fns: {" + FNS.join(",") + ", ooLiveRepaint}," +
@@ -220,7 +221,7 @@ const has = (el, s) => el.innerHTML.includes(s) || el.textContent.includes(s);
     assert.strictEqual(ok.textContent, locale("ar")["OK"], "the pop-up's OK follows a switch");
   }
 
-  // 4. The consent popup's lane list, drawn from the settings it was given; and the guided setup's interfaces line.
+  // 4. The consent popup's lane list, drawn from the settings it was given; and its interfaces line, as the guided setup's last step draws it.
   {
     const h = harness({ "GET /api/system/interfaces": new Error("x") });
     h.fns._renderNetLanes({}, null);
@@ -228,9 +229,10 @@ const has = (el, s) => el.innerHTML.includes(s) || el.textContent.includes(s);
     h.switchTo("fr");
     assert.ok(has(h.$("net-consent-lanes"), esc(FR["The host table could not be read."])), h.$("net-consent-lanes").innerHTML);
     h.switchTo("en");
+    h.$("guide-wizard").open = true;
     await h.fns._gwRenderFinish();
     h.switchTo("de");
-    assert.strictEqual(h.$("gw-ifaces").textContent, DE["This machine's network interfaces could not be read just now."]);
+    assert.strictEqual(h.$("net-consent-ifaces").textContent, DE["This machine's network interfaces could not be read just now."]);
   }
 
   // 5. The AI install question's default reason.

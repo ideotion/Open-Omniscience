@@ -80,7 +80,8 @@ Windows 上的支持范围比 Linux 窄，两者的差别在
 ./install.sh --check        # health report: Python, data dir, database, LLM, launcher
 #   (same as: open-omniscience doctor)
 ./install.sh --uninstall    # remove the virtualenv + launcher; your data is kept
-                            #   (it asks separately, defaulting to NO, before deleting data)
+                            #   (it asks separately, defaulting to NO, before deleting data,
+                            #   and only offers it for a folder the app does not share with you)
 ```
 
 ---
@@ -126,7 +127,9 @@ open-omniscience                   # serve at http://127.0.0.1:8000
 ```
 
 常用环境变量：`OO_DATA_DIR`（SQLite 数据库和数据的存放位置）、`OO_HOST`/`OO_PORT`、
-`OO_FETCH_MIN_INTERVAL`（针对每个主机的礼貌间隔，单位为秒）。
+`OO_FETCH_MIN_INTERVAL`（针对每个主机的礼貌间隔，单位为秒）、`OO_AUDIT_DIR`（应用的日志文件夹，默认为应用文件夹中的
+`audit/`；紧急清除会删除该处的应用日志文件，也会删除应用文件夹自身 `audit/` 中的应用日志文件；
+在 git 检出中，则会删除该自身 `audit/` 顶层的每个文件）。
 
 ### 在 Tails 上
 
@@ -246,8 +249,8 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1
 | `-NoPython` | 从不自动安装 Git/Python；改为报错并给出说明 |
 | `-NoLauncher` | 跳过桌面 / “开始”菜单快捷方式 |
 | `-Check` | 健康报告（与 `open-omniscience doctor` 相同） |
-| `-Uninstall` | 移除 `.venv` 和启动器；除非另行确认，否则保留数据 |
-| `-Yes` | 对所有提示默认回答“是”（无人值守） |
+| `-Uninstall` | 移除 `.venv` 和启动器；除非你在键盘上确认两次，否则保留数据 |
+| `-Yes` | 对所有提示默认回答“是”（无人值守）；绝不用于删除数据 |
 
 在 Windows 上，只有 `analysis` 经过了 CI 验证。如果更完整的默认组合
 安装失败，脚本会**回退到 `analysis` 并明确告知**，而不是悄无声息地
@@ -329,7 +332,7 @@ cd $HOME\Open-Omniscience
   解压到 `%LOCALAPPDATA%\Open-Omniscience\python-x64`，不需要提权，不修改 PATH，
   也不写入注册表项。它被有意放在检出目录**之外**：它是一项机器
   资源，所以删除应用文件夹后它依然保留（否则基于它建立的 `.venv`
-  会损坏），而第二个 `-Path` 检出目录也会复用它。`-Uninstall` 会移除它。如果哈希不匹配，或者
+  会损坏），而第二个 `-Path` 检出目录也会复用它。`-Uninstall` 会保留它并说明其位置。如果哈希不匹配，或者
   某个版本 nuget 没有提供哈希，安装程序会**拒绝**。
 
   如果每一步都失败，你会得到一个附带“下载一项即可修复”说明的停止提示，而不是一场
@@ -468,8 +471,12 @@ curl -X PUT -H "$H" http://127.0.0.1:8000/api/custody/settings \
 curl -X POST -H "$H" http://127.0.0.1:8000/api/custody/log -H 'Content-Type: application/json' \
   -d '{"item_id":"article:1","item_hash":"<sha256>","action":"ingest"}'
 curl -X POST -H "$H" 'http://127.0.0.1:8000/api/custody/export' > custody-bundle.json  # offline-verifiable
-python scripts/verify_custody.py custody-bundle.json                   # exit 0 = verified
+python scripts/verify_custody.py custody-bundle.json                   # exit 0 = verified (3 = older, weaker format)
 ```
+如果签名密钥发生了变化，而之前的密钥无法为其担保（在恢复后或密钥文件夹丢失后重新创建了密钥、重新创建了后量子密钥，或在
+0.5.1 之前关闭了后量子签名），检查会拒绝通过，直到你加上 `--accept-unendorsed-rotation`。此时它以 4 退出，并说明该
+变更未经背书：接受它并不能证明是谁做出了那次变更，因此只有当你从其他途径
+知道密钥为何变化以及接替的是哪个密钥时，才使用它。
 完整的模型、威胁模型和隐私注意事项：[USER_MANUAL.md](USER_MANUAL.md)。
 
 ---

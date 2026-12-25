@@ -10,9 +10,9 @@ tactic — but the innocent explanations are many (an anniversary piece, an ever
 explainer re-run, a wire story re-published), so the shape flagged is only "the same
 text, much later", never a claim it was deliberate.
 
-This is the TEMPORAL sibling of the coordination/echo signals: it reuses the proven,
-deterministic near-duplicate primitive (MinHash + LSH, high-precision / biased toward
-under-merging) rather than any fuzzy NLP, so it is honest and testable. It differs from
+This is the TEMPORAL sibling of the coordination/echo signals: it reuses the
+deterministic near-duplicate primitive (MinHash + LSH, an estimate with a measured error)
+rather than any fuzzy NLP, so it is honest and testable. It differs from
 echo-chamber (near-duplication inside a SHORT publishing window = coordinated
 co-publication) by requiring a LARGE dormancy gap between the oldest and newest member.
 
@@ -61,7 +61,7 @@ def find_recycled_claims(
 
     Pulls a bounded RECENT pool (``observed >= now - recent_days``) and a bounded OLDER
     pool (``now - lookback_days <= observed < now - recent_days``), clusters both with the
-    high-precision near-duplicate clusterer, and keeps clusters that (a) span at least
+    shared near-duplicate clusterer, and keeps clusters that (a) span at least
     ``min_gap_days`` between their oldest and newest member AND (b) contain at least one
     recent member. Read-only; counts + real dates only; no score.
     """

@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-24,ui,row 1312 the automatic-start box that did nothing is removed,shipped,PR #2794,src/static/index.html;src/static/app-sources.js;src/scheduler/settings.py;docs/USER_MANUAL.md;tests/test_autostart_box_removed_row1312.py,"""Start automatically on launch"" was saved and started nothing; box and string removed x12, the saved field still loads and is accepted. ""Interval (minutes)"" is shown and saved only while continuous collection is off. Manual x12."

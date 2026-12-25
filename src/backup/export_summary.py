@@ -316,6 +316,8 @@ def export_facts(
         "attribution": attribution,
         "attribution_error": attribution_error,
         "notes": list((summary or {}).get("notes") or []),
+        # Row 1331: build folders of earlier exports, beside this one, that the app could not prove to be its own computer's leftovers.
+        "leftover_build_folders": [str(p) for p in (summary or {}).get("leftover_build_folders") or []],
         "reuse": {"reused": False, "note": FULL_WRITE_NOTE},
         "requested": request,
         "missing": missing_members(
@@ -502,6 +504,12 @@ def render_summary_markdown(facts: dict[str, Any]) -> str:
             else []
         ),
         f"- {enc.get('note')}",
+        *(
+            ["- The library is not encrypted on this computer, so the export may have placed a temporary unencrypted copy of it on this "
+             "drive and deleted it at the end. A drive can keep traces of deleted files."]
+            if enc.get("corpus_encrypted") is False
+            else []
+        ),
         "",
         "## Versions",
         "",
@@ -532,6 +540,12 @@ def render_summary_markdown(facts: dict[str, Any]) -> str:
         for line in lines:
             out.append(f"- {line['text']}")
             out.append(f"  - *applies because:* `{line['because']}`")
+    left = facts.get("leftover_build_folders") or []
+    if left:
+        out += ["", "## Temporary folders of earlier exports, not deleted", "",
+                "An earlier export left them. The app could not delete them, or could not tell whether another computer still uses them. "
+                "They may hold unencrypted files, a signing key and annotations among them. If no export is running, delete them yourself.", ""]
+        out += [f"- `{p}`" for p in left]
     notes = facts.get("notes") or []
     if notes:
         out += ["", "## Notes recorded by the export", ""]

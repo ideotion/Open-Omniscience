@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-24,analytics,Row 1387: the gold set is a regular file of a bounded size,shipped,PR #2807,src/analytics/ir_eval.py; src/api/diagnostics/evals.py; tests/test_get_cross_site_refusal.py; tests/test_ir_eval_goldset.py; tests/test_sink_sweep_records.py,"The evaluation file is read as a regular file of a bounded size, for the app's own page"

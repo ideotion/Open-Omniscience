@@ -624,7 +624,7 @@ def _rule_fetcher(tmp_path, *, page: str):
     """The production fetcher over a scripted ``session.get``: robots allow all; the rule's page is ``"cut"`` (Stop pressed while it is
     in flight, the REAL guard refuses the connect, then cleared), ``"keep"`` (the same, still engaged) or ``"reset"`` (a host's own reset)."""
     f = make_fetcher(retry_backoff_s=0, max_retries=0, robots_cache_path=pathlib.Path(tmp_path) / "robots.json")
-    assert type(f.session).__name__ == "Session", type(f.session)
+    assert type(f.session).__name__ == "NoSavedLoginSession", type(f.session)
 
     def guard(host, *_a, **_k):  # the first line of ``_guard_target``: no lookup is ever made
         if kill_switch_active():

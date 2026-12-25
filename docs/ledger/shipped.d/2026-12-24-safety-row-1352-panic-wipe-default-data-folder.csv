@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-24,safety/panic,Row 1352: the panic wipe removes the default data folder whole,shipped,PR #2803,src/safety/data_scope.py; tests/test_panic_wipe_default_folder_row1352.py,"The erase latched the folder, then asked whether the app chose it through data_dir(), which refuses an erased folder, so the default folder was judged shared and stayed with a Hugging Face token. It now asks data_dir_path(). A default folder that is a link elsewhere is not removed whole."

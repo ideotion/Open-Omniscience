@@ -120,7 +120,7 @@ def route_of(frame: types.FrameType | None, known: dict[types.CodeType, str] | N
         if not templates:
             return None
         # The OUTERMOST endpoint frame is the route that was dispatched: an endpoint may call another endpoint's function
-        # (``/investigate`` returns ``read_root()``), and the inner one is not the route being served.
+        # (one route returning another's answer), and the inner one is not the route being served.
         found = None
         f = frame
         for _ in range(_WALK_MAX):

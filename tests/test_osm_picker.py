@@ -68,7 +68,7 @@ def test_the_lane_is_off_until_a_country_is_chosen(settings_file, no_network):
     state = P.picker_state("fr")
     assert state["enabled"] is False
     assert state["selected"] == []
-    assert state["off"] == P.OFF and "Nothing is downloaded" in state["off"]
+    assert state["off"] == P.OFF and "downloads nothing by itself" in state["off"]
 
 
 def test_choosing_writes_one_local_setting_and_nothing_else(settings_file, no_network):

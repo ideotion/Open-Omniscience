@@ -260,7 +260,7 @@ def doctor() -> dict:
     from src.versioned.lanes import all_lanes
 
     # R742: the per-lane lines read the SAME files the at-rest status (and ``encrypt_all``) reads, so the panel can never show
-    # "every store is encrypted" above a lane line that says otherwise. Without a SQLite corpus there is no list: the registry's
+    # "encrypted" above a lane line that says otherwise. Without a SQLite corpus there is no list: the registry's
     # names under the data folder, as before.
     rows = dict(at_rest_state.stores())
     at_rest = at_rest_state.status()
@@ -367,7 +367,7 @@ def _alone_with_the_library() -> Iterator[None]:
 FINISH_NEEDS_THE_SAME_PASSPHRASE = "type the passphrase the library is already encrypted with to finish the other stores"
 #: Row 153: the retry's answers when nothing is pending, each true at the state it names (fixed words, keyed in every locale; the
 #: Settings panel names the stores, which these words cannot carry and still be translated).
-NOTHING_LEFT = "every store is already encrypted"
+NOTHING_LEFT = "there is nothing left for this button to encrypt"  # row 1390: never "every store"
 NOTHING_LEFT_BUT_UNCHECKED = (
     "A store could not be checked right now (in use, being encrypted, or a read error), so it may still be unencrypted. Try again "
     "in a moment; Settings names it."
@@ -381,7 +381,7 @@ NOTHING_LEFT_BUT_NOT_THIS_KEY = (
 def _nothing_left_words(st: dict) -> str:
     """The 409 of a retry with nothing pending: a store not checked to its end first (busy, a read error after its header, a swap in
     progress: a moment later may differ, and a store whose header could not be read may be plaintext), then a store under another
-    passphrase, else every store is encrypted. Never "every store is already encrypted" while one of the first two holds."""
+    passphrase, else nothing is left. Never "nothing left" while one of the first two holds."""
     if st.get("busy") or (st.get("key_held") and st.get("unchecked")) or st.get("looks_encrypted"):
         # R821: a store that only LOOKS encrypted (the library among them) is not checked either, never "already encrypted"
         return NOTHING_LEFT_BUT_UNCHECKED
@@ -879,12 +879,23 @@ def data_location_set(body: DataLocationBody) -> dict:
 def data_volume_state() -> dict:
     """The data-drive watchdog's phase (R86): ``ok`` · ``reconnect`` · ``shutdown`` ·
     ``restarting`` · ``closing``, with the seconds left in a countdown. Needs no database."""
-    from src.paths import data_dir
+    from src.paths import LAUNCH, data_dir
     from src.safety.data_volume import MONITOR
 
     # R711: whether the data folder is shared with other files, for the notice both pages show at start (data-volume.js). Read
     # once per folder and process: it is a fact about where the operator put the data, and this endpoint is polled.
-    return {**MONITOR.snapshot(), "data_folder_scope": _data_folder_scope(str(data_dir()))}
+    # ``other_data_folder``: another folder is recorded and was not opened. Its name, like every path, is not said here: /data-folders.
+    return {**MONITOR.snapshot(), "data_folder_scope": _data_folder_scope(str(data_dir())), "other_data_folder": LAUNCH.state == "two-libraries"}
+
+
+@router.get("/data-folders")
+def data_folders() -> dict:
+    """The folder whose library is open, and the recorded one that was not opened, or None. Not served while locked: a path carries
+    the account's name. Reads what the start settled; opens and changes nothing."""
+    from src.paths import LAUNCH, data_dir_path
+
+    other = LAUNCH.recorded if LAUNCH.state == "two-libraries" else None
+    return {"opened": str(data_dir_path()), "recorded_not_opened": str(other) if other else None}
 
 
 @functools.lru_cache(maxsize=4)

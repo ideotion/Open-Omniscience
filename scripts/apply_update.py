@@ -77,7 +77,8 @@ RESULT_FILE = "update-result.json"
 
 
 def child_env() -> dict[str, str]:
-    """This process's environment without :data:`SECRET_ENV`, and with git never prompting."""
+    """This process's environment without :data:`SECRET_ENV`, with git never prompting, and with no login file for pip to read
+    (``NETRC``, row 1534: it would send a login the person saved for other programs)."""
     # OO_UPDATE_WATCH too: it is for the one launcher a watched relaunch starts, never inherited by anything after it.
     env = {k: v for k, v in os.environ.items() if k not in SECRET_ENV and k != "OO_UPDATE_WATCH"}
     if env.get("OO_ARENA_MAX_DEFAULTED") == "1":
@@ -85,6 +86,7 @@ def child_env() -> dict[str, str]:
         env.pop("OO_ARENA_MAX_DEFAULTED", None)
         env.pop("MALLOC_ARENA_MAX", None)
     env["GIT_TERMINAL_PROMPT"] = "0"
+    env["NETRC"] = os.devnull
     return env
 
 

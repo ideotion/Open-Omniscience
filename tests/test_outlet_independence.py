@@ -217,6 +217,10 @@ def test_story_propagation_needs_outlets_not_feeds(tmp_path, monkeypatch):
     _mention_spread(session, "reformterm2", [(ids[0], 8), (other[0], 4), (other[1], 1)])  # the positive control
     items = find_story_propagation(session)["items"]
     assert [(i["term"], i["distinct_sources"], i["first_source"]) for i in items] == [("reformterm2", 3, _name(session, ids[0]))]
+    # A13a-15: two sources on the first day have no order between them, so neither is called the first.
+    _mention_spread(session, "reformterm3", [(ids[0], 8), (other[0], 8), (other[1], 1)])
+    tied = next(i for i in find_story_propagation(session)["items"] if i["term"] == "reformterm3")
+    assert tied["first_source"] is None and sorted(tied["first_sources"]) == sorted([_name(session, ids[0]), "DW"])
 
 
 def _name(session, sid):

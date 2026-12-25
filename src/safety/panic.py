@@ -48,6 +48,10 @@ def panic_wipe(data_dir: Path | None = None, *, confirm: bool = False, off_drive
     the drive, so a drive that is there again by the time the erase reads it is left whole (``drive_returned`` in the report)."""
     if not confirm:
         raise PermissionError("panic_wipe requires confirm=True (this is irreversible)")
+    with contextlib.suppress(Exception):  # row 1341: a feed being read is let go first; the switch itself follows the erase
+        reader = sys.modules.get("src.ingest.feed_reader")
+        if reader is not None:
+            reader.stop_all(refuse=True)
     from src.paths import data_dir_path
     from src.safety.crypto_erase import (
         _drive_state,
@@ -159,6 +163,9 @@ def _kill_switch() -> None:
     from src.ingest import activate_kill_switch
 
     activate_kill_switch()
+    reader = sys.modules.get("src.ingest.feed_reader")
+    if reader is not None:
+        reader.stop_all(refuse=False)  # the switch refuses them from here
 
 
 def _header_cache() -> None:

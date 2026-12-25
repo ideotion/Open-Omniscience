@@ -99,7 +99,7 @@ def test_the_swapped_sites_use_the_helper():
                     ("app-map.js", 7), ("app-ai-tools.js", 1), ("app-settings.js", 3), ("ooversions.js", 1),
                     ("app-diagnostics.js", 3), ("app-library.js", 1), ("app-markets.js", 3), ("app-backup.js", 2)):  # markets +2: the ripple r and q; corpus +1: the weather-signal window; map +2: how far an OpenStreetMap extract was read (row 1365)
         text = (_STATIC / name).read_text(encoding="utf-8")
-        got = text.count("ooLtrIsolate(") - (1 if name == "app-core.js" else 0)
+        got = text.count("ooLtrIsolate(") - text.count("function ooLtrIsolate(")   # app-core.js and ooversions.js each define it
         assert got == n, (name, got, n)
 
 

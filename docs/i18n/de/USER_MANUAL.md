@@ -16,10 +16,17 @@ HTTP-API) und Hilfe bei der Fehlersuche.
 
 **Gestaltungsversprechen, die alles Folgende prägen:**
 
-- **Lokal & privat.** Alles läuft auf `127.0.0.1` (nur Loopback). Keine
-  Konten, keine Telemetrie, nichts verlässt Ihren Rechner — der einzige ausgehende Verkehr
-  ist der ethische Scraper, der die Quellen abruft, auf die Sie ihn ansetzen (und, wenn Sie zustimmen,
-  Wikipedia/OpenTimestamps/Ollama).
+- **Lokal & privat.** Alles läuft auf `127.0.0.1` (nur Loopback). Keine Konten, keine
+  Telemetrie, und Ihre Bibliothek wird nie hochgeladen. Nichts stellt eine Verbindung
+  her, bevor Sie zustimmen, online zu gehen (oder, um ein lokales KI-Modell zu
+  installieren, im dafür vorgesehenen Fenster zustimmen). Danach ruft die App die von
+  Ihnen aktivierten Quellen ab und standardmäßig auch öffentliche Datendienste
+  (Wikidata, Wikipedia, Statistiken, Märkte, Kalender, Katastrophenmeldungen,
+  Gesetzestexte). Einige Funktionen, die Sie starten oder einschalten, senden auch
+  etwas, zum Beispiel ein von Ihnen eingegebenes Thema (DuckDuckGo) oder die DOIs der
+  medizinischen Artikel, die Sie aufbewahren (Crossref). Das Fenster zur
+  Netzwerkzustimmung führt jede Art von Website auf, und `docs/SECURITY.md` enthält die
+  vollständige Liste.
 - **Nur ehrliche Zahlen.** Jede Zahl ist ein echtes `COUNT(*)`, eine echte Bytegröße auf der Festplatte
   oder ein echtes statistisches Aggregat mit Stichprobengröße und Einschränkung. Die App
   zeigt lieber einen Fehler an, als einen Wert zu erfinden. (Mehrere frühere „KI-Erkennungs“-Funktionen,
@@ -135,8 +142,8 @@ Diagnoseprotokoll nennt den Schritt, der fehlschlug.
 Sobald Sie drin sind, kann Sie eine einmalige **geführte Einrichtung** in der App (ein Dialog in Schritten) durch
 Ihre ersten Entscheidungen führen: Sie beginnt mit einem Schritt **Sprache** und endet mit einem Schritt **Fertig**,
 der erklärt, dass die App **offline startet**, und eine Schaltfläche *„Online gehen und mit dem Sammeln
-beginnen“* anbietet. Online gehen führt immer über das Netzwerk-Zustimmungsfenster (siehe unten) —
-die Anleitung lädt Sie nur ein; sie verbindet sich nie von selbst. Sie können sie jederzeit erneut ausführen,
+beginnen“* anbietet. Dieser Schritt zeigt dieselbe Liste der Ziele, mit denen sich die App verbinden wird, wie das
+Netzwerk-Zustimmungsfenster (siehe unten), und der Klick auf die Schaltfläche ist Ihre Zustimmung; die Anleitung verbindet sich nie von selbst. Sie können sie jederzeit erneut ausführen,
 über **Einstellungen → Allgemein → „Erststart-Anleitung erneut ausführen“.**
 
 Danach öffnet sich die App auf **Start**, wo Ihr **Briefing** an erster Stelle steht — ein Feed
@@ -307,7 +314,7 @@ Der Grundablauf ist:
 
 1. **Einstellungen → Erweitert → Quellen** — ein weltweiter Katalog ist bereits angelegt; fügen Sie nach Belieben eigene hinzu.
 2. **Einstellungen → Erweitert → Erfassung** — rufen Sie den RSS-Feed einer Quelle ab oder fügen Sie eine einzelne Artikel-URL ein.
-   Oder lassen Sie den **Zeitplaner** das automatisch in Intervallen erledigen. Sammeln braucht das
+   Oder lassen Sie den **Zeitplaner** das von selbst erledigen, Durchlauf für Durchlauf, solange Sie online sind. Sammeln braucht das
    Netzwerk: Die Flugzeug-Schaltfläche in der oberen Leiste muss aus sein, und das Ausschalten fragt Sie
    vorher.
 3. **Start** und **Feed** — lesen Sie, was hereingekommen ist: Start als gemessene Signale (Spuren), Feed als
@@ -380,8 +387,8 @@ der Befehlspalette (Ctrl/⌘-K) zu jedem Werkzeug.
 - **Newsletter-Entwurf:** angeheftete Spuren + Ihre Notizen, exportiert als **Markdown**, in dem
   jede Aussage bereits ihre Quell-Links, Methode und Einschränkung trägt — reproduzierbarer
   Journalismus. Für eine signierte Kopie der zugrunde liegenden Artikel verwenden Sie Beweise & Verwahrung.
-- **Inhalt zuerst im Layout:** Ein kompakter Streifen **Auf einen Blick** ist oben angeheftet (Live-Zählwerte
-  + ob das automatische Sammeln läuft), und die Spuren darunter lassen sich
+- **Inhalt zuerst im Layout:** Ein kompakter Streifen **Auf einen Blick** ist oben angeheftet
+  (Live-Zählwerte + ob das automatische Sammeln läuft), und die Spuren darunter lassen sich
   über vertikale Unter-Tabs nach **Familie** filtern (eine Standardansicht **„Alle Spuren“** plus ein Tab pro
   Kategorie mit eigenem Farbton). Der kuratierte Katalog wird automatisch angelegt, und das Sammeln beginnt, wenn Sie
   online gehen, sodass eine leere Startseite einfach einen ehrlichen Leerzustand zeigt — keine Willkommenskarte. *(Die
@@ -398,7 +405,7 @@ dort *Keine lokale Gefahren-Momentaufnahme — Stille bedeutet nicht Sicherheit.
 **Eine Datei, die die App nicht lesen konnte.** Lässt sich die Datei mit Ihren Anmerkungen, Ihren
 angewendeten Zusammenfassungen, Ihren verworfenen Karten oder Ihren Verwerfungsgründen nicht
 lesen, behandelt die App sie nicht als leer. Sie benennt sie in Ihrem Datenordner in
-`<Name>.unreadable-<Datum und Uhrzeit>` um, beginnt eine neue Datei, und eine Zeile auf der
+`<name>.unreadable-<date and time>` um, beginnt eine neue Datei, und eine Zeile auf der
 Startseite nennt die Kopie. Nichts darin wird gelöscht. Die Kopie ist nicht Teil einer Sicherung;
 verschieben oder löschen Sie sie, sobald Sie sie angesehen haben, dann verschwindet die Zeile.
 
@@ -584,9 +591,10 @@ jeden Eintrag. Solange er aus ist, leben Ihre offenen Suchreiter nur im Speicher
 schließen sich mit ihr, und Reiter, die eine frühere Version im Speicher des Browsers abgelegt
 hat, werden entfernt. Die einfache Ansicht behält dann nur die Ansicht, die Sortierung und die Länder- und Sprachbereiche, nicht Ihre Suchwörter.
 
-**Ein Link zu einer externen Seite fragt zuerst.** Ein Klick darauf, mit der linken oder der
-mittleren Taste, fragt zuerst *Diesen externen Link im Browser öffnen?* und zeigt die volle
-Adresse; die Artikel- und Gesetzesleser fragen ebenso vor jeder Live-Anfrage.
+**Ein Link zu einer externen Seite fragt zuerst.** Ein Klick darauf, mit der linken oder
+der mittleren Taste, fragt zuerst *Diesen externen Link im Browser öffnen?* und zeigt
+die volle Adresse; die Artikel- und Gesetzesleser und ein aus der App geöffnetes
+Bulletin fragen ebenso vor jeder Live-Anfrage.
 
 ### 3.1a Analyse — das Korpusfenster
 
@@ -660,6 +668,8 @@ bestehen nebeneinander als **benannte Tabs** in einem Streifen oben; jede ist na
 Die Aktionszeile enthält **Methodenanhang**, **Signierte Belege exportieren**, **Ergebnisse
 synthetisieren** (das Fenster zur Auswahl der Elemente) und die in die Warteschlange gestellten Läufe des lokalen Modells **Alle zusammenfassen / Alle übersetzen / Extraktor
 ausführen** — derselbe Satz wie bei der Suche darüber.
+Wenn Sie im Tab Artikel unter **Anzeigen** eine Art von Quelle wählen, enthalten die Dateien,
+die diese Zeile exportiert, nur diese Art; die Läufe des lokalen Modells umfassen weiterhin die ganze Menge.
 
 ### 3.2 Sammeln *(unter Einstellungen → Erweitert → Erfassung)*
 
@@ -668,27 +678,36 @@ ausführen** — derselbe Satz wie bei der Suche darüber.
 
 **Wofür es da ist:** Artikel in den Korpus bringen – automatisch oder manuell.
 
-**A. Automatische Erfassung (der Planer).** Ein Hintergrundprozess, der in festen
-Zeitabständen erfasst. Bedienelemente:
+**A. Automatische Erfassung (der Planer).** Ein Hintergrundprozess, der sammelt, solange Sie online sind, standardmäßig ein Durchlauf nach dem anderen. Bedienelemente:
 
 - **Starten / Stoppen / Jetzt sammeln** – dauerhaft laufen lassen, anhalten oder sofort einen
   einzelnen Durchlauf ausführen. Die Statusanzeige zeigt `running` / `running — scrape in progress` /
   `stopped` sowie den Zeitpunkt des nächsten Laufs; die Zeile darunter zeigt die Bilanz des letzten Laufs.
-- **Intervall (Minuten)** und ein Schieberegler **Sammelgeschwindigkeit** (ein Zielwert für die Downloadrate). Die
+- Schieberegler **Sammelgeschwindigkeit** (ein Zielwert für die Downloadrate). Die
   App misst ihre eigene tatsächliche Downloadrate und erhöht oder senkt die Zahl der gleichzeitig
   angesprochenen Hosts, um Ihren Zielwert zu halten; sie drosselt automatisch, wenn CPU, Arbeitsspeicher oder der eine
   verschlüsselte Schreibvorgang zum Engpass werden. Die Rücksichtnahme pro Host wird nie gegen Geschwindigkeit eingetauscht.
   *(Es gibt keine Obergrenze „max. Quellen pro Lauf“ – mit der Zeit kommt jede Quelle an die Reihe, sodass keine
   zu kurz kommt.)*
-- **Modus:** *RSS-Feeds*, *Rekursives Crawling*, *Märkte (Preisregeln)* oder *Wikipedia
-  (beobachtete Seiten)*. Wenn Sie **Crawling** wählen, erscheinen **Crawl-Tiefe** und **Max. Seiten /
-  Quelle** (der Crawler bleibt innerhalb der Domain der jeweiligen Quelle, beachtet robots.txt
+- **Intervall (Minuten)**: die Wartezeit zwischen zwei Durchläufen. Nur sichtbar, solange das kontinuierliche Sammeln
+  in den gespeicherten Einstellungen ausgeschaltet ist; standardmäßig folgen die Durchläufe direkt aufeinander, und der Wert gilt nicht.
+- **Kein Modus zu wählen:** Feeds, ein begrenztes Crawling, Märkte, Gesetze und Wikipedia laufen nebeneinander. **Crawl-Tiefe** und
+  **Max. Seiten / Quelle** begrenzen das Crawling, das nie über Tiefe 2 oder 20 Seiten pro Quelle hinausgeht, was immer Sie
+  eingeben (der Crawler bleibt innerhalb der Domain der jeweiligen Quelle, beachtet robots.txt
   nach dem Prinzip „im Zweifel gesperrt“, ist ratenbegrenzt und hart beschränkt – er *entdeckt* Artikel, er
   spiegelt keine Websites).
 - **Ausrichtung:** **Sprachen**, **Quellentypen** und **Tags / Schlüsselwörter (eines genügt)**
-  schränken ein, welche Quellen ein Lauf berührt. **Ziele vorschauen** zeigt genau, wie viele
-  Quellen passen (aufgeschlüsselt nach Sprache und Typ), *bevor* Sie den Lauf starten.
-- **Beim Start automatisch beginnen** + **Zeitplan speichern** speichern die Konfiguration dauerhaft.
+  schränken ein, welche Quellen ein Lauf berührt. **Ziele vorschauen** zeigt, wie viele
+  Quellen zu den gespeicherten Einstellungen passen (aufgeschlüsselt nach Sprache und Typ), *bevor* Sie den Lauf starten.
+- **Zeitplan speichern** behält diese Einstellungen. Die App startet immer im Flugmodus, das Sammeln ist
+  dann gestoppt: Gehen Sie online, um es zu starten.
+- **Die von mir beobachteten Gesetze bei jedem Durchlauf erneut prüfen** (standardmäßig eingeschaltet). Während die Erfassung
+  läuft, werden die von Ihnen beobachteten Rechtsdokumente erneut von den Servern ihrer Herausgeber abgerufen, sobald sie fällig
+  sind: jedes höchstens einmal am Tag, 5 bis 25 pro Durchlauf und ohne einen Klick für jede Seite. Läuft ein lokales KI-Modell,
+  werden Änderungen an Gesetzen in einer der Sprachen der App anschließend zusammengefasst, höchstens fünf pro Durchlauf. Das
+  geschieht nur, wenn Sie online sind (das eine Einwilligungsfenster), nie im Flugmodus, und über denselben Abrufer, der
+  robots.txt beachtet, wie alles andere. Entfernen Sie das Häkchen, um die Prüfung im Hintergrund zu beenden; **Änderungen jetzt
+  verfolgen** unter Regierungen → Recht funktioniert weiterhin.
 
 **B. Manuelle Erfassung.**
 
@@ -788,6 +807,15 @@ und *Entdeckte Kandidaten* (noch deaktiviert – siehe unten) –, denn wurden s
 einer Zahl zusammengefasst, sah ein maschinell gewachsener Rückstand von Zehntausenden entdeckter Kandidaten
 so aus, als sammle die App bereits aus allen.
 
+**Quellen und Kandidaten, überall wo eine Zahl angezeigt wird (R773):** Eine *Quelle* ist eine Website, aus der die
+App gesammelt hat oder aus der die Sammlung jetzt schöpfen darf (aktiviert **und** qualifiziert). Ein
+*noch nicht geprüfter Kandidat* ist eine Website, die die App gefunden hat oder die ihr gegeben wurde, die sie aber noch nicht beurteilt hat: Aus ihr
+wird nicht gesammelt, und sie wird nicht als Quelle gezählt. Die Länderabdeckung, die regionalen Mindestwerte,
+die Karte, die Tabelle pro Land, die einfache Ansicht und die Diagnosedateien zählen nur Quellen
+und zeigen die Kandidaten als eigene Zahl daneben, sodass ein Land, das nur über
+ungeprüfte Entdeckungsfunde erreicht wird, als **nicht abgedeckt** gilt. Websites, die beurteilt und abgelehnt oder
+ausgeschaltet wurden und nie einen Artikel geliefert haben, sind in keiner der beiden Zahlen; die Kacheln der Bibliothek listen sie auf.
+
 #### Nachprüfung – ein Stempel gilt nicht ewig
 
 Ein Urteil ist eine Messung, und eine Messung altert. **Ein Qualifiziert-Stempel wird etwa alle drei
@@ -851,6 +879,12 @@ sichtbar statt verschwiegen ist.
 `GET /api/diagnostics/source-qualification-export` gibt an, was Ihre Instanz über
 ihre ausgelieferten Quellen weiß – wie viele qualifiziert, wie viele disqualifiziert und wie viele noch
 offen sind –, und `?fmt=yaml` liefert dieselbe Liste als die Overlay-Datei selbst.
+In dieser Liste ist die `criteria_version` einer disqualifizierten Zeile die Version, unter der ihr
+disqualifizierender Versuch tatsächlich vermerkt wurde (null, wenn keine vermerkt wurde, und beim Lesen
+der Datei gilt dann die eigene Version der Datei; `other`, wenn der gespeicherte Wert nicht wie eine
+Version aussieht), und ihre `failing_criteria` nennen die Kriterien, die dieser Versuch als nicht erfüllt
+gespeichert hat (null, wenn es keinen solchen Versuch gibt, eine leere Liste, wenn er keines als nicht
+erfüllt gespeichert hat, und Namen, die diese Version nicht kennt, werden weggelassen).
 `scripts/merge_source_qualification.py` führt Exporte mehrerer Instanzen zu einem zusammen.
 
 Wenn Sie von diesen Instanzen bereits **Gesamtdiagnose-Pakete** (all-diagnostics bundles) gesammelt haben, müssen Sie nicht
@@ -1035,7 +1069,18 @@ optional über das spaCy-Extra `[nlp]`.)*
   - **Beobachtungen** – Ihre gespeicherten „Wenn-dies-dann-beobachten“-Bedingungen: eine lokale FTS-Abfrage + ein
     Schwellenwert + ein Zeitfenster. Wenn der Korpus genug neue passende Artikel hinzugewinnt, erscheint eine **Beobachtungs-Spur**
     auf der Startseite. Nur lokal, keine Benachrichtigungen, kein Netzwerk, keine Telemetrie;
-    anlegen / aktivieren / bearbeiten / löschen, mit einem Trefferverlauf.
+    anlegen / aktivieren / bearbeiten / löschen, mit einem Trefferverlauf. **„Neu seit dem
+    letzten Auslösen der Beobachtung“ zählt Artikel, die seitdem zu Ihrer Bibliothek
+    hinzugekommen sind.** Nachdem eine Beobachtung ausgelöst hat, behält ein an Ort und Stelle
+    aktualisierter Artikel (eine geänderte Wikipedia-Seite, ein Gesetz, eine Gefahrenmeldung
+    oder eine Statistikreihe) seinen Platz und zählt nicht als neu; eine Überarbeitung allein
+    löst die Beobachtung also nicht erneut aus. Vor dem ersten Auslösen, nach einer Änderung der
+    Abfrage oder der Filter oder wenn die Beobachtung aus einer
+    zusammengeführten Sicherung stammt (ihre
+    früheren Auslösungen bleiben dabei erhalten), zählt jeder Treffer als neu. Der Hover-Text zu
+    dieser Zahl in der genauen Rechnung der Karte sagt dasselbe. Eine Beobachtung, die zuletzt
+    vor Version 0.7.0 ausgelöst hat, hat eine ältere Markierung behalten; für sie gilt dies
+    daher ab ihrem ersten Auslösen in 0.7.0.
 
 Jede Zahl ist ein echtes Aggregat mit ihrer Stichprobengröße und einem Vorbehalt. Siehe
 [`docs/USER_MANUAL.md`](USER_MANUAL.md). Um festzulegen, welche Schlüsselwörter erscheinen, verwenden Sie den
@@ -1078,8 +1123,7 @@ Zoom ＋/－, Zoomen mit dem Mausrad, Verschieben durch Ziehen, ⛶ Vergrößern
   Proxy ist, nicht der Server).
 - **Küstenlinien und Grenzen werden mitgeliefert:** Die Geometrie der Länder und Küsten wird mit der App ausgeliefert
   (Natural Earth, vergröbert) – nichts zu erstellen, keine Grenzen erfunden.
-- **OpenStreetMap-Daten und Straßen, mit veröffentlichten Grenzen:** Sobald Sie die
-  OpenStreetMap-Daten eines Landes heruntergeladen haben (in den Einstellungen), erscheinen seine
+- **OpenStreetMap-Daten und Straßen, mit veröffentlichten Grenzen:** Sobald der OpenStreetMap-Auszug eines Landes **in die Kartendaten der App eingelesen** ist (das Herunterladen genügt nicht: siehe **OpenStreetMap** in den Einstellungen), erscheinen seine
   Objekte auf dieser Karte, auf diesem Computer aus diesen Daten gezeichnet – kein Kachelserver,
   kein anderer Host. Wie viel eine Ansicht zeichnet, ist begrenzt, und die Grenzen werden genannt,
   nicht verborgen:
@@ -1088,7 +1132,7 @@ Zoom ＋/－, Zoomen mit dem Mausrad, Verschieben durch Ziehen, ⛶ Vergrößern
   - Formen werden auf etwa ein Bildschirmpixel ausgedünnt, und über **60.000 Stützpunkten** in
     einer Ansicht wird jede Form als ihr Punkt gezeichnet;
   - in eine Ansicht von **0,2 Grad Breite oder weniger** hineingezoomt, zeichnet die Karte
-    **Straßen** aus den heruntergeladenen Wegen, unter denselben zwei Grenzen (8.000 Straßen,
+    **Straßen** aus den in die Kartendaten eingelesenen Wegen, unter denselben zwei Grenzen (8.000 Straßen,
     60.000 Stützpunkte). Über einer davon werden die unwichtigsten Straßenklassen weggelassen,
     jeweils eine ganze Klasse (Pfade zuerst, Autobahnen zuletzt), und die Statuszeile der Karte
     nennt jede weggelassene Klasse.
@@ -1524,16 +1568,26 @@ Beschriftung lautet „Regierungen“) sammelt amtliche Daten pro Land und verfo
     das klar, statt eine Zahl anzuzeigen.
 - **Karte** — eine **ooMap-Choroplethenkarte** eines wählbaren Indikators mit einer Auswahl für Jahr/Verlauf;
   klicken Sie auf ein Land, um seine Details im Unterreiter Länder zu öffnen.
-- **Recht** — verfolgt das **Recht** (Gesetze, Amtsblätter, Register zu geistigem Eigentum) aus amtlichen Quellen
-  weltweit und beobachtet, wie es sich im Lauf der Zeit ändert (die *Änderungen sind die Daten*). Ein **Recherche-Spiegel**,
+- **Recht** — verfolgt eine **ausgewählte Reihe amtlicher Rechtsdokumente** (Gesetze, Amtsblätter, Register zu geistigem Eigentum) und zeichnet auf, wie sich jedes im Lauf der Zeit ändert (die *Änderungen sind die Daten*). Ein **Recherche-Spiegel**,
   nie die maßgebliche Quelle und **keine Rechtsberatung** — jeder Eintrag verweist
   zurück auf sein amtliches Verkündungsblatt. Ein weltweiter Katalog echter amtlicher Quellen
   (`legislation.gov.uk`, EUR-Lex, Légifrance, govinfo, WIPO Lex, USPTO, EPO, …) ist
-  standardmäßig vorbelegt. **Änderungen jetzt verfolgen** ruft die verfolgten Dokumente über den ethischen
+  standardmäßig vorbelegt.
+  Eine Quelle in diesem Katalog ist noch kein verfolgtes Gesetz: Verfolgt werden nur die Dokumente in der Liste, außer denen mit der Markierung „nicht verfolgt“. Der Bildschirm nennt anhand der gespeicherten Zahlen, wie viele Dokumente die Liste enthält (auch nicht mehr verfolgte) und für welche Rechtsräume. Die App sammelt noch nicht alle Gesetze eines Landes.
+  **Änderungen jetzt verfolgen** ruft die verfolgten Dokumente über den ethischen
   Abrufer ab, speichert einen Ausgangsstand und danach ehrliche **Diffs** mit einer Markierung für große Änderungen; **Markierte
   Gesetzesänderungen** listet sie auf (Rechtsraum · Titel · Δ Bytes · Gründe), mit dem Diff und
   einem Link zur amtlichen Quelle. Das Briefing zeigt außerdem eine **Mustergesetzgebungs**-Spur,
   wenn nahezu identischer Text in mehreren Rechtsräumen auftaucht.
+  Der Text eines als PDF veröffentlichten Gesetzes wird genauso gelesen wie ein importiertes PDF (siehe **PDF-Dokumente** in den
+  Einstellungen), mit denselben Grenzen und nie per OCR: In einem PDF, das Text enthält, fehlt eine Seite, die nur ein Bild ist,
+  ohne Hinweis, und ein vollständig gescanntes PDF wird mit dem Status „kein verwertbarer Text“ abgelehnt. Wird ein Abruf
+  abgelehnt, wird nichts davon gespeichert: Die letzte gute Fassung bleibt aktuell, und weder eine neue Version noch eine Änderung
+  wird erfasst. Hat ein Limit das Lesen beendet, ließ sich eine Seite nicht lesen oder wurde der Leser unerwartet beendet, lautet
+  der Status des Gesetzes „letzter Abruf nicht vollständig gelesen; letzte gute Fassung bleibt“, mit dem Zeitpunkt dieses Abrufs
+  („letzter Abruf nicht vollständig gelesen; noch nichts gespeichert“, wenn es keine frühere Fassung gibt); fahren Sie mit der Maus
+  darüber, um den Grund zu sehen. Bei einem verschlüsselten oder beschädigten PDF steht „Sonstiges“. Die vier IPCC-Zusammenfassungen
+  (Einstellungen → Erweitert → **IPCC-Berichte**) werden genauso gelesen, ebenfalls ohne OCR.
 - **Statistik** — das Verzeichnis der Produzenten und die rohen, mit Stand versehenen Zahlen hinter den anderen
   Unterreitern, dazu **Reihen zum Korpus hinzufügen** (siehe unten).
 
@@ -1607,12 +1661,62 @@ Solange der Schalter noch aktiv ist, bricht das Schreiben geschuldeter Einträge
 hat; die Einträge bleiben geschuldet. Eine reine Lückenprüfung antwortet weiterhin, und ihr Block `drained`
 meldet `refused_offline`.
 
-Prüfen Sie ein Paket an beliebiger Stelle, ohne diese App:
+Prüfen Sie ein Paket an beliebiger Stelle, ohne diese App. Die Prüfung schlägt im Zweifel fehl: Sie lehnt namentlich ein Paket
+ohne Einträge ab, eines, das mitten in einem Eintrag abgeschnitten ist, eines, dessen Signaturschlüssel ohne Schlüsselwechsel-Eintrag wechselt, eines, dessen Einträge nicht zum
+signierten Kopf passen, den sein Export trägt, und eines ganz ohne signierten Kopf (Exporte von vor 0.5.1 tragen keinen: exportieren Sie erneut). Der signierte
+Kopf bindet den Hash jedes Eintrags, sodass ein irgendwo im Paket ausgetauschter, hinzugefügter oder entfernter Eintrag namentlich abgelehnt wird. Ein
+Paket aus einem Entwicklungs-Build, dessen Kopf nur seine Anzahl und seinen letzten Eintrag bindet (ein älteres Exportformat), wird weiterhin
+als geprüft gemeldet, doch das Ergebnis sagt klar, dass es das schwächere Format ist, und die Kommandozeile endet mit 3 statt 0: In einem
+Paket zu einem einzelnen Element hätte jeder Eintrag außer dem letzten gegen einen anderen, mit demselben Schlüssel signierten ausgetauscht werden können (bei einem Paket
+des ganzen Protokolls decken seine Verknüpfungen weiterhin jeden Eintrag ab). Exportieren Sie es für die vollständige Prüfung erneut. Das Format wird aus dem signierten Kopf gelesen,
+nie aus dem `bundle_format` auf oberster Ebene des Pakets, das nur informativ ist. Ein
+Paket zu einem einzelnen Element wird Eintrag für Eintrag geprüft, und das Ergebnis sagt, dass die Verknüpfungen zwischen seinen Einträgen nicht geprüft wurden.
+Ein geprüftes Paket beweist, dass es in sich stimmig ist und von einem Schlüssel signiert wurde, oder von einer Reihe von Schlüsseln, von denen jeder durch
+einen Schlüsselwechsel-Eintrag an den nächsten übergeben wurde. Um zu wissen, dass der letzte Schlüssel der des echten Unterzeichners ist (und dass also niemand das Protokoll abgeschnitten und
+vollständig neu signiert hat), vergleichen Sie den ausgegebenen Unterzeichnerschlüssel mit einem, den Sie bereits kennen: Dieser Vergleich, nicht das Werkzeug, deckt das auf.
+
+**Wenn sich der Signaturschlüssel ändert.** Geht der Schlüsselordner verloren oder wird er neu angelegt (zum Beispiel nach einer Wiederherstellung auf einem neuen
+Rechner), schreibt das Protokoll einen Schlüsselwechsel-Eintrag, bevor der neue Schlüssel etwas signiert. Dieser Eintrag sagt in klaren Worten,
+dass der vorherige Schlüssel nicht verfügbar war, sodass nichts außer dem Eintrag die beiden Schlüssel verbindet, und ein gefälschtes Ende würde
+genauso lauten: Die Prüfung lehnt ihn ab, sofern Sie nicht `--accept-unendorsed-rotation` übergeben (oder `accept_unendorsed_rotation`
+an die Route), und nennt dann den Wechsel, den sie akzeptiert hat. Ein Wechsel, der erfolgt, während der alte Schlüssel noch zur Hand ist
+(`CustodyLog.rotate_signing_key`), ist bestätigt: Der alte Schlüssel signiert den neuen Schlüssel und diese Stelle in der Kette, und die
+Prüfung folgt ihm, ohne dass man sie darum bitten muss. Eine Bestätigung beweist nur, dass, wer den alten Schlüssel hielt, den Wechsel gebilligt hat:
+Jemand, der den alten Schlüssel an sich genommen hat (etwa von einem gestohlenen Laptop), kann ebenso gut einen eigenen Schlüssel bestätigen. Ein Schlüsselwechsel
+ohne Eintrag wird abgelehnt. Ein unbestätigter Wechsel bleibt
+unbestätigt: Der alte Schlüssel kann ihn später nicht verbürgen. Für einen bestätigten Wechsel gibt es noch keine Schaltfläche; vorerst ist er ein Python-Aufruf.
+Überquert ein Paket einen Wechsel, sagt seine Umfangszeile das, und mit `--pin` wird jeder Abschnitt der Kette an den Schlüssel gebunden,
+der ihn eingeführt hat: an seinen Ed25519-Schlüssel und, wo ein Eintrag damit signiert ist, an seinen Post-Quanten-Schlüssel. Ein
+Abschnitt, dessen Schlüsselwechsel-Eintrag von 0.5.1 oder neuer geschrieben wurde, wird an genau die Identität gebunden, die dieser Eintrag nennt, und eine
+Kopfsignatur, deren Post-Quanten-Hälfte entfernt wurde, wird abgelehnt. In jedem Modus wird ein Eintrag abgelehnt, der den
+Post-Quanten-Schlüssel, den sein Signaturschlüssel gezeigt hatte, ohne Eintrag weglässt oder ersetzt: Jemand, der nur den Ed25519-Schlüssel hält, könnte
+genau das signieren. Ein Protokoll, dessen Post-Quanten-Signierung vor 0.5.1 ausgeschaltet wurde, zeigt diese Markierung, sodass seine Pakete nun
+`--accept-unendorsed-rotation` brauchen (das **Prüfen** in der App nennt sie stattdessen). Ein Paket zu einem einzelnen Element trägt jeden Schlüsselwechsel-Eintrag, sodass ein seit einem Wechsel unberührtes Element weiterhin
+geprüft wird. Die eigenen Schlüsselwechsel-Einträge des Protokolls lassen sich nicht über `POST /api/custody/log` schreiben. Ein Export, der erstellt wird, nachdem
+sich der Schlüssel geändert hat und bevor etwas Neues protokolliert wurde, schreibt zuerst den Eintrag, da der neue Schlüssel den Export signiert. Ein
+geprüftes Paket, das einen Wechsel überquert, gibt seine Reihe von Schlüsseln aus, vom ersten bis zum letzten: Vergleichen Sie jeden Schlüssel, den Sie
+bereits kennen, mit dieser Reihe. Mit `--accept-unendorsed-rotation` beweist `--pin` nichts, sofern Sie nicht bereits den
+letzten Schlüssel kennen, denn ein von jemand anderem abgeschnittenes und neu signiertes Protokoll trägt genau einen solchen Eintrag. Die Schaltfläche **Prüfen** in der App
+folgt dem Schlüssel durch dieselben Einträge und nennt jeden Wechsel. Im eigenen Speicher akzeptiert sie einen unbestätigten auf sein
+Wort hin, und einen Schlüsselwechsel ganz ohne Eintrag, was ein vor 0.5.1 geschriebenes Protokoll zeigt, wenn sein Schlüssel damals
+neu angelegt wurde (das Protokoll kann den Eintrag nachträglich nicht erhalten); ein exportiertes Paket mit einem solchen Wechsel wird abgelehnt. Seit 0.5.1
+schreibt auch das Ändern nur des Post-Quanten-Schlüssels einen Schlüsselwechsel-Eintrag, und jeder Eintrag nennt den ganzen vorherigen Schlüssel,
+einschließlich seiner Post-Quanten-Hälfte. Dem Einschalten der Post-Quanten-Signierung wird gefolgt, ohne dass man darum bitten muss. Ihr Ausschalten wird
+vom alten Post-Quanten-Schlüssel bestätigt, der noch im Schlüsselordner liegt, sodass ihm ebenfalls gefolgt wird, wenn die Post-Quanten-
+Bibliothek installiert ist (ohne sie ist der Eintrag unbestätigt). Ein neu angelegter Post-Quanten-
+Schlüssel kann nicht bestätigt werden und wird abgelehnt, sofern Sie nicht `--accept-unendorsed-rotation` übergeben, denn jemand, der allein den
+Ed25519-Schlüssel fälschen könnte, würde denselben Eintrag schreiben. Ist die Post-Quanten-Signierung eingeschaltet und fehlt diesem Rechner die Post-Quanten-
+Bibliothek, wird nichts signiert, bis sie installiert oder die Einstellung ausgeschaltet ist; Einträge bei der Erfassung warten so lange. Eine
+Prüfung, die älter als 0.5.1 ist, lehnt ein Protokoll mit einem solchen Eintrag ab, statt es falsch zu lesen.
 
 ```bash
-python scripts/verify_custody.py custody_bundle.json [--pin]
+python scripts/verify_custody.py custody_bundle.json [--pin] [--accept-unendorsed-rotation]
 python scripts/verify_evidence.py bundle.json [signer_pubkey]
 ```
+
+Die Verwahrungsprüfung endet mit 0, wenn das Paket die Prüfung bestanden hat, mit 3 für das ältere, schwächere Paketformat und mit 4, wenn
+es die Prüfung nur deshalb bestanden hat, weil Sie `--accept-unendorsed-rotation` übergeben haben: Ihre VERIFIED-Zeile sagt dann, dass der Schlüsselwechsel unbestätigt war, nie ein
+schlichtes „verified“, da das Akzeptieren nichts darüber beweist, wer diesen Wechsel vorgenommen hat.
 
 **Der Exit-Code ist das Ergebnis.** Jedes Offline-Prüfprogramm (`verify_custody.py`, `verify_evidence.py`, `verify_claim_trail.py`) endet mit einer `RESULT`-Zeile, die allein aus seinem Exit-Code gebildet wird; seine eigene `VERIFIED`-Zeile sagt dasselbe. Jede andere Zeile, die wie ein Urteil aussieht, ist aus dem Paket zitierter Text, und wenn irgendetwas auf dem Bildschirm `RESULT` widerspricht, gilt `RESULT`.
 
@@ -1635,7 +1739,7 @@ Voreingenommenheit festschreiben und kleine, ausländische, neue oder dissidente
 
 - **Anti-Verstärkung (vorschlagen → Sie entscheiden):** *Nach Koordination suchen* findet
   Fluten nahezu identischer Inhalte, die im Gleichschritt über viele Quellen veröffentlicht werden, mit ihren Belegen
-  (gemeinsamer Text, Zeitpunkt, Host). Standardmäßig werden sie nur **annotiert** — nie stillschweigend
+  (gemeinsamer Text, Zeitpunkt). Standardmäßig werden sie nur **annotiert** — nie stillschweigend
   zusammengefasst. **Zusammenfassung anwenden** zählt ein Netzwerk als **eine Stimme** (in jeder Zählung, die
   Konsens misst); es bleibt markiert, und **Aufklappen (rückgängig)** stellt die ursprüngliche, gleichgewichtete Ansicht
   exakt wieder her. Ohne Ihr Zutun wird nie etwas zusammengefasst. Echokammer-Spuren auf der Startseite
@@ -1755,6 +1859,13 @@ Amtliche **Zahlen** stehen hier überhaupt nicht — sie sind Daten und liegen d
   Transport ins Netz und wird im Flugmodus verweigert.
 - **OpenStreetMap:** Wählen Sie eine Kartenregion (mit einer datierten Schätzung in `~GB`) und laden Sie sie
   als fortsetzbaren, pausierbaren Auftrag im Task-Manager herunter (abgesichert durch das eine Netzwerk-Zustimmungsfenster).
+  - **Ein Land in die Karte einlesen:** Wählen Sie Länder unter **Länder für die Kartendaten** und klicken Sie dann auf **In die Karte einlesen** neben einem Land, dessen Region bereits heruntergeladen ist, oder auf **Herunterladen und einlesen** (der Download fragt nach der Netzwerk-Zustimmung; das Einlesen selbst sendet nichts). Es wird nichts eingelesen, bevor Sie auf eine Schaltfläche klicken.
+  - Die Zeile nennt vor dem Start, wie lange das Einlesen etwa dauert und wie viel Speicherplatz es braucht. Ein großes Land aus der Datei eines ganzen Kontinents kann Stunden dauern. Sie können die App weiter benutzen; ein Import hält das Einlesen an.
+  - **Stoppen** behält, was eingelesen wurde, und **Einlesen fortsetzen** macht dort weiter, auch nach einem Neustart. **Eingelesenes entfernen** gibt den Speicherplatz eines ersten Einlesens frei, das Sie nicht beenden möchten.
+  - Nehmen Sie das Häkchen bei **Gebäude** weg, um kleinere Kartendaten ohne Gebäudeumrisse und ohne die an Gebäuden gespeicherten Adressen zu erhalten.
+  - Ein Objekt, das eine Grenze überquert, wird einmal gespeichert, bei dem zuerst eingelesenen Land; die Zeile des anderen Landes nennt die Anzahl.
+  - Wird ein Land aus einem neueren Download erneut eingelesen, ändert sich nur, was abweicht, und seine Karte bleibt währenddessen benutzbar. Wenn dieses zweite Einlesen unterwegs gestoppt wird, schließen Sie es vor der nächsten täglichen Aktualisierung des Landes ab.
+  - Das Einlesen beginnt nicht oder hält an, wenn zu wenig Speicherplatz frei ist. Wurden Suche und Karte nicht fertig, stellt **Suche und Karte vorbereiten** sie fertig, ohne die Datei erneut zu lesen.
 - **Newsletter:** Importieren Sie Newsletter als Artikel — **beim Einlesen anonymisiert** (der
   Empfänger wird nie gespeichert, Wiederholungen der Empfängerangaben werden geschwärzt, bekannte Tracker-Parameter werden entfernt (empfängerbezogene Token können in einem Link bleiben)
   und serverseitige Tracker-Umleitungen werden markiert; **es wird nie etwas abgerufen**, daher kann ein Import
@@ -1783,6 +1894,33 @@ Amtliche **Zahlen** stehen hier überhaupt nicht — sie sind Daten und liegen d
     Postfach) aus dem aktiven Korpus, um einen fehlerhaften Satz durch einen sauberen Neuimport zu ersetzen
     (die Wiederherstellung ist additiv, daher entfernt das Weglassen von Newslettern aus einer Sicherung sie nie — dies
     hier schon).
+- **PDF-Dokumente:** **Dokumente importieren (PDF)** bringt Ihre eigenen PDF-Dateien in Ihren Korpus, als eigene Quelle
+  („Importierte PDFs“). Wählen Sie Dateien aus und klicken Sie auf **PDFs importieren**, oder geben Sie einen Ordner auf diesem
+  Rechner an und klicken Sie auf **Ordner importieren**. Nichts wird abgerufen: Jede Datei wird auf diesem Rechner gelesen. Wird
+  dasselbe Dokument erneut importiert, wird es übersprungen.
+  - **Jedes PDF wird in einem eigenen Prozess mit Grenzen gelesen.** Die App liest den Text eines PDFs in einem eigenen Programm, das
+    keinen Schlüssel, keine Einstellung und kein Netzwerk hat und kein anderes Programm starten darf. Es wird nach etwa zwei
+    Minuten beendet. Sein Speicher ist unter Linux auf 1 GB begrenzt, und unter Windows, wenn das System die Begrenzung zulässt;
+    unter macOS ist der Speicher nicht begrenzt, und die Grenzen für Zeit, Seiten und Text gelten trotzdem. Höchstens
+    zwei PDFs werden gleichzeitig gelesen; weitere warten, bis sie an der Reihe sind.
+  - **Ein PDF, bei dem das Lesen auch nur einer Seite scheitert, wird ganz abgelehnt.** Beendet ein Limit das Lesen oder lässt sich
+    irgendeine Seite nicht lesen, wird die ganze Datei abgelehnt und nichts davon gespeichert. Das Ergebnis sagt, wie viele Dateien
+    „durch ein Sicherheitslimit abgelehnt, nicht importiert“ wurden und wie viele „mit nicht lesbaren Seiten, nicht importiert“
+    waren, und nennt für jede der ersten acht übersprungenen Dateien den Grund, zum Beispiel
+    „Durch ein Sicherheitslimit abgelehnt: Zeit“, „Durch ein Sicherheitslimit abgelehnt: Speicher“,
+    „Durch ein Sicherheitslimit abgelehnt: Textumfang“, „Durch ein Sicherheitslimit abgelehnt: Seitenzahl“,
+    „Durch ein Sicherheitslimit abgelehnt: PDF-Struktur“,
+    „Durch ein Sicherheitslimit abgelehnt: ein Limit des Lesers auf einer Seite“,
+    „{n} von {m} Seiten konnten nicht gelesen werden; nicht gespeichert“ oder
+    „Der PDF-Leser wurde unerwartet beendet (Code {code}); nicht gespeichert“. Eine solche Datei wird auch nicht an die OCR übergeben.
+  - **Gescannte PDFs.** Ein PDF ohne Textebene wird nur dann per OCR gelesen, wenn das optionale Extra `[ocr]` und das Programm
+    Tesseract installiert sind; das Ergebnis wird als aus einem Scan gelesen gekennzeichnet. Die OCR läuft im eigenen Prozess der App
+    und in Tesseract, außerhalb der oben genannten Grenzen. Sie liest höchstens die ersten 50 Seiten und überspringt eine Seite, die
+    sie nicht lesen kann, und das Ergebnis sagt das nicht.
+  - **Seiten, die nur ein Bild sind.** In einem PDF, das Text enthält, gilt eine Seite, die nur ein Bild ist, als gelesen: Ihr
+    Inhalt fehlt im gespeicherten Text, und das Ergebnis sagt das nicht.
+  - **Von früheren Versionen gespeicherte Kopien werden nicht erneut geprüft.** Vor 0.7 konnte ein PDF mit einigen unlesbaren Seiten
+    importiert werden, wobei diese Seiten fehlten, ohne ein Wort darüber. Solche Kopien bleiben, wie sie sind.
 - **Daten & Sicherung — der einheitliche Export / Import:** eine Stelle, um alles zu sichern, bei
   **jeder Datenbankgröße**. **Exportieren / Sichern…** öffnet einen Dialog: Wählen Sie einen **Zielordner
   oder ein Laufwerk**, haken Sie an, was enthalten sein soll (Korpus, importierte Newsletter, lokale LLM-Modelle,
@@ -1803,11 +1941,20 @@ Amtliche **Zahlen** stehen hier überhaupt nicht — sie sind Daten und liegen d
   - **Jedes Volume nach dem Schreiben zurücklesen und prüfen** (standardmäßig an). Wenn das letzte Volume angekommen ist, wird jedes Volume
     vom Ziel zurückgelesen und seine Prüfsumme mit der beim Schreiben
     gespeicherten verglichen. Dabei wird jedes Byte ein zweites Mal gelesen, was die Dauer eines
-    Exports auf einem langsamen Laufwerk ungefähr verdoppelt; es ist das Einzige, was ein Laufwerk erkennt, das
-    den Schreibvorgang angenommen und etwas anderes gespeichert hat. Das Abschlussfeld zeigt dann **„Überprüft“** (Verified) —
-    und wenn nicht, sagt es, welcher der vier Gründe zutrifft: Die Prüfung war ausgeschaltet,
-    sie wurde abgebrochen, der Satz konnte nicht erneut gelesen werden, oder sie ist **fehlgeschlagen** und nennt die
-    Volumes.
+    Exports auf einem langsamen Laufwerk ungefähr verdoppelt. Das erneute Lesen geht am eigenen Cache dieses Computers vorbei, wo das
+    möglich ist und geprüft werden kann (Linux und macOS schreiben jedes Volume auf das Laufwerk, verwerfen seine zwischengespeicherten Seiten und
+    prüfen dann, dass keine davon im Arbeitsspeicher geblieben ist; Windows liest unter Umgehung seines Dateicaches), sodass
+    es ein Laufwerk erkennt, das den Schreibvorgang angenommen und etwas anderes gespeichert hat; das Abschlussfeld
+    zeigt dann **„Überprüft“**. Kein erneutes Lesen reicht am internen Cache des Laufwerks selbst vorbei.
+    Wo es nicht möglich ist oder nicht geprüft werden kann (eine Netzwerkfreigabe; ein Festplattenabbild oder Dateicontainer;
+    ZFS, btrfs, tmpfs, FUSE oder ein anderes Dateisystem, dessen Cache nicht geprüft werden kann; unter
+    Windows ein Volume mit einer Sektorgröße über 4 KiB oder eine komprimierte, verschlüsselte (EFS),
+    sparse oder deduplizierte Datei),
+    kann das erneute Lesen nur die Bytes zeigen, die dieser Computer gesendet hat: Das
+    Feld zeigt dann **„Geschrieben und erneut gelesen“**, nie „Überprüft“ (Parität und die Prüfsummen, die eine
+    Wiederherstellung liest, prüfen das Laufwerk weiterhin). Zeigt es keines von beiden, sagt es, welcher der vier
+    Gründe zutrifft: Die Prüfung war ausgeschaltet, sie wurde abgebrochen, der Satz konnte nicht erneut
+    gelesen werden, oder sie ist **fehlgeschlagen** und nennt die Volumes.
   - **`BACKUP_SUMMARY.md`** wird am Ende jedes Exports neben `volumes.json` geschrieben:
     dieselben Fakten, die das Abschlussfeld zeigt — Volumes, Bytes, Zeilen pro Tabelle mit den
     Artikeln zuerst, kopierte Dateien pro Kategorie, verstrichene Zeit, Ziel, Verschlüsselungsstatus,
@@ -1839,14 +1986,32 @@ Amtliche **Zahlen** stehen hier überhaupt nicht — sie sind Daten und liegen d
     selbst reist mit Ihrer **nächsten** verschlüsselten Sicherung, sodass er mit dem Korpus mitwandert. Er lässt sich
     herunterladen über `GET /api/backup/import-reports` (Liste) und
     `GET /api/backup/import-reports/{filename}` (als JSON oder mit `?format=md` als
-    lesbare Markdown-Darstellung) — es gibt noch keinen eigenen Bildschirm dafür in der App,
-    verwenden Sie also diese Endpunkte (oder den Browser), um einen zu lesen.
+    lesbare Markdown-Darstellung) — oder lesen Sie sie unter **Einstellungen → Daten & Sicherung → Importverlauf**, die neuesten
+    zuerst, jeweils mit einem Link **Bericht öffnen**.
+  - **Sicherungen, die ein Import ausgelassen hat.** Enthält ein Import mehrere Sicherungen und öffnet die angegebene Passphrase
+    eine davon nicht (oder lässt sich das erste Volume einer Sicherung nicht öffnen und konnte ihre Volume-Liste nicht geprüft
+    werden), wird diese Sicherung ausgelassen: Nichts daraus wird importiert, die anderen Sicherungen warten nicht auf sie, und die
+    großen Daten in ihrem Ordner sowie die Hugging-Face-Modelle, die sie enthält, werden mit ihr ausgelassen. Während der Import
+    läuft, zeigt der Task-Manager, wie viele ausgelassen wurden (**Ausgelassen**: N). Danach bleiben sie benannt:
+    **Einstellungen → Daten & Sicherung → Importverlauf** führt sie als eigenen Eintrag auf, mit dem Grund, mit dem, was jeweils
+    mit ihnen ausgelassen wurde, und mit einem Link **Bericht öffnen** zu einem kurzen Bericht; die Zeile **Letzter Import** im
+    Fenster **Importieren** zählt sie. Dieser Bericht reist in Ihren Sicherungen mit wie jeder andere Importbericht. Die Dateien
+    von Diagnose und Felddaten zählen ausgelassene Sicherungen, nennen sie aber nie. Um eine davon hereinzuholen, importieren Sie
+    sie erneut mit der richtigen Passphrase; konnte ihre Volume-Liste nicht geprüft werden, ist möglicherweise die Sicherung selbst
+    verändert worden, und die Passphrase reicht vielleicht nicht aus. Bleibt keine Sicherung zum Importieren übrig, startet nichts,
+    und die Meldung sagt, warum.
   - **Aussortieren von Nicht-Artikeln.** Jede Merge-Wiederherstellung und jeder Newsletter-Import aus einem Ordner
     prüft automatisch die gerade eingebrachten Artikel und **stellt** alle **unter Quarantäne** — behalten,
     nie gelöscht und umkehrbar —, die dieselben Kriterien für die Gültigkeit der Extraktion erfüllen,
     die auch der Qualifizierungstest für Quellen verwendet (eine Navigationsmenü-Seite, eine Linkliste, ein
     fehlerhaftes Scraping). Ein Artikel in Quarantäne ist von Suche und Analysen ausgeschlossen, bleibt aber
     in der Datenbank und reist mit Ihren Sicherungen; die Zählung steht im Importbericht.
+    Seit 0.5.1 umfasst „Analysen“ jede Schlagwortzahl (die Zählungen, die Zeitfenster, die
+    Trends, gleich welcher Speicher sie beantwortet), die Reihen pro Sprache in der Bibliothek und die
+    Einstellung zum Sprachgleichgewicht, die das Sammeln taktet: Vorher zählten diese ihn noch mit. Die
+    schnelleren Speicher hinter den Schlagwort-Diagrammen holen nach ihrem nächsten Neuaufbau im Hintergrund auf,
+    und bis dahin antwortet die App aus den aktiven Tabellen, die ihn bereits auslassen. Eine
+    in einem Trenddiagramm aufgezogene Auswahl sagt, wie viele Artikel in Quarantäne sie ausgelassen hat.
   > **Alte Wege / Migrationswege (für ältere Sicherungen beibehalten).** Ein eigenes Feld stellt ein
   > **älteres Einzeldatei-Archiv `oo-backup-2`** mit derselben additiven Zusammenführungs-**Vorschau**
   > (neu / Duplikat / Konflikt) wieder her, bevor Sie **Anwenden** (Apply) (auf einer geprüften bereitgestellten Kopie, atomarer Austausch,
@@ -1896,9 +2061,9 @@ Amtliche **Zahlen** stehen hier überhaupt nicht — sie sind Daten und liegen d
 
   | Export oder Archivbestandteil | Was es ist |
   |---|---|
-  | **Diagnose** (und ihr Kästchen **Gründlich**) | EIN Archiv mit allem, was diese Installation über sich selbst sagen kann, im Hintergrund erstellt (die App bleibt nutzbar) und dann übergeben: **eine Datei**, wenn es in 4 MB passt, sonst **nummerierte Dateien von jeweils höchstens 4 MB** (`…-part-03-of-12.zip`) plus eine kleine `…-manifest.zip`, die jede Datei mit ihrer Größe und ihrem SHA-256 auflistet. Jede Datei lässt sich für sich in jedem Entpackprogramm öffnen. **Schnell** (Quick; die Voreinstellung) schreibt zuerst die Aufzeichnungen, während die Erfassung weiterläuft, dann so viele Durchsuchungen Ihres Korpus, wie in zehn Minuten passen, die kürzesten zuerst; eine Durchsuchung, die nicht mehr passte, wird **in der Datei** als nicht ausgeführt **genannt**, mit Begründung, nie stillschweigend weggelassen. **Gründlich** (das Kästchen neben der Schaltfläche, das bei jedem Öffnen des Feldes wieder leer ist) führt jede Durchsuchung aus, jede bis zu fünf Minuten lang, wobei die Erfassung währenddessen pausiert (27 bis 47 Minuten gemessen an einem großen Korpus). Die `manifest.json` der Datei sagt, welcher Modus lief, auf welchem Rechner (Build, Bibliotheksversionen, Speicherstufe, die Namen der gesetzten `OO_*`-Schalter, nie deren Werte), und für jeden Bestandteil seinen Bereich (Arbeitsspeicher, Speicherplatz, Datenbank, Sitzungen, Läufe, Schlagwörter, Oberfläche, Quellen, KI, Selbsttests, Build). Siehe „Die nummerierten Dateien speichern“ unten |
+  | **Diagnose** (und ihr Kästchen **Gründlich**) | EIN Archiv mit allem, was diese Installation über sich selbst sagen kann, im Hintergrund erstellt (die App bleibt nutzbar) und dann übergeben: **eine Datei**, wenn es in 200 KB passt, sonst **nummerierte Dateien von jeweils höchstens 200 KB** (`…-part-03-of-12.zip`) plus eine kleine `…-manifest.zip`, die jede Datei mit ihrer Größe und ihrem SHA-256 auflistet. Jede Datei lässt sich für sich in jedem Entpackprogramm öffnen. **Schnell** (Quick; die Voreinstellung) schreibt zuerst die Aufzeichnungen, während die Erfassung weiterläuft, dann so viele Durchsuchungen Ihres Korpus, wie in zehn Minuten passen, die kürzesten zuerst; eine Durchsuchung, die nicht mehr passte, wird **in der Datei** als nicht ausgeführt **genannt**, mit Begründung, nie stillschweigend weggelassen. **Gründlich** (das Kästchen neben der Schaltfläche, das bei jedem Öffnen des Feldes wieder leer ist) führt jede Durchsuchung aus, jede bis zu fünf Minuten lang, wobei die Erfassung währenddessen pausiert (27 bis 47 Minuten gemessen an einem großen Korpus). Es gibt keine Gesamtgrenze, sofern Sie keine im Feld daneben (dieser Lauf) oder mit `OO_DIAG_THOROUGH_BUDGET_S` in Sekunden (die ganze Installation) festlegen; eine Durchsuchung, die eine Grenze anhält, steht in der Datei als „not finished, budget reached“, nie als bestanden oder fehlgeschlagen, und `manifest.json` beginnt mit `scan_limits`: den Grenzen, die dieser Lauf verwendet hat, und wo jede davon geändert wird. Die `manifest.json` der Datei sagt, welcher Modus lief, auf welchem Rechner (Build, Bibliotheksversionen, Speicherstufe, die Namen der gesetzten `OO_*`-Schalter, nie deren Werte), und für jeden Bestandteil seinen Bereich (Arbeitsspeicher, Speicherplatz, Datenbank, Sitzungen, Läufe, Schlagwörter, Oberfläche, Quellen, KI, Selbsttests, Build). Siehe „Die nummerierten Dateien speichern“ unten |
   | **Letzte Diagnose erneut speichern** (ein Link unter der Schaltfläche, sichtbar, sobald ein Build existiert) | dasselbe fertige Archiv, erneut gespeichert (geben Sie zuerst eine Teilnummer in „Beginnen bei Teilnummer“ ein, dann beginnt es dort, sodass Sie nur die erneut senden können, deren Upload fehlgeschlagen ist). Es verwendet nur ein Archiv wieder, das Sie bereits erstellt haben — es startet nie einen neuen Build. Ist ein einzelnes Protokoll zu groß für eine Datei, wird es an Datensatzgrenzen in nummerierte Stücke geteilt, und das Manifest sagt, welches (ein Schnitt nach Bytes, `.part0001of0003`, ist der letzte Ausweg und wird in `volumes.json` genannt) |
-  | **Alle Schlüsselwörter** (ein Link) | die Liste pro Schlagwort: jedes Schlagwort im Korpus (nicht nur die häufigsten pro Sprache), ohne Obergrenze für die Gesamtgröße, als nummerierte Dateien von jeweils höchstens 4 MB. Die ersten Dateien enthalten die 5.000 häufigsten jeder Sprache; wenn Sie also nicht alle senden können, senden Sie sie in der Reihenfolge der Nummern. Es wird stapelweise auf die Festplatte geschrieben, sodass der Arbeitsspeicher der App unabhängig von der Korpusgröße gleich bleibt; ein großer Korpus ergibt viele Dateien (die Seite sagt, wie viele, bevor Sie eine speichern) und braucht Minuten, und der Export bricht mit einer klaren Meldung ab (und entfernt seine unvollständigen Dateien, wo das Laufwerk es zulässt), wenn Arbeitsspeicher oder Festplatte knapp werden. Alles andere, was das Schlagwortprotokoll enthielt, steht, wo der Diagnose-Build es ausgeführt hat, im Diagnosearchiv als `keyword-log-digest.json`: die Familien (die 1.000 häufigsten ausgegeben, jede Familie in der Zusammenfassung der Datei gezählt), Ihre Korrekturen, die Supergruppen, die Konzentration pro Quelle, die Kandidaten für Stoppwörter und Ringe und die Korpuszählungen, so wie das Schlagwortprotokoll sie enthielt, plus die 100 häufigsten Schlagwörter nach Nennungen mit der Anzahl der weggelassenen. Ein Build im Modus Schnell kann bei einem großen Korpus den Digest als nicht ausgeführt nennen, weil er nicht in die zehn Minuten passte (haken Sie **Gründlich** an), ein Computer ohne den nötigen Arbeitsspeicher nennt ihn als abgelehnt, und ein Digest, der seine eigene Grenze von fünf Minuten überschreitet, wird als übersprungen genannt (Gründlich behält diese Grenze bei); dann ist dieser Link der Weg zu den Schlagwörtern, und seine eigene Zusammenfassung wird über jedes Schlagwort erstellt, nicht nur über die ersten 5.000 jeder Sprache. Auf einem Computer mit wenig Arbeitsspeicher, der den Digest dennoch ausführt, werden die Familien nur über die ersten Schlagwörter jeder Sprache gebildet, und die Datei sagt das und verweist auf diesen Link. Es gibt keine Schaltfläche, um den letzten Satz Schlagwortdateien erneut zu speichern: Nachdem Sie die Seite neu geladen haben, drücken Sie den Link, um einen neuen Satz zu erstellen |
+  | **Alle Schlüsselwörter** (ein Link) | die Liste pro Schlagwort: jedes Schlagwort im Korpus (nicht nur die häufigsten pro Sprache), ohne Obergrenze für die Gesamtgröße, als nummerierte Dateien von jeweils höchstens 200 KB. Die ersten Dateien enthalten die 5.000 häufigsten jeder Sprache; wenn Sie also nicht alle senden können, senden Sie sie in der Reihenfolge der Nummern. Es wird stapelweise auf die Festplatte geschrieben, sodass der Arbeitsspeicher der App unabhängig von der Korpusgröße gleich bleibt; ein großer Korpus ergibt viele Dateien (die Seite sagt, wie viele, bevor Sie eine speichern) und braucht Minuten, und der Export bricht mit einer klaren Meldung ab (und entfernt seine unvollständigen Dateien, wo das Laufwerk es zulässt), wenn Arbeitsspeicher oder Festplatte knapp werden. Alles andere, was das Schlagwortprotokoll enthielt, steht, wo der Diagnose-Build es ausgeführt hat, im Diagnosearchiv als `keyword-log-digest.json`: die Familien (die 1.000 häufigsten ausgegeben, jede Familie in der Zusammenfassung der Datei gezählt), Ihre Korrekturen, die Supergruppen, die Konzentration pro Quelle, die Kandidaten für Stoppwörter und Ringe und die Korpuszählungen, so wie das Schlagwortprotokoll sie enthielt, plus die 100 häufigsten Schlagwörter nach Nennungen mit der Anzahl der weggelassenen. Ein Build im Modus Schnell kann bei einem großen Korpus den Digest als nicht ausgeführt nennen, weil er nicht in die zehn Minuten passte (haken Sie **Gründlich** an), ein Computer ohne den nötigen Arbeitsspeicher nennt ihn als abgelehnt, und ein Digest, der seine eigene Grenze von fünf Minuten überschreitet, wird als übersprungen genannt (Gründlich behält diese Grenze bei); dann ist dieser Link der Weg zu den Schlagwörtern, und seine eigene Zusammenfassung wird über jedes Schlagwort erstellt, nicht nur über die ersten 5.000 jeder Sprache. Auf einem Computer mit wenig Arbeitsspeicher, der den Digest dennoch ausführt, werden die Familien nur über die ersten Schlagwörter jeder Sprache gebildet, und die Datei sagt das und verweist auf diesen Link. Es gibt keine Schaltfläche, um den letzten Satz Schlagwortdateien erneut zu speichern: Nachdem Sie die Seite neu geladen haben, drücken Sie den Link, um einen neuen Satz zu erstellen |
   | **Schlüsselwort-Selbsttest (.json)** | eine Prüfung anhand von Musterfällen, ob die Vorauswahl der Schlagwörter sich noch richtig verhält (z. B. *WHO* ≠ *who*) |
   | **Bericht der Schlüsselwort-Engine (.json)** | Zusammensetzung, Genauigkeit der Entitäten, Abdeckung durch Übersetzungen/Tags, Status pro Sprache |
   | **Schlüsselwort-Wachstumskurve / (.json)** | kumulierte unterschiedliche Schlagwörter gegenüber hinzugekommenen Wörtern (sättigt sich der Wortschatz?) |
@@ -1910,14 +2075,14 @@ Amtliche **Zahlen** stehen hier überhaupt nicht — sie sind Daten und liegen d
   | **Leistungsbericht / Skalierungs-Benchmark / Rollup-Benchmark (.json)** | Zeitmessungen und Skalierungsprüfungen |
   | **Debug-Paket (.json)** | ein zusammengefasstes Support-Paket |
 
-  **Die nummerierten Dateien speichern.** Die Seite sagt, wie viele Dateien bereit sind („13 Dateien von höchstens 4 MB sind bereit (Manifest: 1, nummerierte Teile: 12)“),
+  **Die nummerierten Dateien speichern.** Die Seite sagt, wie viele Dateien bereit sind („13 Dateien von höchstens 0.2 MB sind bereit (Manifest: 1, nummerierte Teile: 12)“; jeder Dateiname nennt seinen Platz, `…-part-03-of-12.zip`)
   und übergibt sie Ihrem Browser **fünf pro Klick**, das Manifest zuerst, weil fünf das ist, was eine Upload-Nachricht aufnimmt, und weil ein Klick das ist, was einen
   Browser einen Download annehmen lässt. Ihr Browser fragt möglicherweise einmal, ob er mehrere Downloads erlauben soll: Erlauben Sie sie. Nach den ersten fünf heißt die Schaltfläche „Die nächsten 5 speichern“;
   „Alle übrigen speichern“ wird angeboten, sobald mehr als fünf Dateien übrig sind, für einen einzigen Klick, der alles erledigt. Ein Paket aus fünf Dateien oder weniger, was der Normalfall ist, wird
   Ihrem Browser von der Seite selbst übergeben, wenn der Build endet (der Klick, der ihn gestartet hat, liegt längst zurück); „Letzte Diagnose erneut speichern“ sendet dieselben Dateien noch einmal. Die Seite kann Ihren Browser nur *bitten*,
   eine Datei zu speichern, daher sagt sie „Ihr Browser wurde gebeten, 5 von 13 Dateien zu speichern“, nie, dass sie gespeichert sind: Sehen Sie in Ihrem Download-Ordner nach (ein Browser, der die
   Frage nach mehreren Downloads abgelehnt hat, speichert nichts und teilt das der Seite nicht mit). Während Dateien unterwegs sind, sind die Schaltflächen ausgegraut, und ein zweiter Klick bewirkt
-  nichts. Jede Datei ist höchstens 4.000.000 Bytes groß (die Größe, an der diese App teilt) und lässt sich für sich öffnen, sodass Sie einige jetzt und
+  nichts. Jede Diagnose-Datei ist höchstens 200.000 Bytes groß, jede Datei der Schlagwortliste ebenfalls höchstens 200.000 (die Größe, an der diese App teilt; `OO_DIAG_VOLUME_MAX_MB` ändert nur die der Diagnose) und lässt sich für sich öffnen, sodass Sie einige jetzt und
   den Rest später senden können. Um nur einige Dateien erneut zu senden, geben Sie eine Teilnummer in „Beginnen bei Teilnummer“ ein und drücken „Ab diesem Teil speichern“: Das übergibt fünf Dateien
   ab diesem Teil (das Manifest wird nicht erneut gespeichert), und eine Nummer hinter dem letzten Teil beginnt beim letzten und sagt das. Eine Nummer, die Sie in dasselbe Feld eingeben, sagt auch
   „Letzte Diagnose erneut speichern“, wo es beginnen soll (eine Nummer, die die Seite selbst dort eingetragen hat, wird ignoriert, sodass „erneut“ bei unberührtem Feld
@@ -1941,9 +2106,35 @@ Amtliche **Zahlen** stehen hier überhaupt nicht — sie sind Daten und liegen d
     unverändert weiter; **Einstellungen → Erweitert → Sicherheit → „Diesen Korpus verschlüsseln…“** wandelt
     einen *an Ort und Stelle* um (ausdrückliche Zustimmung, vollständige Prüfung vor dem Austausch und ein
     bewusst aufbewahrter unverschlüsselter Schnappschuss als Notausgang — löschen Sie ihn, sobald
-    Sie erfolgreich entsperrt haben). Der **Doctor** (`GET /api/system/doctor`
+    Sie erfolgreich entsperrt haben). Das Verschlüsseln löscht die Festplatte nicht sicher:
+    Die frühere unverschlüsselte Datei wird einmal überschrieben und dann gelöscht, wo das
+    Dateisystem es zulässt (eines, das keine zweite Verknüpfung anlegen kann, wie FAT,
+    löscht sie nur), aber
+    SSDs und Copy-on-Write-Dateisysteme können ihre alten Blöcke behalten, und die temporären
+    Dateien der App (einschließlich der Auslagerungsordner der Analysen) werden gelöscht, nicht
+    überschrieben, sodass ihr Inhalt von der Festplatte wiederherstellbar bleiben kann, bis sie
+    wiederverwendet wird, und ebenso der des Schnappschusses, nachdem Sie ihn gelöscht haben. Eine Vollverschlüsselung der Festplatte, die
+    beim Schreiben eingeschaltet war, schützt sie; das Überschreiben des freien Speicherplatzes (angeboten nach einer
+    Notfall-Löschung) kann helfen, aber nicht zuverlässig auf SSDs oder Copy-on-Write-Datei-
+    systemen. Verschlüsseln Sie
+    aus diesem Feld heraus statt mit `scripts/encrypt_db.py`, während die App läuft. Der **Doctor** (`GET /api/system/doctor`
     und dasselbe Feld) bestätigt den *tatsächlichen* Zustand jedes Speichers, indem er die
     Dateiköpfe liest — Korpus, Verwahrungsprotokoll, Signaturschlüssel —, nie aufgrund von Annahmen.
+    „Verschlüsseln“ umfasst mehrere Speicher unter einer Passphrase, die Bibliothek zuerst. Kann
+    ein späterer Speicher nicht verschlüsselt werden (eine Datei, die ein anderes Programm hält, eine volle
+    Festplatte), bleibt die Bibliothek verschlüsselt und mit dieser Passphrase geöffnet, das Feld
+    sagt, welche Speicher noch unverschlüsselt sind, und sie werden beim nächsten
+    Entsperren fertiggestellt oder wenn Sie die Schaltfläche zum Verschlüsseln mit derselben Passphrase erneut drücken.
+    Das Feld sagt nie, dass jeder Speicher verschlüsselt ist, während einer es nicht ist, und es nennt
+    jede unverschlüsselte Kopie von vor der Verschlüsselung, die noch auf der Festplatte liegt. Es öffnet außerdem jeden anderen
+    Speicher mit der Passphrase, die die App hält: Ein unter einer anderen
+    Passphrase verschlüsselter (oder beschädigter) Speicher wird als solcher gezeigt, genannt und so belassen; ein Speicher,
+    den ein anderes Programm gerade geöffnet hat, wird als in Benutzung gezeigt (versuchen Sie es gleich
+    noch einmal), nie als unverschlüsselt; ein noch nicht geprüfter Speicher wird in einer eigenen Zeile
+    genannt; und ein Speicher, der nicht gelesen werden kann, sagt, warum (Zugriff verweigert, zu
+    kurz für eine Datenbank, ein Lesefehler). Ein Speichervorgang, der bereits auf einem
+    Speicher lief, als dieser verschlüsselt wurde, wird abgelehnt, statt in die ersetzte
+    Datei geschrieben zu werden; führen Sie ihn erneut aus.
     **Die ehrliche Grenze:** Die Verschlüsselung im Ruhezustand schützt eine *beschlagnahmte oder kopierte
     Datei*. Sie kann keine kompromittierte laufende Sitzung schützen (der Schlüssel liegt im
     Arbeitsspeicher, solange die App läuft), und sie ist von einer Vollverschlüsselung der Festplatte nur unabhängig,
@@ -1979,27 +2170,127 @@ Amtliche **Zahlen** stehen hier überhaupt nicht — sie sind Daten und liegen d
     Die API-Richtlinie von Wikimedia verlangt, dass sich jedes Werkzeug zu erkennen gibt, daher tragen diese
     Anfragen im geschützten Modus weiterhin den eigenen User-Agent des Werkzeugs, über denselben Proxy und nur über
     https. Alles andere, was von einer Wikimedia-Seite abgerufen wird (ein Artikel, der wie jede andere
-    Seite gesammelt wird), erhält den generischen. Drei Dinge verbinden sich selbst im geschützten Modus direkt, wie
-    der Hover-Text im Netzwerk-Zustimmungsfenster für jedes davon sagt: der Abruf aus dem Newsletter-Postfach,
-    die OpenTimestamps-Verankerung und die Downloads für die lokale KI.
+    Seite gesammelt wird), erhält den generischen. Zwei Dinge verbinden sich selbst im geschützten Modus direkt, wie
+    der Hover-Text im Netzwerk-Zustimmungsfenster für jedes davon sagt: der Abruf aus dem Newsletter-Postfach
+    und die OpenTimestamps-Verankerung. Auch die Downloads für die lokale KI laufen nicht über den Proxy;
+    deshalb weigert sich die App, sie zu starten, solange der geschützte Modus eingeschaltet ist.
     Der geschützte Modus **kann keine Anonymität garantieren** — Sie müssen den Proxy selbst betreiben und ihm
     vertrauen; ohne Proxy-URL lässt er sich nicht aktivieren. SOCKS-Proxys wie Tor brauchen
     keine zusätzliche Installation.
+    Im geschützten Modus schlägt der Proxy den Namen jeder Website nach, die über ihn
+    erreicht wird, niemals die App selbst: Eine `socks5://`-Adresse wird als `socks5h://`
+    verwendet, eine `socks4://`-Adresse als `socks4a://`. Im transparenten Modus wird der
+    Proxy nicht verwendet, und dieser Computer schlägt die Namen selbst nach.
   Die beiden **unumkehrbaren** Aktionen liegen einen Abschnitt weiter unten, unter **Erweitert →
   Deinstallieren und löschen**, bewusst entfernt von allem oben Genannten:
 
-  - **Notfall-Löschung** — löscht unumkehrbar den Korpus und die Schlüssel auf diesem Rechner sowie das, was diese Seite im Speicher des Browsers abgelegt hat (unter anderem Ihre Such-Tabs)
+  - **Notfall-Löschung** — löscht unumkehrbar den Korpus und die Schlüssel auf diesem Rechner, die Protokolldateien der App (in einem Git-Checkout jede Datei auf der obersten Ebene seines eigenen `audit/`-Ordners; anderswo, etwa in einem mit `OO_AUDIT_DIR` gesetzten Ordner oder einer paketierten Installation, nur die Dateien mit den Protokollnamen der App; ein Unterordner bleibt stehen und wird benannt) sowie das, was diese Seite im Speicher des Browsers abgelegt hat (unter anderem Ihre Such-Tabs)
     (doppelt bestätigt). **Verlauf und Cache Ihres Browsers liegen außerhalb der Reichweite der App:** Sein Verlauf behält die Adressen der hier geöffneten Seiten, Suchen eingeschlossen, und Versionen bis 0.6.0 ließen auch seinen Cache die gelesenen Artikel behalten. Löschen Sie sie im Browser selbst (*Browserdaten löschen*: Browserverlauf und Dateien im Cache). **Grenze:** Überschreiben an Ort und Stelle garantiert auf SSD/Flash *keine*
     Unwiederherstellbarkeit — dafür verwenden Sie eine Vollverschlüsselung der Festplatte (LUKS/Qubes/Tails)
     und vernichten den Schlüssel. Es gibt außerdem ein `panic`-Kommandozeilenwerkzeug und einen Betriebsmodus `--ephemeral`
     (Daten nur im RAM, beim Beenden gelöscht).
     **Die Löschung ist nur vollständig, wenn kein anderes Programm die Datenbank geöffnet hat.** Ein Programm, das sie noch geöffnet hat (eine zweite Kopie der App, ein Datenbankwerkzeug), kann während der Löschung das Schlüsselmaterial der Datenbank wieder auf die Festplatte schreiben. Unter Linux und macOS sucht die Löschung nach einem solchen Programm, überschreibt höchstens zwei Sekunden lang weiter, solange es da ist, und ist es am Ende noch da, sagt das Ergebnis, dass die Löschung möglicherweise unvollständig ist. Ein Programm, das die Datenbank geöffnet hat, aber in diesem Moment keine Sperre auf ihr hält, ist nicht zu sehen, daher kann die Prüfung es übersehen. Unter Windows und überall, wo diese Prüfung fehlschlägt, kann die Löschung es nicht erkennen, und das Ergebnis sagt das.
   - **App deinstallieren** — entfernt die **virtuelle Umgebung** (virtualenv) und die **Desktop-Starter** der App
-    und stoppt dann den Server (Bestätigung durch Eintippen). Ihre **Daten bleiben erhalten** (verwenden Sie zuerst die Notfall-Löschung, um
-    sie zu vernichten); der App-Ordner bleibt bestehen und muss von Hand gelöscht werden. Gleichwertig mit
+    und stoppt dann den Server (Bestätigung durch Eintippen). Im voreingestellten Modus **Minimal** bleiben Ihre **Daten erhalten**
+    (verwenden Sie zuerst die Notfall-Löschung, um sie zu vernichten), und der App-Ordner bleibt bestehen und muss von Hand gelöscht
+    werden. Das ähnelt
     `./install.sh --uninstall` oder dem Desktop-Symbol **„Open Omniscience deinstallieren“** (Uninstall Open Omniscience), das das
     Installationsprogramm neben den beiden App-Startern anlegt.
+    Diese (und unter Windows `install.ps1 -Uninstall`) nennen zuerst den Ordner, in dem Ihre Daten liegen, und
+    bieten seine Löschung nur an, wenn nichts darin dem Namen nach wie Ihr Eigenes aussieht (eine Datei, die Sie in
+    einen der eigenen Ordner der App gelegt haben, etwa `annotations`, würde mitgelöscht).
+    Die Modi, die den App-Ordner löschen, löschen ihn nur, wenn er der eigene Installationsordner
+    der App ist: Er enthält die `install.sh` der App, ihren Code und eine `pyproject.toml`, die
+    `open-omniscience` nennt. Selbst dann bleibt er erhalten, wenn einer dieser Punkte zutrifft: Er
+    ist ein Python-Paketordner oder liegt in einem; er enthält auf oberster Ebene das `.dist-info`
+    eines installierten Pakets; er enthält einen Python-Paketordner oder eine andere
+    Python-Umgebung; er liegt im Installationsordner des Python, mit dem die App läuft; er ist Ihr
+    Benutzerordner oder das Stammverzeichnis eines Laufwerks oder enthält eines davon. Das eigene
+    `.venv` der App und das Python, das ihr Installationsprogramm für sie in den Ordner gelegt hat,
+    zählen bei diesen Prüfungen nicht. Ebenso wenig zählt eine Umgebung in Ihrem Datenordner oder
+    Spaltenspeicher: Sie bleibt erhalten oder wird gelöscht, so wie dieser Ordner.
+    Ihre eigenen Dateien im App-Ordner werden mit ihm gelöscht: Verschieben Sie sie vorher an einen
+    anderen Ort.
+    Die Vorschau und das Ergebnis nennen den Grund, warum ein Ordner erhalten bleibt (während die
+    App gesperrt ist, gibt es keine Vorschau: dann nennt ihn das Ergebnis).
+    Die eigene virtuelle Umgebung der App wird in jedem Modus gelöscht, auch wenn der App-Ordner
+    erhalten bleibt. Ausgenommen ist der Fall, dass dieser Ordner die eigenen Dateien der App nicht
+    enthält; dass er ein Python-Paketordner ist oder in einem liegt; dass er auf oberster Ebene das
+    `.dist-info` eines installierten Pakets enthält; dass er den Paketordner des Python enthält, mit
+    dem die App läuft (abgesehen vom eigenen `.venv` der App und vom Python ihres
+    Installationsprogramms); oder dass er Ihr Benutzerordner oder das Stammverzeichnis eines
+    Laufwerks ist oder eines davon enthält.
+    Ein `.venv`, das ein Link ist, wird nur zusammen mit dem App-Ordner entfernt, und zwar als Link.
+    Die virtuelle Umgebung, auf die er zeigt, wird nie über ihn entfernt; liegt sie innerhalb des
+    App-Ordners und nicht in Ihrem Datenordner oder Spaltenspeicher, bleiben der App-Ordner und der
+    Link beide erhalten.
+    Liegt Ihr Datenordner oder Spaltenspeicher im App-Ordner und bleibt er bestehen, auch nach einer
+    Löschung der Daten, wird der übrige App-Ordner um ihn herum gelöscht; unter Windows bleibt dann
+    der gesamte App-Ordner erhalten, mit Ausnahme der virtuellen Umgebung.
+    Wenn Sie die App mit pip aus einem Wheel oder Quellarchiv von der Releases-Seite installiert
+    haben, entfernen Sie sie mit `pip uninstall open-omniscience` (0.7, Zeile 1288; frühere
+    Versionen löschten dort den gesamten Paketordner).
+    Die Deinstallation greift nie auf einen anderen Datenträger über: Alles in einem von ihr
+    entfernten Ordner, was auf einem anderen Datenträger oder Dateisystem liegt, ein Einhängepunkt
+    ist oder unter Windows eine Verbindung (Junction) oder ein Volume-Bereitstellungspunkt ist,
+    bleibt unberührt erhalten, und die Vorschau und das Deinstallationsprotokoll nennen es (0.7,
+    Zeile 1289).
+    Die in die Installationsprogramme eingebaute Deinstallation (`./install.sh --uninstall`, das Symbol **„Open
+    Omniscience deinstallieren“** (Uninstall Open Omniscience) und `install.ps1 -Uninstall`) löscht den App-Ordner
+    nie. Nach einer Rückfrage entfernt sie die virtuelle Umgebung und die Starter. Das Python, das `install.ps1` für
+    Ihr Benutzerkonto heruntergeladen hat, bleibt, und das Skript nennt es, weil eine andere Kopie der App es
+    verwenden könnte. Das Löschen des Datenordners bietet sie nur in dem oben beschriebenen Fall an, und dafür sind
+    zwei weitere Antworten nötig, beide Ja (`install.ps1 -Yes` gibt sie nie). Dann wird alles in diesem Ordner
+    gelöscht, und nichts wird vorher überschrieben. Einen anderen Datenordner oder einen außerhalb davon liegenden
+    Spaltenspeicher löscht das Skript nie: Um diese Daten zu löschen, verwenden Sie stattdessen die eigene
+    Deinstallation der App im sicheren Modus. Kann das Skript nicht feststellen, wo Ihre Daten liegen, oder ist
+    deren Laufwerk nicht angeschlossen, löscht es keine Daten.
+    Alles in den von ihm entfernten Ordnern, was auf einem anderen Datenträger liegt, ein
+    Einhängepunkt oder unter Windows eine Verbindung (Junction) oder ein Volume-Bereitstellungspunkt
+    ist oder dessen Identität nicht gelesen werden kann, bleibt erhalten, samt den Ordnern, die es
+    enthalten. Ein Link wird als Link entfernt, ihm wird nie gefolgt; ein Datenordner, der selbst
+    ein Link ist, bleibt erhalten, mitsamt dem, worauf er zeigt. Am Ende listet das Skript auf, was
+    es behalten hat und warum (0.7, Zeile 1305).
+    Unter macOS erkennt weder die App noch das Skript eine Einhängung desselben Datenträgers.
+    Die Daten der App in Ihrem Datenordner und Ihrem Spaltenspeicher werden im sicheren Modus
+    gelöscht, und im Modus **Anpassen**, wenn Sie **Auch meine Daten und Schlüssel löschen**
+    ankreuzen, wo immer sie liegen, auch auf einem anderen Datenträger, da Sie diese Orte gewählt
+    haben. Ist der Datenordner der voreingestellte, heißt er `OOS data` oder enthält er nichts als
+    Dateien und Ordner mit den Namen der App (`cache`, `keys`, `leases`, `models` und `runtime`
+    zählen nicht als solche), wird alles darin gelöscht, auch Ihre eigenen Dateien. Ausgenommen sind
+    Elemente, die die App in einigen ihrer eigenen Ordner (etwa `keys` und `models`) nicht erkennt:
+    Sie bleiben stehen und werden gezählt. Jeder andere Ordner, der auch Dateien enthält, die nicht
+    von der App geschrieben wurden, verliert nur die Dateien und Ordner, die die Namen der App
+    tragen (einige dieser Ordner, zum Beispiel `diagnostics`, werden mit allem gelöscht, was sie
+    enthalten). Dasselbe gilt in jedem Fall für das Stammverzeichnis eines Laufwerks, einen
+    Einhängepunkt, Ihren Benutzerordner, einen ihm übergeordneten Ordner oder einen seiner
+    Standardordner (etwa Dokumente) und für einen Ordner, dessen Inhalt die App nicht auflisten
+    kann. In einem Spaltenspeicher außerhalb des Datenordners werden nur die eigenen Dateien der App
+    gelöscht.
+    Eine Ausnahme ist ein voreingestellter Datenordner, der ein Link auf einen Ordner an anderer Stelle ist: Auch er
+    verliert nur die Dateien und Ordner, die die Namen der App tragen. Hat diese Installation einen zweiten
+    Datenordner mit einer Bibliothek darin, erreicht eine Löschung in der App nur den verwendeten Ordner, mit allem,
+    was der App darin gehört. Um beide zu löschen, beenden Sie die App, öffnen Sie ein Terminal im Ordner der App
+    und führen Sie `.venv/bin/open-omniscience panic --both` aus (unter Windows
+    `.venv\Scripts\open-omniscience panic --both`). Die Löschung beginnt sofort, ohne Rückfrage, und lässt sich
+    nicht rückgängig machen; ohne `--both` fragt der Befehl, welcher Ordner gelöscht werden soll.
+    Unter Windows gilt ein OneDrive-Platzhalter, eine deduplizierte oder eine komprimierte Datei
+    als gewöhnliche Datei: Das sichere Überschreiben einer mit der Cloud synchronisierten Datei
+    erreicht möglicherweise nur die lokale Kopie, und bereits in die Cloud synchronisierte
+    Kopien werden nicht angetastet.
     Wenn Sie einen Modus wählen, der auch Ihre Daten löscht, läuft diese Löschung, nachdem die App beendet ist, und hält in `.open-omniscience-uninstall.log` in Ihrem Benutzerordner fest, was sie getan hat. Auch sie ist nur vollständig, wenn kein anderes Programm die Datenbank geöffnet hat: Das Protokoll sagt, wenn ein anderes Programm sie noch geöffnet hatte oder wenn die Löschung das nicht prüfen konnte (unter Windows kann sie es nie). Ein Programm, das die Datenbank geöffnet hat, aber in diesem Moment keine Sperre auf ihr hält, ist nicht zu sehen, daher kann die Prüfung es übersehen.
+
+  **Beide funktionieren auch, während die App gesperrt ist, ohne die Passphrase** (0.7, R1032): Der
+  Entsperrbildschirm zeigt **Ohne Entsperren löschen**, mit der Notfall-Löschung und der Deinstallation und
+  denselben Bestätigungen wie in der App. Das ist Absicht: Eine Notfall-Löschung ist für den
+  Moment da, in dem Sie nicht entsperren können oder dürfen, und die Dateien kann ohnehin jeder am
+  Computer löschen. Wer den Browser dieses Computers benutzen kann, während die App läuft, kann sie
+  daher löschen. Der Server nimmt diese beiden Aktionen und die Ablehnung der Rechtsdokumente
+  nur von der eigenen Seite der App an (der eigenen Adresse der Seite und einem Code, den die App bei
+  jedem Start neu erzeugt); ein Programm, das keines von beiden sendet, wird abgewiesen. Im gesperrten Zustand kann die Löschung
+  den Schlüssel nicht verwenden, daher nennt sie die Datenbank nur dann verschlüsselt, wenn sie es ohne
+  den Schlüssel belegen kann, und sagt andernfalls, dass sie nicht als verschlüsselt bestätigt werden konnte, und überschreibt sie wie eine Datei, die
+  unverschlüsselt sein kann; der Entsperrbildschirm zeigt die eigene Zusammenfassung der Löschung, nicht das vollständige Ergebnisfeld.
 
   Die Governance und die roten Linien zur doppelten Verwendbarkeit (Dual Use), die all dem Grenzen setzen, stehen in
   [`GOVERNANCE.md`](GOVERNANCE.md) (auch unter **Hilfe & Doku**).
@@ -2045,16 +2336,17 @@ rohe API-Schema liegt unter `/openapi.json`.
 
 **Nachrichten zu einem Thema sammeln und durchsuchen**
 1. **Einstellungen → Erweitert → Quellen** → prüfen Sie, ob die passenden Quellen aktiviert sind (Filter nach Land/Tag).
-2. **Einstellungen → Erweitert → Erfassung** → klicken Sie entweder pro Quelle auf **Feed abrufen**, oder stellen Sie den
-   **Planer** (scheduler) auf den RSS-Modus mit Ihren **Tags / Schlüsselwörter** und klicken Sie auf **Starten** (oder gehen Sie einfach online
-   — die Erfassung läuft dann automatisch).
+2. **Einstellungen → Erweitert → Erfassung** → gehen Sie einfach online: Die Erfassung läuft von selbst. Um sie einzugrenzen, öffnen Sie
+   **Erweitert (Legacy)**, legen Sie Ihre **Tags / Schlüsselwörter (eines genügt)** fest und klicken Sie auf **Zeitplan speichern**. Um
+   eine Quelle sofort zu lesen, verwenden Sie **Feed abrufen** unter **Legacy: Manuelles Einlesen**.
 3. Suchen Sie über die **Omnibar** → boolesche Abfrage → bei Bedarf **CSV exportieren**/**JSON exportieren**.
 
 **Ein Themenfeld dauerhaft im Hintergrund beobachten**
-1. **Einstellungen → Erweitert → Erfassung** → Planer **Modus: RSS-Feeds**, **Sprachen**/**Tags** festlegen,
-   **Ziele vorschauen**, ein **Intervall** festlegen, **Beim Start automatisch beginnen** ankreuzen,
-   **Speichern (Save)**.
-2. Aktivieren Sie optional **Beweise & Verwahrung → Automatisch beim Erfassen protokollieren**, damit jede Erfassung
+1. **Einstellungen → Erweitert → Erfassung** → öffnen Sie **Erweitert (Legacy)**, legen Sie **Sprachen** und
+   **Tags / Schlüsselwörter (eines genügt)** fest und klicken Sie auf **Zeitplan speichern**: Die Seite zeigt dann, wie viele Quellen
+   passen.
+2. Gehen Sie online: Das Sammeln läuft, bis Sie es stoppen oder offline gehen. Gehen Sie nach einem Neustart wieder online.
+3. Aktivieren Sie optional **Beweise & Verwahrung → Automatisch beim Erfassen protokollieren**, damit jede Erfassung
    beim Eintreffen signiert wird.
 
 **Einen vor Gericht bzw. gegenüber einer Redaktion belastbaren Nachweis eines Artikels erstellen**
@@ -2213,6 +2505,7 @@ sie und nennt, wohin sie verschoben werden sollten, und nichts wird für Sie ver
 | `OO_AUTOSEED` | Befüllt beim ersten Lauf den weltweiten Katalog (standardmäßig an; `0` zum Deaktivieren). |
 | `OO_NO_SCHEDULER` | Auf `1` setzen, um den Hintergrund-Planer nie automatisch zu starten; die App startet dann online statt im Flugmodus. Der Socket-Schutz des Flugmodus wird in jedem Fall installiert (nur `OO_AIRPLANE_SOCKET_GUARD=0` lässt ihn weg), sodass ein späteres Einschalten des Flugmodus ausgehende Verbindungen weiterhin auf Socket-Ebene blockiert (die wenigen verbleibenden Ausnahmen sind in SECURITY.md aufgeführt). |
 | `OO_NO_INDEX` | Auf `1` setzen, um die automatische Indizierung für Einblicke zu überspringen. |
+| `OO_TRIM_CLOSING_TAIL` | Auf `0` setzen, um abschließende „Folgen Sie uns“-Zeilen am Ende eines neu gesammelten Artikels zu behalten (standardmäßig an: Sie werden abgeschnitten, bevor der Artikel gespeichert wird; gespeicherte Artikel werden nie verändert). |
 | `OO_CUSTODY_ON_INGEST` | Veralteter Standard für die automatische Verwahrungsprotokollierung beim Erfassen (die Einstellung in der Oberfläche hat Vorrang, sobald sie gespeichert ist). |
 | `OO_KEY_PASSPHRASE` | Verschlüsselt private Verwahrungsschlüssel im Ruhezustand (AES-256-GCM über scrypt). Ohne sie umhüllt die Datenbank-Passphrase die Schlüssel; ohne beide werden die Schlüssel mit `0600` im Klartext geschrieben und ehrlich als `plaintext-0600` gemeldet. |
 | `OO_FETCH_TIMEOUT` / `OO_FETCH_MIN_INTERVAL` | Stellt Zeitlimit und Mindestabstand pro Host des ethischen Abrufers ein. |
@@ -2252,7 +2545,7 @@ abhängigkeitsfreie `index.html`, ausgeliefert unter `/`. Das maschinenlesbare S
 Hosts laden, daher startet ein Entwickler, der sie haben möchte, die App mit `OO_API_DOCS=1`. Prometheus-Metriken unter `/metrics`. Es gibt bewusst **keine Authentifizierung**
 (nur Loopback, ein einzelner Benutzer). Rund siebzig der Routen sind **ratenbegrenzt**, je nachdem, wie aufwendig jede ist (zum Beispiel 100/h für ein schweres Lesen, 50/h für ein Schreiben oder einen Export, 20/h für ein Löschen, 10/h für einen Massenimport); die übrigen haben keine Grenze. Ein Aufruf aus der eigenen Oberfläche dieses Rechners (Loopback) erhält das Zehnfache jeder Grenze. Jenseits einer Grenze lautet die Antwort `429` mit `Retry-After`.
 
-**Jede Anfrage, die etwas ändert** (`POST`, `PUT`, `PATCH`, `DELETE`), muss das Aktions-Token, das die App bei jedem Start neu erzeugt, im Header `X-OO-Action-Token` mitsenden, sonst wird sie mit `403` abgelehnt. Die Seiten der App und das Terminal-Panel senden es selbst; ein Skript liest es zuerst über `GET /api/legal/action-token` und liest es nach einem Neustart der App erneut. `QUICKSTART.md` zeigt die eine Shell-Zeile.
+**Jede Anfrage, die etwas ändert** (`POST`, `PUT`, `PATCH`, `DELETE`), muss das Aktions-Token, das die App bei jedem Start neu erzeugt, im Header `X-OO-Action-Token` mitsenden, sonst wird sie mit `403` abgelehnt. Die Seiten der App und das Terminal-Panel senden es selbst; ein Skript liest es zuerst über `GET /api/legal/action-token` und liest es nach einem Neustart der App erneut. `docs/QUICKSTART.md` zeigt die eine Shell-Zeile.
 
 Eine verdichtete Übersicht (siehe `/openapi.json` oder `/docs` mit `OO_API_DOCS=1` für das maßgebliche, stets aktuelle Schema und
 `docs/ARCHITECTURE.md` für die Beschreibung in Textform):
@@ -2273,7 +2566,7 @@ Katalog unter `/api/catalog/sources`, `/export.csv`, `/template.csv`, `POST /imp
 `PUT /api/scheduler/config`; `POST /api/scheduler/start|stop|run-now`.
 
 **Datenbank & Sicherung** — `GET /api/database/stats|coverage|countries`;
-`GET /api/database/backup` (roher `.db`-Schnappschuss; unter einem Namen, den Sie in `OO_ALLOWED_HOSTS` aufgeführt haben, muss eine Anfrage, die keine Herkunftsseite nennt, den Header `X-OO-Download: 1` hinzufügen, wie es `curl -H "X-OO-Download: 1" …` tut; wird die Adresse in einem Browser eingetippt oder ein Lesezeichen geöffnet, sendet ein solcher Name über reines HTTP nichts von dem, was ein Browser bei Loopback oder HTTPS hinzufügen würde, daher wird es dort abgelehnt). Sicherungen werden von dem einen Auftrag des Export-Dialogs **erstellt**, unter `POST /api/backup/export/start` (+ `/pause`, `/resume`, `/cancel`, `GET /export/status`), der die verschlüsselten Volumes+Parität und die Ordnerkopie für große Datenmengen schreibt. Jede Wiederherstellung, ob eines Volume-Satzes oder eines älteren Einzeldatei-Archivs, läuft über die **Importwarteschlange** und ist die **additive Zusammenführung**: `POST /api/backup/import-queue/start` (+ `/stop`, `/clear`, `GET /import-queue/status`); `GET /api/backup/v2/batches` listet, was frühere Importe hinzugefügt haben. (`POST /api/backup/v2/volumes/start` und `/folder/start` antworten weiterhin einem Skript, das sie aufruft; `/restore` und `/cancel` der Volumes haben keine Schaltfläche.) *(Die destruktiven `POST /api/database/restore` und
+`GET /api/database/backup` (roher `.db`-Schnappschuss; unter einem Namen, den Sie in `OO_ALLOWED_HOSTS` aufgeführt haben, muss eine Anfrage, die keine Herkunftsseite nennt, den Header `X-OO-Download: 1` hinzufügen, wie es `curl -H "X-OO-Download: 1" …` tut; wird die Adresse in einem Browser eingetippt oder ein Lesezeichen geöffnet, sendet ein solcher Name über reines HTTP nichts von dem, was ein Browser bei Loopback oder HTTPS hinzufügen würde, daher wird es dort abgelehnt). Sicherungen werden von dem einen Auftrag des Export-Dialogs **erstellt**, unter `POST /api/backup/export/start` (+ `/pause`, `/resume`, `/cancel`, `GET /export/status`), der die verschlüsselten Volumes+Parität und die Ordnerkopie für große Datenmengen schreibt. Jede Wiederherstellung, ob eines Volume-Satzes oder eines älteren Einzeldatei-Archivs, läuft über die **Importwarteschlange** und ist die **additive Zusammenführung**: `POST /api/backup/import-queue/start` (+ `/stop`, `/clear`, `GET /import-queue/status`); `GET /api/backup/v2/batches` listet, was frühere Importe hinzugefügt haben. (`POST /api/backup/v2/volumes/start` und `/folder/start` antworten weiterhin einem Skript, das sie aufruft; ein Volume-Ziel, das bereits etwas enthält, erhält die Sicherung in einem frischen datierten Unterordner `YYYYMMDDHHMM_OpenOmniscience_Backup`, sodass eine frühere Sicherung dort nie überschrieben wird, und `GET /volumes/status` nennt den geschriebenen Ordner; `/restore` und `/cancel` der Volumes haben keine Schaltfläche.) *(Die destruktiven `POST /api/database/restore` und
 `/api/safety/restore/encrypted` wurden entfernt.)*
 
 **System & Netzwerk** — `GET /api/system/vitals|network|interfaces`;
@@ -2328,7 +2621,7 @@ Namen in der eigenen Sprache; `region` bleibt nur als beschreibende Metadaten er
 `?scope=dumps` fügt eingebettete `~GB`-Größenschätzungen hinzu); Dumps unter `/api/wiki/dumps…`.
 
 **Verwahrungskette** — `POST /api/custody/log`; `GET /api/custody/{item}` (+
-`/verify`); `POST /api/custody/verify`; `GET /api/custody/export`;
+`/verify`); `POST /api/custody/verify`; `POST /api/custody/export`;
 `GET /api/custody/providers`; `POST /api/custody/anchor`;
 `GET/PUT /api/custody/settings`; `POST /api/custody/reconcile` (ein INGEST-Eintrag, der
 beim Speichern seines Artikels nicht geschrieben werden konnte, wird vorgemerkt und später geschrieben, am Ende
@@ -2384,8 +2677,9 @@ Standardquellen in einem Durchlauf über Tor importiert):
   Anonymität garantieren — Sie betreiben den Proxy und vertrauen ihm; der Beitrag der App besteht darin, ihre Web-
   Abrufe mit einem generischen User-Agent darüber zu leiten, außer bei ihren API- und Dump-
   Anfragen an die Server von Wikimedia, die das Werkzeug weiterhin nennen (die API-
-  Richtlinie von Wikimedia verlangt das). Das Abholen aus dem Newsletter-Postfach, die Verankerung mit OpenTimestamps und
-  die Downloads für die lokale KI verbinden sich direkt.
+  Richtlinie von Wikimedia verlangt das). Das Abholen aus dem Newsletter-Postfach und die Verankerung mit OpenTimestamps
+  verbinden sich direkt; die Downloads für die lokale KI werden verweigert, solange der geschützte Modus
+  eingeschaltet ist.
 
 ---
 
@@ -2625,6 +2919,18 @@ was es kann. Dies sind die dauerhaften Grenzen der Methoden (audit-07, „Offenl
   echte Open-Omniscience-Sicherung sein, und **Anwenden (Apply)** bleibt deaktiviert, wenn die vorbereitete
   Prüfung fehlschlägt. Ihr aktueller Korpus bleibt in jedem Fall unberührt; die Wiederherstellung
   *ergänzt* immer nur, sie ersetzt nie.
+- **Ein Import hat angehalten, bevor er eine Sicherung gelesen hat.** Der Import kopiert zuerst die Bibliothek der Sicherung in eine
+  private bereitgestellte Datei und arbeitet mit dieser Kopie. Ist die Kopie nicht verwendbar, wird diese Sicherung nicht importiert,
+  und nichts daraus gelangt in Ihre Bibliothek. Bei einem Import mehrerer Sicherungen laufen die nächsten weiter, aber Sicherungen, die
+  unmittelbar davor zusammengeführt und noch nicht gespeichert wurden, werden ebenfalls verworfen: Die Liste sagt, welche, und sie
+  erneut zu importieren ist unbedenklich. Die Meldung nennt den Grund; drei der möglichen sind:
+  - „Die bereitgestellte Kopie der Sicherung war an anderer Stelle in dieser App geöffnet, daher wurde nichts daraus gelesen.“: Ein
+    anderer Teil der App hatte die Kopie noch geöffnet. Er gibt sie vielleicht gleich wieder frei, vielleicht aber erst, wenn die App
+    neu startet. Die App versucht es nicht von selbst erneut.
+  - „Ein anderes Programm verwendet die bereitgestellte Kopie der Sicherung.“: Ein anderes Programm hält die Kopie. Schließen Sie es und
+    importieren Sie dann erneut.
+  - „Die Kopie der Sicherung konnte nicht für den Import vorbereitet werden, daher wurde nichts daraus gelesen.“: Die App konnte die
+    Kopie nicht vorbereiten, zum Beispiel weil dieses System ihr keine Möglichkeit gibt zu prüfen, welche Dateien sie geöffnet hat.
 - **Der Wikipedia-Dump ist riesig.** `enwiki` umfasst zig GB. Nutzen Sie zuerst **Größe schätzen (Estimate size)**;
   die meisten Ausgaben sind weit kleiner, und für die Änderungsverfolgung brauchen Sie keinen Dump.
 
@@ -2763,7 +3069,7 @@ warum** (lautes Herabstufen); er erfindet niemals eine Karte.
 | **Preis ↔ Narrativ (Price ↔ narrative)** | Kontext | ehrliche scipy-Korrelation (Koeffizient + p + n) | jetzt¹ |
 | **Veraltete Daten** | Datenintegrität | `last_run_at` / `last_status` der Marktextraktionsregeln | jetzt |
 | **Selbstprüfung der Lesediät (Diet self-audit)** | Kontext | `signals.concentration` (Gini + Top-3-Anteil über Ihre Quellen) | jetzt |
-| **Echokammer** | Überbelichtet | Akteursgraph aus `signals.coordination` (Beinahe-Duplikate + Zeitpunkte + Host) | neu |
+| **Echokammer** | Überbelichtet | Akteursgraph aus `signals.coordination` (Beinahe-Duplikate + Zeitpunkte) | neu |
 | **Einsames Signal** | Unterbelichtet | Beinahe-Duplikat-Cluster aus einer einzigen Quelle, das kein Echo fand | neu |
 | **Unplausible Kapazität (Capacity implausible)** | Untersuchenswert | Artikel/Tag im Vergleich zum Median des Korpus | neu |
 | **Emotionsprofil** | Kontext | Emotionslexikon über die Kontextfenster eines Schlagworts | neu² |
@@ -2911,11 +3217,51 @@ Wir bewegen uns strikt in der **erlaubten** Hälfte der Unterscheidung aus §6:
 |---|---|---|
 | `concentration` | Gini + Top-N-Anteil | Konzentration von Eigentum/Lesediät, Prominenz |
 | `near_dup` | Beinahe-Duplikat-Cluster per MinHash + LSH | Erkennung von Echos / Syndizierung |
-| `coordination` | Akteursgraph aus Beinahe-Duplikaten + Gleichschritt-Zeitpunkten + gemeinsamem Host | Zusammenfassen von Akteuren |
+| `coordination` | Akteursgraph aus Beinahe-Duplikaten + Gleichschritt-Zeitpunkten | Zusammenfassen von Akteuren |
 | `novelty` | Anteil der Wort-Schindeln, die für den Korpus neu sind | Gewichtung Hervorbringen-oder-Echo |
 
 Alle vier sind **rein** (keine Datenbank, kein Netzwerk), eigenschaftsbasiert getestet und tragen Methode + Vorbehalt.
 
+#### Wie nahezu identischer Text gefunden wird und wie oft das falsch ist
+
+Jeder Artikel wird in Folgen von fünf Wörtern zerlegt. Die Überlappung zweier Artikel ist die Zahl
+der gemeinsamen Folgen, geteilt durch die Zahl der verschiedenen Folgen in beiden Artikeln zusammen.
+Die App schätzt diese Überlappung aus 128 Hashwerten je Artikel, deshalb hat jede Zahl einen Fehler.
+Zwei Artikel werden verbunden, wenn die Schätzung je nach Ansicht 0,5, 0,6 oder 0,7 erreicht. Der
+Fehler wurde für jede Zeile an 3.000 Paaren erfundener Texte mit 600 Wörtern gemessen:
+
+| Wahre Überlappung | 19 von 20 Schätzungen höchstens daneben um | Verbunden bei 0,5 (%) | Verbunden bei 0,6 (%) | Verbunden bei 0,7 (%) |
+|---|---|---|---|---|
+| 0 % | 0,00 | 0 | 0 | 0 |
+| 10 % | 0,05 | 0 | 0 | 0 |
+| 30 % | 0,08 | 0 | 0 | 0 |
+| 50 % | 0,09 | 49 | 1 | 0 |
+| 70 % | 0,08 | 100 | >99 | 54 |
+| 80 % | 0,07 | 100 | 100 | >99 |
+| 90 % | 0,05 | 100 | 100 | 100 |
+| 100 % | 0,00 | 100 | 100 | 100 |
+
+Nahe an der Schwelle selbst gleicht das Ergebnis einem Münzwurf: Ein Paar mit einer wahren
+Überlappung von 70 % wird bei 0,7 etwa in der Hälfte der Fälle verbunden. Echte Artikel sind
+unterschiedlich lang und wiederholen sich, nehmen Sie die Tabelle daher als Anhaltspunkt. In einer
+Kette verbundene Artikel (A mit B, B mit C) bilden eine Gruppe, auch wenn A und C sich
+unterscheiden. Sie können die Messung mit `python scripts/near_dup_error_table.py` wiederholen.
+
+Kleine, über den Text verteilte Änderungen senken die Überlappung schnell: Ist jedes zwanzigste Wort
+geändert, bleiben etwa 60 %, eine solche Kopie wird bei 0,7 also meist nicht verbunden. Chinesisch
+und Japanisch werden ohne Leerzeichen geschrieben; dort besteht eine Folge aus fünf Textstücken
+zwischen Satzzeichen, und eine bearbeitete Kopie wird öfter übersehen. In Hindi und Bengalisch
+werden Wörter auch an Vokalzeichen getrennt, die Folgen sind also kürzer.
+
+**Von Version 0.2.0 bis zu dieser Korrektur verwendete die App eine frühere Methode mit viel
+größeren Fehlern.** Im selben Test bei 0,7 verband sie 3 % der Paare mit nur 10 % Überlappung und 32
+% der Paare mit 50 %, und übersah 11 % der Paare mit 90 %. Die jetzt gefundenen Gruppen können daher
+von früher angezeigten abweichen. Eine Zusammenfassung, die Sie früher angewendet haben, bleibt
+erhalten und wird auf dem Desk gekennzeichnet; sie wird nie für Sie rückgängig gemacht. Eine an den
+Entwurf angeheftete Spur und ein gespeichertes Bulletin behalten ihren Text, mit einem Hinweis
+daneben. Ein Paket mit der Belegkette einer Behauptung aus einer früheren Version besteht die
+Prüfung weiterhin, denn genau diese Datei wurde signiert, aber die Prüfung sagt, dass es mit der
+früheren Methode erstellt wurde.
 ### Anti-Verstärkung ist **nutzergesteuert** (Vorschlag → Sie entscheiden)
 
 Anti-Verstärkung ist **niemals** eine stille Umwandlung, die die App vornimmt und die Sie lediglich
@@ -2932,7 +3278,7 @@ Anti-Verstärkung ist **niemals** eine stille Umwandlung, die die App vornimmt u
 
 Das ist der **Quellenintegritäts-Desk** (Einstellungen → Erweitert → Sicherheit → „Quellenintegritäts-Desk
 öffnen“): *Nach Koordination suchen* listet vorgeschlagene Akteure mit ihren Belegen auf (gemeinsamer Text,
-Gleichschritt-Zeitpunkte, gemeinsamer Host); *Zusammenfassung anwenden* / *Aufklappen (rückgängig)* liegen in Ihrer Wahl.
+Gleichschritt-Zeitpunkte); *Zusammenfassung anwenden* / *Aufklappen (rückgängig)* liegen in Ihrer Wahl.
 Die Echokammer-Spuren auf der Startseite tragen dieselbe Aktion *Auf einen Akteur zusammenfassen*.
 
 ### Das Quellenprofil — gemessene Dimensionen, **kein zusammengesetzter Wert**
@@ -2976,8 +3322,8 @@ ungefilterte gleiche Ansicht immer nur einen Klick entfernt.
 
 - **Wettrüsten / Goodhart** — jedes veröffentlichte Signal ist ein Optimierungsziel; dies ist
   gestaffelte Verteidigung, niemals ein Anspruch auf Vollständigkeit.
-- **Falsche Zusammenführungen schaden Unschuldigen** — die Erkennung ist auf hohe Präzision ausgelegt, neigt dazu,
-  *zu wenig* zusammenzuführen, zeigt immer die Belege und ist immer umkehrbar.
+- **Falsche Zusammenführungen schaden Unschuldigen** — die Überlappung ist eine Schätzung, und eine Gruppe
+  kann falsch sein (siehe die Fehlertabelle oben); deshalb werden die Belege immer gezeigt, und eine Zusammenfassung ist immer umkehrbar.
 - **Vereinnahmung** — wir liefern *Mechanismen, keine Urteile*; der Standard ist die transparente
   gleiche Ansicht; Sie können alles übersteuern.
 - **Das Ziel** ist nicht, „allen Müll zu erkennen“ (unmöglich, und es zu behaupten wäre der
@@ -3115,6 +3461,7 @@ ingest an article ──► extract (baseline / opt-in spaCy) ──► KeywordM
 | Trends | `GET /trending`, `GET /top` | Steigende Begriffe (**Verhältnis** aktuell zu vorher, eine beschriftete Kennzahl) und Top-Begriffe, filterbar nach Zeitfenster / Art / Land |
 | Karte | `GET /map?days=&kind=` | Top-Schlagwörter **je Land und je Stadt** (regionales Signal auf Basis der Quelle) |
 | Indizierung | `GET /status`, `POST /reindex?limit=` | Anzahl indiziert/verbleibend; schrittweises Nachindizieren des Korpus |
+| Fehlende Länder | `GET /mention-places`, `POST /mention-places` | Erscheint nur, wenn ein Import oder eine Neuindexierung mit einer Version vor 0.7.0 Schlüsselwörter ohne das Land ihrer Quelle hinterlassen hat oder wenn eine Quelle ihr Land erst nach der Indexierung ihrer Artikel erhielt: nennt die betroffenen Zahlen und ergänzt sie aus dem Gespeicherten (etwa 3 Sekunden pro Million Schlüsselwort-Erwähnungen, gemessen auf einem schnellen Datenträger; lässt sich anhalten und fortsetzen). Wird auch auf der Startseite angeboten, bis Sie es ausblenden, und wenn ein Import endet |
 
 Filter für `kind`: `term`, `entity`, `person`, `org`, `location`.
 
@@ -3188,8 +3535,8 @@ Diff + ihrer Herkunft (revid, Bearbeiter, Zeitstempel) dokumentiert, was an die 
 ### Zwei klar getrennte Teilsysteme (UX)
 
 1. **Beobachten & verfolgen (Watch & track)** (leichtgewichtig, sofort, der Standard): eine Beobachtungsliste von Seiten /
-   Kategorien je Sprachausgabe; Versionen über den Planer in der App abfragen; Versionen
-   + Diffs + Markierungen speichern; eine Diff-Ansicht + Zeitleiste je Seite. Kein Massendownload.
+   Kategorien je Sprachausgabe; Versionen über den Planer in der App abfragen;
+   Versionen + Diffs + Markierungen speichern; eine Diff-Ansicht + Zeitleiste je Seite. Kein Massendownload.
 2. **Offline-Basislinie (Offline baseline)** (schwergewichtig, optional): befindet sich unter **Einstellungen → Wikipedia-
    Offline-Basislinien** (bewusst abseits des leichtgewichtigen Trackers). Eine
    **auswählbare Liste von Sprachausgaben** (kuratiert, die größten zuerst, mit dem Eigennamen jeder
@@ -3205,7 +3552,7 @@ Diff + ihrer Herkunft (revid, Bearbeiter, Zeitstempel) dokumentiert, was an die 
 - **Erledigt:** Schema (`wiki_pages`, `wiki_revisions`; Migration `d4e5f6a7b8c9`);
   der MediaWiki-API-Parser + Live-Client (`mediawiki.py`, `client.py`); die
   Logik zum Markieren von Bearbeitungen (`flagging.py`); ORES-Client (`ores.py`); die Steuerung
-  der Verfolgung (`track.py`, Speicherung von Basisversion + Differenzen); der Planermodus `wiki`;
+  der Verfolgung (`track.py`, Speicherung von Basisversion + Differenzen); die Wikipedia-Spur neben der Feed-Erfassung;
   die **API** (`/api/wiki/*`) und **Einstellungen → Wikipedia** (Beobachtungsliste, jetzt verfolgen,
   Feed markierter Änderungen, Diff-Ansicht); das **Download-Programm für Offline-Basislinien**
   (`dumps.py` — je Sprache, fortsetzbar, Größenabfrage), jetzt gesteuert über eine **Sprach-
@@ -3226,11 +3573,10 @@ Versionsdaten; nichts wird abgerufen, bevor die Verfolgung läuft.
 
 ## Weltrecht — Änderungsverfolgung für Gesetze, Amtsblätter & geistiges Eigentum
 
-> **Stand:** `0.06` Phase E — ausgeliefert. Der Fachbereich aus §5: eine „Wikipedia für das Recht“.
+> **Stand:** `0.06` Phase E. Die Änderungsverfolgung für eine ausgewählte Reihe von Dokumenten ist ausgeliefert; das Sammeln aller Gesetze eines Landes ist noch nicht gebaut (siehe unten).
 > Nutzt den Motor zur Änderungsverfolgung (`src/wiki`) und die gemeinsamen Motoren aus `src/signals/` erneut.
 
-Das **Recht** zusammentragen — Gesetze, Rechtsvorschriften, Amtsblätter, Register zum geistigen Eigentum — aus
-offiziellen Quellen weltweit, und **verfolgen, wie es sich im Lauf der Zeit ändert**. Recht ist in
+Eine ausgewählte Reihe **amtlicher Rechtsdokumente** — Gesetze, Rechtsvorschriften, Amtsblätter, Register zum geistigen Eigentum — im Blick behalten und **verfolgen, wie sich jedes im Lauf der Zeit ändert**. Recht ist in
 vielen Ländern öffentlich und ändert sich durch Novellierungen, also *sind* die Daten der Diff: was sich geändert hat und wann.
 
 ### Standardmäßig an — ein weltweiter Katalog echter offizieller Quellen
@@ -3262,8 +3608,9 @@ Für jedes verfolgte Dokument ist der erste erfolgreiche Abruf die unveränderli
 („das Recht, wie es am Datum X galt“). Jeder spätere Abruf, dessen *normalisierter sichtbarer Text*
 abweicht, erfasst eine Version mit der Byte-Differenz, einem gekürzten vereinheitlichten **Diff** gegenüber der
 Basisversion und einer ehrlichen **Markierung für große Änderungen** (mit denselben Markierungsschwellen wie bei Wikipedia).
-Starten Sie sie über **Tab Regierungen → Untertab Recht** („Änderungen jetzt verfolgen“) oder über den
-Hintergrund-Planer (Modus `law`). Jeder Abruf läuft über den **ethischen,
+Starten Sie sie über **Tab Regierungen → Untertab Recht** („Änderungen jetzt verfolgen“) oder im
+Hintergrund, während die Erfassung läuft (Einstellungen → Erweitert → Erfassung → **Die von mir beobachteten Gesetze bei jedem
+Durchlauf erneut prüfen**). Jeder Abruf läuft über den **ethischen,
 robots.txt-fail-closed** Weg.
 
 ### Ein Gesetz aus dem eigenen XML des Herausgebers lesen (strukturierte Quellen)
@@ -3575,11 +3922,11 @@ Kettenglieder, Hashes pro Eintrag, Signaturen und Zeitstempel-Digests. Exporte l
 offline prüfen:
 
 ```bash
-python scripts/verify_custody.py custody_bundle.json [--pin]
+python scripts/verify_custody.py custody_bundle.json [--pin] [--accept-unendorsed-rotation]
 ```
 
 REST: `POST /api/custody/log`, `GET /api/custody/{item}`, `.../verify`,
-`GET /api/custody/export`, `POST /api/custody/verify`.
+`POST /api/custody/export`, `POST /api/custody/verify`.
 
 Optionale automatische Protokollierung bei der Aufnahme: setzen Sie `OO_CUSTODY_ON_INGEST=1`
 (`Config.custody_on_ingest`). Sie ist **standardmäßig aus** — eine ausdrückliche
@@ -3737,9 +4084,16 @@ Meldung „nicht erreichbar“.
 - Maschinenlesbare Exporte tragen jetzt einen stabilen Vertrag (`oo-export-1`): JSON-Exporte sind
   selbstbeschreibende Umschläge (Schema, App-Version, Erstellungszeitpunkt, die exakte Abfrage,
   Anzahl); CSV-Spalten behalten ihre Reihenfolge, mit derselben Herkunft wie die HTTP-Header
-  `X-OO-*`. Die letzte Spalte, **Fetched From Host** (`fetched_host` in JSON), ist der Host, von
+  `X-OO-*`. Neue Spalten werden immer nur angehängt. **Fetched From Host** (`fetched_host` in JSON) ist der Host, von
   dem die Seite nach ihren Weiterleitungen tatsächlich abgerufen wurde; sie ist leer für einen
-  Artikel, der gespeichert wurde, bevor dies erfasst wurde.
+  Artikel, der gespeichert wurde, bevor dies erfasst wurde. **Feed Entry Date** folgt ihr. Die letzten
+  beiden, **Cap Applied** und **Matches Total**, sagen in jeder Zeile, ob die Suche ihre Obergrenze erreicht hat
+  (die Datei enthält nur ihre relevantesten Kandidaten; die Filter können dennoch jeden Treffer unter ihnen gelassen
+  haben) oder eine gewählte Menge von mehr als 1.000 IDs auf ihre ersten 1.000 gekürzt wurde (eine ID danach, die
+  eine bereits enthaltene wiederholt, zählt nicht), und wie viele Artikel insgesamt passten (eine wiederholte ID zählt
+  einmal; leer, wenn diese Zählung nicht möglich war, wenn eine gewählte Menge gekürzt wurde oder wenn
+  Bibliotheksteile nicht gelesen wurden: "false" mit leerer Gesamtzahl heißt, dass der Datei noch Artikel fehlen
+  können, die in einem Teil liegen). In beiden gekappten Fällen heißt die Datei `articles-capped.csv`.
 - Der **Zitationsgraph** — welche externen Domains Ihre gespeicherten Artikel zitieren, nur Zählungen,
   keine abgeleitete Glaubwürdigkeit — lässt sich als GraphML (`/api/links/export.graphml`) für
   Gephi/yEd/NetworkX oder als JSON exportieren.
@@ -3768,7 +4122,9 @@ nie wieder vorgeschlagen. Die auf DuckDuckGo gestützte Themensuche bleibt davon
 ## Externe Themensuche ist optional (Einstellungen → Erweitert → Sicherheit)
 
 Die *Themensuche* ist die eine Funktion, die **eine Freitext-Suchanfrage an eine Suchmaschine
-sendet**: Sie sendet Ihre Themenanfrage an DuckDuckGo. (Andere Online-Aktionen — Sammeln, Markt-/
+sendet**: Sie sendet Ihre Themenanfrage an DuckDuckGo und besucht dann jede Website, die die Suche liefert (ihre
+robots.txt, die Ergebnisseite, die darin genannten Feed-Links und gängige Feed-Adressen wie `/rss` und
+`/feed`, dazu jede Website, auf die eine dieser Adressen weiterleitet), um nach einem Feed zu suchen, sodass auch jede dieser Websites den Besuch sieht. (Andere Online-Aktionen — Sammeln, Markt-/
 Statistikabrufe, Ollama-Downloads, OpenTimestamps — erfordern ebenfalls jeweils Zustimmung und sind
 benannt; dies ist die eine, die eine von Ihnen eingetippte Anfrage überträgt.) Sie ist
 **standardmäßig deaktiviert** und verweigert mit einer ehrlichen

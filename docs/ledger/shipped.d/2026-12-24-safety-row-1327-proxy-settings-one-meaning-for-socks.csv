@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-24,safety,"row 1327: proxy settings, one meaning for SOCKS",shipped,PR #2787; R1155,src/ingest/ssrf_guard.py;src/ingest/__init__.py;src/safety/fetcher.py;src/api/safety.py;src/static/app-backup.js;tests/test_dns_proxy_guard.py,"In protected mode every proxy address is used the same way: socks5 as socks5h, socks4 as socks4a. Settings keeps the typed address, shows the one in use and says who looks site names up (x12)."

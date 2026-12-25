@@ -1000,7 +1000,7 @@ def _inherited_environment() -> dict[str, str]:
     because a comprehension is inlined into its caller on CPython 3.13, and the back-edge of its filter-skip then sits outside the exception
     table of the ``try`` in ``_run`` (R163): an interrupt there would skip the ``finally`` that deletes the throwaway store."""
     return {k: v for k, v in os.environ.items()
-            if k not in ("OO_DB_PLAINTEXT", "OO_DATA_VOLUME_ID", "OO_DB_PASSPHRASE", "OO_DATA_DIR", "DATABASE_URL")}
+            if k not in ("OO_DB_PLAINTEXT", "OO_DATA_VOLUME_ID", "OO_DB_PASSPHRASE", "OO_DATA_DIR", "DATABASE_URL", "OO_COLUMNAR_DIR")}
 
 
 def _run(

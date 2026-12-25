@@ -7,8 +7,8 @@
 > réalisé sans budget** : ce document **ne sera pas relu ni validé par un professionnel
 > du droit** — il s'agit d'un choix assumé, et non d'une étape simplement différée.
 
-**Version :** 1.0
-**Date d'entrée en vigueur :** 2026-07-16
+**Version :** 1.1
+**Date d'entrée en vigueur :** 2026-12-24
 **Contact :** open-omniscience@ideotion.com
 
 ---

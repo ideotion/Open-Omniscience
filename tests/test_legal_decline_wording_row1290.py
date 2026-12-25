@@ -3,8 +3,8 @@
 The Secure uninstall it runs removes the app's own files and erases its data and keys; it keeps a folder that is not positively the
 app's install (a pip install's packages folder, row 1288) and anything on another disk (row 1289), and a broad data folder keeps all
 but the app's own files (R711). So the warning never says "all of its files and data", says what is kept and where it is listed, and
-tells a pip install to remove the program with pip, in every language. UI strings only: the legal documents and the consent record
-are unchanged, so nobody is asked to accept again."""
+tells a pip install to remove the program with pip, in every language. UI strings only: this row changed
+neither the legal documents nor the consent record."""
 
 from __future__ import annotations
 
@@ -13,7 +13,6 @@ from pathlib import Path
 
 import pytest
 
-from src.legal import consent
 from src.legal.documents import LEGAL_UI_EN, LEGAL_UI_FR, UI_LANGS, load_ui_strings
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -44,10 +43,6 @@ def test_no_other_language_still_says_everything():
            "id": "hapus semuanya", "ar": "حذف كل شيء", "hi": "सब कुछ हटाएँ", "bn": "সব মুছে দিন"}
     for lang, phrase in old.items():
         assert phrase not in load_ui_strings(lang)["decline_confirm_btn"], lang
-
-
-def test_the_wording_change_asks_nobody_to_accept_again():
-    assert consent.CONSENT_DOC_VERSION == "1.0"
 
 
 def test_the_page_fallback_matches_the_english_button():

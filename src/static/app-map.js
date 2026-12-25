@@ -5394,7 +5394,8 @@
     async function refreshStatSubs() {
       try {
         const d = await api("/api/stats/subscriptions/refresh", { method: "POST" });
-        toast(d.skipped_offline ? "Offline — nothing refreshed (go online first)."
+        toast(d.fetch_mode_changed ? ooFetchModeStopText()
+          : d.skipped_offline ? "Offline — nothing refreshed (go online first)."
                                 : `Refreshed ${d.refreshed || 0}, stored ${d.stored || 0} new vintage(s).`,
               d.errors ? "err" : "ok");
         loadStatSubs(); loadStatFigures();

@@ -278,7 +278,7 @@
           a.className = "r-kw-mark";
           a.href = analysisUrl(s.term);
           a.target = "_blank"; a.rel = "noopener";
-          a.title = "Analyse this keyword across your corpus ↗";   // static: see makeKwLink
+          a.title = T(_KW_TITLE);   // inside the article the page's translator stays out (row 1469); the listener below re-says it
           a.setAttribute("data-kwstat", s.term);   // hover enriches the title with real stats
           a.textContent = s.surface;
           frag.appendChild(a);
@@ -558,7 +558,7 @@
       // searched -- and claiming "not found" there would assert a search nobody ran.
       var ev;
       if (k.evidence) {
-        ev = '<div class="r-aiev">' + esc(k.evidence) + "</div>";
+        ev = '<div class="r-aiev" data-i18n-dyn>' + esc(k.evidence) + "</div>";
       } else if (k.evidence_absent) {
         ev = '<div class="r-aiev r-aigap">Not found in your stored copy of this article</div>';
       } else {
@@ -566,7 +566,7 @@
       }
       var label = k.confirmed ? "Confirmed" : "Confirm";
       return '<li><span class="r-aikind">' + esc(k.kind) + "</span> "
-        + "<b>" + esc(k.term) + "</b> "
+        + "<b data-i18n-dyn>" + esc(k.term) + "</b> "
         + '<button class="r-aibtn" data-aikw="' + esc(String(k.id)) + '"'
         + (k.confirmed ? ' data-on="1"' : "") + ">" + label + "</button>"
         + ev + "</li>";
@@ -651,7 +651,7 @@
       return;
     }
     var terms = d.terms || [];
-    var chips = terms.map(function (t) { return '<span class="r-chip">' + esc(t) + "</span>"; }).join(" ");
+    var chips = terms.map(function (t) { return '<span class="r-chip" data-i18n-dyn>' + esc(t) + "</span>"; }).join(" ");
     // The score through the ONE "label: value" frame, and the count as ONE keyed frame
     // chosen by the number it counts (click-through B17, T9): "Loaded-term density:" and
     // "(3 of 120 words)" were English words around numbers, so no key could match them
@@ -707,12 +707,12 @@
       circles += '<circle class="r-mm-node" cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="' + r.toFixed(1) + '"></circle>';
       var anchor = co > 0.3 ? "start" : co < -0.3 ? "end" : "middle";
       var lx = x + co * (r + 5), ly = y + si * (r + 5) + 4;
-      labels += '<text class="r-mm-label" x="' + lx.toFixed(1) + '" y="' + ly.toFixed(1) + '" text-anchor="' + anchor + '">'
+      labels += '<text data-i18n-dyn class="r-mm-label" x="' + lx.toFixed(1) + '" y="' + ly.toFixed(1) + '" text-anchor="' + anchor + '">'
         + esc(n.label) + ' <tspan class="r-mm-n">· ' + num(n.mentions || n.size || 0) + "</tspan></text>";
     });
     var cr = Math.max(radius(center.size), 14);
     circles += '<circle class="r-mm-node center" cx="' + cx + '" cy="' + cy + '" r="' + cr.toFixed(1) + '"></circle>';
-    labels += '<text class="r-mm-label center" x="' + cx + '" y="' + (cy + cr + 15).toFixed(1) + '" text-anchor="middle">' + esc(center.label) + "</text>";
+    labels += '<text data-i18n-dyn class="r-mm-label center" x="' + cx + '" y="' + (cy + cr + 15).toFixed(1) + '" text-anchor="middle">' + esc(center.label) + "</text>";
 
     var svg = '<svg class="r-mm" viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="Keyword mindmap for this article">'
       + edges + circles + labels + "</svg>";
@@ -761,7 +761,7 @@
     return an.prompt_text
       ? '<details class="r-an-prompt"><summary>prompt used'
         + (an.prompt_version ? " (" + esc(an.prompt_version) + ")" : "")
-        + '</summary><div class="r-an-promptbody">' + esc(an.prompt_text) + "</div></details>"
+        + '</summary><div class="r-an-promptbody" data-i18n-dyn>' + esc(an.prompt_text) + "</div></details>"
       : "";
   }
 
@@ -779,13 +779,13 @@
       var badge = '<span class="r-approx" title="' + esc(prov) + '">≈ ' + esc(T("tentative translation")) + "</span> ";
       return '<div class="r-an-meta">' + badge + esc(an.model || "(model unknown)") + tgt
         + (when ? " · " + esc(when) : "") + "</div>"
-        + '<div class="r-an-body" dir="auto">' + esc(an.result) + "</div>" + promptHtml(an);
+        + '<div class="r-an-body" dir="auto" data-i18n-dyn>' + esc(an.result) + "</div>" + promptHtml(an);
     }
     // The exact prompt used is recorded with each result (provenance) — folded away.
     var prompt = promptHtml(an);
     return '<div class="r-an-meta">' + esc(an.model || "(model unknown)") + tgt
       + (when ? " · " + esc(when) : "") + "</div>"
-      + '<div class="r-an-body" dir="auto">' + esc(an.result) + "</div>" + prompt;
+      + '<div class="r-an-body" dir="auto" data-i18n-dyn>' + esc(an.result) + "</div>" + prompt;
   }
 
   function controlHtml(key) {
@@ -814,7 +814,7 @@
       if (key === "translation") {
         // Side by side: the original on one side, the ≈ reading on the other (S3).
         html += '<div class="r-tr-grid"><div class="r-tr-orig"><h3 class="r-h3">' + esc(T("Original"))
-          + '</h3><div class="r-an-body" dir="auto">' + esc(originalText()) + '</div></div>'
+          + '</h3><div class="r-an-body" dir="auto" data-i18n-dyn>' + esc(originalText()) + '</div></div>'
           + '<div class="r-an latest r-tr-approx">' + itemHtml(list[0], key) + "</div></div>";
       } else {
         html += '<div class="r-an latest">' + itemHtml(list[0], key) + "</div>";
@@ -943,6 +943,7 @@
   // switcher of its own; the listener costs nothing and keeps the port's contract.)
   document.addEventListener("oo:langchange", function () {
     paintOrigSource();
+    Array.prototype.forEach.call(document.querySelectorAll("#rp-read a.r-kw-mark"), function (a) { a.title = T(_KW_TITLE); });
     primeKeywords();
     var pane = document.getElementById("rp-keywords");
     if (loaded.keywords && pane && _kwPromise) {

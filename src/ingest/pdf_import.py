@@ -88,7 +88,7 @@ def ingest_pdf_bytes(
     # OCR-fallback ON: a born-digital PDF uses its exact text layer; a SCANNED one
     # falls back to OCR when the [ocr] extra + tesseract are present (else an honest
     # skip). reason == "ocr" flags the LOWER-TRUST, OCR-derived provenance.
-    text, reason = extract_pdf_text(data, ocr=True)
+    text, reason = extract_pdf_text(data, ocr=True, fetched=False)
     if not text or len(text) < _MIN_TEXT:
         return {
             "status": "skipped",
@@ -185,9 +185,14 @@ def ingest_pdf_blobs(session: Session, blobs, *, extractor=None, source=None) ->
         from src.analytics.extract import BaselineExtractor
 
         extractor = BaselineExtractor()
+    from src.safety.children import WIPED, may_start
+
     tally = _empty_tally()
     for filename, data in blobs:
         tally["received"] += 1
+        if not may_start():  # an emergency wipe (row 1337): the rest are not read
+            _tally_one(tally, {"status": "skipped", "filename": filename, "reason": WIPED})
+            continue
         try:
             res = ingest_pdf_bytes(
                 session, filename=filename, data=data, extractor=extractor, source=source
@@ -208,10 +213,15 @@ def ingest_pdf_files(session: Session, paths, *, extractor=None, source=None) ->
         from src.analytics.extract import BaselineExtractor
 
         extractor = BaselineExtractor()
+    from src.safety.children import WIPED, may_start
+
     tally = _empty_tally()
     for path in paths:
         filename = os.path.basename(str(path))
         tally["received"] += 1
+        if not may_start():  # an emergency wipe (row 1337): the rest are not read
+            _tally_one(tally, {"status": "skipped", "filename": filename, "reason": WIPED})
+            continue
         try:
             with open(path, "rb") as fh:
                 data = fh.read()

@@ -760,7 +760,7 @@ artifacts:
       - "pyproject.toml dependencies starlette carries the same floor (test-enforced)"
       - "requirements.lock pins exactly one release at or above the floor (1.8.0 today; test-enforced)"
       - "src/api/main.py GZipMiddleware stays the last add_middleware call (tests/test_sources_route_and_compression.py)"
-      - "the sites that name http.disconnect are pinned by tests/test_version_floor_legs.py: src/monitoring/diagnostics_runs.py, tests/test_backup_download_route.py, tests/test_diagnostics_runs.py, tests/test_keyword_export_bounded.py, tests/test_source_quality_export_memory.py (row 786: a StreamingResponse subclass, whose listening for a disconnect is older than 1.8.0; run on the installed 1.10.0 only, not on the 1.8.0 wheel), tests/test_export_slots_row798.py (row 798: the same StreamingResponse subclass through the whole app, a disconnect after 0.1 s, not at once; run on the installed 1.10.0 only, not on the 1.8.0 wheel), tests/test_sources_route_and_compression.py; a new one fails that test by name. Two files besides the row 786 one (which has an at-once case of its own) hand a response a disconnect AT ONCE and assert only cleanup, so they pass whether the body was sent or not: tests/test_keyword_export_bounded.py (two stubs; the scratch archive is deleted) and tests/test_backup_download_route.py (_receive_gone, on spec versions 2.0 and 2.4; the directory is removed and the slot freed). The others wait for an event or for the response to end"
+      - "the sites that name http.disconnect are pinned by tests/test_version_floor_legs.py: src/monitoring/diagnostics_runs.py, src/api/export_slots.py (row 1337: export_reader listens to receive() itself, before the response and while the held file is sent), src/api/control_lane.py (row 1337: asker_has_gone listens to receive() itself, before a route that goes online runs; its answers are JSON, never a FileResponse), tests/test_controls_never_wait_row1337.py (row 1337: drives export_reader alone, with a disconnect the test sets off; run on 1.10.0 and on the 1.8.0 wheel), tests/test_backup_download_route.py, tests/test_diagnostics_runs.py, tests/test_keyword_export_bounded.py, tests/test_source_quality_export_memory.py (row 786: a StreamingResponse subclass, whose listening for a disconnect is older than 1.8.0; run on the installed 1.10.0 only, not on the 1.8.0 wheel), tests/test_export_slots_row798.py (row 798: the same StreamingResponse subclass through the whole app, a disconnect after 0.1 s, not at once; run on the installed 1.10.0 only, not on the 1.8.0 wheel), tests/test_sources_route_and_compression.py; a new one fails that test by name. Two files besides the row 786 one (which has an at-once case of its own) hand a response a disconnect AT ONCE and assert only cleanup, so they pass whether the body was sent or not: tests/test_keyword_export_bounded.py (two stubs; the scratch archive is deleted) and tests/test_backup_download_route.py (_receive_gone, on spec versions 2.0 and 2.4; the directory is removed and the slot freed). The others wait for an event or for the response to end"
     last_verified: "2026-11-05"
 
   - id: uvicorn-incomplete-response-close
@@ -1696,3 +1696,17 @@ artifacts:
     refresh: "verify the live shape, update the fixtures in tests/test_ghcnd_parser.py, bump GHCND_AS_OF"
     freshness: {max_age_months: 18}
     last_verified: "2026-11-07"
+
+  - id: feedparser-bounded-methods
+    title: feedparser methods the feed reader bounds
+    kind: runtime-coupling
+    description: >-
+      src/ingest/feed_text.py replaces two methods of `feedparser.mixin._FeedParserMixin`, `_sync_author_detail` and `_add_tag`, with
+      bounded versions (row 1339), because the library offers no setting for either. They are private names: a release that renames or
+      stops calling one leaves that bound off. pyproject.toml therefore keeps feedparser below 6.1, and
+      tests/test_feed_text_row1339.py::test_the_bounds_on_one_item_are_in_force fails on an install where a bound is not in force.
+    upstream: https://pypi.org/project/feedparser/ (https://github.com/kurtmckee/feedparser)
+    check_upstream: "pypi.org/pypi/feedparser/json - compare info.version with the ceiling in pyproject.toml; 6.0.12 is the version requirements.lock pins"
+    refresh: "raise the ceiling in pyproject.toml, run tests/test_feed_text_row1339.py and tests/test_feed_reader_row1341.py, then update last_verified"
+    freshness: {policy: on-security}
+    last_verified: "2026-12-24"

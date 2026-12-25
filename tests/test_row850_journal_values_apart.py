@@ -694,7 +694,7 @@ def test_every_said_call_names_exactly_the_fields_of_a_fixed_template():
             total += n
             found += bad
     assert found == []
-    assert total == 184  # 171 of them inside a raise (rows 1005, 1017 and 1018 added twelve, row 1031 two, row 1081 one, row 1023 two, row 1107 one, row 1073 one, row 1184 two, row 1195 three, row 1019 one, row 1021 six, row 1231 one); the rest build a reason, a list's item or a helper's sentence
+    assert total == 187  # 174 of them inside a raise (rows 1005, 1017 and 1018 added twelve, row 1031 two, row 1081 one, row 1023 two, row 1107 one, row 1073 one, row 1184 two, row 1195 three, row 1019 one, row 1021 six, row 1231 one, row 1331 one, row 1408 two); the rest build a reason, a list's item or a helper's sentence
 
 
 @pytest.mark.parametrize(
@@ -737,7 +737,7 @@ _INTERPOLATED_RAISES_LEFT = {
     "src/database/segment_open.py": 3,
     "src/database/source_identity.py": 3,
     "src/database/verify.py": 1,
-    "src/ingest/__init__.py": 20,
+    "src/ingest/__init__.py": 19,
     "src/ingest/airplane.py": 1,
     "src/ingest/egress_window.py": 2,
     "src/ingest/email.py": 3,
@@ -815,7 +815,7 @@ def test_the_raise_sites_left_unconverted_are_the_recorded_ones_to_the_count():
             if n:
                 now[path.relative_to(ROOT).as_posix()] = n
     assert now == _INTERPOLATED_RAISES_LEFT
-    assert sum(now.values()) == 146
+    assert sum(now.values()) == 145
 
 
 #: WHAT THE READING ABOVE CANNOT SEE, in the converted files (``src/backup``, ``database/connect.py``,

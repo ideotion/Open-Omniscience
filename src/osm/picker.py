@@ -74,8 +74,8 @@ DIFF_CAVEAT = (
 CADENCE = (
     "One change file a day per extract. Each country's map data is brought up to date by applying "
     "the change files published since its last update, when you run the daily update. If the "
-    "changes are not applied for longer than about three months (what the mirror keeps), the "
-    "extract is downloaded again instead (a re-baseline)."
+    "changes are not applied for longer than about three months (what the mirror keeps), you delete the old "
+    "download and download the extract again, and the next daily update cuts the country again from it (a re-baseline)."
 )
 #: Row 278: what the picker says when it has a measured figure, and why it has none.
 MEASURED_METHOD = (
@@ -95,8 +95,8 @@ FIRST_BASIS = (
     "Suggested first: the country your interface language comes from. Nothing is downloaded "
     "until you choose it."
 )
-LAW_BASIS = "Countries whose laws you watch in World law."
-OFF = "Off: no country chosen. Nothing is downloaded or read until you choose one."
+LAW_BASIS = "Countries whose laws you watch in Governments → Law."
+OFF = "Off: no country chosen. Choosing one downloads nothing by itself."
 
 #: Continent (as ``src/catalog/countries.py`` names it) -> the Geofabrik region code.
 _REGION_OF_CONTINENT: dict[str, str] = {

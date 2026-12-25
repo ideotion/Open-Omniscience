@@ -80,6 +80,15 @@ _STATE_FILES = (
     "calendar_feed_checks.json",
     "calendar_feed_imports.json",
 )
+#: Row 1487 (R1188): the members of ``_STATE_FILES`` that hold this computer's own choices: its connection and proxy, external
+#: discovery, public timestamping, automatic collection. A backup is foreign input, and the app reads such a file as saved
+#: settings when it has no row for them, so an import never places one (``merge.merge_side_files``).
+_SETTINGS_FILES = (
+    "app_settings.json",
+    "scheduler_settings.json",
+    "custody_settings.json",
+    "safety_settings.json",
+)
 _LOG_FILES = (
     "feed_preflight.jsonl",
     "field_test.jsonl",

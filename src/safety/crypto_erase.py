@@ -102,6 +102,11 @@ _UNLISTED_SENTENCE = (
     "The erase could not list some of the folders it was to erase, so it could not check the files in them: the erase may be "
     "incomplete."
 )
+#: Row 1326: a folder or file mounted inside the data folder from another place, which the erase leaves alone.
+_MOUNTS_LEFT_SENTENCE = (
+    "Folders or files mounted inside the data folder from another place were not removed, and only files known by the app's own names "
+    "were erased in them: the erase of the data folder is not complete (count: {n})."
+)
 _LIMIT_NOTE_UNLISTED = (
     _UNLISTED_SENTENCE + " A byte-overwrite pass is defence-in-depth only — it does NOT guarantee unrecoverability on "
     "SSD/flash or copy-on-write filesystems (wear-levelling / snapshots may retain old blocks)."
@@ -380,12 +385,13 @@ def _retry_entry(base: Path, *, whole: bool, names: list[str]) -> dict | None:
     """Row 590: what :func:`retry_names_left` may remove later, read when the erase returns: the data folder's identity, and under
     each of ``names`` that is in it now every entry by its place and its own (device, file id, creation time), a link as itself and
     never followed. Read at that moment, after the erase's own removal: an entry that arrived between that removal and this reading
-    is recorded with the rest. Left out, so never removed later: an entry that cannot be looked at, one with no file id, one on another device, and whatever
-    is in a folder that cannot be listed. None (nothing is retried) when the folder has no identity or too much was left."""
+    is recorded with the rest. Left out, so never removed later: an entry that cannot be looked at, one with no file id, one on another device, a mount point
+    with whatever is in it (row 1326), and whatever is in a folder that cannot be listed. None (nothing is retried) when the folder has no identity or too much was left."""
     ident = _dir_ident(base)
     if ident is None:
         return None
     wanted = set(names)
+    mounts = _mounts_below(base)
     tree: list[tuple[tuple[str, ...], bool, tuple[int, int, int | None]]] = []  # a folder before what it holds
     todo: list[tuple[str, ...]] = [(e.name,) for e in sorted(_listing(base, None), key=lambda e: e.name, reverse=True) if e.name in wanted]
     top = [parts[0] for parts in reversed(todo)]
@@ -393,7 +399,7 @@ def _retry_entry(base: Path, *, whole: bool, names: list[str]) -> dict | None:
         parts = todo.pop()
         here = base.joinpath(*parts)
         kind, fid = _kind(here), _retry_ident(here)
-        if kind in ("absent", "unreached") or fid is None or not fid[1] or fid[0] != ident[0]:
+        if kind in ("absent", "unreached") or fid is None or not fid[1] or fid[0] != ident[0] or here in mounts:
             continue
         if len(tree) >= _RETRY_MAX:
             return None
@@ -2047,7 +2053,7 @@ def _destroy_keys_held(keys_dir: Path, track, keys_destroyed: list[str], unliste
                 s, _overwritten, w = track(Path(root) / name, keyed=hold.verify)
                 seen += s
                 wiped += w
-        shutil.rmtree(keys_dir, ignore_errors=True)
+        _rmtree_by_path(keys_dir, top_may_be_mounted=True)
     return seen, wiped
 
 
@@ -2481,7 +2487,7 @@ def _resolve(data_dir: Path | None) -> dict:
     """Resolve every wipe target. For the default store (``data_dir is None``) the
     real resolvers are used so nothing is hardcoded; an explicit dir (tests/tools)
     derives the same layout from that base."""
-    from src.paths import data_dir_path
+    from src.paths import data_dir_path, from_start
 
     if data_dir is not None:
         base = Path(data_dir)
@@ -2503,7 +2509,7 @@ def _resolve(data_dir: Path | None) -> dict:
     # latched (R802), resolves the same way.
     base = data_dir_path()
     override = os.getenv("OO_COLUMNAR_DIR")
-    store_dir = Path(override) if override else base
+    store_dir = from_start(Path(override)) if override else base
     keys_dir = base / "keys"
     return {
         "base": base,
@@ -3341,6 +3347,8 @@ def _shaped_folder(base: Path, dfd: int | None, folder: str, *, shared: bool, un
     unchecked = False
     fd: int | None = None
     try:
+        if p in _mounts_below(base):  # row 1326: by the mount table too, where the system does not say which mount a handle is on
+            raise OSError(errno.EXDEV, "")
         if dfd is not None:
             fd, err = _open_below(dfd, (folder,))
             if fd is None:
@@ -3348,7 +3356,13 @@ def _shaped_folder(base: Path, dfd: int | None, folder: str, *, shared: bool, un
             entries = [(n, _kind(p / n, None, _At(fd, n))) for n in sorted(os.listdir(fd))]
         else:
             entries = [(e.name, _kind(Path(e.path))) for e in sorted(os.scandir(p), key=lambda e: e.name)]
+        mounts = _mounts_below(p)
         for name, k in entries:
+            if p / name in mounts:  # row 1326: mounted there from another place: left, and named as that
+                left += 1
+                if unlisted is not None:
+                    unlisted(OSError(errno.EXDEV, "", str(p / name)))
+                continue
             shape = shaped_match(spec, name, k)
             ok = True if shape is None or not shape.get("second") else _shaped_second_ok(fd, p, name, shape)
             if k == "unreached" or ok is None:
@@ -3514,6 +3528,54 @@ def _walk_fd(hold: tuple[Path, tuple[int, int], int | None] | None) -> int | Non
 _DIR_FLAGS = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_CLOEXEC", 0)
 
 
+def _mounts_below(base: Path) -> frozenset[Path]:
+    """Row 1326: every mount point below the folder ``base``, spelled from ``base``: a folder or a file attached there from another
+    place, on the same disk (a bind mount, which no device number shows) or another. From the system's mount table; empty where there is none
+    (macOS and Windows have no same-disk mount: there the device number, or the junction, tells). Never raises."""
+    from src.safety.uninstall import _mount_points
+
+    try:
+        real = Path(os.path.realpath(base))
+        return frozenset(base / m.relative_to(real) for m in map(Path, _mount_points()) if m != real and m.is_relative_to(real))
+    except (OSError, ValueError):
+        return frozenset()
+
+
+def answerable(value):
+    """``value`` (an erase's report) with every name in it as text a JSON answer can carry: a byte that is no UTF-8 (a lone
+    surrogate here) is written as an escape. Without it one such name made a completed wipe answer 500."""
+    if isinstance(value, str):
+        return value.encode("utf-8", "backslashreplace").decode("utf-8")
+    if isinstance(value, dict):
+        return {answerable(k): answerable(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [answerable(v) for v in value]
+    return value
+
+
+def _mount_unseen(dfd: int, top: Path) -> bool:
+    """Row 1326: a mount is at or below ``top`` and the system does not say which mount an open folder is on, so a removal through
+    folder handles could not tell it: nothing of ``top`` is then removed (its files went in the walk before)."""
+    return _mount_id(dfd) is None and any(m == top or top in m.parents for m in _mounts_below(top.parent))
+
+
+def _mount_id(fd: int) -> str | None:
+    """Row 1326: the id of the mount the open folder ``fd`` was reached through (Linux), or None where the system does not say."""
+    try:
+        with open(f"/proc/self/fdinfo/{fd}", encoding="ascii", errors="replace") as f:
+            return next((ln.split(":", 1)[1].strip() for ln in f if ln.startswith("mnt_id:")), None)
+    except (OSError, ValueError):
+        return None
+
+
+def _rmtree_by_path(top: Path, *, top_may_be_mounted: bool = False) -> None:
+    """``shutil.rmtree`` for a platform without folder handles, which never enters a mount (row 1326): with one at or below ``top``
+    nothing is removed here (the walk before it already took the app's files), and the folder is said as not removed."""
+    if _mounts_below(top) or not top_may_be_mounted and top in _mounts_below(top.parent):
+        return
+    shutil.rmtree(top, ignore_errors=True)
+
+
 def _open_below(base_fd: int, parts: tuple[str, ...]) -> tuple[int | None, OSError | None]:
     """Row 387: the folder ``parts`` below the held data folder, opened one name at a time from its handle with ``O_NOFOLLOW |
     O_DIRECTORY`` (a link or a junction is never entered, a folder swapped for one is refused). ``(handle, None)``, the caller closes
@@ -3521,6 +3583,7 @@ def _open_below(base_fd: int, parts: tuple[str, ...]) -> tuple[int | None, OSErr
     cur = base_fd
     try:
         dev = os.fstat(base_fd).st_dev
+        mount = _mount_id(base_fd)
         for part in parts:
             nxt = os.open(part, _DIR_FLAGS, dir_fd=cur)
             if cur != base_fd:
@@ -3529,6 +3592,11 @@ def _open_below(base_fd: int, parts: tuple[str, ...]) -> tuple[int | None, OSErr
             if os.fstat(cur).st_dev != dev:
                 # security read (row 387): a drive mounted on a folder below is never entered, the folder is named as not checked
                 raise OSError(errno.EXDEV, "")
+            now = _mount_id(cur) if mount is not None else None
+            if mount is not None and now != mount:
+                # row 1326: another folder of the same disk mounted there (no other device number); with no answer this once, "could
+                # not check", never said to be a mount
+                raise OSError(errno.EXDEV if now is not None else errno.EIO, "")
         return (os.dup(cur) if cur == base_fd else cur), None
     except OSError as exc:  # EMFILE included: the folder is named as not checked, the erase goes on (security read, row 387)
         if cur != base_fd:
@@ -3541,14 +3609,17 @@ def _close_quietly(fd: int) -> None:
         os.close(fd)
 
 
-def _fd_folder(fd: int, top: Path, parts: tuple[str, ...], stack: list, skips: set[Path], unreached):
+def _fd_folder(fd: int, top: Path, parts: tuple[str, ...], stack: list, skips: set[Path], unreached, mounted=None):
     """Row 387: one folder of :func:`_fd_files`, listed through its handle ``fd``: its sub-folders go on ``stack`` (a link never
-    does), its other entries are yielded with where they are. An entry that cannot be looked at goes to ``unreached`` (R798)."""
+    does), its other entries are yielded with where they are. An entry that cannot be looked at goes to ``unreached`` (R798). One
+    that ``mounted`` takes (row 1326: a mount point) is neither entered nor yielded."""
     for name in sorted(os.listdir(fd)):
         p = top / name
         kind = _kind(p, unreached, _At(fd, name))
         if kind in ("absent", "unreached") or p in skips:
             continue  # R806: a foreign keys entry that is a link to a file, or a file, is left too
+        if mounted is not None and mounted(p):
+            continue
         if kind == "dir":
             stack.append((*parts, name))
             continue
@@ -3559,6 +3630,7 @@ def _fd_files(base_fd: int, base: Path, start: tuple[str, ...], skips: set[Path]
     """Row 387: :func:`_files_under` for one root, walked from the data folder's handle held from the probe: every folder is reached
     by name from that handle and listed through its own, so a drive (or a folder of it) swapped while the walk runs is never
     reached by its path. The handle yielded with a file is valid until the walk moves on."""
+    mounted = _mount_filter(base, onerror)
     stack: list[tuple[str, ...]] = [start]
     while stack:
         parts = stack.pop()
@@ -3568,11 +3640,26 @@ def _fd_files(base_fd: int, base: Path, start: tuple[str, ...], skips: set[Path]
             onerror(OSError(getattr(err, "errno", None) or errno.EIO, "", str(top)))  # the folder by its path, never a handle number
             continue
         try:
-            yield from _fd_folder(fd, top, parts, stack, skips, unreached)
+            yield from _fd_folder(fd, top, parts, stack, skips, unreached, mounted)
         except OSError as exc:
             onerror(OSError(exc.errno, "", str(top)))
         finally:
             _close_quietly(fd)
+
+
+def _mount_filter(base: Path, onerror):
+    """Row 1326: a test of whether an entry below ``base`` is a mount point or in one, which hands each mount point to ``onerror`` (``EXDEV``) so that
+    it is named as left alone. A mounted FILE is known by this only: it has no folder to open."""
+    mounts = _mounts_below(base)
+
+    def mounted(p: Path) -> bool:
+        at = next((m for m in mounts if m == p or m in p.parents), None)
+        if at is None:
+            return False
+        onerror(OSError(errno.EXDEV, "", str(at)))
+        return True
+
+    return mounted
 
 
 def _files_under(roots: list[Path], base: Path, onerror, skip: Path | set[Path] | None = None, unreached=None,
@@ -3586,7 +3673,10 @@ def _files_under(roots: list[Path], base: Path, onerror, skip: Path | set[Path] 
     if base_fd is not None:
         yield from _fd_roots(roots, base, base_fd, skips, onerror, unreached)
         return
+    mounted = _mount_filter(base, onerror)
     for root in roots:
+        if root != base and mounted(root):
+            continue
         if root != base:
             kind = _kind(root, unreached)
             if kind == "unreached":
@@ -3604,9 +3694,9 @@ def _files_under(roots: list[Path], base: Path, onerror, skip: Path | set[Path] 
         if shape is not None and _second_ok_path(root, shape) is not True:
             continue  # row 378 (R837): no longer only what its rule allows: not walked, counted as left at the end
         for top, dirs, names in os.walk(root, onerror=onerror):
-            dirs[:] = [d for d in dirs if Path(top, d) not in skips and _kind(Path(top, d), unreached) == "dir"]
+            dirs[:] = [d for d in dirs if Path(top, d) not in skips and _kind(Path(top, d), unreached) == "dir" and not mounted(Path(top, d))]
             for name in names:
-                if Path(top, name) in skips:
+                if Path(top, name) in skips or mounted(Path(top, name)):
                     continue  # R806: a foreign keys entry that is a link to a file, or a file, is left too
                 yield Path(top, name), None
 
@@ -3614,8 +3704,9 @@ def _files_under(roots: list[Path], base: Path, onerror, skip: Path | set[Path] 
 def _fd_roots(roots: list[Path], base: Path, base_fd: int, skips: set[Path], onerror, unreached):
     """Row 387: :func:`_files_under` by handle. A root is the data folder itself or one of its top-level entries (:func:`_erase_roots`),
     looked at by name through the data folder's handle; a root that is not a folder is yielded as itself."""
+    mounted = _mount_filter(base, onerror)
     for root in roots:
-        if root in skips:
+        if root in skips or root != base and mounted(root):
             continue
         if root == base:
             yield from _fd_files(base_fd, base, (), skips, onerror, unreached)
@@ -3730,7 +3821,9 @@ def _remove_shaped(roots: list[Path], base: Path, dfd: int | None) -> None:
                 with contextlib.suppress(OSError):
                     root.unlink()
             elif kind == "dir" and _shape_now(root, kind) is not None and (shape is None or _second_ok_path(root, shape) is True):
-                shutil.rmtree(root, ignore_errors=True)
+                _rmtree_by_path(root)
+            continue
+        if _mount_unseen(dfd, root):
             continue
         parent, _err = _open_below(dfd, (root.parent.name,))
         if parent is None:
@@ -3755,6 +3848,8 @@ def _remove_app_folders(roots: list[Path], dfd: int | None = None, *, files: boo
     (row 387: the data folder's handle held from the probe), each is looked at and removed by name through that handle. With
     ``files``, any other entry goes too (the whole folder's removal, as ``shutil.rmtree`` would take it)."""
     for root in roots:
+        if dfd is not None and _mount_unseen(dfd, root):
+            continue
         at = _At(dfd, root.name) if dfd is not None else None
         kind = _kind(root, None, at) if at is not None else _kind(root)
         if kind == "link" or files and kind in ("file", "other"):
@@ -3765,7 +3860,7 @@ def _remove_app_folders(roots: list[Path], dfd: int | None = None, *, files: boo
                     os.unlink(at.name, dir_fd=at.dfd)
         elif kind == "dir":
             if at is None:
-                shutil.rmtree(root, ignore_errors=True)
+                _rmtree_by_path(root)
             else:
                 _rmtree_at(at.dfd, at.name)
 
@@ -3838,7 +3933,7 @@ def _remove_base(base: Path, dfd: int | None) -> bool:
     mid-erase is emptied through its handle and never said to be removed; security read, row 387)."""
     if dfd is None:
         with contextlib.suppress(OSError):
-            shutil.rmtree(base, ignore_errors=True)
+            _rmtree_by_path(base, top_may_be_mounted=True)
         return not _present(base)
     if _kind(base) == "link" and _same_folder(base, dfd):
         return False  # the data folder is a link to the held folder: left, as rmtree left it
@@ -4746,11 +4841,15 @@ def _quick_crypto_erase(*, data_dir: Path | None, generation: int, missed: list[
     # app's own entries of a shared folder, steps 5b and 6). Any one of them makes the result "may be incomplete": the files in it
     # were never checked, so nothing here is called destroyed.
     unlisted_folders: list[str] = []
+    mounts_left: list[str] = []
 
     def _unlisted(failed_listing) -> None:  # a folder a walk cannot list is named (its path only), never skipped in silence
         if isinstance(failed_listing, FileNotFoundError):
             return  # gone between the listing of its parent and its own: nothing in it to check
         name = str(getattr(failed_listing, "filename", None) or "an unlistable folder")
+        if getattr(failed_listing, "errno", None) == errno.EXDEV:
+            mounts_left.append(name)  # row 1326: a mount below the data folder, not entered on purpose: said as that alone
+            return
         overwrite_failures.append(name)
         unlisted_folders.append(name)
 
@@ -5366,10 +5465,10 @@ def _quick_crypto_erase(*, data_dir: Path | None, generation: int, missed: list[
     # next start would wait for a drive that was erased on purpose, and the watchdog would
     # read the folder vanishing below as a disconnection.
     with contextlib.suppress(Exception):
-        from src.safety.data_volume import configured_folder, forget_volume_id
+        from src.safety.data_volume import configured_folder, forget_volume_id, recorded_elsewhere
 
         chosen = configured_folder()
-        if not _off_drive() and chosen is not None and chosen.resolve() == base.resolve():
+        if not _off_drive() and chosen is not None and chosen.resolve() == base.resolve() and not recorded_elsewhere(base):
             forget_volume_id()  # R809: a drive that was not there keeps its id: its data still exists
             drive_forgotten = drive == "ok"  # R812 (b): never restored; said if the drive is then lost
     roots = [] if _off_drive() else _erase_roots(base, app_only=app_only, unlisted=_unlisted, unreached=_unreached, dfd=walk_fd)  # listed again: a file the app wrote since 5b is the app's too
@@ -5509,6 +5608,12 @@ def _quick_crypto_erase(*, data_dir: Path | None, generation: int, missed: list[
         overwrite_failures.append(str(base / CORPUS_DIR))  # never clean: the count says how many, the folder is named in this report
     overwrite_failures[:] = list(dict.fromkeys(overwrite_failures))  # a file failing in two steps is named once
     unlisted_folders[:] = list(dict.fromkeys(unlisted_folders))  # 5b and 6 walk the same folders
+    # the keys and corpus folders go by the app's own names even when mounted, so no walk names a mount there: named here
+    by_name = [] if off_now else sorted(str(m) for m in _mounts_below(base) if m.relative_to(base).parts[0] in ("keys", CORPUS_DIR))
+    mounts_left[:] = dict.fromkeys([*mounts_left, *by_name])
+    if mounts_left:
+        _LOG.error("CRYPTO-ERASE: did not remove %d folder(s) or file(s) mounted inside the data folder from another place; the erase "
+                   "may be incomplete", len(mounts_left))
     # The log names no path whole (R734/R736): each is written as its role, and one that cannot be read as such is withheld.
     if unlisted_folders:
         _LOG.error(
@@ -5570,6 +5675,7 @@ def _quick_crypto_erase(*, data_dir: Path | None, generation: int, missed: list[
         + (_LINKED_WRITTEN_SENTENCE.format(n=link_counts["written"]) + " " if link_counts["written"] else "")
         + (_SHAPED_LEFT_SENTENCE.format(folders=", ".join(f for f, v in shaped_left.items() if v["left"]), n=shaped_items) + " "
            if shaped_items else "")
+        + (_MOUNTS_LEFT_SENTENCE.format(n=len(mounts_left)) + " " if mounts_left else "")
         + (_NOT_REMOVED_SENTENCE + " " if kept_foreign and left["not_removed"] else ""),
     ]
     if _open_names_stay() and not off_now and not drive_lost and not drive_absent and not folder_moved:
@@ -5658,6 +5764,9 @@ def _quick_crypto_erase(*, data_dir: Path | None, generation: int, missed: list[
         "keys_left_names": [n.removeprefix("keys/") for n in keys_left],
         # R798: a count, the paths stay in overwrite_failures (this report, never a log); any one makes the result not clean.
         "unlisted_folders": len(unlisted_folders),
+        # Row 1326: what is mounted inside the data folder from another place, not removed and named here (never in a log); any one
+        # makes the result not clean.
+        "mounts_left": mounts_left,
         # R797 (c), row 332: the files a whole rewrite stopped short on (disk reserve, error), as bytes done of bytes known; each
         # is in overwrite_failures too, and any one makes the result "may be incomplete".
         "partially_overwritten": shorts["partially_overwritten"],
@@ -5680,7 +5789,7 @@ def _quick_crypto_erase(*, data_dir: Path | None, generation: int, missed: list[
         + (_LIMIT_NOTE_UNLISTED + ("" if guaranteed is True else " " + _plain_sentence(guaranteed)) if unlisted_folders
            # R828 (2): with the record left, the clean guarantee is never said beside "key material may remain"; row 378: nor beside
            # "the erase of the data folder is not complete" or a sign-in token that may remain
-           else _DEFENCE_TAIL.lstrip() if (record_state == "left" or shaped_items or hf_token_left or link_counts["left"]
+           else _DEFENCE_TAIL.lstrip() if (record_state == "left" or shaped_items or mounts_left or hf_token_left or link_counts["left"]
                                            or (audit_logs is not None and (audit_logs["left"] or audit_logs["removed_not_overwritten"]))
                                            or link_counts["refused"] or link_counts["keys"] or any(shorts.values()))
            and guaranteed is True

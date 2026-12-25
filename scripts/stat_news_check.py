@@ -44,7 +44,6 @@ stop the run before anything is sent, because a protected-mode install must neve
 from __future__ import annotations
 
 import argparse
-import io
 import json
 import re
 import sys
@@ -208,13 +207,14 @@ def distinct_dates(text: str) -> int:
 
 def feed_entries(body: str) -> int | None:
     """Entries of an RSS/Atom body, or None when it is not a feed."""
-    import feedparser
+    from src.ingest.feed_reader import read_feed
 
-    # Row 1328: the parser takes the body as an in-memory stream.
-    parsed = feedparser.parse(io.BytesIO(body.encode("utf-8")))
-    if not getattr(parsed, "version", ""):
+    parsed = read_feed(body, titles=True)
+    if parsed.not_read == "start":
+        raise RuntimeError("the feed reader could not be started on this computer")  # not the feed's doing
+    if not parsed.version:
         return None
-    return sum(1 for e in parsed.entries if e.get("title") and e.get("link"))
+    return sum(1 for e in parsed.entries if e["title"] and e["link"])
 
 
 def shape(body: str, final_url: str, home_site: str) -> dict[str, Any]:

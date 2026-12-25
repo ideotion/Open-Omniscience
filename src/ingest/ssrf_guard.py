@@ -47,7 +47,8 @@ WHAT IS AND IS NOT COVERED — stated rather than implied:
   * A proxied fetch whose proxy endpoint is an IP LITERAL (``socks5://127.0.0.1:9050``
     — the documented shape) is covered the same way, with that exact
     ``(address, port)`` pair allowlisted: our socket goes to the proxy and
-    nowhere else. Under a LOCAL-resolving ``socks5``/``socks4`` scheme PySocks'
+    nowhere else. (No configured proxy is used under that spelling, row 1327:
+    :func:`names_at_proxy`.) Under a LOCAL-resolving ``socks5``/``socks4`` scheme PySocks'
     own destination lookup meets the resolution check too — read out of the
     installed library rather than assumed: ``socksocket._write_SOCKS5_address``
     (PySocks 1.7.1) takes its non-``rdns`` branch through
@@ -60,12 +61,12 @@ WHAT IS AND IS NOT COVERED — stated rather than implied:
   * A proxied fetch whose proxy endpoint is a HOSTNAME stands the check DOWN for
     that request. Allowlisting it would mean resolving it here, inside a socket
     hook, on every fetch; refusing to guess is better than a guard that can
-    break a working configuration. ``_guard_target``'s own policy is unchanged
-    there, so such a deployment is exactly as protected as it was before.
+    break a working configuration. What is judged there is the text of the
+    host alone (:func:`refuse_local_through_proxy`), as for every proxied fetch.
   * A REMOTE-resolving proxy (``socks5h``/``socks4a``) never resolves the
     destination in this process at all — the exit does — so there is no local
-    answer to validate and nothing here to cover. That is the same reason
-    ``_guard_target`` skips its hostname branch under those schemes.
+    answer to validate and nothing here to cover. What is judged instead is the
+    text of the host (:func:`refuse_local_through_proxy`).
   * An address that is publicly routable but internal to the operator's own
     network perimeter is out of reach of any address-shape rule, here or in
     ``_guard_target``.
@@ -263,6 +264,54 @@ def _proxy_endpoints(proxies: object) -> tuple[frozenset[tuple[str, int]], str]:
             port = _DEFAULT_PROXY_PORTS.get((parts.scheme or "").lower(), 0)
         allowed.add((str(ip), int(port)))
     return frozenset(allowed), ""
+
+
+#: The SOCKS spellings that ask THIS computer to look a site's name up, and the ones that leave it to the proxy.
+_NAMES_AT_THE_PROXY = {"socks5": "socks5h", "socks4": "socks4a"}
+
+
+def names_at_proxy(proxy_url: str) -> str:
+    """``proxy_url`` spelled so that the proxy looks every name up (row 1327): ``socks5://`` as ``socks5h://`` and ``socks4://`` as
+    ``socks4a://``, whatever the case, everything after the scheme untouched. Any other address is returned as it is: over an
+    http(s) proxy a name already goes to the proxy. PURE, no I/O."""
+    scheme, sep, rest = proxy_url.partition("://")
+    better = _NAMES_AT_THE_PROXY.get(scheme.strip().lower())
+    return f"{better}{sep}{rest}" if sep and better else proxy_url
+
+
+#: Names that never belong to a public site: RFC 6761 (``localhost``), RFC 6762 (``local``), RFC 8375 (``home.arpa``), ICANN's
+#: reserved ``internal``, the ``localdomain`` names of a machine's own hosts file, the endings home and office networks use that are
+#: not public top-level domains (RFC 6762 appendix G), and the one name a common home router answers to (``box`` itself is public).
+_LOCAL_SUFFIXES = ("localhost", "local", "localdomain", "localdomain4", "localdomain6", "internal", "home.arpa", "lan", "home", "corp",
+                   "intranet", "private", "fritz.box")
+_HOST_NAME_RE = re.compile(r"[a-z0-9_-]{1,63}(?:\.[a-z0-9_-]{1,63})+")
+
+
+def refuse_local_through_proxy(host: str) -> None:
+    """Refuse a host that a proxied request may not name, WITHOUT looking anything up (row 1327).
+
+    A name the proxy resolves is never seen here as an address, so what can be judged is the text: a non-public address
+    (:func:`is_blocked_ip`), an address in a legacy numeric spelling (``127.1``, ``2130706433``), a local-only name
+    (``localhost``, ``*.local``, a name with no dot) and text that is not a host name. The text is judged as ``requests`` will
+    send it: a non-ASCII host is IDNA-encoded first, since that can turn full-width digits into an address."""
+    text = host.strip("[]")
+    if not text.isascii():
+        try:
+            import idna
+
+            text = idna.encode(text, uts46=True).decode("ascii")
+        except UnicodeError:  # idna.IDNAError is one: requests refuses the same name before it sends anything
+            raise BlockedConnectTarget("refusing a host name that cannot be encoded") from None
+    ip = _as_canonical_ip(text)
+    if ip is not None:
+        if is_blocked_ip(ip):
+            raise BlockedConnectTarget("refusing to fetch a non-public address")
+        return
+    if _legacy_numeric(text):
+        raise BlockedConnectTarget("refusing to fetch an address in a legacy numeric spelling")
+    name = text.lower().removesuffix(".")
+    if any(name == s or name.endswith("." + s) for s in _LOCAL_SUFFIXES) or not _HOST_NAME_RE.fullmatch(name):
+        raise BlockedConnectTarget("refusing to fetch a name that is not a public site's name")
 
 
 @contextmanager

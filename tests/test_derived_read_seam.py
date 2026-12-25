@@ -282,6 +282,7 @@ _RAW_CEILING: dict[str, int] = {
     "src/api/signals.py": 1,
     "src/backup/country_codes.py": 1,
     "src/backup/import_queue.py": 1,
+    "src/analytics/mention_places.py": 2,  # the fill's UPDATE of country and city, and the check that names its index (a view takes no hint)
     "src/backup/merge.py": 22,
     # Row 1084: the opt-in import into a library part reads the BACKUP's keyword_mentions (inc.) to copy them into the part (a writer
     # of a new file), and names the table in its list of copied tables; never a read of this library's mentions.
