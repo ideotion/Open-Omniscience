@@ -36,6 +36,7 @@ from __future__ import annotations
 import contextlib
 import contextvars
 import errno
+import functools
 import itertools
 import logging
 import os
@@ -49,7 +50,7 @@ import threading
 import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 from src.monitoring.secret_scrub import log_failure
 from src.utils.interrupts import kept
@@ -624,6 +625,78 @@ def _masked(paths: list[str], root: Path | None = None) -> list[str]:
         return ["(path withheld)"] * len(paths)
 
 
+#: Row 1613: how long the erase waits for the first answer of the drive behind the ``corpus`` link, and then for its next progress.
+_BEHIND_ANSWER_S = 2.0
+_BEHIND_STALL_S = 10.0
+
+
+class _GivenUp(Exception):  # noqa: N818 - the erase went on without this helper
+    """Row 1613: raised in a helper the erase no longer waits for, before it touches anything more. Never an ``OSError``: no step takes
+    it for a file that could not be written."""
+
+
+class _Behind:
+    """Row 1613: what a helper working behind the ``corpus`` link and the erase waiting for it share."""
+
+    def __init__(self) -> None:
+        self.lock = threading.Lock()
+        self.limit = _BEHIND_ANSWER_S
+        self.last = time.monotonic()
+        self.given_up = False
+
+
+_BEHIND: contextvars.ContextVar[_Behind | None] = contextvars.ContextVar("_BEHIND", default=None)
+
+
+def _moving() -> bool:
+    """Row 1613: said by a helper before each thing it does behind the link: it is getting on, and still waited for. Raises
+    :class:`_GivenUp` when it is not. False, and nothing done, in every other thread."""
+    behind = _BEHIND.get()
+    if behind is None:
+        return False
+    with behind.lock:
+        if behind.given_up:
+            raise _GivenUp
+        behind.last = time.monotonic()
+        behind.limit = _BEHIND_STALL_S
+    return True
+
+
+def _behind_link(job: Callable[[], Any]) -> tuple[bool, Any]:
+    """Row 1613: ``job()``, which reads and writes behind the ``corpus`` link, on a thread of its own, and ``(True, its result)``; or
+    ``(False, None)`` when the drive gave no answer within :data:`_BEHIND_ANSWER_S`, or made no progress for :data:`_BEHIND_STALL_S`
+    (a rewrite that gets on is never cut), or the job failed. A call that hangs cannot be cut short from outside, so the thread is left
+    behind; it does nothing more, should the drive answer later (:func:`_moving`)."""
+    behind = _Behind()
+    got: list[Any] = []
+
+    def _run() -> None:
+        _BEHIND.set(behind)  # in this thread's own copy of the context
+        try:
+            got.append(job())
+        except _GivenUp:
+            return
+        except Exception as exc:  # noqa: BLE001 - never raises into the erase: said as not reached
+            log_failure(_LOG, "could not finish behind the corpus link", exc, level=logging.WARNING)
+
+    helper = threading.Thread(target=contextvars.copy_context().run, args=(_run,), name="erase-behind-link", daemon=True)
+    try:
+        behind.last = time.monotonic()
+        helper.start()
+    except RuntimeError:  # no thread to be had: not looked at
+        return False, None
+    while True:
+        with behind.lock:
+            wait = behind.last + behind.limit - time.monotonic()
+        helper.join(max(wait, 0.0))
+        if not helper.is_alive():
+            return bool(got), got[0] if got else None
+        with behind.lock:
+            if time.monotonic() - behind.last >= behind.limit:
+                behind.given_up = True
+                return False, None
+
+
 class _NotThePinned(Exception):  # noqa: N818 - a refusal, not an error
     """Row 602 (R895): the file :func:`_overwrite` opened is not the one ``pin`` names (another file was put at its name since the
     verdict). Not an ``OSError``, so it reaches the caller, which decides what the store is said to be."""
@@ -826,6 +899,8 @@ def _rewrite_fd(fd: int, *, zeros: bool = False, capped: bool = True, limit: int
             os.lseek(fd, start, os.SEEK_SET)
             pos = start
             while True:
+                if _moving():
+                    os.fsync(fd)  # row 1613: chunk by chunk, so that a slow drive is seen to get on
                 if pos >= end:
                     break
                 if deadline is not None and time.monotonic() >= deadline:
@@ -1891,6 +1966,7 @@ def _forget_held(taken: dict[int, int]) -> None:
         if not kept:
             _HELD.pop(g, None)
             _WHOLE_HEADS.pop(g, None)
+            _LINKED_HELD.pop(g, None)
             _HELD_SHORT.pop(g, None)
             _HELD_SHORT_SAID.pop(g, None)
 
@@ -2638,7 +2714,10 @@ def _corpus_open(base: Path, generation: int, named_by: list[bytes] | None = Non
         out["state"] = "unreached"
         return out
     if _kind(folder) == "link":
-        return _corpus_behind_link(folder, generation, list(records or ()))  # row 1532
+        # Row 1532; row 1613: nothing there is looked at now. The drive it leads to may not answer, and the library's first page and the
+        # keys do not wait for it: :func:`_linked_corpus` looks once they are gone.
+        out.update(state="linked", foreign=1, linked=True, raws=list(records or ()))
+        return out
     if not stat.S_ISDIR(st.st_mode):
         out.update(state="foreign", foreign=1)  # a file at the name: never written, left
         return out
@@ -2776,12 +2855,12 @@ def _corpus_open(base: Path, generation: int, named_by: list[bytes] | None = Non
 
 
 def _corpus_behind_link(folder: Path, generation: int, raws: list[bytes]) -> dict:
-    """Row 1532 (R1199), in the key-material pass: ``<data>/corpus`` is a link (a Windows junction to another drive: the app opens its
+    """Row 1532 (R1199), run by :func:`_linked_corpus`: ``<data>/corpus`` is a link (a Windows junction to another drive: the app opens its
     library parts through one). The link is kept and so is everything in the folder it leads to, except the files that are this
     library's POSITIVELY: a part ``seg-<n>.db`` that one of the at-rest records (``raws``, read before any write) names by its own
     identity and MAC, and, beside such a part only, its log, journal and index, and the files its rewrite or its recovery leaves by
     their exact names. The folder is listed, never walked. Each file is opened by its real path, never through a link, judged and
-    written through that one descriptor: page 1 here, before the record goes; the rest as any part's (:func:`_corpus_logs`,
+    written through that one descriptor: page 1 here (the records are gone by then, their bytes are ``raws``); the rest as any part's (:func:`_corpus_logs`,
     :func:`_corpus_settle`). A file with a part's name that no record names is never opened to write: counted as ``left``. Anything
     else there is not counted: it is not the data folder's. The link is one foreign item, so the data folder is kept with it, and the
     report names it (``mounts_left``) and is never a clean one. A target that cannot be listed is ``unreached``. Never raises."""
@@ -2791,6 +2870,7 @@ def _corpus_behind_link(folder: Path, generation: int, raws: list[bytes]) -> dic
         if not stat.S_ISDIR(os.stat(target).st_mode):
             return out  # a link to a file: no part is there
         names = sorted(os.listdir(target))
+        _moving()  # row 1613: the drive answered
     except (OSError, ValueError):
         out["state"] = "unreached"  # a drive that is away, or not readable: the parts may be there
         return out
@@ -2823,6 +2903,40 @@ def _corpus_behind_link(folder: Path, generation: int, raws: list[bytes]) -> dic
     return out
 
 
+def _linked_corpus(folder: Path, sweep: dict) -> dict:
+    """Row 1613, once the keys and the passphrase are gone: the look behind the ``corpus`` link that :func:`_corpus_open` put off, the
+    first pages and the logs there (row 1532), on a helper the erase waits for only while the drive gets on (:func:`_behind_link`). The
+    sweep with what it found, or :func:`_linked_unreached`."""
+    generation = sweep["generation"]
+
+    def _look() -> dict:
+        found = _corpus_behind_link(folder, generation, sweep["raws"])
+        _corpus_logs(found)
+        return found
+
+    done, found = _behind_link(_look)
+    return found if done else _linked_unreached(sweep)
+
+
+def _linked_unreached(sweep: dict) -> dict:
+    """Row 1613: the ``corpus`` link's drive did not answer, or stopped answering: the folder is said as not reached, whatever was done
+    there before, and no later step of this erase, nor its late pass, asks about a file there."""
+    generation = sweep["generation"]
+    behind = _LINKED_HELD.pop(generation, set())
+    if behind:
+        _HELD[generation] = [e for e in _HELD.get(generation, []) if e[0] not in behind]  # a new list: the helper has the old one
+        _WHOLE_HEADS.get(generation, set()).difference_update(behind)
+    _RETRY_LINKED.pop(generation, None)
+    return {"state": "unreached", "dfd": None, "files": [], "foreign": 1, "left": 0, "generation": generation, "linked": True}
+
+
+def _hold_linked(generation: int, entry: tuple[int, str, int]) -> None:
+    """A descriptor on a file behind the ``corpus`` link, kept with this wipe's own and known as one of those (row 1613)."""
+    _moving()  # before it is kept: the erase may have gone on while this file was opened or judged
+    _LINKED_HELD.setdefault(generation, set()).add(entry[0])
+    _HELD.setdefault(generation, []).append(entry)
+
+
 def _linked_take(path: Path, out: dict, kind: str, seg: str, raws: list[bytes] | None, *, extra: bool = False) -> bool:
     """Row 1532: one file behind the ``corpus`` link, opened no-follow, and written (its first page, or a log index's head in zeros)
     only when it is a regular file that a record in ``raws`` names (a part), or, with ``raws`` None (a file beside a named part), that
@@ -2830,6 +2944,7 @@ def _linked_take(path: Path, out: dict, kind: str, seg: str, raws: list[bytes] |
     counted ``left``."""
     from src.database.at_rest_state import SEGMENT_PREFIX
 
+    _moving()
     try:
         if _kind(path) != "file":  # Windows has no O_NOFOLLOW: a link or a junction at the name is never opened
             raise OSError(errno.ELOOP, "not a plain file")
@@ -2856,7 +2971,7 @@ def _linked_take(path: Path, out: dict, kind: str, seg: str, raws: list[bytes] |
     if fs is None or not ours:
         _note_link(fs, refused=True)  # R840: a no-op for a file with one name
         if posix and fs is not None and stat.S_ISREG(fs.st_mode):
-            _HELD.setdefault(generation, []).append((fd, "park", 0))
+            _hold_linked(generation, (fd, "park", 0))
         else:
             os.close(fd)
         out["left"] += 1
@@ -2865,7 +2980,7 @@ def _linked_take(path: Path, out: dict, kind: str, seg: str, raws: list[bytes] |
         _note_link(fs, keyed=True)
     zeros = extra and path.name.endswith("-shm")
     if posix:
-        _HELD.setdefault(generation, []).append((fd, "shm_whole" if zeros else kind, fs.st_size + _HELD_GROWTH))
+        _hold_linked(generation, (fd, "shm_whole" if zeros else kind, fs.st_size + _HELD_GROWTH))
     head_ok = kind == "whole" or _linked_first_page(fd, fs.st_size, zeros=kind == "shm")
     rel = f"{RECOVERY_DIR}/{path.name}" if path.parent.name == RECOVERY_DIR and _RECOVERY_RE.match(path.name) else path.name
     f = {"name": path.name, "rel": rel, "seg": seg if not extra else f"beside:{seg}", "fd": fd, "kind": kind, "ident": ident,
@@ -2877,7 +2992,9 @@ def _linked_take(path: Path, out: dict, kind: str, seg: str, raws: list[bytes] |
 
 
 def _linked_first_page(fd: int, size: int, *, zeros: bool = False) -> bool:
-    """The first page through a kept descriptor, random or in zeros, then synced; whether all of it was written. Never raises."""
+    """The first page through a kept descriptor, random or in zeros, then synced; whether all of it was written. Never raises, but for
+    :class:`_GivenUp`."""
+    _moving()
     try:
         n = min(size, _SQLCIPHER_PAGE1)
         ok = _write_at(fd, bytes(n) if zeros else os.urandom(n), 0) == n if n else True
@@ -2890,10 +3007,14 @@ def _linked_first_page(fd: int, size: int, *, zeros: bool = False) -> bool:
 #: Row 1532 (Windows): per erase, the files behind the ``corpus`` link whose names a handle kept: ``(path, identity, kind)``.
 _RETRY_LINKED: dict[int, list[tuple[Path, tuple[int, int, int | None], str]]] = {}
 
+#: Row 1613: per erase, which of its kept descriptors (:data:`_HELD`) are on files behind the ``corpus`` link.
+_LINKED_HELD: dict[int, set[int]] = {}
+
 
 def _linked_unlink(f: dict, generation: int) -> bool:
     """Row 1532: the name of one file behind the ``corpus`` link, while it still holds the file judged. On Windows its descriptor is
     closed first, and a name another handle still keeps is recorded for :func:`retry_names_left`."""
+    _moving()
     born = _retry_ident(f["path"])
     if not f.get("closed"):
         f["closed"] = True
@@ -2908,7 +3029,14 @@ def _linked_unlink(f: dict, generation: int) -> bool:
 def _retry_linked(generation: int) -> None:
     """Row 1532 (Windows), once the pool is closed: a recorded file's first page (or its whole log) written once more, for what the
     pool wrote since, then its name removed; only while the name holds the very file recorded. Never raises."""
-    for path, ident, kind in _RETRY_LINKED.pop(generation, []):
+    left = _RETRY_LINKED.pop(generation, [])
+    if left:
+        _behind_link(lambda: _retry_linked_now(left))  # row 1613: a drive that stopped answering since is not waited for
+
+
+def _retry_linked_now(left: list[tuple[Path, tuple[int, int, int | None], str]]) -> None:
+    for path, ident, kind in left:
+        _moving()
         with contextlib.suppress(OSError, _NotThePinned):
             if not _open_names_stay() or _kind(path) != "file" or _retry_ident(path) != ident:
                 continue
@@ -5414,6 +5542,11 @@ def _quick_crypto_erase(*, data_dir: Path | None, generation: int, missed: list[
         except Exception as exc:  # noqa: BLE001 - an erase must never be blocked by bookkeeping
             log_failure(_LOG, "could not close the columnar serves after the key was cleared", exc, level=logging.WARNING)
 
+    # Row 1613: only now what is behind a ``corpus`` link, on a drive that may not answer. The library parts there lose their first pages
+    # and their logs after the keys, not before.
+    if corpus_sweep.get("linked"):
+        corpus_sweep = _linked_unreached(corpus_sweep) if _off_drive() else _linked_corpus(base / CORPUS_DIR, corpus_sweep)
+
     # 5a) Copies of an app database kept beside it under the app's own names (row 29): a retained pre-restore-<ts>.db snapshot,
     #    a repair's salvage and damaged copies, an encryption's in-progress copy. An encrypted one carries its database's salt in
     #    its first page, so its head goes now and it is unlinked, and step 6 never rewrites a corpus-sized body whole (hours).
@@ -5547,7 +5680,10 @@ def _quick_crypto_erase(*, data_dir: Path | None, generation: int, missed: list[
 
     # R826: each segment settled now, after 5b: with evidence its page 1 was enough; without, its whole file is rewritten here.
     if not _off_drive():
-        _corpus_settle(corpus_sweep, record_raws)
+        if not corpus_sweep.get("linked"):
+            _corpus_settle(corpus_sweep, record_raws)
+        elif corpus_sweep["files"] and not _behind_link(functools.partial(_corpus_settle, corpus_sweep, record_raws))[0]:
+            corpus_sweep = _linked_unreached(corpus_sweep)  # row 1613
     for f in corpus_sweep.get("files", []):
         if f.get("path") is not None and not f.get("closed"):
             f["closed"] = True
@@ -5556,6 +5692,8 @@ def _quick_crypto_erase(*, data_dir: Path | None, generation: int, missed: list[
     for f in corpus_sweep.get("files", []):
         if f["kind"] != "head" or f.get("state") not in ("partially_overwritten", "not_overwritten"):
             continue
+        if f.get("path") is not None:
+            continue  # behind the link, where no step goes by path; its real path is never asked for (row 1613)
         _keep_name(base / CORPUS_DIR / f.get("rel", f["name"]))
     if corpus_sweep.get("recovery_dfd") is not None:
         with contextlib.suppress(OSError):
