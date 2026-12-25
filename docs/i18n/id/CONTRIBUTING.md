@@ -171,7 +171,7 @@ Perangkat lunak ini masih muda dan masih dalam pembuktian, sehingga tetap berada
 
 ```
 0.0.x  pre-alpha    the first, un-public pre-alpha iterations (0.0.4 .. 0.0.9).
-0.x    alpha        ← we are here (0.7.0). Public, working, honestly-labelled — open
+0.x    alpha        ← we are here (0.7.1). Public, working, honestly-labelled — open
                      to feedback, but not yet consolidated (each cycle is still an
                      "honest about every limit, not finished" release, per the README
                      header — see it for the current cycle's exact status).
@@ -200,7 +200,7 @@ di depan dihilangkan agar ringkas:
 | `0.09` | `0.0.9` |
 | `0.1`  | `0.1.0` |  (branch siklus `0.09` diganti namanya `0.09 → 0.1` saat peralihan ke alfa)
 | `0.2`  | `0.2.0` |  (branch siklus `0.1` diganti namanya `0.1 → 0.2` saat peralihan ke 0.2)
-| `main` | `0.2.0` → `0.3.0` → `0.4.0` → `0.5.0` → `0.6.0` → `0.7.0` |  (branch siklus `0.2` diganti namanya `0.2 → main` pada 2026-07-15 — branch bawaan kini secara permanen adalah `main`, dan nama branch serta versi tidak saling bergantung; `v0.2.0` diberi tag setelah validasi skala dengan korpus nyata, `v0.3.0` menutup siklus terukur-dan-terverifikasi, `v0.4.0` menutup siklus sumber hidup, `v0.5.0` menutup siklus meja penyelidik, `0.6.0` siklus pemilu dan iklim (yang tag `v0.6.0`-nya dipasang oleh pengelola pada `a5dd03dd1` di jalur rilisnya), dan `main` kini berisi `0.7.0`, rilis makalah medis dan hukum subnasional, yang tag `v0.7.0`-nya dipasang oleh pengelola)
+| `main` | `0.2.0` → `0.3.0` → `0.4.0` → `0.5.0` → `0.6.0` → `0.7.0` → `0.7.1` |  (branch siklus `0.2` diganti namanya `0.2 → main` pada 2026-07-15 — branch bawaan kini secara permanen adalah `main`, dan nama branch serta versi tidak saling bergantung; `v0.2.0` diberi tag setelah validasi skala dengan korpus nyata, `v0.3.0` menutup siklus terukur-dan-terverifikasi, `v0.4.0` menutup siklus sumber hidup, `v0.5.0` menutup siklus meja penyelidik, `0.6.0` siklus pemilu dan iklim (yang tag `v0.6.0`-nya dipasang oleh pengelola pada `a5dd03dd1` di jalur rilisnya), dan `main` kini berisi `0.7.0`, rilis makalah medis dan hukum subnasional, yang tag `v0.7.0`-nya dipasang oleh pengelola)
 
 Jadi "lapisan intelijen `0.06`" berarti "pekerjaan yang dirilis di `0.0.6`". Ketika Anda membaca
 singkatan siklus seperti `0.05` di dokumentasi, bacalah sebagai `0.0.5`. PR masuk ke `main`,

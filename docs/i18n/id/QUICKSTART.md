@@ -2,8 +2,8 @@
 
 # Mulai cepat — menjalankan aplikasi
 
-Inilah **inti yang dapat dipercaya** (aplikasi ini masih **alfa** dan jujur mengakuinya — `0.7.0`, siklus
-`0.7` makalah-medis-dan-hukum-subnasional, versi ditetapkan pada 2026-12-19; tag terakhir adalah `v0.5.0` (2026-11-02) sampai pengelola memberi tag `v0.6.0` dan `v0.7.0`; aplikasi yang sedang berjalan menampilkan versi
+Inilah **inti yang dapat dipercaya** (aplikasi ini masih **alfa** dan jujur mengakuinya — `0.7.1`, siklus
+`0.7` makalah-medis-dan-hukum-subnasional, versi ditetapkan pada 2026-12-25; tag terakhir adalah `v0.5.0` (2026-11-02) sampai pengelola memberi tag `v0.6.0` dan `v0.7.0`; aplikasi yang sedang berjalan menampilkan versi
 persisnya): tambahkan sumber → kumpulkan secara etis → simpan beserta asal-usulnya →
 pencarian teks lengkap Boolean → ekspor. Lokal lebih dulu, hanya loopback, tanpa akun.
 
