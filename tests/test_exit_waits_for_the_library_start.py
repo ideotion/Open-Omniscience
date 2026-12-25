@@ -1,4 +1,4 @@
-"""A process that opens the library and ends at once waits for the thread that opens the library parts (follow-up of row 1084).
+"""A process that opens the library and ends at once waits for the start still running in it (follow-up of row 1084).
 
 Without the wait Python shuts down under a thread that is inside SQLite, and the process can crash after its own work was done."""
 
@@ -31,13 +31,16 @@ print("the script ended", flush=True)
 """
 
 
-def _end_right_after_opening(tmp_path: Path, start_takes: str, wait: str) -> list[str]:
+def _run(tmp_path: Path, script: str, *args: str) -> subprocess.CompletedProcess[str]:
     env = dict(os.environ, OO_DATA_DIR=str(tmp_path / "data"), OO_NO_SCHEDULER="1", OO_DB_PLAINTEXT="1", PYTHONPATH=str(_REPO))
     env.pop("DATABASE_URL", None)
-    done = subprocess.run(
-        [sys.executable, "-c", _SCRIPT, start_takes, wait], capture_output=True, text=True, cwd=str(_REPO), env=env, timeout=120
-    )
+    done = subprocess.run([sys.executable, "-c", script, *args], capture_output=True, text=True, cwd=str(_REPO), env=env, timeout=120)
     assert done.returncode == 0, done.stderr[-2000:]
+    return done
+
+
+def _end_right_after_opening(tmp_path: Path, start_takes: str, wait: str) -> list[str]:
+    done = _run(tmp_path, _SCRIPT, start_takes, wait)
     return [line for line in done.stdout.splitlines() if line.startswith("the ")]
 
 
@@ -49,19 +52,49 @@ def test_the_wait_is_bounded(tmp_path):
     assert _end_right_after_opening(tmp_path, "60", "0.2") == ["the script ended"]
 
 
-@pytest.mark.parametrize("ending", [False, True])
-def test_a_start_that_ends_while_the_process_ends_opens_no_parts(monkeypatch, ending):
-    """Python takes no new pool work while it ends, so opening the parts then would only print an error."""
-    import threading
+_WITH_A_PART = """
+import sys, threading, time
+from src.database import segment_open
+class Parts:
+    def __init__(self, *a, **k): self.segments = ()
+    def open_all(self): print("the parts are opened", flush=True)
+    def close(self): pass
+segment_open.SegmentSet = type("SegmentSet", (Parts,), {"wanted": staticmethod(lambda rows: ["a part"])})
+real = segment_open.sweep_abandoned_loads
+def slow(*args, **kwargs):
+    time.sleep(1)
+    real(*args, **kwargs)
+    print("the start ended", flush=True)
+segment_open.sweep_abandoned_loads = slow
+from src.database.session import init_db
+init_db()
+how = sys.argv[1]
+if how == "stays":
+    segment_open.wait_started()
+    time.sleep(0.5)
+elif how == "another thread":
+    threading.Thread(target=time.sleep, args=(3,)).start()
+print("the script ended", flush=True)
+"""
 
+
+@pytest.mark.parametrize(("how", "said"), [
+    ("ends", ["the script ended", "the start ended"]),
+    ("another thread", ["the script ended", "the start ended"]),  # Python joins it before any exit handler runs
+    ("stays", ["the start ended", "the parts are opened", "the script ended"]),
+])
+def test_a_start_that_ends_while_the_process_ends_opens_no_parts(tmp_path, how, said):
+    done = _run(tmp_path, _WITH_A_PART, how)
+    assert [line for line in done.stdout.splitlines() if line.startswith("the ")] == said
+    assert "Traceback" not in done.stderr
+
+
+def test_a_process_forked_by_hand_does_not_wait_for_a_start_it_does_not_have(monkeypatch):
     from src.database import segment_open
 
-    opened = threading.Event()
-
-    class Parts:
-        def open_all(self):
-            opened.set()
-
-    monkeypatch.setattr(segment_open, "_ENDING", ending)
-    segment_open._open_parts_in_background(Parts())
-    assert opened.wait(0.5 if ending else 30) is not ending
+    waited: list[float] = []
+    monkeypatch.setattr(segment_open, "wait_started", waited.append)
+    segment_open._wait_for_the_start_at_exit(os.getpid() + 1)
+    assert waited == []
+    segment_open._wait_for_the_start_at_exit(os.getpid())
+    assert waited == [segment_open.EXIT_WAIT_S]
