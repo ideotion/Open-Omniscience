@@ -5336,8 +5336,9 @@ def _quick_crypto_erase(*, data_dir: Path | None, generation: int, missed: list[
     # to lose either: only its first page would go. Judged here, once the main database's key is gone; deleted below through a kept
     # handle, and its body rewritten at the very end, as the main database's is (:func:`_finish_separate`).
     separate: dict[Path, tuple[tuple, str]] = {}  # the file as pinned, and "plain" or "unknown"
+    library = _real(main_db) if main_db is not None else None  # asked once: every name below is already a real one
     for db in dbs:
-        if main_db is not None and db == _real(main_db) or _under(db, base) and (drive_absent or _off_drive()):
+        if db == library or (drive_absent or _off_drive()) and _under(db, base):
             continue
         store_pin = _pin_file(db)
         if isinstance(store_pin, tuple) and _head_at_verdict(db, store_pin) == "sqlite":
@@ -5469,7 +5470,7 @@ def _quick_crypto_erase(*, data_dir: Path | None, generation: int, missed: list[
                 overwrite_failures.append(str(p))
                 failed_writes.append(str(p))
     for db in dbs:
-        if not by_handle and db not in separate and db != pinned_main and (main_db is None or db != _real(main_db)):
+        if not by_handle and db not in separate and db != library:
             # No handle can be kept here, so the body is looked at now, before the name goes (row 1610, row 617's test).
             store_pin = _pin_file(db)
             if isinstance(store_pin, tuple) and _present(db) and os.lstat(db).st_size > _SQLCIPHER_PAGE1 and not _body_at_verdict(db, store_pin):
@@ -5481,7 +5482,7 @@ def _quick_crypto_erase(*, data_dir: Path | None, generation: int, missed: list[
                              pin=page1_pin if p == pinned_main else None)
             if was_kept is False:
                 missed.append(p.name)
-            elif was_kept and p == db and p != pinned_main and (main_db is None or db != _real(main_db)):
+            elif was_kept and p == db and p != library:
                 head_fds[db] = _HELD[generation][-1][0]
             try:
                 s, overwritten, w = _shred(p, keyed=p == db, head_bytes=_SQLCIPHER_PAGE1, zeros=p != db, unreached=_unreached,
