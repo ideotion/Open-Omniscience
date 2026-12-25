@@ -80,12 +80,12 @@ _PRE_RESTORE = re.compile(own_net.COPY_NAME)
 #: What encrypting a copy in place (:func:`encrypt`) leaves when it is stopped: the encrypted file it was making, or the unencrypted one.
 _COPY_STEP = re.compile(rf"(?P<copy>.+)\.(?P<step>enc|replaced)-{_S}")
 #: The app's own working folders, each holding copies while a snapshot, a backup or a restore runs; a stop leaves one behind.
-FOLDERS: tuple[str, ...] = (".oo-snapshot-", ".oo-backup-", ".restore-", ".merge-probe-")
+FOLDERS: tuple[str, ...] = (".oo-snapshot-", ".oo-backup-", ".restore-", ".merge-probe-", ".bak-build-")
 #: A working folder's WHOLE name. Beside a database that lies elsewhere (a link leads there) the app makes only the snapshot's and
 #: the plain database download's, each with the eight characters ``tempfile`` gives: that folder is the person's own, and any other name in it may be theirs.
 _WORK_NAME = re.compile(r"(?:\.oo-snapshot-|\.oo-backup-|\.restore-|\.merge-probe-|\.bak-build-)[A-Za-z0-9_-]{1,64}")
 _BESIDE_NAME = re.compile(r"\.oo-(?:snapshot|backup)-[a-z0-9_]{8}")
-#: The one a backup makes in its own destination.
+#: The one a backup makes in its own destination too, for what is too large for the data folder's drive.
 DEST_FOLDERS: tuple[str, ...] = (".bak-build-",)
 #: Kinds erased only when the database they are a copy of opens with the passphrase and passes its check.
 _NEEDS_ITS_STORE = frozenset({PRE_ENCRYPT, DAMAGED, PRE_REBUILD, REPLACED, REPAIR_WORK, REBUILD_WORK, COPY_WORK})
@@ -280,6 +280,8 @@ def _all(missed: list[str] | None = None) -> Iterator[_Found]:
                 yield from _work_folder(place, folder, name, missed)
     base = data_dir()
     for place, folder in _destinations(missed):
+        if os.path.realpath(folder) == os.path.realpath(base):
+            continue  # looked in above, as "data"
         for name in _data_names(folder, missed):
             if name.startswith(DEST_FOLDERS):
                 yield from _work_folder(place, folder, name, missed)

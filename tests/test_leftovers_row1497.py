@@ -119,6 +119,19 @@ def test_a_backup_cut_short_in_its_own_folder_is_found(home, tmp_path):
     assert f["place"] == "backup-2" and f["state"] == "plaintext" and f["bytes"] > 0
 
 
+def test_a_backup_s_private_folder_in_the_data_folder_is_listed_once_and_can_be_erased(home, monkeypatch):
+    """An export stages the signing keys and the custody log in the data folder; that folder may also be a remembered destination."""
+    from src.backup.stream_backup import _DESTS_FILE
+
+    work = home / ".bak-build-abc123"
+    _db(work / "custody_log.db")
+    (home / _DESTS_FILE).write_text(json.dumps([str(home)]), encoding="utf-8")
+    monkeypatch.setattr(leftovers, "RECENT_S", 0.0)
+    got = [f for f in leftovers.find()["files"] if f["name"] == work.name]
+    assert [f["place"] for f in got] == ["data"] and got[0]["state"] == "plaintext"
+    assert _erase(got[0])["removed"] is True and not work.exists()
+
+
 def test_an_encrypted_copy_is_not_listed_and_one_that_cannot_be_opened_is(home):
     _db(home / f"pre-encrypt-{STAMP}-open_omniscience.db", KEY)
     _db(home / f"pre-encrypt-{STAMP}-custody_log.db", "another passphrase here")

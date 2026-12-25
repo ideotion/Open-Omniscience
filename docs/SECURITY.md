@@ -398,7 +398,7 @@ Open Omniscience targets a **single local user** on a **Qubes OS Debian AppVM**:
   a passphrase the user chooses at first launch and re-enters at every start. Running a
   **plaintext** store is an explicit opt-out that requires typed confirmation of the risk.
 - **What the passphrase does not cover (row 1390).** The passphrase encrypts the library, its custody log, the log's local anchor
-  book, its source stores and the app's signing keys (row 1497: the last two are done by the encryption, or at the next unlock of a library already
+  book, its source stores and the app's signing keys (row 1497: the anchor book and the signing keys are done by the encryption, or at the next unlock of a library already
   encrypted). Ordinary files beside them in the app's folders are **plain text on the disk**: the reader's annotations, bulletins
   and drafts, the Home briefing (article titles and links), word lists and calendars, some settings files, what Diagnostics
   saved, and logs, reports and working files, which can name sources and articles; downloads are not encrypted either. Only full-disk
@@ -408,7 +408,7 @@ Open Omniscience targets a **single local user** on a **Qubes OS Debian AppVM**:
   encryption keeps on purpose, a restore's `pre-restore-*.db`, what a repair, a rebuild or an unfinished encryption left, an earlier
   copy of a library part, a working folder a cut-short backup, restore or snapshot left, the anchor book (`anchors.db`) and a signing
   key stored in plain form. What a file is comes from its bytes and from the held passphrase, never from its name; one that cannot be
-  read is listed as "could not be read". **Nothing is erased by itself and there is no "erase all"**: each file has its own button and
+  read is listed as "could not be read". **The list erases nothing by itself and there is no "erase all"**: each file has its own button and
   its own question. A copy of a database is erased only after that database opens with the passphrase and passes SQLite's quick check;
   a `pre-restore` copy made since the last import that completed with a clean check is kept; the anchor book and the keys are never
   offered, because the app uses them. An erase overwrites the file, then deletes it, and says so when it could not or did it only in
