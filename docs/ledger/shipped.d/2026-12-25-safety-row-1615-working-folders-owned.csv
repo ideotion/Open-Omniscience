@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-25,safety/erase,row 1615 every working folder name is on the erase's list,built,PR pending,src/safety/data_scope.py;tests/test_working_folders_are_owned_row1615.py,"The names of the app's working folders are one list, used by the erase in a shared data folder; a test reads every temporary name made in src and fails when one the app can make there is not on it."

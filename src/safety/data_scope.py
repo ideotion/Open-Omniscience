@@ -278,10 +278,12 @@ STRIP_RE = r"(?:\.tmp(?:\.\d+\.\d+)?|\.lock|\.damaged|\.part|\.partial|\.unreada
 #: Databases whose ``-wal``, ``-shm`` and ``-journal`` are the app's too (the lane files are added at run time).
 _DB_NAMES = ("open_omniscience.db", "custody_log.db", "anchors.db")
 
+#: The app's working folders, each holding whole copies of a store while something runs (an encryption or an export, a backup, a restore,
+#: a merge check, the two bench tools): a stop leaves one behind. ``leftovers.FOLDERS`` is among them (row 1615, tested).
+_WORK_FOLDERS = (".oo-snapshot-", ".oo-backup-", ".restore-", ".merge-probe-", ".bak-build-", ".oo-unlock-", ".oo-wal-")
 #: Name shapes the app gives its copies and staging: a retained pre-restore snapshot, a pre-encryption copy, a repair's
 #: salvage and damaged copies, a backup or restore staging folder, a reassembling archive part, a free-space scrub file.
-_PREFIXES = ("pre-restore-", "pre-encrypt-", ".encrypt-at-next-start.", ".bak-build-", ".restore-", ".oo-vllm-pip-build", ".oo-backup-", ".oo_scrub_", ".merge-probe-",
-             "oo-osm-reference-run-")
+_PREFIXES = ("pre-restore-", "pre-encrypt-", ".encrypt-at-next-start.", *_WORK_FOLDERS, ".oo-vllm-pip-build", ".oo_scrub_", "oo-osm-reference-run-")
 _INFIXES = (".salvage-", ".damaged-", ".rebuild-", ".pre-rebuild-")
 _SUFFIXES = (".oopart", ".reassembling")
 
@@ -507,7 +509,7 @@ def stores_in(folder: Path) -> list[str] | None:
     names = owned_names(folder)
     if names is None:
         return None
-    found = [n for n in names if (".db" in n or ".duckdb" in n or n.startswith(("pre-restore-", "pre-encrypt-", ".restore-", ".oo-backup-")))]
+    found = [n for n in names if (".db" in n or ".duckdb" in n or n.startswith(("pre-restore-", "pre-encrypt-", *_WORK_FOLDERS)))]
     found += [n for n in names if n in ("at_rest_encryption.json", "custody_pending.jsonl")]
     # the notes, AI runs and bulletins too: they hold what an erase exists to destroy (see COMMON_NAMES)
     for holder in ("keys", "corpus", "annotations", "triage", "bulletin"):
