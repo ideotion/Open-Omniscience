@@ -56,7 +56,7 @@ def test_protected_mode_applies_the_proxy(monkeypatch):
         lambda: SimpleNamespace(is_protected=True, http_proxy="socks5://127.0.0.1:9050"),
     )
     s = guarded_session()
-    assert s.proxies == {"http": "socks5://127.0.0.1:9050", "https": "socks5://127.0.0.1:9050"}
+    assert s.proxies == {"http": "socks5h://127.0.0.1:9050", "https": "socks5h://127.0.0.1:9050"}  # the proxy looks names up
 
 
 def test_transparent_mode_uses_no_proxy(monkeypatch):

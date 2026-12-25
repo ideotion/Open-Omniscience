@@ -7,8 +7,8 @@
 > réalisé sans budget** : ce document **ne sera pas relu ni validé par un professionnel
 > du droit** — il s'agit d'un choix assumé, et non d'une étape simplement différée.
 
-**Version :** 1.0
-**Date d'entrée en vigueur :** 2026-07-16
+**Version :** 1.1
+**Date d'entrée en vigueur :** 2026-12-24
 **Contact :** open-omniscience@ideotion.com
 
 ---
@@ -37,10 +37,36 @@ La conception du Logiciel garantit, **par construction** :
 - **aucune télémétrie**, aucun mouchard, aucun identifiant d'usage ;
 - **démarrage sans aucun appel réseau** ; un **interrupteur réseau (« mode avion »)** dans
   l'interface coupe tout trafic sortant ;
-- les **seules** connexions réseau sont celles que **l'Utilisateur déclenche** pour
-  collecter des sources (via le composant de récupération « éthique »), et, le cas échéant,
-  l'usage **local** d'un modèle d'IA (Ollama) qui **ne sort pas de la machine** ;
+- **aucune connexion avant que l'Utilisateur n'accepte de passer en ligne** (ou, pour
+  installer un modèle d'IA local, ne l'accepte dans la fenêtre prévue) ;
+- l'usage d'un modèle d'IA (Ollama) est **local** et **ne sort pas de la machine** ;
+- **rien n'est envoyé à l'Éditeur** ;
 - le code étant **libre (GPL v3)**, ce comportement est **auditable par quiconque**.
+
+**Ce que le Logiciel contacte une fois que l'Utilisateur a accepté de passer en ligne
+:**
+
+- les **sources que l'Utilisateur a activées**, des sites que le Logiciel examine comme
+  nouvelles sources possibles et, par défaut, des **services publics d'information** :
+  Wikidata, Wikipédia, des éditeurs de statistiques et de données de marché, des
+  calendriers, des alertes de séismes et de catastrophes, et des éditeurs officiels de
+  textes de loi. Ces requêtes demandent des données publiques ; comme toute connexion,
+  elles montrent à chaque service ce qui est demandé et l'adresse IP de l'Utilisateur
+  (ou celle du proxy ou de Tor, s'il en utilise un) ;
+- **certaines fonctions que l'Utilisateur lance ou active envoient davantage** : les
+  identifiants (DOI) des articles médicaux conservés, à Crossref ; un sujet saisi par
+  l'Utilisateur, à DuckDuckGo ; un lieu, arrondi à 0,1 degré, et des dates à
+  Open-Meteo ; des mots-clés, des noms de sources et des identifiants d'éléments à
+  Wikidata ; une empreinte cryptographique à OpenTimestamps ; les identifiants de
+  connexion de l'Utilisateur à son propre serveur de messagerie ; le jeton de connexion
+  Hugging Face enregistré sur la machine, s'il y en a un, à Hugging Face lorsqu'un
+  modèle d'IA est téléchargé depuis ce site. Les autres téléchargements (cartes, climat,
+  articles médicaux, données de conflit, modèles d'IA, mises à jour) demandent des
+  fichiers publics.
+
+La fenêtre de consentement réseau énumère ces sites avant que l'Utilisateur n'accepte ;
+[`SECURITY.md`](../SECURITY.md) en donne la liste complète, avec ce qui déclenche chaque
+connexion.
 
 > *Note de cohérence :* ces affirmations reflètent l'état documenté du Logiciel (voir le
 > `README`, [`../SECURITY.md`](../SECURITY.md) et [`../ETHICS.md`](../ETHICS.md)). Toute

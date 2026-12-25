@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import re
+import subprocess
 from pathlib import Path
 
 _ROOT = Path(__file__).resolve().parent.parent
@@ -91,3 +92,13 @@ def test_every_new_string_is_keyed_in_all_twelve_locales():
         data = json.loads(path.read_text(encoding="utf-8"))
         for k in keys:
             assert data.get(k), f"{path.name} lacks {k!r}"
+
+
+def test_the_standalone_law_reader_draws_a_law_with_two_versions():
+    """Row 1376: the reader page loads the component without app-core.js, so it may use nothing defined there."""
+    proc = subprocess.run(
+        ["node", str(_ROOT / "tests" / "version_reader_standalone_node_test.js")],
+        capture_output=True, text=True, encoding="utf-8", check=False,
+    )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "all checks passed" in proc.stdout

@@ -32,6 +32,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING
 
 from src.database.models import LawDocument, LawRevision, LawRevisionSummary
+from src.law.track import REORDER_ONLY_DIFF, law_reorder_kind
 from src.monitoring.secret_scrub import log_failure
 from src.versioned.compare import Part, compare_parts, part_text, side_by_side
 
@@ -172,6 +173,9 @@ def _revision_rows(db: Session, document_id: int):
             LawRevision.delta_bytes,
             LawRevision.diff_basis,
             (LawRevision.full_text.isnot(None)).label("has_text"),
+            # R1136: a version that only reordered the text (0 byte delta) says so.
+            (LawRevision.diff == REORDER_ONLY_DIFF).label("reordered"),
+            LawRevision.flag_reasons,
         )
         .filter(LawRevision.document_id == document_id)
         .all()
@@ -279,6 +283,9 @@ def reader_payload(db: Session, doc: LawDocument) -> dict:
                 "dating": v.dating,
                 "has_text": bool(r.has_text),
                 "delta_bytes": None if first else r.delta_bytes,
+                # "reordered", "moved" or None (R1136).
+                "reorder": None if first else law_reorder_kind(
+                    r.flag_reasons, REORDER_ONLY_DIFF if r.reordered else None),
                 "local_url": f"/api/law/documents/{doc.id}/view?version={v.revision_id}",
                 "external_url": None,
                 "summary": (

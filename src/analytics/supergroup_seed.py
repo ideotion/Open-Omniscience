@@ -23,6 +23,7 @@ alone (the dispose rule, symmetric: we only un-seed what we seeded).
 from __future__ import annotations
 
 import logging
+from functools import lru_cache
 from pathlib import Path
 
 import yaml
@@ -47,6 +48,28 @@ _RETIRED: dict[str, frozenset[str]] = {
     "Economy & markets": frozenset({"company", "companies", "euros"}),
     "Russia & Ukraine": frozenset({"russian"}),
 }
+
+# Members a shipped super-group had in 0.2.0 and has no longer: a library seeded then still holds them.
+_FORMER_MEMBERS: dict[str, frozenset[str]] = {
+    "Justice & courts": frozenset({"sentence"}),
+    "Intellectual property": frozenset({"copyrighted"}),
+    "Social cohesion": frozenset({"creation"}),
+    "Money & banking": frozenset({"deficiency"}),
+}
+
+
+@lru_cache(maxsize=1)
+def shipped_themes() -> dict[str, frozenset[str]]:
+    """Every theme name the app ships or once shipped, with the members it gave it. A name that is not here, and a member that is not
+    under its name, is the person's own (row 1234: neither goes into a file made to be sent)."""
+    out = dict(_RETIRED)
+    data = (yaml.safe_load(_PATH.read_text("utf-8")) or {}) if _PATH.exists() else {}
+    for g in data.get("supergroups", []):
+        name = str(g.get("name", "")).strip()
+        if name:
+            given = {str(m).strip() for m in [*(g.get("members") or []), *(g.get("rings") or [])]}
+            out[name] = out.get(name, frozenset()) | _FORMER_MEMBERS.get(name, frozenset()) | given
+    return out
 
 
 def _retire_untouched(session) -> int:

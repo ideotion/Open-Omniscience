@@ -34,6 +34,7 @@ from sqlalchemy.orm import Session
 from src.catalog.qualification import STATUS_QUALIFIED
 from src.database.models import FeedFetchState, Source
 from src.ingest import outcome_history
+from src.ingest.pipeline import FEED_STATUS_NOT_READ
 
 DEFAULT_FRESH_WINDOW_HOURS = 24
 _UNTAGGED = "·untagged"
@@ -67,6 +68,8 @@ def _failure_class(status: int | None) -> str:
         return "http_5xx"
     if status == 0:
         return "no_http_status"
+    if status == FEED_STATUS_NOT_READ:
+        return "not_parsed"
     return "other"
 
 
@@ -84,7 +87,7 @@ def _new_bucket() -> dict:
         "total": 0,  # enabled RSS sources carrying this tag
         "reached": 0,  # last check was READ: a 200 or a 304 (R848)
         "failed": 0,  # last check on record FAILED (an HTTP error, or no HTTP status)
-        "failed_by_reason": {"http_4xx": 0, "http_5xx": 0, "no_http_status": 0, "other": 0},
+        "failed_by_reason": {"http_4xx": 0, "http_5xx": 0, "no_http_status": 0, "not_parsed": 0, "other": 0},
         "fresh": 0,  # read within the window (a failed check is never fresh)
         "backed_off": 0,  # currently in de-churn backoff (not a failure)
         "deferred": 0,  # read, but its newest pass deferred entries to the site's Crawl-delay and stored nothing (row 532)
@@ -222,8 +225,9 @@ def tag_coverage(
         "method": (
             "Reach = RSS sources whose last check was read (HTTP 200 or 304) / total, "
             "per tag, from the collector's own fetch records. Failed = the last check "
-            "failed, by reason class (HTTP 4xx, HTTP 5xx, or no HTTP status: a network "
-            "error or a refusal). Not read = no check on record. Fresh = read within "
+            "failed, by reason class (HTTP 4xx, HTTP 5xx, no HTTP status: a network "
+            "error or a refusal, or the feed answered and the app could not read it or "
+            "stopped at its own time, memory or size limit). Not read = no check on record. Fresh = read within "
             "the window above; a failed check is never fresh. Deferred = read, but its newest pass "
             "deferred entries to the site's own Crawl-delay and stored nothing. A source counts under "
             "each of its tags. Counts only, no score. "

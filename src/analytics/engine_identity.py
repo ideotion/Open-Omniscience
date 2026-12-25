@@ -266,6 +266,7 @@ NOT_OUTPUT_AFFECTING: dict[str, str] = {
 NOT_OUTPUT_AFFECTING_FILES: dict[str, str] = {
     "configs/keyword_baseline/": "baseline tags on keyword creation (see baseline.py above)",
     "audit/duckduckgo.log": "the services package's audit log, opened on import",
+    "oo.env": "where the data folder is (src/launch_env.py); it says where a pass writes, never what",
     # An editable install's own packaging records. importlib.metadata walks them when
     # this module asks for the ENGINE_DISTRIBUTIONS' versions; nothing extracts from them.
     "open_omniscience.egg-info/": "package metadata, read by importlib.metadata",

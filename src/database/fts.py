@@ -36,6 +36,7 @@ import re
 import sqlite3
 import threading
 import time
+import unicodedata
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 
@@ -2163,6 +2164,74 @@ def is_exclusions_only(query: str | None) -> bool:
     except SearchQueryError:
         return False
     return parsed.negative_only and not parsed.fields
+
+
+def _index_words(value: str) -> int:
+    """How many words the index reads in ``value``: runs of letters, digits and marks (the tokenizer's categories), so
+    ``climate-change`` is two words, searched as a phrase, as ``"climate change"`` is."""
+    words, inside = 0, False
+    for ch in value:
+        now = unicodedata.category(ch)[0] in "LNM"
+        words += now and not inside
+        inside = now
+    return words
+
+
+def unwidened_parts(query: str | None) -> dict:
+    """Rows 1256/1257: the parts of ``query`` cross-language expansion never widens, and the NEAR distances it names.
+
+    Expansion looks a whole literal up (:func:`_render_term`): a single word, or a quoted phrase as one unit, so a word
+    inside a phrase is not widened on its own; a prefix (``climat*``) and every item of a ``NEAR(...)`` group take only
+    their index forms. ``phrases``, ``prefixes`` and ``near_groups`` name them as typed, so the appendix and the review
+    never say that no word of such a query has forms in other languages. ``field_filters`` names each filter SQL answers
+    (``author:``, ``source:``, ``url:``, ``tag:`` and ``title:=``), whose value is never widened either.
+    ``near_distances`` holds each distance a
+    ``NEAR(..., n)`` names (as rendered: clamped to its bounds), so the appendix never states only the default.
+    A query that does not parse gives empty lists (the scope read refuses it before any record is written)."""
+    out: dict = {"phrases": [], "prefixes": [], "near_groups": [], "field_filters": [], "near_distances": []}
+    try:
+        parsed = parse_query(query, grammar=True)
+    except SearchQueryError:
+        return out
+
+    def add(key: str, value) -> None:
+        if value not in out[key]:
+            out[key].append(value)
+
+    def _shown(value) -> str:
+        # a multi-word item keeps its quotes, so a phrase never reads as separate words (``"a b"*`` is one prefix)
+        return f'"{value}"' if len(str(value).split()) > 1 else str(value)
+
+    for f in parsed.fields:
+        add("field_filters", f"{'-' if f.negated else ''}{f.field}:{'=' if f.mode == 'exact' else ''}{_shown(f.value)}"
+                             f"{'*' if f.mode == 'prefix' else ''}")
+    stack = [parsed.ast]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, _Term):
+            if _index_words(str(node.value)) > 1:
+                add("phrases", str(node.value))
+        elif isinstance(node, _Prefix):
+            add("prefixes", _shown(node.value) + "*")
+        elif isinstance(node, _Near):
+            # a quoted phrase among the items keeps its quotes, so a phrase and a word never read as three words
+            add("near_groups", " ".join(_shown(v) for v in node.items))
+            if node.distance is not None:
+                add("near_distances", max(NEAR_MIN, min(NEAR_MAX, int(node.distance))))
+        elif isinstance(node, FieldFilter) and node.in_index:
+            # a title filter the index answers (``_render_field``): a prefix is never widened; a contains filter is
+            # looked up whole, like a bare word or phrase, so only a multi-word value is a phrase here
+            if node.mode == "prefix":
+                add("prefixes", f"{node.field}:{_shown(node.value)}*")
+            elif _index_words(str(node.value)) > 1:
+                add("phrases", str(node.value))
+        elif isinstance(node, _Or):
+            stack.extend(reversed(node.children))
+        elif isinstance(node, _AndGroup):
+            stack.extend(reversed(node.excludes))
+            stack.extend(reversed(node.includes))
+    out["near_distances"].sort()
+    return out
 
 
 def field_only_where(

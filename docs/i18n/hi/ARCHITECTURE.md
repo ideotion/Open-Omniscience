@@ -428,7 +428,11 @@ layout को निखारना।
   वही envelope HTTP headers के रूप में चलता है (`X-OO-Export-Schema`, `X-OO-App-Version`,
   `X-OO-Generated-At`, `X-OO-Query`)। कॉलम अपना क्रम बनाए रखते हैं, और नया कॉलम केवल अंत में ही
   जोड़ा जाता है: `Fetched From Host` (queue आइटम 61), वह होस्ट जहाँ से पृष्ठ अपने redirects के बाद
-  fetch किया गया, दर्ज न होने पर खाली; JSON निर्यात इसे `fetched_host` के रूप में रखता है।
+  fetch किया गया, दर्ज न होने पर खाली (JSON निर्यात इसे `fetched_host` के रूप में रखता है); फिर
+  `Feed Entry Date (no date of its own)` (पंक्ति 457); फिर `Cap Applied` और `Matches Total`
+  (पंक्ति 1137, R1080: खोज की सीमा या id-समूह की सीमा लागू हुई या नहीं, और मिलानों की सटीक
+  संख्या जब वह गिनी जा सकी; सीमित फ़ाइल का नाम `articles-capped.csv` होता है; दोनों मान
+  `X-OO-Cap-Applied` और `X-OO-Matches-Total` हेडर में भी जाते हैं, पंक्ति 1259, इसलिए बिना किसी पंक्ति वाली फ़ाइल भी इन्हें बताती है)।
 - **Citation graph** (`/api/links/export.graphml`, `.json`): कौन-किसे-उद्धृत-करता-है graph
   (संग्रहीत लेख → बाहरी पंजीकरण-योग्य डोमेन)। **केवल गिनतियाँ — कोई अनुमानित विश्वसनीयता नहीं,
   कोई स्कोर नहीं**; चेतावनी फ़ाइल में ही समाहित है। GraphML Gephi/yEd/NetworkX में खुलता है।

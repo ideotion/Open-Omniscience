@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-24,safety,row 1400: a proxy address is checked at save,shipped,PR #2787,src/safety/proxy_address.py;src/safety/settings.py;src/safety/fetcher.py;src/api/safety.py;src/static/app-backup.js;tests/test_proxy_address.py,"A proxy address with no type, an unknown type, a bad port or that cannot be read is refused at save with a plain reason (x12); a stored one shows it in Settings and is not used."

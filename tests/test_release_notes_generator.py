@@ -772,19 +772,21 @@ def _release_workflow() -> dict:
     return yaml.safe_load(_RELEASE_YML.read_text(encoding="utf-8"))
 
 
-def _release_steps() -> list[dict]:
-    return _release_workflow()["jobs"]["release"]["steps"]
+def _release_steps(job: str | None = None) -> list[dict]:
+    """The steps of one job, or of the three jobs that follow the suite: ``build``, ``notes`` and ``publish``."""
+    jobs = _release_workflow()["jobs"]
+    return [step for name in ([job] if job else ("build", "notes", "publish")) for step in jobs[name]["steps"]]
 
 
 def test_the_workflow_produces_the_notes_with_the_generator():
     """Behaviourally anchored on the step that writes the body: a grep for the script's
     name anywhere in the file would pass against a step that never runs."""
-    runs = [s.get("run", "") for s in _release_steps()]
-    assert any("scripts/release_notes.py" in r for r in runs), (
+    runs = [s.get("run", "") for s in _release_steps("notes")]
+    assert any('python scripts/release_notes.py --tag "${TAG}" -o generated_notes.md\n' in r for r in runs), (
         "release.yml must call the generator where the notes are produced"
     )
-    joined = "\n".join(runs)
-    assert "release_notes.md" in joined
+    joined = "\n".join(s.get("run", "") for s in _release_steps("publish"))
+    assert "compose generated_notes.md > release_notes.md" in joined and "--notes-file release_notes.md" in joined
 
 
 def test_the_v_star_trigger_the_prerelease_rule_and_the_tag_check_are_untouched():
@@ -805,7 +807,9 @@ def test_the_release_job_still_gates_on_the_full_suite():
     """``needs: test`` is what stops a tag publishing attested-broken artifacts (the
     2026-07-02 RC). Adding a notes step must not have loosened it."""
     wf = _release_workflow()
-    assert wf["jobs"]["release"]["needs"] == "test"
+    for job in ("build", "notes"):
+        assert wf["jobs"][job]["needs"] == "test"
+    assert "test" in wf["jobs"]["publish"]["needs"]
     assert "pytest" in wf["jobs"]["test"]["steps"][-1]["run"]
 
 
@@ -815,7 +819,7 @@ def test_the_release_checkout_fetches_enough_history_for_the_previous_tag():
     default checkout is depth 1, so this is the half that makes the refusal never fire
     in CI — belt and braces, deliberately, since the script's refusal is the net."""
     checkout = next(
-        s for s in _release_steps() if "actions/checkout" in (s.get("uses") or "")
+        s for s in _release_steps("notes") if "actions/checkout" in (s.get("uses") or "")
     )
     assert str(checkout.get("with", {}).get("fetch-depth")) == "0"
 

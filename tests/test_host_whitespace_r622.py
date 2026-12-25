@@ -215,7 +215,7 @@ def test_an_unreadable_location_the_session_hands_back_is_refused_in_fixed_words
     with pytest.raises(FetchError) as caught:
         f._guarded_redirect_get(f"http://{PUBLIC}/")
     assert type(caught.value) is FetchFailed
-    assert record_text(caught.value, typed=False).startswith("redirect to a URL that cannot be read: "), caught.value
+    assert record_text(caught.value, typed=False) == f"redirect to a URL that cannot be read, from http://{PUBLIC}/", caught.value
     _not_the_switch(caught.value)
 
 

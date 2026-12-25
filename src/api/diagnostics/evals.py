@@ -20,6 +20,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from src.api.country_wire import CountryWireResponse as JSONResponse
+from src.api.cross_site import refuse_cross_site_get
 from src.database.session import get_db
 from src.monitoring.secret_scrub import http_detail
 
@@ -293,7 +294,7 @@ def search_timing_selftest(download: bool = Query(False)) -> JSONResponse:
     return JSONResponse(log, headers=headers)
 
 
-@router.get("/ir-eval")
+@router.get("/ir-eval", dependencies=[Depends(refuse_cross_site_get)])
 def ir_eval(
     gold_path: str = Query(..., description="server-side path to a JSON gold set"),
     weights_a: str | None = Query(None, description="BM25F (title,body) weights A, e.g. '1,1'"),

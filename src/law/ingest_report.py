@@ -73,7 +73,7 @@ from __future__ import annotations
 from sqlalchemy.orm import Session
 
 from src.database.models import Article, LawDocument, LawRevision
-from src.law.track import COUNTED_DIFF_NOTE, COUNTED_NOTES
+from src.law.track import COUNTED_DIFF_NOTE, COUNTED_NOTES, law_reorder_kind
 from src.monitoring.secret_scrub import record_text
 from src.services.boilerplate import BOILERPLATE_STRIP_VERSION
 
@@ -194,7 +194,8 @@ def law_ingest_report(session: Session) -> dict:
             latest_small_diff = None
             if n_small:
                 newest = (
-                    session.query(LawRevision.delta_bytes, LawRevision.diff, LawRevision.observed_at)
+                    session.query(LawRevision.delta_bytes, LawRevision.diff, LawRevision.observed_at,
+                                  LawRevision.flag_reasons)
                     .filter(LawRevision.document_id == d.id)
                     .filter(small)
                     .order_by(LawRevision.id.desc())
@@ -210,6 +211,9 @@ def law_ingest_report(session: Session) -> dict:
                         "diff_truncated": len(diff_text) > _SMALL_DIFF_EXCERPT_CHARS,
                         # Counted rather than aligned (row 1278): the excerpt lacks the notes.
                         "diff_counted": (newest.diff or "").startswith(COUNTED_DIFF_NOTE),
+                        # R1136: "reordered" (counted, notes only), "moved" (aligned) or None,
+                        # so an empty excerpt never reads as an empty change.
+                        "reorder": law_reorder_kind(newest.flag_reasons, newest.diff),
                     }
             per_document.append(
                 {

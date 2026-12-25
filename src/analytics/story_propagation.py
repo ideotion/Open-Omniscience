@@ -34,9 +34,10 @@ from sqlalchemy import distinct, func
 
 from src.analytics.quarantine_scope import not_counted
 from src.database.derived_views import KeywordMentionRead
-from src.database.models import Keyword, Source
+from src.database.models import Article, Keyword, Source
 from src.database.outlet import OutletMap, outlet_expr, outlets_unhealed
 from src.database.stand_in import not_a_stand_in_article_id
+from src.utils.publish_day import order_note
 
 _LOG = logging.getLogger(__name__)
 
@@ -193,13 +194,17 @@ def find_story_propagation(
                 }
             )
             prev = first
+        firsts = [c["source"] for c in cascade if c["first_seen"] == cascade[0]["first_seen"]]
         items.append(
             {
                 "term": kw_terms[kid],
                 "keyword_id": kid,
                 "distinct_sources": len(per_source),
                 "span_days": span,
-                "first_source": cascade[0]["source"],
+                # The clock here is a day, so sources that share the first day have no order between them: none is named
+                # the first, and all of them are listed.
+                "first_source": cascade[0]["source"] if len(firsts) == 1 else None,
+                "first_sources": firsts,
                 "first_seen": cascade[0]["first_seen"],
                 "last_seen": ordered[-1][1].isoformat(),
                 "cascade": cascade,
@@ -213,6 +218,7 @@ def find_story_propagation(
     for it in items:
         it["article_ids"] = _term_article_ids(session, it["keyword_id"], cutoff, hi, max_articles_per_item)
         it["n_articles"] = len(it["article_ids"])
+        it["order_note"] = _order_note(session, it["article_ids"])
     return {
         "items": items,
         "count": len(items),
@@ -240,6 +246,18 @@ def _term_article_ids(session, kid: int, cutoff, hi, cap: int) -> list[int]:
         .all()
     )
     return sorted(int(r[0]) for r in rows)
+
+
+def _order_note(session, article_ids: list[int]) -> dict | None:
+    """How many of the item's articles have a day but no time, and how many of those days are in the web address."""
+    rows = [
+        (published_at, (url, canonical))
+        for chunk in _chunks(article_ids)
+        for published_at, url, canonical in session.query(Article.published_at, Article.url, Article.canonical_url).filter(
+            Article.id.in_(chunk)
+        )
+    ]
+    return order_note(rows)
 
 
 def _empty(

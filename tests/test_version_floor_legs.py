@@ -104,7 +104,10 @@ def test_a_client_that_leaves_stops_the_backup_stream_on_a_server_older_than_asg
 #: Every file that names ``http.disconnect``, with what it does with one. The registry entry ``starlette-gzip-flush`` names the same files.
 _DISCONNECT_SITES = {
     "src/monitoring/diagnostics_runs.py": "RecordedFileResponse listens to receive() beside the response, for the one disconnect it must record",
+    "src/api/control_lane.py": "row 1337: asker_has_gone listens to receive() for 50 ms before a route that goes online runs, and refuses the request when its page is gone",
+    "src/api/export_slots.py": "row 1337: export_reader listens to receive() while an article export is being made, and gives the export up when its reader is gone",
     "tests/test_backup_download_route.py": "_receive_gone hands the backup response an immediate disconnect and asserts only the cleanup, on both spec versions",
+    "tests/test_controls_never_wait_row1337.py": "row 1337: receive() waits on an event the test sets, then disconnects (not at once), and asserts that export_reader ends the export and frees its slot; no response class is driven. Run on 1.10.0 and on the 1.8.0 wheel",
     "tests/test_diagnostics_runs.py": "the fake server's receive() waits on an event the test sets, then disconnects: not immediate",
     "tests/test_export_slots_row798.py": (
         "row 798, through the whole app and a StreamingResponse subclass: one receive() disconnects after 0.1 s while the zip is "

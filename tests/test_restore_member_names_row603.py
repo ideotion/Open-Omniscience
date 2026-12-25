@@ -87,12 +87,14 @@ def test_c_a_logs_member_cannot_append_to_another_file_of_the_data_folder(tmp_pa
 def test_every_name_the_app_writes_still_restores(tmp_path, live):
     from src.backup.merge import merge_side_files
 
-    members = [(n, "state", b"{}") for n in _STATE_FILES if not n.startswith("calendar_feed")]
+    # The settings files are the exception since row 1487: they stay in the backup (tests/test_import_keeps_settings_row1487.py).
+    calendar = [n for n in _STATE_FILES if n.startswith("calendar_feed")]
+    members = [(n, "state", b"{}") for n in calendar]
     members += [(f"logs/{n}", "logs", b'{"at": 1}\n') for n in _LOG_FILES]
     report = merge_side_files(_stage(tmp_path, members))
-    assert all(report["state"][n]["action"] == "restored" for n, _r, _b in members if _r == "state")
+    assert all(report["state"][n]["action"] == "merged" for n in calendar)
     assert all(report["logs"][n]["appended"] == 1 for n in _LOG_FILES)
-    assert set(_files(live)) == {n for n, r, _b in members if r == "state"} | set(_LOG_FILES)
+    assert set(_files(live)) == set(calendar) | set(_LOG_FILES)
 
 
 @pytest.mark.parametrize("name", ["logs/x/app_errors.jsonl", "logs/app_errors.jsonl.bak", "x/logs/app_errors.jsonl", "app_errors.jsonl"])
@@ -299,9 +301,9 @@ def test_a_merged_log_and_a_refused_one_of_the_same_file_name_keep_their_own_ent
 def test_a_settings_or_log_member_listed_twice_is_merged_once_and_reported_as_it_was(tmp_path, live):
     from src.backup.merge import merge_side_files
 
-    staged = _stage(tmp_path, [("app_settings.json", "state", b"{}"), ("logs/app_errors.jsonl", "logs", b'{"at": 1}\n')])
+    staged = _stage(tmp_path, [("calendar_feed_checks.json", "state", b'{"f": {}}'), ("logs/app_errors.jsonl", "logs", b'{"at": 1}\n')])
     staged.members = staged.members + [dict(m) for m in staged.members]
     report = merge_side_files(staged)
-    assert report["state"]["app_settings.json"]["action"] == "restored"
+    assert report["state"]["calendar_feed_checks.json"]["added"] == 1
     assert report["logs"]["app_errors.jsonl"] == {"appended": 1, "duplicate": 0}
     assert (live / "app_errors.jsonl").read_text("utf-8").count('{"at": 1}') == 1

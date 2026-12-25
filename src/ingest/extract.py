@@ -14,18 +14,24 @@ explicit extraction failure -- it never fabricates a placeholder article.
 
 from __future__ import annotations
 
+import logging
 import os
 import threading
 import traceback
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import trafilatura
 from dateutil import parser as date_parser
 from trafilatura.settings import Document, set_date_params
 
 from src.ingest import lock_stats
+from src.ingest.stated_time import stated_publication
 from src.monitoring.native_inflight import native_call
+from src.monitoring.secret_scrub import log_failure
+from src.utils.publish_day import is_day_only
+
+_LOG = logging.getLogger(__name__)
 
 
 @dataclass
@@ -99,9 +105,9 @@ def extensive_date_search_enabled() -> bool:
 #: tree, so a lock around it makes concurrent use of libxml2 by that extraction impossible, whatever
 #: the fault was. NOT covered: a library that reaches libxml2 on its own, which the walk in
 #: ``tests/test_extract_lock.py`` cannot see. feedparser asks for libxml2's SAX driver first
-#: (``PREFERRED_XML_PARSERS``) and uses it wherever the libxml2 Python bindings import, in every
-#: collector worker and outside this lock: a system or distro Python can have them, a pip venv has
-#: not (OPEN_QUEUE, "THE lxml SIGABRT"). The lock covers the whole call, not only the parse: the
+#: (``PREFERRED_XML_PARSERS``) and uses it wherever the libxml2 Python bindings import (a system or
+#: distro Python can have them, a pip venv has not), but only in the feed reader's own process since
+#: row 1341 (OPEN_QUEUE, "THE lxml SIGABRT"). The lock covers the whole call, not only the parse: the
 #: faulting frame may be where an earlier corruption surfaced. The trees die inside it on a return
 #: (the result holds only text, so they go with the call's last local) and on a raise (the
 #: traceback's frames are cleared and an AttributeError's object dropped before the lock is given
@@ -145,7 +151,7 @@ def extract_article(html: str, *, url: str | None = None) -> ExtractedDoc | None
                 # of them. Never raises, never swallows the body's exception.
                 with native_call("lxml"):
                     try:
-                        return _extract_locked(html, url=url)
+                        doc = _extract_locked(html, url=url)
                     except BaseException as exc:
                         _OUTCOME.value = "raised"
                         _release_frames(exc)
@@ -155,6 +161,27 @@ def extract_article(html: str, *, url: str | None = None) -> ExtractedDoc | None
     finally:
         # After the lock is given up, so the statistic adds nothing to a hold; numbers only, never the URL.
         lock_stats.record(asked=asked, got=got, released=released, html=html, outcome=getattr(_OUTCOME, "value", None))
+    # Outside the lock: plain text, no libxml2.
+    return doc if doc is None else _with_stated_time(doc, html, url)
+
+
+def _with_stated_time(doc: ExtractedDoc, html: str, url: str | None) -> ExtractedDoc:
+    """``doc`` with the publication time the page states about itself, where it states one.
+
+    htmldate returns a date in the ADDRESS before it reads the page, and reads only the day of a JSON-LD date, so the
+    stated time was lost and an address date that is not the publication day won (:mod:`src.ingest.stated_time`, which
+    also says why htmldate's own ``deferred_url_extractor`` is not the fix). A page that states nothing usable keeps the
+    reading it had. A fault in the reading never costs the article."""
+    known = doc.published_at
+    try:
+        stated = stated_publication(html, url=url)
+    except Exception as exc:  # noqa: BLE001 - the date is metadata; the body is already extracted
+        log_failure(_LOG, "reading the page's stated publication time failed", exc, level=logging.WARNING)
+        return doc
+    # A stated day never replaces a time already read for it (in UTC, so up to a day either way).
+    if stated is not None and (stated.has_time or known is None or is_day_only(known) or abs(known.date() - stated.day) > timedelta(days=1)):
+        doc.published_at, doc.published_without_offset = stated.moment, stated.without_offset
+    return doc
 
 
 def _release_frames(exc: BaseException) -> None:

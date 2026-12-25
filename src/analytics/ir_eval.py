@@ -34,8 +34,11 @@ a fixture so a regression in the harness reddens immediately.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import math
+import os
+import stat
 from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -251,6 +254,27 @@ class GoldSetError(ValueError):
     """A gold-set file is malformed (so the harness fails loudly, never silently)."""
 
 
+#: The largest gold set read. A judged set is a few KB to a few hundred KB; the template is under 2 KB.
+MAX_GOLD_SET_BYTES: int = 4 * 1024 * 1024
+
+
+def _read_gold_file(p: Path) -> str:
+    """The file's text: a regular file of at most :data:`MAX_GOLD_SET_BYTES`."""
+    refusal = f"gold set is not a regular file: {p}"
+    if not stat.S_ISREG(p.stat().st_mode):
+        raise GoldSetError(refusal)
+    fd = os.open(p, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0) | getattr(os, "O_CLOEXEC", 0))
+    with os.fdopen(fd, "rb") as fh:
+        if not stat.S_ISREG(os.fstat(fh.fileno()).st_mode):
+            raise GoldSetError(refusal)
+        raw = fh.read(MAX_GOLD_SET_BYTES + 1) or b""
+    if len(raw) > MAX_GOLD_SET_BYTES:
+        raise GoldSetError(f"gold set is larger than {MAX_GOLD_SET_BYTES} bytes: {p}")
+    with contextlib.suppress(UnicodeDecodeError):
+        return raw.decode("utf-8")
+    raise GoldSetError(f"gold set is not UTF-8 text: {p}")  # not chained: the decoder's error carries the file's bytes
+
+
 def load_gold_set(path) -> list[GoldQuery]:
     """Load a human-judged gold set from a JSON file into ``[GoldQuery]``.
 
@@ -265,13 +289,18 @@ def load_gold_set(path) -> list[GoldQuery]:
     relevance 0/1/2 (0 irrelevant · 1 relevant · 2 highly relevant). ``language``/``axis``
     default to ``en``/``topic``. Doc-id keys are normalised to ``str`` so they compare
     equal regardless of how the search returns ids. Raises ``GoldSetError`` (never a silent
-    skip) on a missing file or a structurally invalid entry — a wrong gold set must be loud."""
+    skip) on a missing file or a structurally invalid entry — a wrong gold set must be loud. The
+    file must be a regular one of at most :data:`MAX_GOLD_SET_BYTES`."""
     p = Path(path)
     try:
-        data = json.loads(p.read_text(encoding="utf-8"))
+        data = json.loads(_read_gold_file(p))
+    except GoldSetError:
+        raise
     except FileNotFoundError as exc:
         raise GoldSetError(f"gold set not found: {p}") from exc
-    except json.JSONDecodeError as exc:
+    except OSError as exc:
+        raise GoldSetError(f"gold set could not be read: {p}") from exc
+    except (ValueError, RecursionError) as exc:  # not JSON, or nested too deeply to read
         raise GoldSetError(f"gold set is not valid JSON: {record_text(exc)}") from exc
     if not isinstance(data, dict) or not isinstance(data.get("queries"), list):
         raise GoldSetError("gold set must be an object with a 'queries' list")

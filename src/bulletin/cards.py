@@ -211,6 +211,8 @@ def cards_by_type(
             }
             if c.trigger:
                 row["trigger"] = c.trigger
+            if c.near_identical_method:  # an edition is a record: a later reader must know which method made this card
+                row["near_identical_method"] = c.near_identical_method
             rendered.append(row)
         types.append(
             {

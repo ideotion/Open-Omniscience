@@ -282,9 +282,16 @@ def import_all_feeds(
     the feed the Stop cut and the ones after it are not results and not failures;
     ``skipped_offline`` (present only then) says how many were not answered (R377).
     """
-    from src.ingest import kill_switch_active, kill_switch_engaged_since, kill_switch_epoch
+    from src.ingest import (
+        kill_switch_active,
+        kill_switch_engaged_since,
+        kill_switch_epoch,
+        stopped_by_field,
+    )
     from src.markets.csv_feeds import import_feed
     from src.markets.feed_catalog import feeds_for_category
+
+    run_epoch = kill_switch_epoch()
 
     wanted = {k.strip() for k in keys.split(",") if k.strip()} if keys else None
     todo = [f for f in feeds_for_category(category) if wanted is None or f.key in wanted]
@@ -351,6 +358,7 @@ def import_all_feeds(
     }
     if skipped_offline:
         summary["skipped_offline"] = skipped_offline  # present ONLY when the kill switch caused it (the verify_due_feeds idiom)
+        summary.update(stopped_by_field(run_epoch))  # ... or the fetch mode changed (row 1349)
     # Persist the outcome for the debug bundle (maintainer-ruled 2026-06-10):
     # what every Load/Refresh click actually did, with per-feed verdicts.
     try:

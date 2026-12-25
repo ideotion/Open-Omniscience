@@ -75,7 +75,7 @@ def token_matches(request: Request) -> bool:
     return hmac.compare_digest(given.encode("utf-8", "surrogatepass"), _TOKEN.encode("ascii"))
 
 
-def require_this_page(request: Request) -> None:
-    """A route dependency, so the refusal comes before the body is even validated (403, never a 422 that reads the body)."""
+async def require_this_page(request: Request) -> None:
+    """Async: it reads headers only, and a plain ``def`` would wait for one of the shared request threads in front of a wipe (row 1337). A route dependency, so the refusal comes before the body is even validated (403, never a 422 that reads the body)."""
     if not from_this_page(request):
         raise HTTPException(status_code=403, detail=REFUSED)

@@ -105,8 +105,8 @@ function consentHarness(delays, values) {
     if (d === Infinity) return;   // never answers
     clock.setTimeout(() => (d < 0 ? rej(new Error("read failed")) : res(values[p])), Math.abs(d));
   });
-  const body = "const _NET_CONSENT_READ_MS = " + BUDGET + ";\nlet _netConsentGen = 0;\n"
-    + extract(APP, "_netConsentConfig") + extract(APP, "ensureOnline") + extract(APP, "_ensureOnlineAsk")
+  const body = "const _NET_CONSENT_READ_MS = " + BUDGET + ";\nlet _netConsentGen = 0, _netDisclosedIn = null;\nconst _netDisclosureShown = () => true;\n"
+    + extract(APP, "_netConsentConfig") + extract(APP, "_netDisclose") + extract(APP, "ensureOnline") + extract(APP, "_ensureOnlineAsk")
     + "return ensureOnline;";
   const ensureOnline = new Function("api", "document", "window", "setTimeout", "_renderNetLanes",
     "_paintNetwork", "_postGoOnline", "ooLive", "toast", body)(
@@ -193,9 +193,12 @@ async function m14() {
 
   await check("M-14 the guided-setup finish step: a failed interface read is unread, an empty one is none", async () => {
     const run = async (answer) => {
-      const box = { textContent: "" };
-      const f = new Function("$", "api", "_gwT", "ooLive", extract(APP, "_gwRenderFinish") + "return _gwRenderFinish;")(
-        (id) => (id === "gw-ifaces" ? box : null), answer, (s) => s, (node, render) => { node.textContent = render(); });
+      const box = { textContent: "", style: {} };
+      const f = new Function("$", "api", "document", "window", "setTimeout", "_netConsentConfig", "_renderNetLanes", "ooLive",
+        "const _NET_CONSENT_READ_MS = 2000, _GW_STEPS = ['finish'], _gwIdx = 0; let _netConsentGen = 0, _netDisclosedIn = null;\n"
+        + extract(APP, "_netDisclose") + extract(APP, "_gwRenderFinish") + "return _gwRenderFinish;")(
+        (id) => (id === "guide-wizard" ? { open: true } : null), answer, { getElementById: (id) => (id === "net-consent-ifaces" ? box : null) }, {}, () => 0,
+        async () => ({}), () => {}, (node, render) => { node.textContent = render(); });
       await f();
       return box.textContent;
     };

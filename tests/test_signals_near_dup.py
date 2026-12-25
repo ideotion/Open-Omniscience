@@ -174,8 +174,7 @@ def test_min_shared_stories_above_default_does_not_leak_outside_sources():
     assert actor.shared_stories == 1
     assert actor.documents == ["ab_only_a", "ab_only_b"]
     assert "mixed_c" not in actor.documents
-    assert actor.shared_hosts == ["a.example", "b.example"]
-    assert "c.example" not in actor.shared_hosts
+    assert actor.shared_hosts == []  # each source has its own host, so none is shared
 
 
 # --------------------------------------------------------------------------- #

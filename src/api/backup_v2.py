@@ -162,7 +162,7 @@ def import_reports_download(filename: str, format: str = Query("json")) -> Respo
     return Response(_json.dumps(report, indent=2, default=str), media_type="application/json")
 
 
-@router.get("/import-scan")
+@router.get("/import-scan", dependencies=[Depends(refuse_cross_site_get)])
 def import_scan_endpoint(path: str) -> dict:
     """Classify a folder's importable contents — drives the unified Import checklist.
 
@@ -1078,7 +1078,7 @@ def _is_export_destination(dirname: str) -> bool:
     return False
 
 
-@router.get("/export-summary")
+@router.get("/export-summary", dependencies=[Depends(refuse_cross_site_get)])
 def export_summary_read(folder: str = Query(..., alias="dir")) -> dict:
     """The completion panel's facts for an export folder — READ ONLY (R4; Q208 = a).
 

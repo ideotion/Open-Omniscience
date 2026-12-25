@@ -9,8 +9,10 @@ from __future__ import annotations
 from fastapi import HTTPException, Request
 
 
-def refuse_cross_site_get(request: Request) -> None:
+async def refuse_cross_site_get(request: Request) -> None:
     """403 unless this GET comes from the app's own page or from a caller that is not a browser.
+
+    Async: it reads headers only, and the wipe's page asks for its token through it, which must not wait for a shared request thread (row 1337).
 
     A browser cannot be stopped from sending a GET to a loopback address (an ``<img src>`` or a no-cors ``fetch`` from any page the
     person visits), and the Origin middleware looks only at state-changing methods. The response stays unreadable to that page, so

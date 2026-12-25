@@ -82,6 +82,9 @@ KNOWN_UNCOVERED = {
     # blosc and python-snappy are no dependency at all (the store reads them only if the user installed them); the stdlib codecs'
     # cases (zlib, bz2, lzma, gzip) in the same file run in the full-suite jobs (test and core-only on every PR that is not docs-only and on main; the scheduled portability lanes too)
     "tests/test_decompress_bounded_row1035.py": "blosc+lz4+snappy+zstandard",
+    # row 1181: one check renders the appendix through a CommonMark parser; markdown-it-py is no dependency, so no job installs it.
+    # The same file's parser-free tests (one autolink per row, line ends, code-span fallback) run in every full-suite job.
+    "tests/test_methods_appendix_text_row1181.py": "markdown_it",
 }
 
 _EXTRA_RE = re.compile(r'-e\s+["\']?\.\[([^\]]*)\]')

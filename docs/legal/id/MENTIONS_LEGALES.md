@@ -11,8 +11,8 @@
 > tanpa anggaran**: dokumen ini **tidak akan ditinjau maupun divalidasi oleh profesional
 > hukum** — ini adalah pilihan yang disadari, bukan sekadar tahap yang ditunda.
 
-**Versi:** 1.0
-**Tanggal berlaku:** 2026-07-16
+**Versi:** 1.1
+**Tanggal berlaku:** 2026-12-24
 
 ---
 
@@ -94,8 +94,12 @@ Sesuai dengan desain **"local-first"** Perangkat Lunak:
 - tanpa **akun**, tanpa **pendaftaran**, tanpa **server pusat**;
 - **tanpa telemetri** dan tanpa **pelacakan**; tidak ada data penggunaan yang dikirim ke
   Penerbit;
-- satu-satunya koneksi jaringan adalah yang **dipicu sendiri oleh Pengguna** (pengumpulan
-  sumber), melalui komponen pengambilan "etis" Perangkat Lunak.
+- tidak ada koneksi yang dibuat sebelum **Pengguna setuju untuk online** (atau, untuk
+  memasang model AI lokal, setuju di jendela yang disediakan untuk itu); Perangkat Lunak
+  kemudian menghubungi sumber yang telah diaktifkan Pengguna dan layanan informasi
+  publik yang diuraikan di bagian 2
+  [Kebijakan Privasi](POLITIQUE_DE_CONFIDENTIALITE.md), yang juga menyebutkan apa yang
+  dikirim beberapa fungsi kepada layanan tersebut.
 
 ## 7. Kontak
 

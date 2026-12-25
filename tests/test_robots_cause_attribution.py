@@ -289,7 +289,7 @@ def test_a_robots_failure_is_deferred_and_an_explicit_disallow_is_still_a_reject
 
     assert "robots_disallowed" not in vcf.DEFERRED_REASONS          # the load-bearing exclusion
     for reason in ("robots_refused", "robots_server_error", "robots_unreachable",
-                   "robots_unavailable", "homepage_unreachable",
+                   "robots_unreadable", "robots_unavailable", "homepage_unreachable",
                    "crawl_delay_too_long", "host_timeout"):
         assert reason in vcf.DEFERRED_REASONS, reason
         assert reason in vcf.REASONS, reason                        # and each is a real reason

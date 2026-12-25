@@ -5,6 +5,7 @@ always rewritten whole (R823/R820). Anything in the folder that is not the app's
 and no backup, export or bundle reaches it."""
 from __future__ import annotations
 
+import ast
 import json
 import os
 import re
@@ -215,6 +216,12 @@ def test_no_backup_export_or_bundle_reaches_the_corpus_folder(path):
     if path.name in _CARRIES_SEGMENTS:
         assert not _LISTS_A_FOLDER.search(text), f"{path.name}: {_CARRIES_SEGMENTS[path.name]}"
         return
+    if path.name == "inventory.py":
+        # Row 1331: it reads the headers of the part files, by their exact name, to say whether the library is encrypted; it
+        # carries nothing, and SEGMENT_NAME_RE does not match recovery/.
+        reader = next(ast.get_source_segment(text, n) for n in ast.parse(text).body if getattr(n, "name", "") == "_library_encrypted")
+        assert "SEGMENT_NAME_RE.match(p.name)" in reader
+        text = text.replace(reader, "")
     assert not _REACHES_CORPUS.search(text), path.name
 
 

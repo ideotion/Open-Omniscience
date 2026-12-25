@@ -152,7 +152,7 @@ def test_no_worker_runs_sql_on_the_SELECTION_session():
 
     ``run_scrape_once`` loads the sources in the caller's session and hands the objects
     to the pool. A worker that touched one of their unloaded relationships
-    (``IngestBatch._source_city`` reads ``source.source_metadata``) ran that lazy load on
+    (``store.source_city`` reads ``source.source_metadata``) ran that lazy load on
     the CALLER'S session, from every worker at once: one SQLAlchemy session and one
     database connection shared across threads. It segfaulted the process
     (``test_run_scrape_once_parallel_processes_all_sources`` above crashed 2 times in 30

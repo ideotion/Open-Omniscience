@@ -22,6 +22,7 @@ from sqlalchemy import text
 import src.api.insights as insights_mod
 from src.analytics import queries as q
 from src.analytics import window_note
+from src.api import heavy
 from src.api.heavy import HeavyBusy
 from src.api.main import app
 from src.database.session import get_db
@@ -170,22 +171,27 @@ def test_concurrent_clicks_give_one_read(env, monkeypatch):
     _set_marker(TS, True)
     _drain(monkeypatch, running=False)
     calls: list = []
-    gate = threading.Event()
+    joined = threading.Semaphore(0)
 
     def fake(db, term, **_k):
         calls.append(1)
-        gate.wait(2)
+        until = time.monotonic() + 20
+        for _ in range(2):  # answer only once both other clicks wait on this read: a later one rightly reads again
+            joined.acquire(timeout=max(0.0, until - time.monotonic()))
         return _payload(term, 2)
 
+    def follower_wait() -> float:  # asked by a click that found a read of the same thing running
+        joined.release()
+        return 30.0  # longer than the read above can take, so the first to wait does not give up on the last to arrive
+
+    monkeypatch.setattr(heavy, "_follower_wait_s", follower_wait)
     monkeypatch.setattr(q, "keyword_stats", fake)
     out: list = []
     ts = [threading.Thread(target=lambda: out.append(c.get(STATS + "&read_now=1"))) for _ in range(3)]
     for t in ts:
         t.start()
-    time.sleep(0.5)
-    gate.set()
     for t in ts:
-        t.join(10)
+        t.join(40)
     assert [r.status_code for r in out] == [200, 200, 200]
     assert len(calls) == 1
 

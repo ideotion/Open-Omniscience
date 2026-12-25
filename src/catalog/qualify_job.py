@@ -112,7 +112,7 @@ def run_bulk_qualification(
     Returns an honest summary — ``complete`` is True only when a batch call finds
     NOTHING left to evaluate; a pause/stop names its reason.
     """
-    from src.ingest import kill_switch_active
+    from src.ingest import kill_switch_active, transport_stopped
     from src.scheduler import memguard
 
     if session_factory is None:
@@ -159,6 +159,9 @@ def run_bulk_qualification(
             break
         if kill_switch_active():
             paused_reason = _fixed("airplane mode engaged — progress is saved, start again to resume")
+            break
+        if transport_stopped(fetcher):
+            paused_reason = _fixed("the fetch mode changed or could not be read — progress is saved, start again to resume")
             break
         if memguard.memory_guard.poll():
             paused_reason = _memory_paused(memguard.memory_guard.state().get("reason") or "memory pressure")
@@ -218,6 +221,10 @@ def run_bulk_qualification(
             # R617 (R614): a Stop touched the batch's first trial, still engaged or cleared again, so the pass judged nothing and
             # deferred the batch. Its ``evaluated: 0`` is not an empty backlog: the run pauses as the check at the top does.
             paused_reason = _fixed("airplane mode engaged — progress is saved, start again to resume")
+            break
+
+        if result.get("skipped") == "fetch mode changed":  # row 1349: the same, for a change of the fetch mode
+            paused_reason = _fixed("the fetch mode changed or could not be read — progress is saved, start again to resume")
             break
 
         evaluated = int(result.get("evaluated", 0))

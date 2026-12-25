@@ -16,8 +16,6 @@ consulting the SHARDED member's scheme rather than the now-empty single
 
 from __future__ import annotations
 
-import socket
-
 import pytest
 
 import src.ingest as ingest_mod
@@ -249,17 +247,13 @@ def test_guard_target_remote_resolve_skip_consults_the_sharded_members_scheme(mo
     f._guard_target("public.example")  # must not raise, must not resolve
 
 
-def test_guard_target_still_resolves_locally_under_a_local_resolving_pool(monkeypatch):
-    """The critical verify-at-build negative-space case, ported to pools: a
-    socks5:// (no "h") pool member must NOT skip local resolution."""
-    calls = {"n": 0}
+def test_guard_target_never_resolves_locally_under_a_pool_typed_as_socks5(monkeypatch):
+    """Row 1327: a pool member typed socks5:// is used as socks5h://, so no name is looked up here."""
 
     def fake_getaddrinfo(host, *a, **k):
-        calls["n"] += 1
-        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 0))]
+        raise AssertionError("no name may be looked up here")
 
     monkeypatch.setattr(ingest_mod.socket, "getaddrinfo", fake_getaddrinfo)
-    pool = ["socks5://127.0.0.1:9050", "socks5://127.0.0.1:9051"]  # local-resolving
-    f = EthicalFetcher(min_interval_s=0.0, proxy_pool=pool)
+    f = EthicalFetcher(min_interval_s=0.0, proxy_pool=["socks5://127.0.0.1:9050", "socks5://127.0.0.1:9051"])
+    assert f._proxy_pool == ["socks5h://127.0.0.1:9050", "socks5h://127.0.0.1:9051"]
     f._guard_target("public.example")
-    assert calls["n"] == 1

@@ -49,6 +49,7 @@ from sqlalchemy import func, inspect, select
 from sqlalchemy.orm import Session
 
 from src.api.cross_site import refuse_cross_site_get
+from src.briefing.typed_text import FILES_STILL_NAME
 from src.database.models import Article, FeedFetchState, Source, SourceQualificationAttempt
 from src.database.session import get_db
 
@@ -194,7 +195,8 @@ _VERDICT = re.compile(r"[a-z_]{1,20}")
 #: The whole-set tally lists at most this many classes (about 80 bytes each), so it can never crowd the first zip.
 _TALLY_MAX_CLASSES = 150
 _FEED_STATUS_NOTE = ("last_feed_status: null = the collector never checked this source's feed; 0 = it checked and got "
-                     "no HTTP status (a network error or a refusal); any other number is the HTTP status it saw")
+                     "no HTTP status (a network error or a refusal); -1 = the feed answered and the app could not read it, or "
+                     "stopped at its own time, memory or size limit; any other number is the HTTP status it saw")
 
 
 def _known_via() -> frozenset[str]:
@@ -502,6 +504,7 @@ def build_sample_zip(
             "last_source_id": last,
             "sources_in_this_zip": len(manifest) + len(empty),
             "sources_in_set": total,
+            "still_names": FILES_STILL_NAME,
             "sources": manifest,
             "language_check": _lang_check_tally(manifest),
             "sources_without_article": {

@@ -99,6 +99,9 @@
 
   "{n} bytes changed": "{n} bytes alterados",
   "flagged as large": "assinalado como extenso",
+  "reordered; order not compared": "reordenado; ordem não comparada",
+  "{n} ({flagged} flagged as large, {reordered} with lines only moved or reordered)": "{n} ({flagged} assinalados como extensos, {reordered} com linhas apenas movidas ou reordenadas)",
+  "lines moved; none added or removed": "linhas movidas; nenhuma adicionada ou removida",
   "Which documents changed": "Que documentos mudaram",
   "Law revisions": "Revisões legislativas",
   "Wikipedia revisions": "Revisões da Wikipédia",
@@ -404,5 +407,8 @@
 
   "Among this country's places with metadata (objects kept as 'poi' by the OSM lane), the count carrying each tag. A tag counts when it, or its contact:* twin (contact:website, contact:email, contact:phone), has a non-empty value. The four keys are counted separately and never combined.": "Dos lugares deste país com metadados (objetos mantidos como «poi» pela via OSM), o número que traz cada tag. Uma tag conta quando ela, ou a sua gêmea contact:* (contact:website, contact:email, contact:phone), tem valor não vazio. As quatro chaves são contadas separadamente e nunca combinadas.",
 
-  "A missing tag means OpenStreetMap does not record it, not that the place lacks it. Completeness varies with how actively a region is mapped. The figures describe the extract at its vintage.": "Uma tag ausente significa que o OpenStreetMap não a registra, não que o lugar não a tenha. A completude varia conforme a atividade de mapeamento de uma região. Os números descrevem o extrato na data da sua versão."
+  "A missing tag means OpenStreetMap does not record it, not that the place lacks it. Completeness varies with how actively a region is mapped. The figures describe the extract at its vintage.": "Uma tag ausente significa que o OpenStreetMap não a registra, não que o lugar não a tenha. A completude varia conforme a atividade de mapeamento de uma região. Os números descrevem o extrato na data da sua versão.",
+
+  "Built with the earlier near-identical text method, which could join articles that share only a passage and miss real copies. The text is kept as it was saved: check the sources.": "Feito com o método anterior de texto quase idêntico, que podia unir artigos que compartilham só uma passagem e deixar passar cópias reais. O texto é mantido como foi salvo: verifique as fontes.",
+  "The host it names as shared was one source's own website.": "O host que ele cita como compartilhado era o próprio site de uma das fontes."
 }

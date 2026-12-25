@@ -38,13 +38,15 @@ import re
 import stat
 import threading
 import time
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from src.monitoring import session_claim
 from src.monitoring.secret_scrub import log_failure
 from src.paths import data_dir
-from src.safety.file_lock import atomic_replace
+from src.safety.file_lock import atomic_replace, file_lock
 from src.shared_text import said
 
 _LOG = logging.getLogger(__name__)
@@ -350,8 +352,34 @@ _SESSION_STARTED_MONO: float | None = None
 def _read_state() -> dict[str, Any] | None:
     try:
         return json.loads(_state_path().read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return None
+
+
+def claim_session(host: str, port: int, *, say: Callable[[str], None] | None = None) -> dict[str, Any] | None:
+    """Claim this data folder's session records for the server about to start on ``host``:``port`` (row 1336). Returns the running session that already SERVES that
+    address, and claims nothing then, or ``None``: start. Called first in ``serve``, before anything else is written; ``say`` tells the person
+    that the start is waiting, once. Never raises."""
+    said: list[str] = []
+
+    def say_once(text: str) -> None:
+        if not said and say is not None:
+            said.append(text)
+            say(text)
+
+    try:
+        path = _state_path()
+        until = time.monotonic() + session_claim.PATIENCE_S  # one limit for all the rounds
+        for _ in range(3):  # two starts at the same moment: the one that finds the other's claim goes back to wait for it
+            serving = session_claim.arrive(path, host, port, until=until, say=say_once)
+            if serving is not None:
+                return serving
+            other = session_claim.claim(path, host=host, port=port)
+            if other is None or (other["host"], other["port"]) != (host, port):
+                break
+    except Exception as exc:  # noqa: BLE001 - forensics never blocks a start
+        log_failure(_LOG, "could not claim the session sentinel", exc, level=logging.WARNING)
+    return None
 
 
 def _write_state(state: dict[str, Any]) -> None:
@@ -362,9 +390,17 @@ def _write_state(state: dict[str, Any]) -> None:
     verdict) or left the second nothing to swap (its state was lost, with a warning). ``atomic_replace`` gives each writer its own copy,
     removes it if the swap fails and sweeps a dead process's copies. The last swap wins, as it did. ``fsync=False``: the sentinel is
     rewritten at every lifecycle step, a sync here could block the shutdown path on a wedged device, and the write before this change
-    was not synced either."""
+    was not synced either.
+
+    Written only while the sentinel is this session's (row 1336, :mod:`src.monitoring.session_claim`): never over another running server's, and never by a closing
+    session over the one that started after it."""
+    if session_claim.other_session() is not None:
+        return  # before the lock, whose file is the other server's too
     try:
-        atomic_replace(_state_path(), json.dumps(state, indent=1), fsync=False)
+        path = _state_path()
+        with file_lock(path):  # the look and the swap in one hold, as a claim takes it: a closing session never puts its own end over a claim made in between
+            if session_claim.may_write(_read_state()):
+                atomic_replace(path, json.dumps(state, indent=1), fsync=False)
     except OSError as exc:
         log_failure(_LOG, "could not persist session_state.json", exc, level=logging.WARNING)
 
@@ -406,7 +442,22 @@ def record_session_start() -> dict[str, Any] | None:
     # The size in pages, from the file's own bytes, at the same moment and for the same reason: no connection exists yet.
     _PAGES_AT_BOOT = _EARLY_PAGES if _EARLY_PAGES is not None else pages_state_before_open()
     _EARLY_PAGES = None
-    prev = _read_state()
+    try:
+        prev, ours = session_claim.take(_state_path())
+    except Exception as exc:  # noqa: BLE001 - forensics never blocks a start
+        log_failure(_LOG, "could not claim the session sentinel", exc, level=logging.WARNING)
+        prev, ours = _read_state(), {}
+    other = session_claim.other_session()
+    if other is not None:
+        # Row 1336: a second server on this folder. The records on disk are the running one's: nothing is read from them as "the previous session", nothing written.
+        _PREV_AT_BOOT, _PREV_LOADED = None, True
+        _WAL_AT_BOOT = {"bytes": None, "state": "unreadable", "reason": "other-session"}
+        _SESSION_STARTED_AT, _SESSION_STARTED_MONO = _now(), time.monotonic()
+        _LOG.warning(
+            "another Open Omniscience (process %s) is already running on this data folder. Its session records are left alone, so this one keeps none: "
+            "an unexpected end of this process will not be reported at the next start.", other["pid"],
+        )
+        return None
     if not _PREV_LOADED:
         _PREV_AT_BOOT = prev
         _PREV_LOADED = True
@@ -416,6 +467,8 @@ def record_session_start() -> dict[str, Any] | None:
         "state": "running",
         "started_at": started_at,
         "pid": os.getpid(),
+        # Whose sentinel this is (pid and start time), and where that server answers: what a second start reads (row 1336)
+        **ours,
         # What the PREVIOUS session left on disk, measured before this one could
         # touch it. It describes that session, not this one.
         "wal_at_boot": boot_reading,
@@ -1041,7 +1094,12 @@ def previous_session_report() -> dict[str, Any]:
     out["previous_session_native_libs"] = (prev or {}).get("native_libs") or {"unreadable": "the previous session's sentinel holds no reading"}
     if prev is None:
         out["previous_session"] = "unknown"
-        out["note"] = "no sentinel yet (first boot with forensics, or the file was removed)"
+        other = session_claim.other_session()
+        out["note"] = (
+            "no sentinel yet (first boot with forensics, or the file was removed)"
+            if other is None
+            else f"another Open Omniscience (process {other['pid']}) was already running on this data folder when this one started, and the session records are its own"
+        )
         return _with_answers(out)
     state = str(prev.get("state"))
     out["previous_session"] = {

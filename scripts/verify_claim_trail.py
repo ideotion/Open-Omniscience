@@ -97,6 +97,9 @@ def main(argv: list[str]) -> int:
     for issue in res.get("issues") or []:
         for line in console_wrap(issue, first="PROBLEM         : ", rest=_REST):
             _say(line)
+    for note in res.get("notes") or []:  # what a passing check does not vouch for
+        for line in console_wrap(note, first="NOTE            : ", rest=_REST):
+            _say(line)
     _say(f"VERIFIED        : {ok}")
     # row 1227 (coordinator ruling): the verdict again, last, from the exit code alone: no bundle text is on this line
     _say(result_line(0 if ok else 1, "VERIFIED" if ok else "NOT VERIFIED", label=16))

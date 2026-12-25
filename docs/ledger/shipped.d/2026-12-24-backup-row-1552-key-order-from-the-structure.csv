@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-24,backup,Row 1552: a sound backup is no longer refused for the sizes stored in it,shipped,PR #2807,src/backup/merge.py; tests/test_restore_refusals_rows_1184_1185.py; tests/test_merge_writes_name_main.py,The check that each import table is held in the order of its key reads the table's structure and no longer the plan SQLite would choose from its stored sizes; each import window names that order in its statement

@@ -332,8 +332,11 @@ def _law(db: Session, since: datetime) -> dict[str, Any]:
             func.max(LawDocument.last_checked_at), func.min(LawDocument.last_checked_at)
         ).one()
         # The same rule /api/law/changes lists by: a revision with no byte change is a
-        # re-check, not a change, so the count and the list below it agree.
-        real = LawRevision.delta_bytes != 0
+        # re-check, not a change, unless the text was only reordered (R1136: a change,
+        # flagged), so the count and the list below it agree.
+        from src.law.track import law_change_clause, law_flagged_clause
+
+        real = law_change_clause()
         changes = (
             db.query(func.count(LawRevision.id))
             .filter(real, LawRevision.observed_at >= since)
@@ -342,7 +345,7 @@ def _law(db: Session, since: datetime) -> dict[str, Any]:
         )
         flagged = (
             db.query(func.count(LawRevision.id))
-            .filter(real, LawRevision.observed_at >= since, LawRevision.flagged.is_(True))
+            .filter(real, LawRevision.observed_at >= since, law_flagged_clause())
             .scalar()
             or 0
         )

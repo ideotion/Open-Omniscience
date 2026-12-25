@@ -2094,8 +2094,13 @@ def _write_report_members(
                      "to assess zh/ja/th." if unseg else None),
         }
 
+    from src.briefing.typed_text import (
+        FILES_STILL_NAME,  # here: src.briefing's package imports the analytics
+    )
+
     manifest = {
         "schema": SCHEMA,
+        "still_names": FILES_STILL_NAME,
         "generated_at": generated_at,
         "temporary": True,
         "provenance": "deduced · not a verdict · propose, never auto-apply · EXPORT-ONLY, no writes",

@@ -227,7 +227,7 @@ def test_the_state_endpoint_never_discloses_the_path(drive) -> None:
     from src.api.unlock import allowed_while_locked, data_volume_state
 
     out = data_volume_state()
-    assert set(out) == {"watched", "phase", "seconds_left", "data_folder_scope"}
+    assert set(out) == {"watched", "phase", "seconds_left", "data_folder_scope", "other_data_folder"}
     # R711's notice: a reason code, never the path; R836 S1: the app's own folder names, from the code's own list
     assert set(out["data_folder_scope"]) == {"broad", "reason", "whole_folders"}
     assert str(drive) not in json.dumps(out)

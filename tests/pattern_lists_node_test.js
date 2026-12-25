@@ -72,6 +72,13 @@ for (const def of P.OO_PATTERNS) {
   const ids = P.patternItemIds(item);
   ok(ids.length > 0 && html.includes("Open " + ids.length + " articles"), def.type + ": each item opens its articles");
 }
+{
+  // A13a-15: two sources on the first day have no order, so the line names both and no first.
+  const tied = Object.assign({}, SAMPLES.story_propagation.items[0], {first_source: null, first_sources: ["Wire A", "Wire B"],
+    order_note: {template: "date but no time: {n} of {total}", vars: {n: 2, total: 9}}});
+  const line = P.patternItemText("story_propagation", tied, t, tf);
+  ok(!line.includes("first in ") && line.includes("their order is not known: Wire A, Wire B") && line.endsWith("date but no time: 2 of 9"), line);
+}
 ok(P.patternItemText("source_laundering", SAMPLES.source_laundering.clusters[0], t, tf) === "12 sources (30 articles) cite the same origin: example.org",
    "the R685 example reads exactly as ruled");
 // Headline vs body: the server lists an item when EITHER check passed; the line names the one that did.

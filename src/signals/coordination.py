@@ -14,11 +14,9 @@ This module builds that actor graph from **structural facts only** (FUTURE_DEVEL
 
   * **near-duplicate co-publication** — the *same* story (shared word-shingles, via
     :mod:`near_dup`) appearing across several sources;
-  * **lockstep timing** — those near-identical pieces published within a tight window;
-  * **shared infrastructure** — pieces served from the same host fingerprint.
+  * **lockstep timing** — those near-identical pieces published within a tight window.
 
-It is **high-precision by design** (biased toward *under*-merging — false merges hurt
-the innocent, §6): an actor edge needs near-duplicate text *and* (when timestamps are
+False merges hurt the innocent (§6): an actor edge needs near-duplicate text *and* (when timestamps are
 known) a tight window. It outputs a *proposal with its evidence*; it **never** decides
 that coordination is collusion, and it never scores a source. The human disposes — see
 the user-guided collapse in the source-integrity layer.
@@ -32,13 +30,14 @@ from dataclasses import dataclass, field
 from datetime import datetime
 
 from src.signals.near_dup import near_duplicate_clusters
+from src.utils.publish_day import is_day_only
 
 _CAVEAT = (
     "Coordination here means a *structural* pattern — the same text across several "
-    "sources, close in time and/or sharing infrastructure. It is NOT proof of collusion, "
+    "sources, close in time. It is NOT proof of collusion, "
     "and it never judges the content true or false. Legitimate causes exist: a shared "
     "wire agency, a syndication deal, or independent outlets quoting one primary source. "
-    "Detection is high-precision (biased to under-merge); always read the evidence and "
+    "The overlap is estimated, so a group can be wrong or incomplete; always read the evidence and "
     "treat a proposed actor as a question, not a verdict."
 )
 
@@ -50,7 +49,7 @@ class CoordinationEvent:
     representative: str  # a member document id
     sources: list[str]
     documents: list[str]
-    span_hours: float | None  # max-min publish time across members (None if unknown)
+    span_hours: float | None  # max-min publish time across members (None if unknown, or if an end gives a day without a time)
     avg_similarity: float
 
     def to_dict(self) -> dict:
@@ -70,12 +69,17 @@ class Actor:
     sources: list[str]
     shared_stories: int  # number of coordination events spanning these sources
     documents: list[str]
+    # Hosts that TWO OR MORE member sources serve this content from. Empty for the corpus adapter, whose members are
+    # outlets (one domain each): until 2026-12-24 this was every member's own host, and the card named one as "shared".
     shared_hosts: list[str] = field(default_factory=list)
     median_span_hours: float | None = None
     events: list[CoordinationEvent] = field(default_factory=list)
     # A stable identity for this actor (hash of member set), attached by the corpus
     # adapter so a user's collapse decision can be persisted and re-applied.
     signature: str | None = None
+    # How many of its articles give a day but no time (src/utils/publish_day.py ``order_note``), attached by the same adapter:
+    # their hours are not in ``median_span_hours``.
+    order_note: dict | None = None
 
     def to_dict(self) -> dict:
         return {
@@ -89,6 +93,7 @@ class Actor:
             else round(self.median_span_hours, 2),
             "events": [e.to_dict() for e in self.events],
             "signature": self.signature,
+            "order_note": self.order_note,
         }
 
 
@@ -163,6 +168,10 @@ def detect_coordination(
             span = (max(times) - min(times)).total_seconds() / 3600.0
         if require_timing and span is not None and span > window_hours:
             continue  # near-dup but spread out — not lockstep
+        # The window above still reads a day-only copy at its midnight, as before; but hours between a day and a moment are
+        # not a measurement, so no span is REPORTED when the first or last day holds a copy without a time.
+        if span is not None and any(is_day_only(t) and t.date() in (min(times).date(), max(times).date()) for t in times):
+            span = None
         events.append(
             CoordinationEvent(
                 representative=cluster.representative,
@@ -212,7 +221,11 @@ def detect_coordination(
         comp_sources = sorted(comp)
         comp_events = [ev for ev in events if all(s in comp for s in ev.sources)]
         docs = sorted({d for ev in comp_events for d in ev.documents})
-        hosts = sorted({h for d in docs if (h := by_id[d].get("host"))})
+        served_by: dict[str, set[str]] = {}
+        for doc_id in docs:
+            if (h := by_id[doc_id].get("host")) and by_id[doc_id].get("source"):
+                served_by.setdefault(h, set()).add(by_id[doc_id]["source"])
+        hosts = sorted(h for h, served in served_by.items() if len(served) > 1)
         actors.append(
             Actor(
                 sources=comp_sources,
@@ -227,7 +240,7 @@ def detect_coordination(
 
     return CoordinationResult(
         method=(
-            f"near-duplicate co-publication (Jaccard ≥ {threshold}) across ≥2 sources"
+            f"near-duplicate co-publication (estimated Jaccard ≥ {threshold}) across ≥2 sources"
             + (f" within {window_hours}h" if require_timing else "")
             + f"; sources sharing ≥ {min_shared_stories} story collapsed (union-find)"
         ),
