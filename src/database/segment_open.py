@@ -38,6 +38,7 @@ A segment that fails any step is "segment N unavailable" with a fixed reason cod
 
 from __future__ import annotations
 
+import atexit
 import contextlib
 import importlib
 import logging
@@ -1677,10 +1678,32 @@ def wait_started(timeout: float | None = None) -> bool:
             wait(_STARTS_DONE, _STARTS_LOCK, left)
 
 
+#: How long a process that ends waits for a start still running in it.
+EXIT_WAIT_S = 10.0
+_EXIT_WAIT_ARMED = False
+
+
+def _wait_for_the_start_at_exit() -> None:
+    """A process that opens the library and ends at once (the installer's database step, a script) would shut Python down under the
+    start's thread while it is inside SQLite, and could crash after its own work was done (seen once, on macOS). Bounded: a start that
+    takes longer is left as before."""
+    wait_started(EXIT_WAIT_S)
+
+
+def _arm_exit_wait() -> None:
+    global _EXIT_WAIT_ARMED
+    with _STARTS_LOCK:
+        if _EXIT_WAIT_ARMED:
+            return
+        _EXIT_WAIT_ARMED = True
+    atexit.register(_wait_for_the_start_at_exit)
+
+
 def start_in_background(shared_con_factory: Any = None) -> None:
     """:func:`start_background_open` in its own thread (row 1084), so the unlock request never waits on a sweep. Marked as
     started BEFORE this returns, so a reader or an import that comes after the unlock already sees the start running."""
     global _STARTS
+    _arm_exit_wait()
     with _STARTS_LOCK:
         _STARTS += 1
     try:
