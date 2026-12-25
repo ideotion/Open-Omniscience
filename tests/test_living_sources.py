@@ -68,12 +68,19 @@ def lane(no_lane):
 def corpus():
     """A throwaway main database holding only the four tables the overview reads, so
     every count below is exact rather than a delta over the suite's shared database."""
-    from src.database.models import Base, LawDocument, LawRevision, WikiPage, WikiRevision
+    from src.database.models import (
+        Base,
+        LawDocument,
+        LawRevision,
+        LawTextReturn,
+        WikiPage,
+        WikiRevision,
+    )
 
     engine = app_sqlite_engine(":memory:")
     Base.metadata.create_all(
         engine,
-        tables=[t.__table__ for t in (WikiPage, WikiRevision, LawDocument, LawRevision)],
+        tables=[t.__table__ for t in (WikiPage, WikiRevision, LawDocument, LawRevision, LawTextReturn)],
     )
     session = sessionmaker(bind=engine)()
     try:

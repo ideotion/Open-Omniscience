@@ -157,6 +157,7 @@ function harness(answers, opts) {
     kwLabelHtml: (m) => esc(m.term), _kwTf: (s, v) => OOI18N.tf(s, v), kwSensesAfterHtml: () => "", kwQidHtml: () => "",
     kwLabelParts: () => ({}), growthFallback: () => "", trendRateText: () => "", dashChartSvg: () => "",
     basisChip: (c) => `<span>${esc(t("basis"))}</span>`,
+    ooLawsLeftOutLine: () => "",  // its words: undated_counts_node_test.js
     showTab() {}, _insSubtabsSelect() {},
   };
   const fns = new Function(...Object.keys(env), src)(...Object.values(env));

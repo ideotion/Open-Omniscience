@@ -81,6 +81,11 @@ def test_the_diff_and_its_anchor_run_with_the_write_gate_free(monkeypatch):
         assert track_document(s, fetcher, doc)["status"] == "changed"
         assert s.query(LawRevision).filter_by(document_id=doc.id).count() == 2
 
+        assert set(seen) == {"_diff_anchor", "_diff"}
+        assert all(held is False and free for held, free in seen.values()), seen
+        seen.clear()
+        fetcher.page = _html(_BODY)  # and back to the first text (row 1531): the same comparison, the gate as free
+        assert track_document(s, fetcher, doc)["went_back"] is True
     assert set(seen) == {"_diff_anchor", "_diff"}
     assert all(held is False and free for held, free in seen.values()), seen
     assert write_gate.stats()["grants"] > grants_before  # the revision itself went through the gate

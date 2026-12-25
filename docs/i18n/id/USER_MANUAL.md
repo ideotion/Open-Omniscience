@@ -1556,7 +1556,7 @@ berubah. Tab ini memiliki enam subtab:
   kembali ke lembaran negara resminya. Katalog sumber resmi nyata di seluruh dunia
   (`legislation.gov.uk`, EUR-Lex, Légifrance, govinfo, WIPO Lex, USPTO, EPO, …) disediakan
   secara bawaan.
-  Sumber di katalog itu bukan berarti undang-undang yang diikuti: hanya dokumen dalam daftar yang diikuti, kecuali yang ditandai "tidak dilacak". Layar menyatakan, dari hitungan yang tersimpan, berapa dokumen yang ada dalam daftar (termasuk yang pelacakannya dihentikan) dan untuk yurisdiksi mana. Aplikasi ini belum mengumpulkan semua undang-undang suatu negara.
+  Sumber di katalog itu bukan berarti undang-undang yang diikuti: hanya dokumen dalam daftar yang diikuti, kecuali yang ditandai "tidak dilacak". Layar menyatakan, dari hitungan yang tersimpan, berapa dokumen yang ada dalam daftar (termasuk yang pelacakannya dihentikan) dan untuk yurisdiksi mana. Sejauh ini aplikasi ini hanya dapat mengumpulkan semua undang-undang dari satu negara: undang-undang federal Jerman (lihat di bawah).
   **Lacak perubahan sekarang** mengambil dokumen yang dilacak melalui pengambil
   etis, menyimpan versi dasar lalu **diff** yang jujur dengan tanda perubahan besar; **Perubahan
   hukum yang ditandai** mencantumkannya (yurisdiksi · judul · Δ bita · alasan) dengan diff dan
@@ -3535,7 +3535,7 @@ revisi publik; tidak ada yang diambil sampai pelacakan berjalan.
 
 ## Hukum dunia — pelacakan perubahan untuk undang-undang, lembaran negara & HKI
 
-> **Status:** `0.06` Fase E. Pelacakan perubahan untuk sekumpulan dokumen yang dipilih sudah dirilis; pengumpulan semua undang-undang suatu negara belum dibangun (lihat di bawah).
+> **Status:** `0.06` Fase E. Pelacakan perubahan untuk sekumpulan dokumen yang dipilih sudah dirilis; pengumpulan semua undang-undang suatu negara sejauh ini hanya tersedia untuk satu negara, Jerman (lihat di bawah).
 > Memakai ulang mesin pelacakan perubahan (`src/wiki`) dan mesin bersama `src/signals/`.
 
 Mengikuti sekumpulan **dokumen hukum resmi** yang dipilih — undang-undang, peraturan perundang-undangan, lembaran negara resmi, catatan HKI — dan **melacak bagaimana masing-masing berubah dari waktu ke waktu**. Hukum bersifat publik di
@@ -3563,6 +3563,52 @@ subnasional untuk lima keluarga (negara bagian AS, Länder Jerman, provinsi Kana
 negara bagian India), 130 yurisdiksi, masing-masing dalam salah satu dari empat keadaan: dilacak, terverifikasi tetapi belum dilacak, belum terverifikasi, atau tanpa sumber yang memenuhi syarat; unit tingkat pertama lain dari negara-negara yang sama dilaporkan terpisah. Pada instalasi baru tidak ada yang
 dilacak atau terverifikasi: berkas robots dan lisensi sumber kandidat belum dibaca, dan kandidat
 tidak pernah dihitung sebagai terverifikasi. Bagian ini belum memiliki layar sendiri.
+
+### Menambahkan hukum sendiri, dan negara tempat hukum itu dihitung
+
+**Pemerintah → Hukum → Lacak dokumen melalui URL** menanyakan hukum itu milik siapa. Pilih
+negaranya, atau Uni Eropa atau Internasional untuk hukum yang bukan milik satu negara saja (yang
+demikian tidak dihitung untuk negara mana pun). Pilihan itulah yang dipakai angka cakupan di
+**Sumber hidup → Hukum**: hukum yang tidak menyebutkan negara tidak dihitung untuk negara mana pun.
+Dalam daftar itu, negara yang belum memiliki apa pun yang dilacak punya tautan **tambah undang-undang** yang
+membuka formulir dengan negara sudah terpilih.
+
+Hukum yang ditambahkan sebelum versi 0.8 dapat menampilkan **negara tidak disebutkan**, karena
+formulirnya tidak menanyakan. Gunakan **tentukan negara** di sampingnya dalam daftar hukum yang
+dilacak. Tidak ada yang diunduh, dan tidak ada yang ditebak dari alamatnya. **ubah negara**
+memperbaiki pilihan yang keliru. Hukum bawaan aplikasi mendapat negaranya dari katalog, jadi tidak
+menawarkan keduanya.
+
+Hukum yang dilacak bukan berita: aplikasi tidak memiliki tanggal terbitnya, hanya hari ketika
+aplikasi membacanya. Karena itu teks hukum yang dilacak tidak disertakan dalam kata yang sedang
+tren, garis waktu, peta untuk suatu periode, dan grup yang naik, dan sebuah baris di bawah tampilan
+itu menyebutkan jumlahnya. Teks itu tetap dihitung dalam pencarian dan dalam total sebuah kata.
+
+### Mengumpulkan undang-undang suatu negara dari daftar penerbit
+
+Sebagian penerbit mendaftar semua undang-undangnya dalam satu berkas. **Pemerintah → Hukum → Mengumpulkan undang-undang suatu negara** dapat membaca
+daftar itu, lalu mengumpulkan undang-undang dari sana. Dalam versi ini hanya ada satu penerbit: hukum
+federal Jerman, di `www.gesetze-im-internet.de`.
+
+1. **Baca daftar penerbit** meminta daftar kepada penerbit, dan tidak meminta yang lain. Halaman itu lalu menampilkan
+   berapa undang-undang yang disebut daftar, menurut jenisnya. Daftar tidak menyebutkan jenisnya, jadi
+   aplikasi membacanya dari judul.
+2. Pilih apa yang dikumpulkan: undang-undang dan kitab undang-undang, semua yang ada di daftar, atau
+   hanya yang Anda pilih dengan pencarian di bawahnya. **Mulai mengumpulkan** menyebutkan apa yang akan diminta, dan
+   bertanya dulu kepada Anda.
+3. Sejak itu, setiap putaran pengumpulan membaca paling banyak 25 undang-undang, sampai semua pilihan
+   tersimpan. Setelahnya, tiap undang-undang dibaca lagi kira-kira sebulan sekali dan daftarnya seminggu
+   sekali. Ini hanya terjadi selama aplikasi mengumpulkan dan **Hukum yang dipantau di setiap putaran** aktif di **Pengaturan**. **Berhenti mengumpulkan**
+   menghentikannya dan tetap menyimpan undang-undangnya.
+
+Hitungan selalu menampilkan dua angka: undang-undang yang tersimpan di sini, dan yang didaftar penerbit
+pada hari daftar dibaca. Undang-undang yang tidak dapat dibaca ditampilkan dengan alasannya dan diminta
+lagi sehari kemudian, lalu setelah jeda yang makin lama, paling lama sebulan. Undang-undang yang hilang dari daftar tetap disimpan, dan halaman tidak menyatakan
+bahwa itu dicabut.
+
+Pembaca aplikasi ini diuji pada salinan berkas penerbit ini, belum pernah pada situs aslinya. Sampai Anda
+membaca undang-undang pertama, anggap ini belum teruji. Pustaka yang dipulihkan dari cadangan di komputer lain tidak
+mengumpulkan apa pun sampai Anda mulai mengumpulkan di sana.
 
 ### Cara kerja pelacakan (memakai ulang mesin Wikipedia)
 
@@ -3653,6 +3699,8 @@ analitik kata kunci bekerja atasnya seperti pada sumber lainnya.
 | `GET /api/law/documents` | dokumen yang dilacak (opsional `?jurisdiction=`) |
 | `GET /api/law/documents/{id}` | satu dokumen beserta riwayat perubahannya (diff) |
 | `GET /api/law/changes` | perubahan hukum terbaru (yang ditandai), terbaru lebih dulu |
+| `PUT /api/law/documents/{id}/country` | menyatakan dari negara mana hukum yang Anda tambahkan (tidak ada yang diunduh) |
+| `/api/law/collections` | mengumpulkan undang-undang suatu negara: `GET` yang terdaftar dan tersimpan; `POST /{key}/list` (membaca daftar) dan `/{key}/start` (keduanya memerlukan `consent: true`), `/{key}/stop`, `/{key}/pick`; `GET /{key}/entries` mencari di daftar |
 | `POST /api/law/track` | ambil semua dokumen yang dipantau sekarang (pengambil etis) |
 | `POST /api/law/seed` | isi (ulang) katalog seluruh dunia + daftarkan dokumen |
 

@@ -558,6 +558,7 @@ def _windowed(
 ) -> tuple[dict[int, int], int] | None:
     """The serve behind :func:`windowed_counts` and :func:`windowed_kept_counts`: ``(kept, groups)`` or ``None``."""
     from src.database.maintenance import StatementTimeout, deadline_expired
+    from src.database.query import ReadBudgetExceeded
 
     if deadline is not None and time.monotonic() >= deadline:
         return None  # trending's own budget is spent: its live path reports the window as over budget
@@ -636,6 +637,14 @@ def _windowed(
             nxt = conn.exec_driver_sql(
                 f"SELECT min(observed_on) FROM {TABLE} WHERE observed_on > ? AND observed_on <= ?", (nxt, hi_s)  # nosec B608 # a constant
             ).scalar()
+        # R1179: the table is built with the tracked law texts in it (rebuilding it without them would be a library-wide
+        # rebuild), so their share of the window is taken off here, before ``keep`` is asked, and a keyword only laws use leaves it.
+        from src.analytics.law_slice import law_window_counts
+
+        try:
+            laws = law_window_counts(session, lo=lo, hi=hi, max_mention_id=m, deadline=deadline)  # as far as the counts above were read
+        except ReadBudgetExceeded:
+            return None  # over trending's own budget, as above
         out: dict[int, int] = {}
         groups = 0
         seen_live: set[int] = set()
@@ -657,6 +666,10 @@ def _windowed(
             if kid in live_total:
                 total += live_total[kid]
                 seen_live.add(kid)
+            if kid in laws:
+                total -= laws[kid][0]
+                if total <= 0:
+                    return
             groups += 1
             if keep is None or keep(kid, total):
                 out[kid] = total
@@ -687,6 +700,10 @@ def _windowed(
         for kid, v in live_total.items():  # keywords only the stale days mention, in the order they first appear
             if kid in seen_live:
                 continue
+            if kid in laws:
+                v -= laws[kid][0]
+                if v <= 0:
+                    continue
             groups += 1
             if keep is None or keep(kid, v):
                 out[kid] = v

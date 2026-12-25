@@ -368,6 +368,8 @@ _OTHERS: tuple[ProducerSpec, ...] = (
        "A figure you already stored has changed in a later version."),
     _p("law_change", "watch", "A tracked law changed",
        "One of the legal documents you track has a new revision."),
+    _p("law_new_text", "watch", "Laws with a new text",
+       "How many laws you follow or collect have a new text this week, however small the change."),
     _p("watch_matches", "watch", "A watch matched",
        "A condition you saved has been met by newly collected articles."),
     _p("recycled_claim", "watch", "A recycled claim",

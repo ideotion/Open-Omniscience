@@ -9,7 +9,7 @@ pending column is declared additive, is the audit's judgement and is not written
 
 ## 1. Main database: the migration chain
 
-Head: `f1150a7c2b9e` (96 migrations, base first).
+Head: `a1531b7d4e92` (97 migrations, base first).
 
 | # | revision | after | file |
 |---|---|---|---|
@@ -109,8 +109,9 @@ Head: `f1150a7c2b9e` (96 migrations, base first).
 | 94 | `d1085a5c3e7b` | `c3f7a1e9d5b2` | `d1085a5c3e7b_article_sample_checks.py` |
 | 95 | `e1149c0f1a7d` | `d1085a5c3e7b` | `e1149c0f1a7d_conflict_events.py` |
 | 96 | `f1150a7c2b9e` | `e1149c0f1a7d` | `f1150a7c2b9e_conflict_event_country_covering_index.py` |
+| 97 | `a1531b7d4e92` | `f1150a7c2b9e` | `a1531b7d4e92_law_text_returns.py` |
 
-## 2. Main database: tables (70, from `src/database/models.py`)
+## 2. Main database: tables (71, from `src/database/models.py`)
 
 ### `ai_custom_prompt`
 
@@ -780,6 +781,18 @@ Head: `f1150a7c2b9e` (96 migrations, base first).
 | `lane_key` | VARCHAR(36) | yes |  |
 | `created_at` | DATETIME | yes |  |
 
+### `law_text_returns`
+
+| column | type | null | key |
+|---|---|---|---|
+| `id` | INTEGER | no | primary |
+| `document_id` | INTEGER | no | foreign |
+| `observed_at` | DATETIME | no |  |
+| `revision_id` | INTEGER | no | foreign |
+| `from_revision_id` | INTEGER | yes | foreign |
+| `delta_bytes` | INTEGER | yes |  |
+| `flag_reasons` | VARCHAR(500) | yes |  |
+
 ### `link_classification_rules`
 
 | column | type | null | key |
@@ -1168,7 +1181,7 @@ Head: `f1150a7c2b9e` (96 migrations, base first).
 | `lastrevid` | INTEGER | yes |  |
 | `fetched_at` | DATETIME | yes |  |
 
-## 3. Lane stores: tables (47, each under the module that declares it)
+## 3. Lane stores: tables (49, each under the module that declares it)
 
 One file per lane kind; each lane file holds the shared versioned tables and its own.
 
@@ -1180,6 +1193,23 @@ One file per lane kind; each lane file holds the shared versioned tables and its
 | `kind` | VARCHAR(16) | no |  |
 | `schema_version` | INTEGER | no |  |
 | `created_at` | DATETIME | no |  |
+
+### `law_collections` (`src.law.lane_models`)
+
+| column | type | null | key |
+|---|---|---|---|
+| `id` | INTEGER | no | primary |
+| `key` | VARCHAR(32) | no |  |
+| `collecting` | BOOLEAN | no |  |
+| `scope` | VARCHAR(16) | no |  |
+| `consent_at` | DATETIME | yes |  |
+| `list_read_at` | DATETIME | yes |  |
+| `list_count` | INTEGER | yes |  |
+| `list_tried_at` | DATETIME | yes |  |
+| `list_error` | VARCHAR(255) | yes |  |
+| `short_list_hash` | VARCHAR(64) | yes |  |
+| `paused_until` | DATETIME | yes |  |
+| `pause_reason` | VARCHAR(255) | yes |  |
 
 ### `law_document_meta` (`src.law.lane_models`)
 
@@ -1217,6 +1247,23 @@ One file per lane kind; each lane file holds the shared versioned tables and its
 | `commenced_on` | VARCHAR(32) | yes |  |
 | `repealed_on` | VARCHAR(32) | yes |  |
 | `created_at` | DATETIME | no |  |
+
+### `law_list_entries` (`src.law.lane_models`)
+
+| column | type | null | key |
+|---|---|---|---|
+| `id` | INTEGER | no | primary |
+| `collection_key` | VARCHAR(32) | no |  |
+| `entry_key` | VARCHAR(200) | no |  |
+| `title` | VARCHAR(512) | no |  |
+| `kind` | VARCHAR(16) | no |  |
+| `first_listed_at` | DATETIME | no |  |
+| `unlisted_at` | DATETIME | yes |  |
+| `picked` | BOOLEAN | no |  |
+| `asked_at` | DATETIME | yes |  |
+| `outcome` | VARCHAR(24) | yes |  |
+| `detail` | VARCHAR(255) | yes |  |
+| `failed_in_a_row` | INTEGER | no |  |
 
 ### `law_provisions` (`src.law.lane_models`)
 

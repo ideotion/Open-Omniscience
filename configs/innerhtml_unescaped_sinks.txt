@@ -77,7 +77,7 @@ app-analysis.js anApplyArticlesFilter 2
 app-analysis.js asc 1
 app-analysis.js bulkLlm 1
 app-analysis.js doSearch 2
-app-analysis.js drawAnTrend 2
+app-analysis.js drawAnTrend 3
 app-analysis.js fill 1
 app-analysis.js loadAnalysis 4
 app-analysis.js renderAnCompetitive 1
@@ -170,6 +170,8 @@ app-evidence.js custodyCheckFile 2
 app-gov-law.js _govPaintAggregateOptions 1
 app-gov-law.js _govPaintGroupOptions 1
 app-gov-law.js _govRepaintCountryPickers 1
+app-gov-law.js _lawCollectDraw 1
+app-gov-law.js _lawListDraw 1
 app-gov-law.js _renderLawCoverage 1
 app-gov-law.js lawSummarize 1
 app-gov-law.js loadGovAggregate 1
@@ -181,7 +183,7 @@ app-gov-law.js loadGovGroups 2
 app-gov-law.js loadGovMap 2
 app-gov-law.js loadLaw 1
 app-gov-law.js loadLawChanges 1
-app-gov-law.js loadLawDocs 1
+app-gov-law.js loadLawDocs 2
 app-gov-law.js renderGovCompare 1
 app-gov-law.js renderGovGroup 1
 app-gov-law.js repaintGovGroupFromCache 1
@@ -287,7 +289,7 @@ app-maintenance.js maintLoadSamples 1
 app-maintenance.js maintPairAct 1
 app-maintenance.js maintRender 2
 app-map.js _fpNav 1
-app-map.js _insMapTables 2
+app-map.js _insMapTables 3
 app-map.js _ooMapCountryDetail 2
 app-map.js _ooMapFocusRedraw 2
 app-map.js _ooMapLayoutLabels 1

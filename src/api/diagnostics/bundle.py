@@ -545,6 +545,10 @@ def debug_bundle(
         }
 
     def _law_docs() -> list:
+        rows = db.query(
+            LawDocument.title, LawDocument.jurisdiction, LawDocument.url, LawDocument.last_status, LawDocument.last_checked_at,
+        ).filter(LawDocument.watched.is_(True))
+        others = db.query(LawDocument.id).filter(LawDocument.watched.isnot(True)).count()  # collected from a publisher's list (they can be thousands) or no longer tracked: counted, not listed
         return [
             {
                 "title": d.title,
@@ -553,8 +557,8 @@ def debug_bundle(
                 "last_status": d.last_status,
                 "last_checked_at": d.last_checked_at.isoformat() if d.last_checked_at else None,
             }
-            for d in sorted(db.query(LawDocument).all(), key=lambda d: order_key(d.jurisdiction, d.title))
-        ]
+            for d in sorted(rows, key=lambda d: order_key(d.jurisdiction, d.title))
+        ] + ([{"not_watched": others}] if others else [])
 
     def _wiki_pages() -> list:
         return [

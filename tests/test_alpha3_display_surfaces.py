@@ -297,6 +297,10 @@ _NOT_A_RENDERING: dict[tuple[str, str], str] = {
         "_conceptDrillCountry",
     ): "an onclick attribute built into a local, carrying the stored code as its argument",
     (
+        "app-gov-law.js",
+        'x.country ? t("change country") : t("set country")',
+    ): "the words of the link that states a law's country: only whether one is stated decides them (the code itself goes through ooCountryCode)",
+    (
         "app-map.js",
         "esc(c.country)",
     ): "the stored code as the per-region select's data attribute (data-osm-comp-key); the click-handler argument has its own key below; the visible country cell goes through ooCountryCell",

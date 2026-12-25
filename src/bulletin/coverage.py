@@ -41,7 +41,7 @@ from typing import Any
 
 from sqlalchemy import func, select
 
-from src.analytics.quarantine_scope import not_counted
+from src.analytics.law_slice import dated_by_day
 from src.bulletin.period import Period
 from src.catalog.countries import COUNTRY_NAMES, continent_of, country_display_code
 from src.database.derived_views import KeywordMentionRead
@@ -120,7 +120,7 @@ def _terms(
     in_window = [
         KeywordMentionRead.observed_on >= period.start,
         KeywordMentionRead.observed_on < period.end,
-        not_counted(KeywordMentionRead.article_id),  # R101: a page judged not an article is no coverage
+        dated_by_day(KeywordMentionRead.article_id),  # R101: a page judged not an article is no coverage
         *where,
     ]
     # Headroom so a ring member below `limit` still merges (the trending rule). A keyword the
@@ -215,7 +215,7 @@ def _articles(session, period: Period, *, where: list[Any]) -> int:
         .filter(
             KeywordMentionRead.observed_on >= period.start,
             KeywordMentionRead.observed_on < period.end,
-            not_counted(KeywordMentionRead.article_id),  # R101
+            dated_by_day(KeywordMentionRead.article_id),  # R101
             *where,
         )
         .scalar()
@@ -303,7 +303,7 @@ def country_coverage(
                 KeywordMentionRead.observed_on >= period.start,
                 KeywordMentionRead.observed_on < period.end,
                 KeywordMentionRead.country.isnot(None),
-                not_counted(KeywordMentionRead.article_id),  # R101
+                dated_by_day(KeywordMentionRead.article_id),  # R101
             )
             .group_by(KeywordMentionRead.country)
             .order_by(func.count(func.distinct(KeywordMentionRead.article_id)).desc())
@@ -373,7 +373,8 @@ def country_coverage(
             "mentions whose source sits there. Exact SQL counts, ordered by summed "
             "mentions, each term carrying its distinct-article spread. Continents are "
             "computed from their member countries rather than summed from them, so an "
-            "article naming two of them counts once. Neither query reads article text."
+            "article naming two of them counts once. Neither query reads article text. "
+            "Tracked law texts are left out: the app dates a law by the day it read it."
         ),
         "caveat": _CAVEAT,
     }

@@ -319,7 +319,7 @@ def test_a_stop_that_ends_the_reader_of_a_law_pdf_does_not_stamp_the_law_check(t
     before = doc.last_checked_at
     ended = f"{REASON_READER_ENDED} (code -9)"
 
-    def read(_result, *, retrieved_on):
+    def read(_result, *, retrieved_on, only_format=None):
         if pressed:
             activate_kill_switch()
         return "", ended, None

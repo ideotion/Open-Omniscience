@@ -100,6 +100,8 @@ and a raw-DDL table are held to F2 exactly like a revision. Two consequences:
 | Q416 keyword re-normalisation (lemmatisation), R96 segmented index | `OPEN_QUEUE.md`; held | **Never rewrites a user-made row** (watches, saved terms, family overrides, supergroups, tags: anything the user typed or chose). Derived rows may be rebuilt under F3. If a user-made row would need to change, it is mapped at read time and the case comes back for its own ruling. |
 | UCDP conflict store and the dossier tables (S08-01) | `S08-01` brief | Additive (new tables). |
 | `law_identifiers` (conditional) | `OPEN_QUEUE.md` | Additive (new lane table). |
+| `law_collections`, `law_list_entries` (row 1367) | R1179 (3) | Additive (two new lane tables, made empty at the next law check, import of a law store or list reading; nothing runs on update). |
+| `law_text_returns` (row 1531) | R1179, coordinator 2026-12-25 | Additive (one new corpus table, made empty on update in constant time; no text in it, nothing rebuilt or re-indexed). |
 | Functional index on `lower(sources.domain)` | `OPEN_QUEUE.md` | Additive (index), with the expression-index drift note it carries. |
 | R702 rebuild at new settings | `src/database/rebuild.py` | Not a schema change (a physical copy of an identical schema). |
 
@@ -271,6 +273,7 @@ main law_documents: id, jurisdiction, title, url, official_url, category, consol
 main law_format_changes: id, document_id, changed_at, from_url, to_url, from_format, to_format, from_hash, to_hash, from_baseline_hash, from_baseline_text, from_latest_text, from_latest_text_revid, reason
 main law_revision_summaries: id, revision_id, summary, model, prompt_version, prompt_text, created_at
 main law_revisions: id, document_id, observed_at, content_hash, size, delta_bytes, diff, full_text, flagged, flag_reasons, diff_basis, diff_base_revision_id, valid_on, valid_on_dating, lane_key, created_at
+main law_text_returns: id, document_id, observed_at, revision_id, from_revision_id, delta_bytes, flag_reasons
 main link_classification_rules: id, rule_name, pattern, classification_type, priority, is_active, created_at, updated_at
 main market_extraction_rules: id, source_id, category, symbol, label, url, selector, attribute, value_regex, currency, unit, market, enabled, last_run_at, last_status, created_at, updated_at
 main merge_batches: id, imported_at, artifact_kind, origin_fingerprint, app_version, alembic_rev, source_digest, manifest_json, counts_json, report_json, status
@@ -297,8 +300,10 @@ main wiki_pages: id, wiki, title, pageid, watched, category, baseline_revid, bas
 main wiki_revisions: id, page_id, revid, parent_revid, timestamp, editor, editor_anon, comment, size, delta_bytes, tags, minor, bot, diff, full_text, ores_damaging, ores_goodfaith, ores_provenance, flagged, flag_reasons, created_at
 main wikidata_items: qid, status, resolved_qid, labels_json, descriptions_json, claims_json, lastrevid, fetched_at
 lane lane_meta: id, kind, schema_version, created_at
+lane law_collections: id, key, collecting, scope, consent_at, list_read_at, list_count, list_tried_at, list_error, short_list_hash, paused_until, pause_reason
 lane law_document_meta: id, lane_key, identity_id, language, title, translation_kind, translated_by, licence_id, source_authority, source_url, granularity, first_seen_at, updated_at
 lane law_identities: id, identity_scheme, document_identity, jurisdiction_alpha3, jurisdiction_level, doc_type, legal_system, status, issuing_body, enacted_on, published_on, commenced_on, repealed_on, created_at
+lane law_list_entries: id, collection_key, entry_key, title, kind, first_listed_at, unlisted_at, picked, asked_at, outcome, detail, failed_in_a_row
 lane law_provisions: id, revision_lane_key, document_lane_key, address, ordinal, num, heading, text, content_hash, created_at
 lane medical_cited: id, id_kind, value, seen_at
 lane medical_class_changes: id, pmid, version, from_class, to_class, source_file, recorded_at

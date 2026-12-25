@@ -1549,8 +1549,8 @@ changes. It has six subtabs:
   by default.
   A source in that catalog is not a law that is followed: only the documents in the list are,
   except those marked "not tracked". The screen states, from the stored counts, how many
-  documents the list holds (stopped ones included) and for which jurisdictions. The app does not
-  yet collect all the laws of a country.
+  documents the list holds (stopped ones included) and for which jurisdictions. So far the app
+  can collect all the laws of one country only: Germany's federal laws (see below).
   **Track changes now** fetches the tracked documents through the ethical
   fetcher, storing a baseline then honest **diffs** with a large-change flag; **Flagged
   legal changes** lists them (jurisdiction · title · Δ bytes · reasons) with the diff and
@@ -3536,7 +3536,7 @@ revision data; nothing is fetched until tracking runs.
 ## World law — change-tracking for statutes, gazettes & IP
 
 > **Status:** `0.06` Phase E. Change tracking for a chosen set of documents is shipped;
-> collecting all the laws of a country is not built yet (see below).
+> collecting all the laws of a country works for one country so far, Germany (see below).
 > Reuses the change-tracking engine (`src/wiki`) and the shared `src/signals/` engines.
 
 Follow a chosen set of **official legal documents** — statutes, legislation, official gazettes,
@@ -3565,6 +3565,46 @@ Diagnostics file) has a subnational section for five families (US states, German
 Canadian provinces, Swiss cantons and Indian states), 130 jurisdictions, each in one of four states: tracked, verified but not yet tracked, unverified, or no eligible source; the same countries' other first-level units are reported apart. On a fresh install none is tracked or
 verified: the candidate sources' robots and licences have not been read yet, and a
 candidate is never counted as verified. This section has no screen of its own yet.
+
+### Adding a law yourself, and the country it counts for
+
+**Governments → Law → Track a document by URL** asks whose law it is. Pick the country, or
+the European Union or International for a law that is no single country's own (those count
+for no country). That choice is what the coverage counts in **Living sources → Law** use: a
+law that states no country is counted for none. In that list, a country with nothing tracked
+has an **add a law** link that opens the form with the country already chosen.
+
+Laws added before version 0.8 may show **country not stated**, because the form did not ask.
+Use **set country** beside them in the list of tracked laws. Nothing is fetched, and nothing
+is guessed from the address. **change country** corrects a wrong pick. A law that ships with
+the app has its country from the catalogue, so it offers neither.
+
+A tracked law is not news: the app has no publication date for it, only the day it read it. So
+the texts of tracked laws are left out of the trending words, the timelines, the map over a
+period and the rising groups, and a line under those views says how many. They still count in
+search and in a word's totals.
+
+### Collecting a country's laws from the publisher's list
+
+Some publishers list all their laws in one file. **Governments → Law → Collect a country's laws** can read such a list and
+then collect the laws from it. In this version that is one publisher: Germany's federal laws, on
+`www.gesetze-im-internet.de`.
+
+1. **Read the publisher's list** asks the publisher for its list, and for nothing else. The page then shows how many laws
+   the list names, by kind. The list does not state the kind, so the app reads it from the title.
+2. Choose what to collect: acts and codes, everything listed, or only the laws you pick with the
+   search below. **Start collecting** says what will be asked, and asks you first.
+3. From then on, each collection pass reads at most 25 laws, until all the chosen ones are held.
+   Each law is then read again about once a month and the list once a week. This happens only while
+   the app is collecting and **Watched laws on every pass** is on in **Settings**. **Stop collecting** ends it and keeps the laws.
+
+The count always shows two numbers: the laws held here, and the laws the publisher listed on the day
+the list was read. A law that could not be read is shown with the reason and is asked for again a day
+later, then after longer and longer waits, up to a month. A law that leaves the list is kept, and the page does not say that it was repealed.
+
+This app's readers were tested on copies of this publisher's files, never on its live site. Until you
+have read a first law, treat this as untested. A library restored from a backup on another
+computer collects nothing until you start collecting there.
 
 ### How tracking works (reuses the Wikipedia engine)
 
@@ -3654,6 +3694,8 @@ keyword analytics work over it like any other source.
 | `GET /api/law/documents` | tracked documents (optionally `?jurisdiction=`) |
 | `GET /api/law/documents/{id}` | one document with its change history (diffs) |
 | `GET /api/law/changes` | recent (flagged) legal changes, newest first |
+| `PUT /api/law/documents/{id}/country` | state which country a law you added is from (nothing is fetched) |
+| `/api/law/collections` | collecting a country's laws: `GET` what is listed and held; `POST /{key}/list` (reads the list) and `/{key}/start` (each needs `consent: true`), `/{key}/stop`, `/{key}/pick`; `GET /{key}/entries` searches the list |
 | `POST /api/law/track` | fetch all watched documents now (ethical fetcher) |
 | `POST /api/law/seed` | (re)seed the worldwide catalog + register documents |
 

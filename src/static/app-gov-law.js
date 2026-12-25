@@ -170,6 +170,7 @@
       _govPaintIndOptions($("gov-grp-ind"));
       _govPaintIndOptions($("gov-map-ind"));
       _govRepaintCountryPickers();
+      _lawFillAddPickers();
       if (_govMapLast) {
         const host = $("gov-map-host");
         if (host && host.innerHTML) _govMapDraw(host, _govMapLast.meta, _govMapLast.data);
@@ -970,7 +971,7 @@
           `<div class="stat"><div class="n">${jur.length}</div><div class="k">jurisdictions</div></div>`;
         _renderLawCoverage(s);
       } catch (e) { _lawStatus = null; $("law-status").innerHTML = '<div class="muted">Status unavailable.</div>'; _renderLawCoverage(null); }
-      loadLawChanges(); loadLawDocs();
+      _lawFillAddPickers(); loadLawChanges(); loadLawDocs(); loadLawCollect();
     }
     // Field report 2026-07-17 (S2c): the law tracker is 2 clicks deep from the
     // Governments tab's default (Countries) view -- a small always-visible chip
@@ -1069,18 +1070,53 @@
         // re-walk, L-7): the pill read "+120 bytes" and the links "open reader" in every
         // locale. The byte count is data -- fmtNum, its sign isolated so an Arabic page
         // cannot move it after the number (W9) -- and only the unit word translates.
-        box.innerHTML = `<p class="hint">${esc(d.caveat ? t(d.caveat) : "")}</p>` + d.changes.map(ch =>
+        // Row 1531: a law's returns to an earlier text are one line that says how many there were, so the changes shown can be more than the lines.
+        const shown = d.shown == null ? d.changes.length : d.shown;
+        const cut = d.total > shown
+          ? `<p class="hint">${esc(shown > d.changes.length   // a line that stands for older returns too is not "the newest" alone
+              ? tf("{shown} of {total} shown.", { shown: fmtNum(shown, 0), total: fmtNum(d.total, 0) })
+              : tf("The newest {n} of {total} changes.", { n: fmtNum(shown, 0), total: fmtNum(d.total, 0) }))}</p>` : "";
+        box.innerHTML = `<p class="hint">${esc(d.caveat ? t(d.caveat) : "")}</p>` + cut + d.changes.map(ch =>
           `<div class="panel" style="background:var(--panel2); margin-top:8px">
             <b>${ooCountryCell(ch.jurisdiction)}</b> · ${esc(ch.title)}
-            <span class="pill ${ch.flagged?'warn':''}">${esc(_lawBytes(ch.delta_bytes))}</span>
+            ${ch.delta_bytes == null ? "" : `<span class="pill ${ch.flagged?'warn':''}">${esc(_lawBytes(ch.delta_bytes))}</span>`}
             ${(ch.flag_reasons||[]).length?'<span class="hint">'+ch.flag_reasons.map(_lawFlagReason).join(', ')+'</span>':''}
             <div class="hint" style="margin-top:4px">${ch.observed_at?fmtDateTime(ch.observed_at):''} ·
               <a href="/api/law/documents/${ch.document_id}/view" target="_blank" rel="noopener" title="offline stored copy + history">${esc(t("open reader"))}</a> ·
               ${extLink(ch.official_url, t("official source ↗"), "muted")}</div>
-            ${renderDiff(ch.diff)}
-            <div class="law-ai-summary" data-rev="${ch.id}">${lawAiSummaryHtml(ch.id, ch.ai_summary)}</div>
+            ${ch.kind === "return" ? lawReturnHtml(ch)
+              : renderDiff(ch.diff) + `<div class="law-ai-summary" data-rev="${ch.id}">${lawAiSummaryHtml(ch.id, ch.ai_summary)}</div>`}
           </div>`).join("");
       } catch (e) { box.innerHTML = '<div class="muted">Could not load changes.</div>'; }
+    }
+    // Row 1531: a law that reads again as a text it had before. No new text was stored, so the line says which one came back, and
+    // the words that differ are worked out when they are asked for. The Living sources list draws the same lines.
+    function lawReturnHtml(ch) {
+      const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((x) => x);
+      const times = Number(ch.times) || 1;
+      return `<div class="law-return"><b>${esc(_govTf("Went back to its text of {date}", { date: ch.text_of ? fmtDateTime(ch.text_of) : "—" }))}</b>`
+        + (times > 1 ? ` <span class="hint">${esc(_govTf("Times it went back to an earlier text: {n}", { n: fmtNum(times, 0) }))}</span>` : "")
+        + (_lawReturnRead.has(Number(ch.id)) ? `<div>${lawReturnDiffHtml(_lawReturnRead.get(Number(ch.id)))}</div>`
+          : ` <button class="secondary tiny" data-on-click="lawReturnWords(${Number(ch.id)}, this)">${esc(t("Show the words that changed"))}</button>`) + `</div>`;
+    }
+    // The words the reader opened, by return: a language switch draws the whole list again, and closes nothing that was open.
+    const _lawReturnRead = new Map();
+    function lawReturnDiffHtml(d) {
+      const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((x) => x);
+      return d.available ? renderDiff(d.diff) : `<div class="muted">${esc(t("One of the two texts is not stored on this machine, so the words cannot be compared."))}</div>`;
+    }
+    async function lawReturnWords(id, btn) {
+      const t = (x) => (window.OOI18N && OOI18N.t) ? OOI18N.t(x) : x;   // looked up at each drawing, so a language switch redraws the words
+      const box = document.createElement("div");
+      btn.replaceWith(box);
+      ooLive(box, () => t("Loading…"));
+      try {
+        const d = await api(`/api/law/returns/${Number(id)}`);
+        _lawReturnRead.set(Number(id), d);
+        ooLiveHtml(box, () => lawReturnDiffHtml(d));
+      } catch (e) {
+        ooLive(box, () => _lawFailedText(e.message || e));
+      }
     }
     // AI change summaries (S3, ruled): auto-populated for UI-language-floor
     // jurisdictions; every other change offers an on-demand button. Loopback local
@@ -1157,6 +1193,77 @@
       const hover = said ? esc(said) : (x.last_status ? esc(x.last_status) : tr("Never fetched yet."));
       return `<span class="pill ${cls}" title="${hover}">${esc(label)}</span>`;
     }
+    // Row 1366: whose law a document is, as an <option> list: the two bodies whose law is no single country's first (their
+    // documents are credited to no country, which the coverage counts say), then every country by its localised name.
+    function _lawFillCountries(sel, selected) {
+      const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
+      const all = Object.keys(OO_ISO2_TO_ISO3).map(ooCountryCode).sort(ooCountryCompare);
+      _lawFillOptions(sel, [["", t("Choose a country…")]].concat(["EUU", "INT"].concat(all).map((c) => [c, _govPickLabel(c)])), selected);
+    }
+    // [value, words] pairs as <option> nodes, so no name is ever read as markup.
+    function _lawFillOptions(sel, pairs, selected) {
+      sel.replaceChildren(...pairs.map(([value, words]) => {
+        const o = document.createElement("option");
+        o.value = value; o.textContent = words;
+        return o;
+      }));
+      sel.value = selected || "";
+    }
+    // Drawn when the Law view opens and again on a language switch (names AND order are the reader's language's), keeping the pick.
+    function _lawFillAddPickers() {
+      const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
+      const cs = $("law-add-country"), ls = $("law-add-lang");
+      if (cs) _lawFillCountries(cs, cs.value);
+      if (ls) {
+        const name = (c) => ooLangDisplayName(c, "") || ooLangCode(c);
+        const lc = (window.OOI18N && OOI18N.current && OOI18N.current()) || "en";
+        const codes = Object.keys(OO_LANG1_TO_3).sort((a, b) => name(a).localeCompare(name(b), lc));
+        _lawFillOptions(ls, [["", t("not stated")]].concat(codes.map((c) => [c, `${name(c)} (${ooLangCode(c)})`])), ls.value);
+      }
+    }
+    // The coverage list's "add a law for this country": the Law view's own form, with the country already chosen.
+    function lawAddFor(code) {
+      showTab("law"); govShowLaw(); _lawFillAddPickers();
+      const cs = $("law-add-country"), title = $("law-add-title");
+      if (cs) cs.value = ooCountryCode(code);
+      if (title) { title.scrollIntoView({ block: "center" }); title.focus(); }
+    }
+    // A law card on Home (row 1478): the list of changes, small ones included, whatever the box was left at.
+    function openLawChanges() {
+      const box = $("law-flagged-only"); if (box) box.checked = false;
+      showTab("law"); govShowLaw();
+    }
+    // The coverage list's "collect its laws": the same view, at the publishers' lists.
+    function lawCollectShow() {
+      showTab("law"); govShowLaw();
+      const p = $("law-collect-panel");
+      if (p) { p.scrollIntoView({ block: "start" }); const b = p.querySelector("button"); if (b) b.focus(); }
+    }
+    // A tracked law's country, where it is missing or the reader stated it: the link becomes a picker, and a pick is saved.
+    function lawPickCountry(id, link) {
+      const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
+      const x = _lawDocsById[id]; if (!x) return;
+      const sel = document.createElement("select");
+      sel.setAttribute("aria-label", t("Which country is this law from?"));
+      _lawFillCountries(sel, x.country ? ooCountryCode(x.country) : "");
+      sel.addEventListener("change", () => { if (sel.value) lawSaveCountry(id, sel.value); });
+      link.replaceWith(sel); sel.focus();
+    }
+    async function lawSaveCountry(id, country) {
+      try { await api(`/api/law/documents/${id}/country`, { method: "PUT", body: JSON.stringify({ country }) }); }
+      catch (e) { toast(e.message, "err"); }
+      loadLawDocs();
+    }
+    // The cell: whose law it is (the jurisdiction), then the country it counts for when that is missing or differs.
+    function _lawWhoseCell(x) {
+      const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
+      const same = x.country && ooCountryCode(x.country) === ooCountryCode(x.jurisdiction);
+      const said = x.country ? (same ? "" : `<div class="muted">${esc(_govTf("counted for {country}", {country: ooCountryCode(x.country)}))}</div>`)
+        : `<div><span class="pill warn" title="${esc(t("The coverage counts credit this law to no country until its country is stated."))}">${esc(t("country not stated"))}</span></div>`;
+      const act = x.country_editable
+        ? `<div><a href="#" data-on-click="lawPickCountry(${x.id}, this); return false">${esc(x.country ? t("change country") : t("set country"))}</a></div>` : "";
+      return ooCountryCell(x.jurisdiction) + said + act;
+    }
     let _lawDocsById = {};
     async function loadLawDocs() {
       const tr = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
@@ -1172,34 +1279,44 @@
         const th = (k) => `<th>${esc(tr(k))}</th>`;
         tbl.innerHTML = `<thead><tr>${th("Jurisdiction")}${th("Title")}${th("Category")}${th("Status")}${th("Changes")}<th><span class="sr-only">${esc(tr("Actions"))}</span></th></tr></thead><tbody>` +
           d.documents.map(x =>
-            `<tr${x.watched?'':' style="opacity:.55"'}><td>${ooCountryCell(x.jurisdiction)}</td><td>${esc(x.title)}</td><td>${_lawCodeLabel(_LAW_CATEGORY_LABEL, x.category)}</td>
+            `<tr${x.watched?'':' style="opacity:.55"'}><td>${_lawWhoseCell(x)}</td><td>${esc(x.title)}</td><td>${_lawCodeLabel(_LAW_CATEGORY_LABEL, x.category)}</td>
               <td>${lawVerdictBadge(x)}${x.watched?'':' <span class="pill">'+esc(tr("not tracked"))+'</span>'}</td>
-              <td>${esc(fmtNum(x.revisions || 0, 0))}${x.flagged?` ${esc(_govTf("({n} flagged)", {n: fmtNum(x.flagged, 0)}))}`:''}</td>
+              <td>${esc(fmtNum(x.changes || 0, 0))}${x.flagged?` ${esc(_govTf("({n} flagged)", {n: fmtNum(x.flagged, 0)}))}`:''}</td>
               <td><a href="/api/law/documents/${x.id}/view" target="_blank" rel="noopener" title="offline stored copy + history">${esc(tr("reader"))}</a>
                 · ${extLink(x.official_url||x.url, tr("official ↗"), "muted")}
                 · <a href="#" data-on-click="lawSetWatched(${x.id}, ${!x.watched}); return false" title="${x.watched?esc(tr('Stop tracking this document (its history stays).')):esc(tr('Resume tracking this document.'))}">${x.watched?esc(tr('stop')):esc(tr('resume'))}</a></td></tr>`).join("") +
           "</tbody>";
+        const note = $("law-docs-note");
+        if (note) ooLiveHtml(note, () => {
+          return [d.total > d.documents.length ? _govTf("{shown} of {n} shown, the ones being tracked first.", { shown: fmtNum(d.documents.length, 0), n: fmtNum(d.total, 0) }) : "",
+            d.collected_unread ? tr("The publishers' lists could not be read on this computer, so the laws collected from them may be shown in this table too.") : "",
+            d.collected ? _govTf("{n} more laws were collected from a publisher's list: find them with the list search above.", { n: fmtNum(d.collected, 0) }) : ""]
+            .filter(Boolean).map((s) => `<div>${esc(s)}</div>`).join("");
+        });
       } catch (e) { /* table optional */ }
     }
     async function lawAddDocument(btn) {
       const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
       const msg = $("law-add-msg");
-      const jurisdiction = $("law-add-jur").value.trim();
+      const country = $("law-add-country").value;
+      const language = $("law-add-lang").value || null;
       const title = $("law-add-title").value.trim();
       const url = $("law-add-url").value.trim();
       const official_url = $("law-add-official").value.trim() || null;
-      if (!jurisdiction || !title || !url) {
-        ooLive(msg, () => t("Jurisdiction, title and URL are all required."));
+      if (!country || !title || !url) {
+        ooLive(msg, () => t("Country, title and URL are all required."));
         return;
       }
       const online = await ensureOnline(t("Track a document now"));
-      if (!online) return;
+      if (!online) { ooLive(msg, () => t("Not added: this needs the network, and you stayed offline.")); return; }
       btn.disabled = true;
       ooLive(btn, () => t("Adding & tracking…"));
       try {
         const r = await api("/api/law/documents", {
           method: "POST",
-          body: JSON.stringify({ jurisdiction, title, url, official_url }),
+          // Row 1366: the picked country is sent as the country too. Until now only the jurisdiction was, so the law
+          // counted for no country at all.
+          body: JSON.stringify({ jurisdiction: country, country, language, title, url, official_url }),
         });
         // A robots refusal reads as the stored "fetch error: robots.txt disallows ..." text; its own words say what it is.
         // Keyed on the tracker's exact tag (the exception it caught), never the text-parsed verdict, whose catch-all would
@@ -1212,7 +1329,7 @@
             : rtag === "unread" ? lawVerdictLabel("robots_unread", r.robots_host) : "";
           return `${t("Added.")} ${t("Status:")} ${robotsWords || r.last_status || r.track_result.status}`;
         });
-        $("law-add-jur").value = ""; $("law-add-title").value = "";
+        $("law-add-country").value = ""; $("law-add-lang").value = ""; $("law-add-title").value = "";
         $("law-add-url").value = ""; $("law-add-official").value = "";
         loadLaw();
       } catch (e) {
@@ -1220,6 +1337,182 @@
       } finally {
         btn.disabled = false; ooLive(btn, null);
       }
+    }
+    // -- collecting a country's laws from the publisher's own list (row 1367) --
+    // Drawn from GET /api/law/collections, which asks nothing of anyone. Two buttons lead to requests: reading the list (one
+    // request, behind ensureOnline) and turning collecting on (requests on every later pass, so a confirm() that says so, then
+    // ensureOnline). The two counts, held and listed, stand side by side and are never divided.
+    let _lawCollect = null;          // the last report
+    let _lawCollectSeq = 0;          // a report asked for earlier never draws over a later one
+    let _lawListPage = null;         // {key, total, entries} of the list search on screen
+    const _LAW_LIST_STEP = 50;
+    function _lawKindWords(kind, t) {
+      if (kind === "act") return t("acts and codes");
+      if (kind === "regulation") return t("regulations and notices");
+      if (kind === "treaty") return t("treaties and agreements");
+      if (kind === "other") return t("other texts");
+      return String(kind);
+    }
+    function _lawOutcomeWords(outcome, t) {
+      if (outcome === "robots") return t("refused by the site's robots.txt");
+      if (outcome === "no-answer") return t("no answer from the site");
+      if (outcome === "not-the-law") return t("the answer was not the law's text");
+      if (outcome === "failed") return t("the request failed");
+      return String(outcome);
+    }
+    function _lawScopeCount(b, scope) {
+      if (scope === "all") return b.listed || 0;
+      if (scope === "picked") return b.picked || 0;
+      return ((b.kinds || {}).act || {}).listed || 0;
+    }
+    function lawCollectHtml(b, t, tf) {
+      const n = (v) => fmtNum(v || 0, 0);
+      const key = esc(JSON.stringify(b.key));
+      const text = (v) => `<span lang="en" dir="ltr">${esc(String(v))}</span>`;   // the server's own English sentence, as data
+      const parts = [`<h3 style="margin-bottom:4px">${ooCountryCell(b.country)} · ${esc(b.publisher)} <span class="muted" dir="ltr">${esc(b.host)}</span></h3>`];
+      // Said until a law was really read here (R1179, the samples' ruling): a copy proves the readers, not the live site.
+      if (!b.read_from_file) parts.push(`<p class="card-caveat">${esc(t("This app's readers were tested on copies of this publisher's files, never on its live site: your first reading is also the first real test."))}</p>`);
+      parts.push(`<p class="hint">${b.licence ? ooLabelHtml(esc(t("Licence")), `<span dir="ltr">${esc(b.licence)}</span>`) : esc(t("Licence not recorded"))}</p>`);
+      const read = b.list_read_at != null;
+      if (!read) parts.push(`<p>${esc(t("The publisher's list has not been read here yet, so the number of laws is not known."))}</p>`);
+      else {
+        parts.push(`<p><b>${esc(tf("{held} held of {listed} listed by the publisher on {date}", { held: n(b.held), listed: n(b.listed), date: fmtDateTime(b.list_read_at) }))}</b></p>`);
+        const kinds = ["act", "regulation", "treaty", "other"].filter((k) => (b.kinds || {})[k])
+          .map((k) => `<span>${esc(tf("{kind}: {held} held of {listed}", { kind: _lawKindWords(k, t), held: n(b.kinds[k].held), listed: n(b.kinds[k].listed) }))}</span>`);
+        parts.push(`<p class="hint">${kinds.join(" · ")}<br>${esc(t("The list does not say what kind of text each entry is: this app reads it from the first word of the title that tells."))}</p>`);
+      }
+      if (b.list_error) parts.push(`<p class="card-caveat">${ooLabelHtml(esc(tf("The last attempt to read the list, on {date}, gave none", { date: fmtDateTime(b.list_tried_at) })), text(b.list_error))}</p>`);
+      if (b.no_longer_listed_held) parts.push(`<p class="hint">${esc(tf("{n} held laws are no longer on the list. They are kept, and this does not mean that they were repealed.", { n: n(b.no_longer_listed_held) }))}</p>`);
+      const failed = Object.keys(b.failures || {});
+      if (failed.length) parts.push(`<p class="hint">${ooLabelHtml(esc(t("Could not be read, and asked again later")),
+        failed.map((k) => `${esc(_lawOutcomeWords(k, t))} <b>${esc(n(b.failures[k]))}</b>`).join(" · "))}</p>`);
+      if (b.collecting) {
+        const paused = b.paused_until && new Date(b.paused_until) > new Date();
+        parts.push(`<p><span class="pill ok">${esc(t("collecting"))}</span> ${esc(!_lawScopeCount(b, b.scope) ? t("No law is chosen yet. Pick laws in the search below, or choose something else to collect.")
+          : b.waiting ? tf("{n} chosen laws are still to be read, at most {per} in each collection pass.", { n: n(b.waiting), per: n(b.per_pass) })
+          : t("Every chosen law is held. Each one is read again about once a month, the list every week."))}</p>`);
+        if (paused) parts.push(`<p class="card-caveat">${ooLabelHtml(esc(tf("Paused until {date}", { date: fmtDateTime(b.paused_until) })), text(b.pause_reason || ""))}</p>`);
+      }
+      if (read) {
+        const sel = $(`law-scope-${b.key}`), chosen = (sel && sel.value) || b.scope;   // a choice not sent yet outlives a redraw
+        const opt = (v, words) => `<option value="${v}"${chosen === v ? " selected" : ""}>${esc(tf("{what} ({n})", { what: words, n: n(_lawScopeCount(b, v)) }))}</option>`;
+        parts.push(`<div class="row"><div style="flex:1;max-width:420px"><label for="law-scope-${esc(b.key)}">${esc(t("What to collect"))}</label>`
+          + `<select id="law-scope-${esc(b.key)}">${opt("acts", t("Acts and codes, by their titles"))}${opt("all", t("Everything listed"))}${opt("picked", t("Only the laws I pick below"))}</select></div></div>`);
+        parts.push(`<button data-on-click="lawCollectStart(${key}, this)" style="margin-top:0">${esc(b.collecting ? t("Change what is collected") : t("Start collecting"))}</button> `);
+        if (b.collecting) parts.push(`<button class="secondary" data-on-click="lawCollectStop(${key})" style="margin-top:0">${esc(t("Stop collecting"))}</button> `);
+      }
+      parts.push(`<button class="${read ? "secondary" : ""}" data-on-click="lawListRead(${key}, this)" style="margin-top:0">${esc(read ? t("Read the list again") : t("Read the publisher's list"))}</button>`);
+      return parts.join("");
+    }
+    function _lawCollectDraw() {
+      const box = $("law-collect"), find = $("law-collect-find");
+      if (!box) return;
+      ooLiveHtml(box, () => {
+        const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
+        return ((_lawCollect || {}).collections || []).map((b) => `<div class="living-row" data-i18n-dyn>${lawCollectHtml(b, t, _govTf)}</div>`).join("")
+          + `<p class="hint">${esc(t("Laws are read while the app is collecting and “Watched laws on every pass” is on in Settings."))}</p>`;
+      });
+      if (find) find.hidden = !((_lawCollect || {}).collections || []).some((b) => b.list_read_at != null);
+    }
+    async function loadLawCollect() {
+      const box = $("law-collect");
+      if (!box) return;
+      const seq = ++_lawCollectSeq;
+      try {
+        const d = await api("/api/law/collections");
+        if (seq === _lawCollectSeq) { _lawCollect = d; _lawCollectDraw(); }
+      } catch (e) { if (seq !== _lawCollectSeq) return; _lawCollect = null; ooLiveHtml(box, () => `<div class="muted">${esc(e.message)}</div>`); }
+    }
+    async function lawListRead(key, btn) {
+      const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
+      const msg = $("law-collect-msg");
+      if (!(await ensureOnline(t("Read the publisher's list of laws")))) { ooLive(msg, () => t("Not read: this needs the network, and you stayed offline.")); return; }
+      btn.disabled = true;
+      ooLive(msg, () => t("Reading the publisher's list…"));
+      try {
+        const d = await api(`/api/law/collections/${encodeURIComponent(key)}/list`, { method: "POST", body: JSON.stringify({ consent: true }) });
+        _lawCollectSeq++; _lawCollect = d; _lawCollectDraw();
+        const r = d.result || {};
+        ooLive(msg, () => r.status === "read"
+          ? _govTf("The list was read: {n} laws, {added} of them new to this list.", { n: fmtNum(r.listed || 0, 0), added: fmtNum(r.added || 0, 0) })
+          : r.fetch_mode_changed ? ooFetchModeStopText()
+          : r.offline ? (r.released ? t("Refused: airplane mode was on.") : t("Airplane mode is on: nothing was fetched."))
+          : r.status === "deferred" ? t("The site asks for a pause between two requests. Try again in a while.") : t("The list could not be read. The reason is shown above."));
+      } catch (e) { ooLive(msg, () => e.message); }
+      finally { btn.disabled = false; }
+    }
+    async function lawCollectStart(key, btn) {
+      const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
+      const b = ((_lawCollect || {}).collections || []).find((x) => x.key === key), sel = $(`law-scope-${key}`), msg = $("law-collect-msg");
+      if (!b || !sel) return;
+      const scope = sel.value, what = sel.options[sel.selectedIndex].textContent;
+      if (!_lawScopeCount(b, scope)) { ooLive(msg, () => t("No law is chosen yet. Pick laws in the search below, or choose something else to collect.")); return; }
+      // The one moment to ask (#14f): from here on every pass sends requests with no further click.
+      if (!confirm(what + "\n\n" + _govTf("Collect laws from {host}? While this stays on, every collection pass asks this site for up to {per} laws until the {n} you chose are held. Then each law is read again about once a month and the list every week. The site sees your address, or the proxy's, each time.",
+        { host: b.host, per: fmtNum(b.per_pass || 0, 0), n: fmtNum(_lawScopeCount(b, scope), 0) }))) return;
+      if (!(await ensureOnline(t("Collect a country's laws")))) { ooLive(msg, () => t("Not started: this needs the network, and you stayed offline.")); return; }
+      btn.disabled = true;
+      try {
+        const d = await api(`/api/law/collections/${encodeURIComponent(key)}/start`, { method: "POST", body: JSON.stringify({ scope, consent: true }) });
+        _lawCollectSeq++; _lawCollect = d;
+        _lawCollectDraw();
+        ooLive(msg, () => t("Collecting is on. The next collection pass reads the first laws."));
+      } catch (e) { ooLive(msg, () => e.message); }
+      finally { btn.disabled = false; }
+    }
+    async function lawCollectStop(key) {
+      const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
+      const msg = $("law-collect-msg");
+      try {
+        const d = await api(`/api/law/collections/${encodeURIComponent(key)}/stop`, { method: "POST" });
+        _lawCollectSeq++; _lawCollect = d;
+        _lawCollectDraw();
+        ooLive(msg, () => t("Collecting is off. The laws already held stay in the library."));
+      } catch (e) { ooLive(msg, () => e.message); }
+    }
+    function lawListHtml(page, t, tf) {
+      if (!page.entries.length) return `<div class="muted">${esc(t("The list names no such law."))}</div>`;
+      const title = (e) => `<bdi lang="${esc(page.lang || "")}">${esc(e.title)}</bdi>`;
+      const row = (e) => `<div class="living-row" data-i18n-dyn>`
+        + (e.document_id != null ? `<a href="/api/law/documents/${Number(e.document_id)}/view" target="_blank" rel="noopener">${title(e)}</a> <span class="pill ok">${esc(t("held"))}</span>` : title(e))
+        + ` · <span class="muted">${esc(_lawKindWords(e.kind, t))}</span>`
+        + (e.unlisted_at ? ` · <span class="muted">${esc(tf("not on the list since {date}", { date: fmtDateTime(e.unlisted_at) }))}</span>` : "")
+        + (e.outcome ? `<div class="muted">${esc(_lawOutcomeWords(e.outcome, t))} (${esc(fmtDateTime(e.asked_at))})${e.detail ? ` <span lang="en" dir="ltr">${esc(e.detail)}</span>` : ""}</div>` : "")
+        + `<div><bdi dir="ltr">${extLink(e.page, e.page, "muted")}</bdi>`
+        + (e.document_id == null && !e.unlisted_at
+          ? ` · <a href="#" data-on-click="lawListPick(${esc(JSON.stringify(e.key))}, ${!e.picked}); return false">${esc(e.picked ? t("take the pick back") : t("pick this law"))}</a>` : "")
+        + `</div></div>`;
+      const more = page.total > page.entries.length
+        ? `<button class="secondary" data-on-click="lawListSearch(true)" style="margin-top:8px">${esc(t("Show more"))}</button>` : "";
+      return `<p class="hint">${esc(tf("{shown} of {n} shown", { shown: fmtNum(page.entries.length, 0), n: fmtNum(page.total, 0) }))}</p>` + page.entries.map(row).join("") + more;
+    }
+    function _lawListDraw() {
+      const box = $("law-collect-entries");
+      if (box && _lawListPage) ooLiveHtml(box, () => lawListHtml(_lawListPage, (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s), _govTf));
+    }
+    let _lawListSeq = 0;
+    async function lawListSearch(more) {
+      const b = ((_lawCollect || {}).collections || []).find((x) => x.list_read_at != null), box = $("law-collect-entries");
+      if (!b || !box) return;
+      const seq = ++_lawListSeq;   // a slow answer never draws over a newer search
+      // "Show more" continues the search on screen, whatever the box says by now.
+      const on = more ? _lawListPage : null, had = on ? on.entries : [];
+      const q = on ? on.q : $("law-collect-q").value.trim(), state = on ? on.state : $("law-collect-state").value;
+      try {
+        const d = await api(`/api/law/collections/${encodeURIComponent(b.key)}/entries?q=${encodeURIComponent(q)}&state=${encodeURIComponent(state)}&limit=${_LAW_LIST_STEP}&offset=${had.length}`);
+        if (seq !== _lawListSeq) return;
+        _lawListPage = { key: b.key, q, state, lang: b.language, total: d.total, entries: had.concat(d.entries) };
+        _lawListDraw();
+      } catch (e) { if (seq === _lawListSeq) { _lawListPage = null; ooLiveHtml(box, () => `<div class="muted">${esc(e.message)}</div>`); } }
+    }
+    async function lawListPick(entry, picked) {
+      const page = _lawListPage;
+      if (!page) return;
+      try {
+        await api(`/api/law/collections/${encodeURIComponent(page.key)}/pick`, { method: "POST", body: JSON.stringify({ entry, picked }) });
+        for (const e of page.entries) if (e.key === entry) e.picked = picked;
+        _lawListDraw(); loadLawCollect();
+      } catch (e) { toast(e.message, "err"); }
     }
     async function lawSetWatched(id, watched) {
       const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
@@ -1237,6 +1530,8 @@
             body: JSON.stringify({
               jurisdiction: x.jurisdiction, title: x.title, url: x.url,
               official_url: x.official_url || null,
+              // Said again, not guessed: the server fills them in only where the stored row states none.
+              country: x.country || null, language: x.language || null,
             }),
           });
         } else {

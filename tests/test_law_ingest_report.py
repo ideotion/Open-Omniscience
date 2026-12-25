@@ -17,11 +17,12 @@ that is not there, so the distinction is tested in both directions.
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from pathlib import Path
 
 import pytest
 from sqlalchemy.orm import sessionmaker
 
-from src.database.models import Article, Base, LawDocument, Source
+from src.database.models import Article, Base, LawDocument, LawRevision, Source
 from src.law.ingest_report import CHROME_MARKERS, law_ingest_report
 from tests._app_engine import app_sqlite_engine
 
@@ -250,24 +251,50 @@ def test_an_install_with_no_tracked_law_reports_an_honest_empty(db):
     assert r["method"] and r["caveat"]
 
 
-def test_the_structured_half_says_it_has_no_subject_yet(db):
-    """Ruling 34c literally asks for XML re-parsing; nothing captures XML yet.
-
-    Reporting a mechanism over an empty set as if it were working is the defect this
-    project calls a dead end, so the section states its subject count instead.
-    """
+def test_the_structured_half_counts_nothing_where_nothing_was_captured(db, monkeypatch):
+    monkeypatch.setattr("src.versioned.store.lane_exists", lambda kind: False)
     s = law_ingest_report(db)["structured"]
-    assert s["documents_captured"] == 0
-    assert s["documents_reparsed"] == 0
-    assert "clml" in s["adapters"]
-    assert "blocked on egress" in s["note"]
+    assert s["documents_captured"] == 0 and s["provisions_stored"] == 0 and s["error"] is None
+    assert s["adapters"] == ["clml", "gii"], "row 1378: both adapters of this build are named"
+    assert "documents_reparsed" not in s and "is not kept" in s["note"]
 
 
-def test_the_adapter_selftest_proves_the_parser_runs_in_this_install(db):
-    s = law_ingest_report(db)["structured"]["adapter_selftest"]
-    assert s["ok"] is True
-    assert s["provisions"] == 3
-    assert s["text_recovered_pct"] >= 80.0
+def test_the_structured_half_counts_what_the_adapters_captured(db, tmp_path, monkeypatch):
+    """Row 1378: the count was a literal 0 on a store that held two German acts."""
+    from src.law.adapters.gii import parse_gii
+    from src.law.lane_sync import record_document
+    from src.versioned import store
+
+    monkeypatch.setenv("OO_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr("src.paths.data_dir", lambda: tmp_path)
+    store.dispose_all()
+    try:
+        doc = _doc(db, url="https://www.gesetze-im-internet.de/gg/xml.zip", jurisdiction="de", baseline_text="x")
+        doc.lane_key = "w8-gg"
+        rev = LawRevision(document_id=doc.id, content_hash="h", lane_key="w8-gg-r1")
+        parsed = parse_gii((Path(__file__).parent / "fixtures/law/gii/gg_excerpt.xml").read_bytes())
+        assert record_document(doc, rev, parsed, provisions=parsed.provisions) == "recorded"
+        s = law_ingest_report(db)["structured"]
+        assert s["documents_captured"] == 1 and s["provisions_stored"] == len(parsed.provisions) > 1
+        monkeypatch.setattr("src.versioned.store.lane_session", lambda kind: (_ for _ in ()).throw(OSError("no")))
+        s = law_ingest_report(db)["structured"]
+        assert s["documents_captured"] is None and s["error"], "a file that could not be read is not a count of none"
+    finally:
+        store.dispose_all()
+
+
+def test_the_adapter_selftest_proves_each_parser_runs_in_this_install(db):
+    tests = law_ingest_report(db)["structured"]["adapter_selftest"]
+    assert set(tests) == {"clml", "gii"}
+    assert all(row["ok"] is True and row["state"] == "passed" and row["text_recovered_pct"] >= 80.0 for row in tests.values())
+    assert tests["clml"]["provisions"] == 3
+
+
+def test_a_missing_sample_is_not_a_parser_that_failed(db, monkeypatch):
+    monkeypatch.setattr("src.law.ingest_report._ADAPTER_FIXTURES", (("clml", "not-here.xml"), ("gii", "PROVENANCE.md")))
+    tests = law_ingest_report(db)["structured"]["adapter_selftest"]
+    assert (tests["clml"]["ok"], tests["clml"]["state"]) == (None, "sample-missing")
+    assert (tests["gii"]["ok"], tests["gii"]["state"]) == (False, "failed")
 
 
 def test_no_field_in_the_report_is_score_shaped(db):
@@ -343,7 +370,7 @@ def test_the_report_opens_no_socket_at_all(db, monkeypatch):
     _doc(db, last_status=_RE_EXTRACTED, baseline_text="Skip to main content\n1 The Act.")
     r = law_ingest_report(db)
     assert r["documents"] == 1
-    assert r["structured"]["adapter_selftest"]["ok"] is True  # the fixture read is local
+    assert r["structured"]["adapter_selftest"]["gii"]["ok"] is True  # the fixture read is local
 
 
 # ------------------------------------------------- revisions that barely moved (row 72)

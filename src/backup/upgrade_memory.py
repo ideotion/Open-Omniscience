@@ -76,7 +76,7 @@ KNOWN_SMALL_TABLES = frozenset({
     "ai_custom_prompt", "alembic_version", "app_state", "corpus_id_counter", "corpus_segments", "derived_meta",
     "external_sources", "feed_fetch_state", "feed_proposals", "host_mismatch_confirmed", "index_engines",
     "ipcc_predictions", "keyword_categories", "keyword_family_overrides", "keyword_supergroup_members",
-    "keyword_supergroups", "law_documents", "law_format_changes", "link_classification_rules",
+    "keyword_supergroups", "law_documents", "law_format_changes", "law_text_returns", "link_classification_rules",
     "market_extraction_rules", "merge_batches", "source_candidates", "source_credibility_rules",
     "source_group_association", "source_groups", "source_metadata", "sources", "stat_subscriptions", "watches",
     "wiki_pages",

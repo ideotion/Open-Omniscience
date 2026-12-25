@@ -1093,7 +1093,7 @@
         <div id="law-status" class="stat-grid" style="margin-top:12px"><div class="muted">Loading…</div></div>
         <!-- The real coverage, from the stored counts (loadLaw), never from fixed text. -->
         <p id="law-coverage" class="hint" style="margin-top:8px"></p>
-        <p class="card-caveat">The app does not collect all the laws of a country yet: a law that is not in the list below is followed only if you add it by URL.</p>
+        <p class="card-caveat">So far the app can collect all the laws of one country only: Germany's federal laws, below. A law of another country is followed only if it is in the list below or you add it by URL.</p>
       </section>
       <section class="panel">
         <div class="phead"><h2>Legal changes</h2><span class="sp"></span>
@@ -1110,8 +1110,8 @@
           network action); a blocked or unreachable URL is still added so it can be
           retried later, with its real status shown.</p>
         <div class="row">
-          <div style="flex:1;max-width:120px"><label for="law-add-jur">Jurisdiction</label>
-            <input type="text" id="law-add-jur" maxlength="8" placeholder="uk"></div>
+          <div style="flex:1"><label for="law-add-country">Whose law is it?</label>
+            <select id="law-add-country"><option value="">Choose a country…</option></select></div>
           <div style="flex:2"><label for="law-add-title">Title</label>
             <input type="text" id="law-add-title" maxlength="512" placeholder="Human Rights Act 1998"></div>
         </div>
@@ -1120,13 +1120,39 @@
             <input type="text" id="law-add-url" placeholder="For example: https://…"></div>
           <div style="flex:1"><label for="law-add-official">Official URL (optional)</label>
             <input type="text" id="law-add-official" placeholder="For example: https://…"></div>
+          <div style="flex:1;max-width:220px"><label for="law-add-lang">Language of the text (optional)</label>
+            <select id="law-add-lang"><option value="">not stated</option></select></div>
         </div>
         <button data-on-click="lawAddDocument(this)" style="margin-top:0">Add &amp; track now</button>
         <div id="law-add-msg" class="hint" style="margin-top:8px"></div>
       </section>
+      <!-- Row 1367: collecting a country's laws from the publisher's own list. Drawn by loadLawCollect() (app-gov-law.js). -->
+      <section class="panel" id="law-collect-panel">
+        <h2>Collect a country's laws</h2>
+        <p class="hint">Some publishers list all their laws in one file. This app can read that list, then collect the laws a few at a time. None of this starts until you press a button here.</p>
+        <div id="law-collect"><div class="muted">Loading…</div></div>
+        <div id="law-collect-find" hidden>
+          <div class="row">
+            <div style="flex:2"><label for="law-collect-q">Search the publisher's list</label>
+              <input type="search" id="law-collect-q" maxlength="200" data-on-key="Enter" data-on-keydown="lawListSearch()"></div>
+            <div style="flex:1;max-width:240px"><label for="law-collect-state">Show</label>
+              <select id="law-collect-state" data-on-change="lawListSearch()">
+                <option value="all">Everything listed</option>
+                <option value="held">Held here</option>
+                <option value="missing">Not held yet</option>
+                <option value="failed">Could not be read</option>
+                <option value="unlisted">No longer listed</option>
+              </select></div>
+          </div>
+          <button class="secondary" data-on-click="lawListSearch()" style="margin-top:0">Search the list</button>
+          <div id="law-collect-entries" style="margin-top:8px"></div>
+        </div>
+        <div id="law-collect-msg" class="hint" role="status" aria-live="polite" style="margin-top:8px"></div>
+      </section>
       <section class="panel">
         <h2>Tracked laws</h2>
         <div style="overflow:auto"><table id="law-docs"></table></div>
+        <div id="law-docs-note" class="hint"></div>
       </section>
       </div><!-- /gov-law -->
 
@@ -1653,6 +1679,7 @@
         <button class="tiny secondary" data-on-click="showTab('timemap')" title="See locations on a world map with a time slider">See these over time →</button>
       </div>
       <div id="map-svg"></div>
+      <div id="map-laws"></div>
       <h2 style="margin:12px 0 6px;font-size:13px">By country</h2>
       <div style="overflow:auto"><table id="map-countries"></table></div>
       <h2 style="margin:12px 0 6px;font-size:13px">By city</h2>

@@ -4023,6 +4023,8 @@ _MERGE_HANDLED = {
     "law_documents", "law_revisions", "commodity_prices", "market_extraction_rules",
     # 2026-11-19, R753: a law document's move from one published format to another.
     "law_format_changes",
+    # 2026-12-25, row 1531: a law that went back to a text it had before.
+    "law_text_returns",
     "link_classification_rules", "source_credibility_rules", "source_candidates",
     "source_qualification_attempts", "host_mismatch_confirmed",
     # 2026-11-28, row 463 (R852): feed addresses proposed from a crawled page, and the operator's accept or dismiss of each.
@@ -8363,6 +8365,84 @@ def _merge_law(con, batch_id, results) -> None:
     results["law_revision_summaries"] = summ
     if _inc_has_table(con, "law_format_changes"):
         results["law_format_changes"] = _merge_law_format_changes(con, batch_id)
+    if _inc_has_table(con, "law_text_returns"):
+        results["law_text_returns"] = _merge_law_text_returns(con, batch_id)
+
+
+#: One incoming return, on the ids of this library. Both texts are looked up as revisions OF THE SAME LAW: a row that names
+#: another law's revision, one that did not come over, or a day that cannot be read is not a return this library can show.
+_LAW_RETURNS_IN = (
+    " FROM inc.law_text_returns i JOIN temp.map_law ml ON ml.old = i.document_id"
+    " JOIN temp.map_law_rev mr ON mr.old = i.revision_id"
+    " JOIN main.law_revisions r ON r.id = mr.new AND r.document_id = ml.new"
+    # a day exactly as this app writes one, so no reader of the table meets a string it cannot parse
+    " WHERE typeof(i.observed_at) = 'text' AND substr(i.observed_at, 1, 19) = datetime(substr(i.observed_at, 1, 19))"
+    " AND (length(i.observed_at) = 19 OR substr(i.observed_at, 20) GLOB '.[0-9][0-9][0-9][0-9][0-9][0-9]')"
+    " AND substr(i.observed_at, 1, 4) > '0000' AND instr(i.observed_at, char(0)) = 0"
+)
+
+# A law reads as one text until the next change, so a second return to the text it already reads as is the same return, seen by
+# the other library at another moment. A change held here stands, a return or a text first stored as a change; of several new ones,
+# the earliest does. A library's very first capture of the law is no change, so it takes no return away. And a return with no
+# other text of the law before it is no return.
+_LAW_RETURNS_TOLD_TWICE = (
+    "DELETE FROM temp.law_returns_in WHERE rowid IN (WITH told AS ("
+    " SELECT document_id AS law, observed_at AS seen, id AS text_id, 0 AS incoming, 0 AS k,"
+    " (COALESCE(delta_bytes, 0) <> 0 OR diff IS NOT NULL) AS held FROM main.law_revisions"  # law_change_clause()
+    "  WHERE observed_at IS NOT NULL AND document_id IN (SELECT document_id FROM temp.law_returns_in)"
+    " UNION ALL SELECT ml.new, i.observed_at, mr.new, 0, 0, 0 FROM inc.law_revisions i"
+    "  JOIN temp.map_law_rev mr ON mr.old = i.id JOIN temp.map_law ml ON ml.old = i.document_id WHERE i.observed_at IS NOT NULL"
+    " UNION ALL SELECT document_id, observed_at, revision_id, 0, 0, 1 FROM main.law_text_returns"
+    "  WHERE document_id IN (SELECT document_id FROM temp.law_returns_in)"
+    " UNION ALL SELECT document_id, observed_at, revision_id, 1, rowid, 0 FROM temp.law_returns_in"
+    "), steps AS ("
+    " SELECT *, text_id IS NOT LAG(text_id) OVER (PARTITION BY law ORDER BY seen, incoming, k) AS moved FROM told"
+    "), runs AS ("
+    " SELECT *, SUM(moved) OVER (PARTITION BY law ORDER BY seen, incoming, k ROWS UNBOUNDED PRECEDING) AS run FROM steps"
+    "), places AS ("
+    " SELECT k, incoming, run, MIN(run) OVER (PARTITION BY law, text_id) AS first_run,"
+    "  ROW_NUMBER() OVER (PARTITION BY law, run ORDER BY held DESC, incoming DESC, seen, k) AS place FROM runs"
+    ") SELECT k FROM places WHERE incoming = 1 AND (place > 1 OR run = first_run))"
+)
+
+
+def _merge_law_text_returns(con, batch_id) -> DomainResult:
+    """Row 1531: the days a law went back to a text it had before. Additive, like the revisions they name.
+
+    A law at one moment has one return (the table's own unique index), so the same law and moment is the same return and the row
+    held here stands. The text it left is optional: where this library does not hold it, the row says so with NULL."""
+    out = DomainResult()
+    con.execute("DROP TABLE IF EXISTS temp.law_returns_in")
+    con.execute("CREATE TEMP TABLE law_returns_in (document_id INTEGER, observed_at, revision_id INTEGER, from_id INTEGER, delta_bytes, flag_reasons)")
+    con.execute(
+        "INSERT INTO temp.law_returns_in"  # nosec B608 # module literals only
+        " SELECT ml.new, i.observed_at, r.id,"
+        " (SELECT f.id FROM temp.map_law_rev mf JOIN main.law_revisions f ON f.id = mf.new AND f.document_id = ml.new"
+        "   WHERE mf.old = i.from_revision_id AND f.id <> r.id),"
+        " CASE WHEN typeof(i.delta_bytes) = 'integer' THEN i.delta_bytes END,"
+        # the reasons this app writes are a few short codes: bytes, or a text long enough to be anything else, are not kept
+        " CASE WHEN typeof(i.delta_bytes) = 'integer' AND typeof(i.flag_reasons) = 'text' AND length(i.flag_reasons) <= 500"
+        " AND instr(i.flag_reasons, char(0)) = 0 THEN i.flag_reasons END"
+        + _LAW_RETURNS_IN
+    )
+    usable = _count(con, "SELECT COUNT(*) FROM temp.law_returns_in")
+    con.execute(
+        "DELETE FROM temp.law_returns_in WHERE EXISTS (SELECT 1 FROM main.law_text_returns t"
+        " WHERE t.document_id = law_returns_in.document_id AND t.observed_at = law_returns_in.observed_at)"
+    )
+    con.execute(_LAW_RETURNS_TOLD_TWICE)
+    out.new = _insert_tracked(
+        con, batch_id, "law_text_returns",
+        "INSERT OR IGNORE INTO main.law_text_returns (document_id, observed_at, revision_id, from_revision_id, delta_bytes, flag_reasons)"
+        " SELECT document_id, observed_at, revision_id, from_id, delta_bytes, flag_reasons FROM temp.law_returns_in ORDER BY rowid",
+    )
+    con.execute("DROP TABLE temp.law_returns_in")
+    out.duplicate = usable - out.new
+    left_out = _count(con, "SELECT COUNT(*) FROM inc.law_text_returns") - usable
+    if left_out > 0:
+        out.deferred = left_out
+        out.note = "a return whose law or text is not in this library is left out (row 1531)"
+    return out
 
 
 def _merge_law_format_changes(con, batch_id) -> DomainResult:

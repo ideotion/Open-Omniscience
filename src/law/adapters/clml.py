@@ -42,9 +42,9 @@ from __future__ import annotations
 import re
 
 from defusedxml.common import DefusedXmlException
-from defusedxml.ElementTree import fromstring as _safe_fromstring
 
 from src.law.adapters import TEXT_RECOVERY_FLOOR, AdapterRefusal, ParsedLaw, Provision
+from src.law.xml_read import safe_xml_root
 from src.monitoring.secret_scrub import record_text
 
 FORMAT = "clml"
@@ -260,7 +260,7 @@ def parse_clml(data: bytes | str, *, retrieved_on: str | None = None) -> ParsedL
             raise AdapterRefusal("not utf-8 xml", detail=record_text(exc)) from exc
 
     try:
-        root = _safe_fromstring(data)
+        root = safe_xml_root(data)
     except DefusedXmlException as exc:  # entity expansion / external entity
         raise AdapterRefusal("unsafe xml refused", detail=type(exc).__name__) from exc
     except Exception as exc:  # noqa: BLE001 - any malformed input is one refusal reason

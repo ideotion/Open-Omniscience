@@ -1557,7 +1557,7 @@ muda. Ela tem seis subabas:
   de volta ao seu diário oficial. Um catálogo mundial de fontes oficiais reais
   (`legislation.gov.uk`, EUR-Lex, Légifrance, govinfo, WIPO Lex, USPTO, EPO, …) vem carregado
   por padrão.
-  Uma fonte desse catálogo não é uma lei acompanhada: só os documentos da lista são, exceto os marcados como "não acompanhado". A tela informa, a partir das contagens guardadas, quantos documentos a lista contém (incluindo os que deixaram de ser acompanhados) e de quais jurisdições. O aplicativo ainda não reúne todas as leis de um país.
+  Uma fonte desse catálogo não é uma lei acompanhada: só os documentos da lista são, exceto os marcados como "não acompanhado". A tela informa, a partir das contagens guardadas, quantos documentos a lista contém (incluindo os que deixaram de ser acompanhados) e de quais jurisdições. Por enquanto, o aplicativo só consegue reunir todas as leis de um país: as leis federais da Alemanha (veja abaixo).
   **Acompanhar alterações agora** obtém os documentos acompanhados através do
   coletor ético, guardando uma referência e depois **diferenças** honestas com um sinalizador de grande mudança; **Mudanças
   legais sinalizadas** as lista (jurisdição · título · Δ bytes · motivos) com as diferenças e
@@ -3532,7 +3532,7 @@ de revisão; nada é buscado até o acompanhamento rodar.
 
 ## Direito mundial — acompanhamento de alterações de leis, diários oficiais e PI
 
-> **Status:** `0.06` Fase E. O acompanhamento de alterações de um conjunto escolhido de documentos está entregue; reunir todas as leis de um país ainda não foi construído (veja abaixo).
+> **Status:** `0.06` Fase E. O acompanhamento de alterações de um conjunto escolhido de documentos está entregue; reunir todas as leis de um país só é possível, por enquanto, para um país, a Alemanha (veja abaixo).
 > Reaproveita o motor de acompanhamento de alterações (`src/wiki`) e os motores compartilhados de `src/signals/`.
 
 Acompanhar um conjunto escolhido de **documentos jurídicos oficiais** — leis, legislação, diários oficiais, registros de PI — e **como cada um muda ao longo do tempo**. O direito é público em
@@ -3561,6 +3561,48 @@ leis mostra então uma linha **Subdivisão**. O relatório de cobertura de leis
 instalação nova nenhuma está seguida nem verificada: os arquivos robots e as licenças das
 fontes candidatas ainda não foram lidos, e uma candidata nunca conta como verificada. Esta
 seção ainda não tem tela própria.
+
+### Adicionar uma lei por conta própria, e o país para o qual ela conta
+
+**Governos → Direito → Acompanhar um documento por URL** pergunta de quem é a lei. Escolha o país,
+ou a União Europeia ou Internacional para uma lei que não é de um único país (essas não contam para
+nenhum país). É essa escolha que os números de cobertura em **Fontes vivas → Direito** usam: uma lei
+que não indica país não é contada para nenhum. Nessa lista, um país sem nada acompanhado tem um link
+**adicionar uma lei** que abre o formulário com o país já escolhido.
+
+Leis adicionadas antes da versão 0.8 podem mostrar **país não indicado**, porque o formulário não
+perguntava. Use **indicar país** ao lado delas na lista de leis acompanhadas. Nada é baixado, e nada
+é adivinhado a partir do endereço. **alterar país** corrige uma escolha errada. Uma lei que vem com
+o aplicativo tem seu país no catálogo, por isso não oferece nenhuma das duas opções.
+
+Uma lei acompanhada não é notícia: o aplicativo não tem a data de publicação dela, só o dia em que a
+leu. Por isso os textos das leis acompanhadas ficam fora das palavras em alta, das linhas do tempo,
+do mapa de um período e dos grupos em alta, e uma linha abaixo dessas visões diz quantos são. Eles
+continuam contando na busca e nos totais de uma palavra.
+
+### Coletar as leis de um país a partir da lista do editor
+
+Alguns editores listam todas as suas leis em um único arquivo. **Governos → Direito → Coletar as leis de um país** pode ler essa lista
+e coletar as leis a partir dela. Nesta versão há um só editor: as leis federais da Alemanha, em
+`www.gesetze-im-internet.de`.
+
+1. **Ler a lista do editor** pede ao editor a sua lista e nada mais. A página mostra então quantas leis a lista nomeia,
+   por tipo. A lista não informa o tipo, por isso o aplicativo o lê no título.
+2. Escolha o que coletar: leis e códigos, tudo o que está listado, ou apenas as leis que você escolher
+   com a busca abaixo. **Começar a coletar** diz o que será pedido e pergunta antes.
+3. A partir daí, cada passagem de coleta lê no máximo 25 leis, até que todas as escolhidas estejam
+   guardadas. Depois, cada lei é relida cerca de uma vez por mês e a lista uma vez por semana. Isso só
+   acontece enquanto o aplicativo coleta e **Leis acompanhadas em cada passagem** está ativado em **Configurações**. **Parar de coletar** encerra a coleta e
+   mantém as leis.
+
+A contagem mostra sempre dois números: as leis guardadas aqui e as que o editor listava no dia em que a
+lista foi lida. Uma lei que não pôde ser lida aparece com o motivo e é pedida de novo um dia depois,
+depois após esperas cada vez maiores, de até um mês. Uma
+lei que sai da lista é mantida, e a página não diz que foi revogada.
+
+Os leitores deste aplicativo foram testados com cópias dos arquivos deste editor, nunca com o site real.
+Até você ler uma primeira lei, considere isto não testado. Uma biblioteca restaurada de um backup em outro computador
+não coleta nada até você começar a coletar lá.
 
 ### Como funciona o acompanhamento (reaproveita o motor da Wikipedia)
 
@@ -3651,6 +3693,8 @@ a análise de palavras-chave funcionam sobre ele como sobre qualquer outra fonte
 | `GET /api/law/documents` | documentos rastreados (opcionalmente `?jurisdiction=`) |
 | `GET /api/law/documents/{id}` | um documento com seu histórico de alterações (diffs) |
 | `GET /api/law/changes` | alterações jurídicas recentes (sinalizadas), as mais novas primeiro |
+| `PUT /api/law/documents/{id}/country` | indicar de que país é uma lei que você adicionou (nada é baixado) |
+| `/api/law/collections` | coletar as leis de um país: `GET` o que está listado e guardado; `POST /{key}/list` (lê a lista) e `/{key}/start` (cada um exige `consent: true`), `/{key}/stop`, `/{key}/pick`; `GET /{key}/entries` busca na lista |
 | `POST /api/law/track` | buscar agora todos os documentos vigiados (buscador ético) |
 | `POST /api/law/seed` | (re)semear o catálogo mundial + registrar documentos |
 

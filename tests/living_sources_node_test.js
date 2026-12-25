@@ -51,14 +51,14 @@ function extractConst(name) {
 const HELPERS = [
   "_sizeText", "humanBytes", "_storageLaneName", "_storageLaneHover", "_storageSignedBytes", "_storagePct",
   "_storageGrowthHtml", "_storageBudgetHtml", "_storageSizeHtml", "ooLabelText", "_jobWhy",
-  "_jobLabel", "_framedText", "ooLawDiffNote",
+  "_jobLabel", "_framedText", "ooLawDiffNote", "lawReturnHtml", "lawReturnDiffHtml", "renderLawWeek", "_livingT", "_livingTf", "_govTf",
 ];
 const LIVING = [
   "livingWhen", "livingSigned", "livingFactHtml", "livingGroupsHtml", "_livingUnmeasured",
   "livingStorageGroup", "_livingCount", "livingRunFacts", "livingWalkGroup", "livingCoverageGroup", "livingTotalWhy", "livingWalkSwitchFact", "livingLocatedFact", "livingWarmGroup", "livingWikiGroups", "livingLawGroups",
   "livingMapGroups", "livingMapDataDates", "livingDailyGroup", "livingGroupsFor",
   "livingDiffHtml", "livingStreamRowsHtml", "livingLawRowsHtml", "livingMapRowsHtml",
-  "lawFloorStateWords", "lawFloorStateWhy", "lawFloorBasisWords", "lawFloorUnreadHtml", "lawFloorStatesIn", "lawFloorCountsHtml", "livingLawFloorHtml",
+  "lawFloorStateWords", "lawFloorStateWhy", "lawFloorBasisWords", "lawPortalEvidenceWords", "lawFloorUnreadHtml", "lawFloorStatesIn", "lawFloorCountsHtml", "livingLawFloorHtml",
   "lawVelocityHtml", "lawThesaurusWords", "lawThesaurusWhy", "livingThesauriHtml",
 ];
 // `window` is defined so `window.OOI18N && ...` resolves to the fallbacks: a sandbox
@@ -66,6 +66,7 @@ const LIVING = [
 const src =
   "function ooLtrIsolate(s){return String(s==null?'':s);} function ooLtrPct(s){return String(s==null?'':s);}" + "\n" +
   "function ooIsoDate(s){return String(s==null?'':s).slice(0,10);}" + "\n" +
+  "function fmtNum(n){return String(n);} function fmtDateTime(s){return String(s).slice(0,10);}" + "\n" +
       extractConst("esc") + "\n" +
   extractConst("_LTR_ISOLATE") + "\n" +
   extract("_ltrIsolate") + "\n" +
@@ -78,13 +79,17 @@ const src =
   extractConst("_LIVING_WARM_WHY") + "\n" +
   extractConst("_LIVING_TRANSPORT") + "\n" +
   extractConst("_LAW_FLOOR_ORDER") + "\n" +
+  extractConst("_LAW_COLLECT_COUNTRIES") + "\n" +
   extractConst("OO_LAW_DIFF_NOTES") + "\n" +
+  "const _lawReturnRead = new Map(); let _lawWeekLast = null; const _box = { innerHTML: '' }; const $ = () => _box;\n" +
+  "function lawMethodHtml() { return ''; } function week(d) { _lawWeekLast = d; renderLawWeek(); return _box.innerHTML; }\n" +
   "var window = {};\n" +
   // The Q302 display helpers are STUBBED to mark what passed through them: their own
   // behaviour (the alpha-3 / 639-2/T code, the localised hover) is pinned by
   // country_display_node_test.js against the real tables; what matters here is that
   // this view hands them the value instead of printing it raw.
   "function ooCountryCell(v, o) { return '<span class=\"' + ((o && o.cls) || '') + '\">CC(' + esc(v) + ')</span>'; }\n" +
+  "function ooCountryCode(v) { return String(v).toUpperCase() + '3'; }\n" +
   "function ooLangCell(v, o) { return '<span class=\"' + ((o && o.cls) || '') + '\">LC(' + esc(v) + ')</span>'; }\n" +
   "function ooLangCode(v) { return 'L3(' + v + ')'; }\n" +
   "function ooLangName(v, fb) { return 'NAME(' + v + ')'; }\n" +
@@ -92,7 +97,7 @@ const src =
   "function ooLabelHtml(label, value) { return label + ' :: ' + value; }\n" +
   HELPERS.map(extract).join("\n") + "\n" +
   LIVING.map(extract).join("\n") + "\n" +
-  "module.exports = {humanBytes, _jobWhy, " + LIVING.join(", ") + "};";
+  "module.exports = {week, humanBytes, _jobWhy, " + LIVING.join(", ") + "};";
 const R = (() => {
   const m = { exports: {} };
   new Function("module", "exports", src)(m, m.exports);
@@ -378,6 +383,20 @@ const WIKI = {
   assert.ok(visible(de).includes("No stored diff") && !de.includes("<details"));
   assert.ok(visible(fr).includes("2026-09-20 12:00 UTC"));
   noJunk(rows, "the law rows");
+  // Row 1531: a law that went back to an earlier text: the text it went back to, how often, and its words on request.
+  const back = R.livingLawRowsHtml([{ kind: "return", id: 5, document_id: 7, jurisdiction: "fr", title: "Code civil",
+    observed_at: "2026-09-21T12:00:00", delta_bytes: -30, flag_reasons: [], diff: "", text_of: "2026-05-03T12:00:00", times: 3 }], t);
+  assert.ok(visible(back).includes("Went back to its text of ") && visible(back).includes("Times it went back to an earlier text: 3"), back);
+  assert.ok(back.includes('data-on-click="lawReturnWords(5, this)"') && !visible(back).includes("No stored diff"));
+  noJunk(back, "a return");
+  // "What changed this week" says which text it went back to; a count beside it only where it says more than that.
+  const week = (i) => visible(R.week({ window_days: 7, items: [{ title: "Act", jurisdiction: "gb", reader_url: "/r", newest: "2026-09-21T12:00:00", ...i }] }));
+  const once = week({ changes: 2, went_back: 1, newest_went_back_to: "2026-05-03T12:00:00" });
+  assert.ok(once.includes("1 new versions captured") && once.includes("Went back to its text of 2026-05-03") && !once.includes("Times it went back"), once);
+  const twice = week({ changes: 2, went_back: 2, newest_went_back_to: "2026-05-03T12:00:00" });
+  assert.ok(twice.includes("Went back to its text of 2026-05-03") && twice.includes("Times it went back to an earlier text: 2") && !twice.includes("new versions"), twice);
+  const since = week({ changes: 2, went_back: 1, newest_went_back_to: null });
+  assert.ok(!since.includes("Went back to its text") && since.includes("Times it went back to an earlier text: 1"), since);
 }
 
 // --- 8. map rows: the manager's word, the task manager's cause line ------------------- //
@@ -667,10 +686,13 @@ const WIKI = {
   noJunk(html, "the language floor");
   noVerdict(html, "the language floor");
   // every state is a WORD, and "No eligible source" is a state the reader can see, not an empty cell
-  for (const word of ["Tracked here", "Verified, not tracked yet", "Not verified", "No eligible source"]) {
+  for (const word of ["Tracked here", "Portal listed, not tracked", "Not verified", "No eligible source"]) {
     assert.ok(text.includes(word), `the floor never said "${word}"`);
   }
   assert.ok(!text.includes("Not looked up"), "a readable catalogue drew the unchecked state");
+  // row 1366: every country with nothing tracked can be acted on, and one already tracked is not offered again
+  const offered = [...html.matchAll(/lawAddFor\((?:&quot;|")([A-Z0-9]+)(?:&quot;|")\)/g)].map((m) => m[1]).sort();
+  assert.deepStrictEqual([...new Set(offered)], ["CN3", "DE3", "TW3", "YE3"], "the wrong countries offer the add form");
   // the tally is a count of countries per state, and the head says how many and as of when
   assert.ok(text.includes("6 countries on the floor · list dated 2026-09-07"), text);
   assert.ok(/Tracked here 1/.test(text.replace(/\s+/g, " ")) || /Tracked here\s*1/.test(text), "the tally lost its count");
@@ -690,7 +712,7 @@ const WIKI = {
   assert.ok(text.includes("official language") && text.includes("regional language"), text);
   assert.ok(text.includes("CC(tw) regional language · contested · Not verified"), text);
   // each language lists its countries, each with its state: fr -> fr tracked, de verified
-  assert.ok(text.includes("CC(fr) official language · Tracked here") && text.includes("CC(de) regional language · Verified, not tracked yet"), text);
+  assert.ok(text.includes("CC(fr) official language · Tracked here") && text.includes("CC(de) regional language · Portal listed, not tracked"), text);
   // the disclosures: many-country sources credited to none, documents with no country credited to none
   assert.ok(text.includes("3 sources that serve many countries at once are credited to no single country."), text);
   assert.ok(text.includes("6 tracked documents state no country and are credited to none."), text);
@@ -700,13 +722,20 @@ const WIKI = {
   const tt = (x) => { seen.add(x); return "«" + x + "»"; };
   const ttf = (x, v) => { seen.add(x); return tf(x, v); };
   R.livingLawFloorHtml({ floor: CHECKED }, tt, ttf);
-  for (const label of ["Tracked here", "Verified, not tracked yet", "Not verified", "No eligible source", "official language",
+  for (const label of ["Tracked here", "Portal listed, not tracked", "Not verified", "No eligible source", "official language",
     "regional language", "contested", "{n} countries on the floor · list dated {date}", "{n} tracked documents in this language",
     "Named by the Chinese seed list but not on the floor (the floor excludes territories)",
     "{n} sources that serve many countries at once are credited to no single country.",
     "{n} tracked documents state no country and are credited to none."]) {
     assert.ok(seen.has(label), `"${label}" never reached the translator`);
   }
+  // Row 1377 (Q924): each country not tracked says how its portal is known and since when; a basis this build does not know is
+  // shown as sent, a missing date is a dash, and a tracked country says nothing of it.
+  const known = visible(R.livingLawFloorHtml({ floor: { ...CHECKED, portal_evidence: {
+    "search-verified": { "2026-07-17": ["de"] }, fixture: { "": ["tw"] }, none: { "": ["fr"] }, "rumour": { "": ["cn"] } } } }, t, tf));
+  assert.ok(known.includes("CC(de) regional language · Portal listed, not tracked (portal known from a search result (2026-07-17), never read by this app)"), known);
+  assert.ok(known.includes("(format read from a stored sample (—), the portal itself never read by this app)") && known.includes("(rumour)"), known);
+  assert.ok(!known.includes("no check of the portal recorded"), "a tracked country carried the listed portal's note");
   // an ISO-ish state this build does not know is shown as sent, never mapped onto the nearest known word
   assert.strictEqual(R.lawFloorStateWords("on-the-fence", t), "on-the-fence");
   // a status that is no longer "drafted" is printed, not replaced by the old caveat
@@ -745,7 +774,7 @@ const WIKI = {
   assert.ok(text.includes("Not looked up") && text.includes("the law catalogue legal_sources.yml could not be read (YAMLError)"), text);
   // row 272: a state nothing looked up is left out, never drawn as 0 -- in the tally and in the language row
   assert.ok(text.includes("Tracked here 1 Not looked up 1"), text);
-  for (const word of ["Verified, not tracked yet", "Not verified", "No eligible source"]) {
+  for (const word of ["Portal listed, not tracked", "Not verified", "No eligible source"]) {
     assert.ok(!text.includes(word), word + " was drawn for a state nothing looked up: " + text);
   }
   assert.ok(!/\b0\b/.test(text.replace(/\d{4}-\d\d-\d\d/g, "")), "a 0 was drawn for an unread catalogue: " + text);
@@ -814,7 +843,7 @@ const WIKI = {
   const text = visible(html).replace(/\s+/g, " ");
   noJunk(html, "the newer-build floor");
   assert.ok(text.includes("brand-new-state 2"), `an unknown state was dropped from the counts: ${text}`);
-  assert.ok(text.includes("Tracked here 1") && text.includes("Verified, not tracked yet 0"), text);
+  assert.ok(text.includes("Tracked here 1") && text.includes("Portal listed, not tracked 0"), text);
   // a null member list is a state nothing looked up (row 272): left out, never drawn as "Not verified 0"
   assert.ok(!text.includes("Not verified"), text);
   assert.ok(text.includes("CC(de) official language · brand-new-state") && text.includes("CC(es) official language · brand-new-state"), text);

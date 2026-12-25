@@ -610,7 +610,8 @@
         // R1136: a reorder-only revision says so in words, never as a bare code or "no change".
         const reasons = (c.flag_reasons || []).filter(Boolean)
           .map((x) => `<span class="pill warn">${esc(x === "reordered" ? t("reordered; order not compared") : x === "moved" ? t("lines moved; none added or removed") : x)}</span>`).join(" ");
-        const diff = (c.diff || "").trim()
+        const diff = c.kind === "return" ? lawReturnHtml(c)   // row 1531: the Law tab's own lines (app-gov-law.js)
+          : (c.diff || "").trim()
           // The change's id travels on the fold, so a repaint (a language switch) can
           // re-open exactly the diffs the reader had open (2026-09-27 re-walk O-3).
           ? `<details data-change-id="${esc(String(c.id == null ? "" : c.id))}"><summary>${esc(t("Stored diff"))}</summary><div class="living-diff">${livingDiffHtml(c.diff, true)}</div></details>`
@@ -940,7 +941,10 @@
       const rows = (d.items || []).map((i) => `<div class="living-row">`
         + `<a href="${esc(i.reader_url)}" target="_blank" rel="noopener">${esc(i.title || "?")}</a>`
         + ` <span class="muted">${ooCountryCell(i.jurisdiction)}${i.language ? " · " + ooLangCell(i.language) : ""}</span>`
-        + ` · ${esc(tf("{n} new versions captured", { n: fmtNum(i.changes, 0) }))}`
+        // Row 1531: a return to an earlier text brought no new version; it is named, never counted as one.
+        + (i.changes > (i.went_back || 0) ? ` · ${esc(tf("{n} new versions captured", { n: fmtNum(i.changes - (i.went_back || 0), 0) }))}` : "")
+        + (i.newest_went_back_to ? ` · ${esc(tf("Went back to its text of {date}", { date: livingWhen(i.newest_went_back_to, t) }))}` : "")
+        + (i.went_back > (i.newest_went_back_to ? 1 : 0) ? ` · ${esc(tf("Times it went back to an earlier text: {n}", { n: fmtNum(i.went_back, 0) }))}` : "")
         // R1136: versions that only reordered the text are named beside the count.
         + (i.reordered ? ` <span class="pill warn">${esc(tf("{k} with lines only moved or reordered", { k: fmtNum(i.reordered, 0) }))}</span>` : "")
         + ` · <span class="muted">${esc(livingWhen(i.newest, t))}</span></div>`).join("");
@@ -1026,10 +1030,12 @@
     // Every country in the dated floor file (all three bases counted and labelled) is in ONE of four states, never a
     // blank: "No eligible source" is a state, the one that says research is owed. Counts and lists only -- a share of the
     // floor would be a coverage claim the report refuses to make. zh is its own line (the standing Q911 emphasis).
+    //: The countries whose publisher's own list of laws this build can read (src/law/lists.py; a test holds the two together).
+    const _LAW_COLLECT_COUNTRIES = new Set(["de"]);
     const _LAW_FLOOR_ORDER = ["tracked", "verified-not-yet-tracked", "unverified", "no-eligible-source", "unchecked"];
     function lawFloorStateWords(state, t) {
       if (state === "tracked") return t("Tracked here");
-      if (state === "verified-not-yet-tracked") return t("Verified, not tracked yet");
+      if (state === "verified-not-yet-tracked") return t("Portal listed, not tracked");
       if (state === "unverified") return t("Not verified");
       if (state === "no-eligible-source") return t("No eligible source");
       if (state === "unchecked") return t("Not looked up");
@@ -1037,11 +1043,22 @@
     }
     function lawFloorStateWhy(state, t) {
       if (state === "tracked") return t("This install holds at least one law document that states this country.");
-      if (state === "verified-not-yet-tracked") return t("A law source is listed for this country and a researcher or this app recorded a check of it, but no copy of a law that states this country is stored yet.");
+      if (state === "verified-not-yet-tracked") return t("A law portal is listed for this country, but no copy of a law that states this country is stored yet. Each country's line says how the portal is known: being listed does not mean that this app can read it.");
       if (state === "unverified") return t("A law source is listed for this country and nothing recorded a check of it.");
       if (state === "no-eligible-source") return t("The catalogue lists no law source for this country yet: research to do, not a statement that none exists.");
       if (state === "unchecked") return t("The law catalogue could not be read, so this country was not looked up.");
       return "";
+    }
+    // How the country's portal is known, and since when (Q924, row 1377). A basis this build does not know is shown as sent.
+    function lawPortalEvidenceWords(e, t, tf) {
+      if (!e) return "";
+      const date = e.as_of || "—";
+      if (e.basis === "live") return tf("portal read by this app on {date}", { date });
+      if (e.basis === "fixture") return tf("format read from a stored sample ({date}), the portal itself never read by this app", { date });
+      if (e.basis === "fetched") return tf("portal opened once during research ({date}), never read by this app", { date });
+      if (e.basis === "search-verified") return tf("portal known from a search result ({date}), never read by this app", { date });
+      if (e.basis === "none") return t("no check of the portal recorded, never read by this app");
+      return String(e.basis);
     }
     function lawFloorBasisWords(basis, t) {
       if (basis === "official") return t("official language");
@@ -1120,13 +1137,21 @@
       const pos = {};
       for (const st of Object.keys(f.by_state)) (Array.isArray(f.by_state[st]) ? f.by_state[st] : []).forEach((cc, i) => { pos[cc] = i; });
       const at = (cc) => (cc in pos ? pos[cc] : Infinity);
+      const evidence = {};
+      for (const basis of Object.keys(f.portal_evidence || {}))
+        for (const day of Object.keys(f.portal_evidence[basis] || {}))
+          for (const cc of f.portal_evidence[basis][day] || []) evidence[cc] = { basis, as_of: day };
       const langRow = (r) => {
         const members = [];
         for (const basis of ["official", "de-facto", "regional"]) for (const cc of (r[basis] || [])) members.push({ cc, basis });
         members.sort((a, b) => rank(a.cc) - rank(b.cc) || at(a.cc) - at(b.cc) || (a.cc < b.cc ? -1 : 1));
         const contested = new Set(r.contested || []);
         const list = members.map((m) => `<div>${ooCountryCell(m.cc)} <span class="muted">${esc(lawFloorBasisWords(m.basis, t))}`
-          + `${contested.has(m.cc) ? " · " + esc(t("contested")) : ""}</span> · ${esc(lawFloorStateWords(stateOf[m.cc], t))}</div>`).join("");
+          + `${contested.has(m.cc) ? " · " + esc(t("contested")) : ""}</span> · ${esc(lawFloorStateWords(stateOf[m.cc], t))}`
+          + `${stateOf[m.cc] !== "tracked" && evidence[m.cc] ? ` <span class="muted">(${esc(lawPortalEvidenceWords(evidence[m.cc], t, tf))})</span>` : ""}`
+          // Row 1366: a country with nothing tracked had nothing to press. The Law view's own add form opens with it chosen.
+          + `${stateOf[m.cc] === "tracked" ? "" : ` <a href="#" data-on-click="lawAddFor(${esc(JSON.stringify(ooCountryCode(m.cc)))}); return false">${esc(t("add a law"))}</a>`
+            + (_LAW_COLLECT_COUNTRIES.has(String(m.cc).toLowerCase()) ? ` · <a href="#" data-on-click="lawCollectShow(); return false">${esc(t("collect its laws"))}</a>` : "")}</div>`).join("");
         const name = typeof ooLangName === "function" ? ooLangName(r.language, r.language) : r.language;
         const openAttr = r.language === "zh" ? " open" : ""; // a flag for the markup, not a language value shown on screen
         return `<details class="living-row"${openAttr}><summary>${ooLangCell(r.language)} ${esc(name)} · `
@@ -1150,8 +1175,8 @@
         : t("Each country is in exactly one state. Only law sources count: an IP office or a court-decision site does not. Within a state the countries are listed by code; ordering by population reached waits for a dated population table. These are counts of countries, never a share of anything."))}</p>`
         + (many ? `<p class="hint">${esc(tf("{n} sources that serve many countries at once are credited to no single country.", { n: String(many) }))}</p>` : "")
         + (unplaced ? `<p class="hint">${esc(tf("{n} tracked documents state no country and are credited to none.", { n: String(unplaced) }))}</p>` : "");
-      // "Tracked here" needs a stored copy that states its country, so a listed law may not show here; the add form sends none.
-      const gap = `<p class="card-caveat">${esc(t("A country that is not marked “Tracked here” may still have a law in the list: it is marked only once a copy of a law that states this country is stored on this computer. A law you add by its URL in Governments → Law is followed, but it is not counted for a country here."))}</p>`;
+      // "Tracked here" needs a stored copy that states its country, so a listed law may not show here; the add form asks for the country (row 1366).
+      const gap = `<p class="card-caveat">${esc(t("A country that is not marked “Tracked here” may still have a law in the list: it is marked only once a copy of a law that states this country is stored on this computer. A law you add by its URL in Governments → Law counts for the country you choose there."))}</p>`;
       return caveat + gap + unchecked + head + tally + rows.map(langRow).join("") + zhNote + notes;
     }
     let _lawFloorLast = null;

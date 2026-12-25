@@ -23,16 +23,17 @@ from collections import Counter
 from datetime import UTC, datetime
 from urllib.parse import urlsplit
 
-from sqlalchemy import func, or_
+from sqlalchemy import func, or_, update
 from sqlalchemy import inspect as sa_inspect
 
-from src.database.models import LawDocument, LawRevision
+from src.database.models import LawDocument, LawRevision, LawTextReturn
 from src.database.write import is_integrity_error
 from src.law.model import mint_lane_key
+from src.law.page_screen import lost_most_of, notice_kind
 from src.monitoring.secret_scrub import log_failure, record_text
 from src.services.boilerplate import BOILERPLATE_STRIP_VERSION
 from src.versioned.diff_bound import bounded_opcodes, trimmed_ends
-from src.wiki.flagging import flag_revision
+from src.wiki.flagging import FlagResult, flag_revision
 
 _LOG = logging.getLogger(__name__)
 
@@ -165,8 +166,13 @@ def law_reorder_clause():
 
 
 def law_change_clause():
-    """SQL: a revision that is a change -- a byte delta, or lines only moved or reordered."""
-    return or_(LawRevision.delta_bytes != 0, law_reorder_clause())
+    """SQL: a revision that is a change, one definition for every list and count of changes.
+
+    A first capture is not one: the tracker writes it with a size change of 0 and no difference, and an amendment always with
+    its difference, a text that was only moved or reordered included (R1136). Asking only whether the size moved missed every
+    amendment that keeps the length of the text, such as «three years» becoming «seven years» (row 1478). ``diff_basis`` says
+    the same, but not on rows older than that column, and SQLite reads through each version's whole text to reach it."""
+    return or_(LawRevision.delta_bytes != 0, LawRevision.diff.isnot(None))
 
 
 def law_flagged_clause():
@@ -284,7 +290,7 @@ def _diff(baseline: str, new: str) -> str:
     return "\n".join(notes + changed)
 
 
-def _document_text(result, *, retrieved_on: str | None = None) -> tuple[str | None, str, object | None]:
+def _document_text(result, *, retrieved_on: str | None = None, only_format: str | None = None) -> tuple[str | None, str, object | None]:
     """The document's normalised visible text, an honest status, and the parse behind it.
 
     THE THIRD ELEMENT IS THE L0 DATE FIX (Q917). Until 2026-09-18 this function
@@ -312,10 +318,15 @@ def _document_text(result, *, retrieved_on: str | None = None) -> tuple[str | No
     any XML-ish body. ``parse_clml`` refuses a root element it does not know
     ("an HTML error page, a search result, a redirect notice — all parse as
     'some XML'"), refuses malformed or unsafe XML, and refuses when recovered
-    text falls below ``TEXT_RECOVERY_FLOOR`` — so a refusal is cheap, happens at
-    the root check, and simply falls back to the HTML path. Nothing is decided
+    text falls below ``TEXT_RECOVERY_FLOOR``. Nothing is decided
     from the URL: a host allow-list would send the site's own HTML pages into an
     XML parser and would miss the same markup served from anywhere else.
+
+    A REFUSED LAW FILE IS REFUSED (row 1602). Where the body's first element is the one the
+    reader reads, or none can be told and the file is not sound XML, nothing is returned but the reader's reason: read as a
+    web page it was stored as "ok", with the publisher's metadata in it and, for a file cut off
+    on the way, with half of the law gone. Any other XML (an XHTML page, a format this app has
+    no reader for) is read as a page, as before.
 
     A gesetze-im-internet act (``/<abbr>/xml.zip``, or the XML inside it) is read by
     ``src/law/adapters/gii.py`` the same way, with status ``"gii"``. Its archive is
@@ -327,12 +338,15 @@ def _document_text(result, *, retrieved_on: str | None = None) -> tuple[str | No
     ``reason == "ok"`` to decide whether it holds HTML worth re-checking for an
     extractor change; XML has no chrome to strip, so claiming "ok" here would
     put a structured document through a comparison written for web pages.
+
+    ``only_format`` (a collection asks for one kind of file): anything else is refused before the slower readers are tried, so a
+    long error page in place of the file costs nothing.
     """
     raw = getattr(result, "raw_content", None)
     content_type = getattr(result, "content_type", "") or ""
     from src.ingest.pdf import looks_like_pdf
 
-    if looks_like_pdf(raw, content_type=content_type):
+    if only_format is None and looks_like_pdf(raw, content_type=content_type):
         from src.ingest.pdf import extract_pdf_text
 
         pdf_text, pdf_reason = extract_pdf_text(raw)
@@ -342,7 +356,7 @@ def _document_text(result, *, retrieved_on: str | None = None) -> tuple[str | No
     # bytes the text decode has already destroyed, so it is recognised on the RAW bytes,
     # and the same act's bare XML by ``<dokumente`` as its first element. Unlike CLML's, a
     # refusal here does NOT fall through to the HTML path (see the except clause below).
-    from src.law.adapters.gii import ZIP_MAGIC, looks_like_gii
+    from src.law.adapters.gii import ZIP_MAGIC, first_element, looks_like_gii
 
     is_zip = isinstance(raw, bytes | bytearray) and bytes(raw[:4]) == ZIP_MAGIC
     gii_body = raw if is_zip else result.content
@@ -360,29 +374,41 @@ def _document_text(result, *, retrieved_on: str | None = None) -> tuple[str | No
             # table of contents as "ok", and the day the adapter read it again that change
             # of reading would be recorded as an amendment.
             shape = "zip archive" if is_zip else "XML"
-            return None, f"gesetze-im-internet {shape} refused: {record_text(exc, limit=150)}", None
+            return None, f"no usable text: gesetze-im-internet {shape} refused: {record_text(exc, limit=150)}", None
         except Exception as exc:  # noqa: BLE001 - an adapter must never break tracking
-            log_failure(_LOG, "law: gii adapter raised; falling back", exc, level=logging.WARNING)
-            if is_zip:
-                return None, "zip archive could not be read by the gesetze-im-internet adapter", None
+            log_failure(_LOG, "law: gii adapter raised", exc, level=logging.WARNING)
+            return None, f"no usable text: {'zip archive' if is_zip else 'XML'} could not be read by the gesetze-im-internet adapter", None
         else:
             return parsed.text, "gii", parsed
+    if only_format is not None:
+        return None, f"no usable text extracted: the site did not answer with this law's {only_format} file", None
 
     body = result.content
-    if _looks_like_xml(body, content_type=content_type):
+    root = first_element(body[:_XML_HEAD].lstrip("\ufeff")) if isinstance(body, str) else None
+    is_clml = root == "legislation"
+    if is_clml or _looks_like_xml(body, content_type=content_type):
         from src.law.adapters import AdapterRefusal
         from src.law.adapters.clml import parse_clml
 
         try:
             parsed = parse_clml(body, retrieved_on=retrieved_on)
-        except AdapterRefusal:
-            pass  # not CLML (or not enough of it) — the HTML path below is correct
+        except AdapterRefusal as exc:
+            if is_clml or (root is None and exc.reason != "not a CLML document"):
+                # An unsafe file's detail repeats names the file chose, which are no part of the reason.
+                why = exc.reason if exc.reason == "unsafe xml refused" else record_text(exc, limit=150)
+                return None, f"no usable text: {'UK law XML' if is_clml else 'XML'} refused: {why}", None
         except Exception as exc:  # noqa: BLE001 - an adapter must never break tracking
-            log_failure(_LOG, "law: CLML adapter raised; falling back to HTML", exc, level=logging.WARNING)
+            log_failure(_LOG, "law: CLML adapter raised", exc, level=logging.WARNING)
+            if is_clml:
+                return None, "no usable text: the UK law XML could not be read by its adapter", None
         else:
             return parsed.text, "clml", parsed
 
     return page_text(body), "ok", None
+
+
+#: How much of a body is read to find its first element.
+_XML_HEAD = 1_000_000
 
 
 def _looks_like_xml(body, *, content_type: str) -> bool:
@@ -412,6 +438,59 @@ def _adapter_date(parsed: object | None, field: str) -> str | None:
         return None
     value = getattr(parsed, field, None)
     return value if isinstance(value, str) and value.strip() else None
+
+
+def _measured(base_text: str, text: str) -> tuple[int, str, FlagResult]:
+    """The size change, the difference and the flag of one text read after another."""
+    delta = len(text) - len(base_text)
+    flag = flag_revision(delta_bytes=delta)
+    diff = _diff(base_text, text)
+    if is_reorder_only(diff):
+        flag.flagged = True
+        flag.reasons.append(REORDERED_REASON)
+    elif delta == 0 and _only_moved(base_text, text):
+        # Aligned, the moved lines show as removed and added; flagged so no list that skips a
+        # 0 byte delta leaves it out (R1136).
+        flag.flagged = True
+        flag.reasons.append(MOVED_REASON)
+    return delta, diff, flag
+
+
+def _return_of(
+    session, doc: LawDocument, seen: LawRevision, text: str, now: datetime, checked_before: datetime | None
+) -> LawTextReturn | None:
+    """Row 1531: the law reads again as a text already in its history. That is a change like any other, and ``law_revisions``
+    cannot hold it (one row per text), so it gets a row of its own that names the two texts and copies neither.
+
+    Called before the document is moved to ``seen``: the text it leaves is the one it still holds. The two texts are compared here
+    with nothing written yet, and the caller adds the row, so the return and the document's new state are stored together or not
+    at all. ``None``: there is no return to tell."""
+    left, base_text, basis = _diff_anchor(session, doc)
+    if base_text == text:
+        return None
+    # Another library, joined to this one, may have told of this very return: it saw it after this one's last check of the law.
+    newest = (
+        session.query(LawTextReturn.revision_id, LawTextReturn.observed_at)
+        .filter(LawTextReturn.document_id == doc.id, LawTextReturn.observed_at <= now)  # a day still to come tells of nothing seen
+        .order_by(LawTextReturn.observed_at.desc(), LawTextReturn.id.desc()).first()
+    )
+    if (
+        newest is not None and newest.revision_id == seen.id
+        and checked_before is not None and _naive_utc(newest.observed_at) > _naive_utc(checked_before)
+        and session.query(LawRevision.id).filter(
+            LawRevision.document_id == doc.id, LawRevision.observed_at > newest.observed_at).first() is None
+    ):
+        return None
+    delta: int | None = None
+    reasons = None
+    if basis != "baseline":  # what the law read just before is known; the first capture is not that text
+        delta, _shown_on_demand, flag = _measured(base_text, text)
+        reasons = flag.reasons_csv() if flag.flagged else None
+    return LawTextReturn(
+        document_id=doc.id, observed_at=now, revision_id=seen.id,
+        from_revision_id=left.id if (left is not None and basis == "previous" and left.id != seen.id) else None,
+        delta_bytes=delta, flag_reasons=reasons,
+    )
 
 
 def _diff_anchor(session, doc: LawDocument) -> tuple[LawRevision | None, str, str]:
@@ -513,6 +592,15 @@ def _ingest_to_corpus(session, doc: LawDocument, extractor) -> None:
         log_failure(_LOG, f"law corpus ingest failed for doc {doc.id}", exc, level=logging.WARNING)
 
 
+def _repair_library_copy(session, doc: LawDocument, extractor) -> None:
+    """An unchanged reading gives the law its library article back where that article is missing or holds an older text: another law took
+    it over (row 1373), or the text was stored and the copy then failed, or the app was closed in between."""
+    from src.law.corpus import library_copy_is_behind
+
+    if library_copy_is_behind(session, doc):
+        _ingest_to_corpus(session, doc, extractor)
+
+
 def _record_lane(doc: LawDocument, revision: LawRevision | None, parsed: object | None) -> str:
     """Mirror this pass into ``law.db``'s metadata model, and never let it break tracking.
 
@@ -527,7 +615,36 @@ def _record_lane(doc: LawDocument, revision: LawRevision | None, parsed: object 
     return record_document(doc, revision, parsed, provisions=provisions)
 
 
-def track_document(session, fetcher, doc: LawDocument, *, extractor=None, move_to: str | None = None) -> dict:
+#: A connection that DID open, then failed: the request left, so the check happened and its back-off stands (R293).
+_REQUEST_LEFT_MARKERS = ("Connection aborted", "BadStatusLine", "Read timed out", "RemoteDisconnected")
+
+
+def _no_answer_text(status: str | None) -> bool:
+    """Does this failure say that nothing came back from the site: no name, no connection, no robots.txt answer?"""
+    from src.ingest.fetch_verdict import classify_fetch_failure
+    from src.ingest.pipeline import (
+        _ENTRY_NO_ANSWER_REASONS,
+        _ROBOTS_UNREACHABLE,
+        _TLS_REFUSAL_MARKERS,
+    )
+
+    text = status or ""
+    if any(m in text for m in (*_REQUEST_LEFT_MARKERS, *_TLS_REFUSAL_MARKERS)):
+        return False
+    return classify_fetch_failure(text) in _ENTRY_NO_ANSWER_REASONS or _ROBOTS_UNREACHABLE in text
+
+
+def _got_no_answer(detail: str) -> bool:
+    """:func:`_no_answer_text`, while no feed and no law was read in the last minutes: with the network seen working, a site that does not
+    answer is the site's own failure and keeps its check time (the feed back-off's rule, row 454)."""
+    from src.ingest.pipeline import _network_seen_working
+
+    return _no_answer_text(detail) and not _network_seen_working()
+
+
+def track_document(
+    session, fetcher, doc: LawDocument, *, extractor=None, move_to: str | None = None, only_format: str | None = None, redirect_scope=None
+) -> dict:
     """Fetch one tracked legal document and record a baseline or a change. Honest status.
 
     On a successful baseline / change / revert (and a first-time backfill on an
@@ -539,6 +656,9 @@ def track_document(session, fetcher, doc: LawDocument, *, extractor=None, move_t
 
     ``move_to`` is the address the catalogue now names for this document (R753, see
     :func:`_move_format`); the batch trackers read it from ``previous_urls`` once per pass.
+    ``only_format`` (``"gii"``) refuses anything that format's own reader did not read: a law collected in number is never
+    stored from a web page, so an error page cannot become one (:mod:`src.law.collect`).
+    ``redirect_scope`` is the fetcher's: which addresses a redirect may lead to.
     """
     from src.ingest import (
         CrawlDelayDeferred,
@@ -551,6 +671,7 @@ def track_document(session, fetcher, doc: LawDocument, *, extractor=None, move_t
     )
     from src.ingest.fetch_verdict import KILL_SWITCH_REFUSAL, KILL_SWITCH_REFUSAL_HEAD
     from src.ingest.pdf import reader_ended
+    from src.ingest.pipeline import _note_feed_read
 
     now = datetime.now(UTC)
     # A marker belongs to ONE attempt: cleared before anything that can fail, so no earlier fetch (a real failed request
@@ -562,6 +683,7 @@ def track_document(session, fetcher, doc: LawDocument, *, extractor=None, move_t
     # time would read as a check on every surface that shows it, and the 24 h gate in
     # ``auto_track_due`` would then keep the document away for a day (R293).
     prior_checked_at = doc.last_checked_at
+    doc_status_before = doc.last_status
     doc.last_checked_at = now
     # Before the request: a Stop pressed and cleared again inside it reads as engaged afterwards (R614), so a check the
     # operator's Stop cut short is not stamped as the document's check. The window is the whole fetch() call, waits
@@ -573,7 +695,8 @@ def track_document(session, fetcher, doc: LawDocument, *, extractor=None, move_t
         # keep_bytes so the PDF extractor sees the real bytes (the text decode
         # destroys them). Both are additive — a fetcher double without keep_bytes
         # simply won't set raw_content, and the HTML path is unchanged.
-        result = fetcher.fetch(doc.url, require_html=False, keep_bytes=True)
+        kept_to = {} if redirect_scope is None else {"redirect_scope": redirect_scope}
+        result = fetcher.fetch(doc.url, require_html=False, keep_bytes=True, **kept_to)
     # BEFORE FetchError, which it inherits from: a deferral is not a failure (S04-13 S2, Q1013 = a).
     except CrawlDelayDeferred as exc:
         doc.last_checked_at = prior_checked_at
@@ -596,7 +719,10 @@ def track_document(session, fetcher, doc: LawDocument, *, extractor=None, move_t
         # request" only when its text STARTS with the head of that sentence.
         mode_changed = isinstance(exc, TransportChanged)
         offline = mode_changed or record_text(exc).startswith(KILL_SWITCH_REFUSAL_HEAD)
-        if offline or kill_switch_engaged_since(epoch):
+        # Row 1375: a name that did not resolve or a connection that never opened is no check either, while nothing says this
+        # machine's network was working: five such passes used up the day of all 23 laws, whose sites were never asked.
+        no_answer = not offline and _got_no_answer(record_text(exc))
+        if offline or no_answer or kill_switch_engaged_since(epoch):
             doc.last_checked_at = prior_checked_at
         if not mode_changed:  # row 1349: a change of the fetch mode leaves the document exactly as it was
             doc.last_status = f"fetch error: {record_text(exc)}"
@@ -613,6 +739,8 @@ def track_document(session, fetcher, doc: LawDocument, *, extractor=None, move_t
             out["robots"] = "blocked"
         elif isinstance(exc, RobotsUnavailable):
             out["robots"] = "unread"  # robots.txt could not be read, so the fetch was refused (fail closed): not the site's rule
+        if no_answer:
+            out["no_answer"] = True  # still counted as the failure it is; the caller asks that host no more in this pass
         return out
     except Exception as exc:  # noqa: BLE001 - record, never crash the batch
         # the socket-level airplane guard raises an OSError, not a FetchError; engaged now or since the request began (R614)
@@ -625,7 +753,8 @@ def track_document(session, fetcher, doc: LawDocument, *, extractor=None, move_t
     # a request was made and answered: a crash from here on is a failed check (R294); the time lets the back-off tell
     # a crash that left this attempt's outcome committed from one that did not
     session.info[_FETCHED_KEY] = (doc.id, now)
-    text, reason, parsed = _document_text(result, retrieved_on=now.date().isoformat())
+    _note_feed_read()  # row 1375: the network was up a moment ago, so a site that gives no answer next is that site's failure
+    text, reason, parsed = _document_text(result, retrieved_on=now.date().isoformat(), only_format=only_format)
     if not text and reader_ended(reason) and kill_switch_engaged_since(epoch):
         # Row 1337: going offline ends the reader of a fetched PDF. That is not the document's failure: as above, the check is not stamped as made.
         doc.last_checked_at = prior_checked_at
@@ -636,10 +765,18 @@ def track_document(session, fetcher, doc: LawDocument, *, extractor=None, move_t
     # PDF body leaves this None and the check is simply skipped -- never a re-baseline
     # decided on a comparison we could not make.
     raw_html = result.content if reason == "ok" else None
-    if not text or len(text) < _MIN_TEXT:
+    # An act of one short paragraph is a whole law: the German reader has its own floor, against what the file holds.
+    if not text or (len(text) < _MIN_TEXT and reason != "gii"):
         # Degrade loudly: a scanned/encrypted/mis-decoded PDF (or too-short HTML)
         # records WHY and stores NO body — never a fabricated one.
         doc.last_status = reason if reason != "ok" else "no usable text extracted"
+        session.commit()
+        return {"document_id": doc.id, "status": "empty", "detail": doc.last_status}
+
+    # Row 1372: a page that says it is a cookie wall, a bot check or a maintenance notice is not the law, however long it is.
+    notice = notice_kind(text) if raw_html is not None else None
+    if notice is not None:
+        doc.last_status = f"no usable text extracted: the site answered with a {notice} page, not the law"
         session.commit()
         return {"document_id": doc.id, "status": "empty", "detail": doc.last_status}
 
@@ -750,6 +887,8 @@ def track_document(session, fetcher, doc: LawDocument, *, extractor=None, move_t
         session.commit()
         if backfilled:
             _ingest_to_corpus(session, doc, extractor)
+        else:
+            _repair_library_copy(session, doc, extractor)
         # An UNCHANGED document still gets its lane row. This is the path that carries
         # the 23 documents a fresh install already tracks into the model: they change
         # rarely, and a metadata model that only reached a law on the day it was amended
@@ -817,12 +956,32 @@ def track_document(session, fetcher, doc: LawDocument, *, extractor=None, move_t
     ):
         doc.last_status = "unchanged"
         session.commit()
+        _repair_library_copy(session, doc, extractor)
         _record_lane(doc, None, parsed)
         return {"document_id": doc.id, "status": "unchanged", "dated_furniture_only": True}
 
     # A revision with this exact text was seen before → a revert to a known version.
     seen = session.query(LawRevision).filter_by(document_id=doc.id, content_hash=h).first()
     if seen is not None:
+        # Not where the text held is a consent or error page stored before the screen above existed (row 1372): the law coming
+        # back over it was never away. Worked out before anything is written, so the comparison holds no other writer up.
+        back = None
+        if raw_html is None or notice_kind(doc.latest_text) is None:
+            back = _return_of(session, doc, seen, text, now, prior_checked_at)
+        # Two checks of one law can overlap, and the slower one still holds the state from before the other stored this text: the
+        # law did not go back, it was just read. One statement asks and moves the state, so only one check can say it.
+        moved_here = session.execute(
+            update(LawDocument)
+            .where(LawDocument.id == doc.id, or_(LawDocument.last_hash.is_(None), LawDocument.last_hash != h))
+            .values(last_hash=h)
+            .execution_options(synchronize_session=False)
+        ).rowcount
+        if not moved_here:
+            session.commit()
+            session.refresh(doc)
+            return {"document_id": doc.id, "status": "unchanged"}
+        if back is not None:
+            session.add(back)
         doc.last_hash = h
         doc.last_size = len(text)
         doc.last_status = "reverted to a previously-seen version"
@@ -830,7 +989,42 @@ def track_document(session, fetcher, doc: LawDocument, *, extractor=None, move_t
         doc.latest_text_revid = seen.id
         session.commit()
         _ingest_to_corpus(session, doc, extractor)
-        return {"document_id": doc.id, "status": "reverted"}
+        return {"document_id": doc.id, "status": "reverted", "went_back": back is not None,
+                "flagged": back is not None and bool(back.flag_reasons)}
+
+    # Row 1372: a page that lost more than half of the stored text is more often a site in trouble than a law cut in two, and no
+    # wording list covers every language. It is recorded once a second check reads the same text; until then nothing is stored
+    # and the status says so. (After the "seen before" question: a text already in the history needs no second look.)
+    held_text = doc.latest_text if doc.latest_text is not None else doc.baseline_text
+    if raw_html is not None and lost_most_of(text, held_text):
+        mark = f"[{h[:16]}]"
+        if mark not in (doc_status_before or ""):
+            doc.last_status = (
+                f"no usable text at this check: the page answered with {len(text)} characters where {len(held_text)} are held. "
+                f"Recorded as a change if the next check reads the same text {mark}"
+            )
+            session.commit()
+            return {"document_id": doc.id, "status": "empty", "detail": doc.last_status}
+
+    # Row 1372: the text held is itself such a page, stored before the screen above existed. The law arriving now is its first
+    # capture, not an amendment of a cookie notice: a "first" row, no difference, no flag. The old row stays in the history.
+    stored_notice = notice_kind(held_text) if raw_html is not None else None
+    if stored_notice is not None:
+        rev = LawRevision(
+            document_id=doc.id, observed_at=now, content_hash=h, size=len(text), delta_bytes=0, full_text=text, flagged=False,
+            diff_basis="first", valid_on=valid_on, valid_on_dating=valid_on_dating, lane_key=mint_lane_key(),
+        )
+        session.add(rev)
+        session.flush()
+        doc.baseline_text = doc.latest_text = text
+        doc.baseline_hash = doc.last_hash = h
+        doc.last_size = len(text)
+        doc.latest_text_revid = rev.id
+        doc.last_status = f"baseline captured; the text stored before was a {stored_notice} page, not the law"
+        session.commit()
+        _ingest_to_corpus(session, doc, extractor)
+        _record_lane(doc, rev, parsed)
+        return {"document_id": doc.id, "status": "baseline", "size": len(text)}
 
     # A genuine new version. L0 defect 2 (Q917): the change is measured against the
     # PREVIOUS REVISION, not the immutable baseline. Anchoring on the baseline made
@@ -845,17 +1039,7 @@ def track_document(session, fetcher, doc: LawDocument, *, extractor=None, move_t
     # so this falls back to the baseline AND records `diff_basis="baseline"` -- a reader
     # can then see that this one row measures a different quantity from its neighbours.
     prev_rev, base_text, basis = _diff_anchor(session, doc)
-    delta = len(text) - len(base_text)
-    flag = flag_revision(delta_bytes=delta)
-    diff = _diff(base_text, text)
-    if is_reorder_only(diff):
-        flag.flagged = True
-        flag.reasons.append(REORDERED_REASON)
-    elif delta == 0 and _only_moved(base_text, text):
-        # Aligned, the moved lines show as removed and added; flagged so no list that skips a
-        # 0 byte delta leaves it out (R1136).
-        flag.flagged = True
-        flag.reasons.append(MOVED_REASON)
+    delta, diff, flag = _measured(base_text, text)
     rev = LawRevision(
         document_id=doc.id,
         observed_at=now,
@@ -1201,7 +1385,7 @@ def track_watched(session, fetcher, *, limit_documents: int = 50, extractor=None
             tally["documents"] += 1
         if status == "baseline":
             tally["baselines"] += 1
-        elif status == "changed":
+        elif status == "changed" or res.get("went_back"):  # row 1531: back to an earlier text is a change too
             tally["changed"] += 1
             if res.get("flagged"):
                 tally["flagged"] += 1
@@ -1275,14 +1459,17 @@ def auto_track_due(
     # spent on documents that were ASKED, so the walk may pass over more than ``batch`` of them.
     candidates = (
         q.order_by(LawDocument.last_checked_at.is_(None).desc(), LawDocument.last_checked_at.asc())
-        .with_entities(LawDocument.id, LawDocument.url)
+        .with_entities(LawDocument.id, LawDocument.url, LawDocument.last_status)
         .all()
     )
+    # Row 1375: a document whose site gave no answer keeps its old check time, so it would stay at the head of this order and,
+    # where the site is gone for good, spend every pass's batch. Those are asked after the others (a stable sort).
+    candidates.sort(key=lambda c: _no_answer_text(c[2]))
     tally = {"documents": 0, "baselines": 0, "changed": 0, "flagged": 0,
              "errors": 0, "unchanged": 0, "due": due_total}
     asked = 0
     deferred_hosts: set[str] = set()
-    for doc_id, url in candidates:
+    for doc_id, url, _status in candidates:
         if asked >= max(0, batch):
             break
         # A deferral keeps the document's check time (R293), so it stays at the head of this order. If
@@ -1305,14 +1492,14 @@ def auto_track_due(
             asked += 1
             continue
         status = res.get("status")
-        if status == "deferred":
-            deferred_hosts.add(host)
-        else:
+        if status == "deferred" or res.get("no_answer") or (status == "error" and not res.get("offline") and _no_answer_text(res.get("detail"))):
+            deferred_hosts.add(host)  # a site that gave no answer is asked once in a pass, whatever the rest of the network does
+        if status != "deferred":
             tally["documents"] += 1  # "documents" = documents attempted (<= batch); a deferral has its own key
             asked += 1
         if status == "baseline":
             tally["baselines"] += 1
-        elif status == "changed":
+        elif status == "changed" or res.get("went_back"):  # row 1531: back to an earlier text is a change too
             tally["changed"] += 1
             if res.get("flagged"):
                 tally["flagged"] += 1

@@ -787,7 +787,8 @@ def test_every_stand_in_gate_on_the_mentions_has_its_r101_twin(path):
     stand_in = src.count("not_a_stand_in_article_id(KeywordMentionRead.article_id)")
     assert stand_in, f"{path} no longer gates stand-ins on the mentions; update this list"
     # R830 (row 408 PR 3): the slice is now ``not_counted`` (quarantined, and imported articles not screened yet).
-    assert src.count("not_counted(KeywordMentionRead.article_id)") >= stand_in
+    # R1179: ``dated_by_day`` is that slice less the tracked law texts, on the figures about days.
+    assert src.count("not_counted(KeywordMentionRead.article_id)") + src.count("dated_by_day(KeywordMentionRead.article_id)") >= stand_in
 
 
 def _two_outlets(db) -> list[Article]:

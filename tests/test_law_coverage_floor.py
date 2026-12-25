@@ -388,11 +388,30 @@ def test_the_real_floor_lists_every_country_once_with_a_state_and_the_floor_file
 
 def test_the_real_floor_block_is_json_and_stays_inside_its_byte_ceiling():
     """The diagnostics room is net-zero: this block is the part of law-coverage.json the floor adds, and it is held to the
-    figure measured when it shipped (5,774 bytes compact) plus the slack a longer country list needs."""
+    figure measured when it shipped (5,774 bytes compact) plus the slack a longer country list needs. Row 1377 added how each
+    listed portal is known (Q924), grouped by kind and date: about 900 bytes, measured 6,911 in all."""
     s = _session()
     block = law_coverage_report(s, enumerations={})["floor"]
     size = len(json.dumps(block, separators=(",", ":"), ensure_ascii=False).encode())
-    assert size <= 6_000, f"the floor block is {size:,} bytes; measure the diagnostics room again before raising this"
+    assert size <= 7_000, f"the floor block is {size:,} bytes; measure the diagnostics room again before raising this"
+
+
+def test_the_floor_says_how_each_listed_portal_is_known():
+    """Row 1377 (Q924): the tier and its date reach the report, the best one per country, and never from an IP office."""
+    def row(cc, **kw):
+        return {"country": cc, "domain": f"{cc}.test", "source_type": "legal", **kw}
+
+    fetched = {"status": "fetched", "retrieved_at": "2026-07-17"}
+    catalog = {"sources": [
+        row("aa", verification={"status": "search-verified", "retrieved_at": "2026-07-01"}), row("aa", verification=fetched),
+        row("bb", verified={"tier": "fixture", "as_of": "2026-09-18"}, verification=fetched),
+        row("cc"), row("dd", source_type="ip", verification=fetched), row("ee", verification="yes"),
+    ]}
+    floor = {"countries": ["aa", "bb", "cc", "dd", "ee"], "languages": {"xx": {"countries": [
+        {"cc": c, "basis": "official"} for c in ("aa", "bb", "cc", "dd", "ee")]}}}
+    rep = floor_report([], catalog, floor, population={"status": "absent"})
+    assert rep["portal_evidence"] == {"fetched": {"2026-07-17": ["aa"]}, "fixture": {"2026-09-18": ["bb"]}, "none": {"": ["cc", "ee"]}}
+    assert floor_report([], None, floor, population={"status": "absent"})["portal_evidence"] is None
 
 
 def test_the_module_reads_the_floor_through_the_one_loader_and_never_copies_it():

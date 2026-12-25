@@ -389,7 +389,7 @@ def test_a_refused_bare_xml_is_NOT_stored_as_a_web_page():
     xml = _doc(_META, _para("§ 1", "Kurz.", extra=odd))
     text, reason, parsed = _document_text(_Result(xml, xml.encode("utf-8"), "application/xml"))
     assert text is None and parsed is None
-    assert reason.startswith("gesetze-im-internet XML refused: too little of the document was recovered")
+    assert reason.startswith("no usable text: gesetze-im-internet XML refused: too little of the document was recovered")
 
 
 def test_the_bare_xml_is_read_too_and_html_is_untouched():
@@ -568,3 +568,17 @@ def test_a_head_of_many_empty_comments_is_answered_in_linear_time():
     )
     assert not looks_like_gii("<dokumenteX>")
     assert not looks_like_gii("<!-- never closed <dokumente>")
+
+
+@pytest.mark.parametrize("levels", [1, 8])
+def test_open_headings_too_long_together_are_refused(levels):
+    def act(size):
+        units = [_unit("1" * (i + 1), "T" * (size // levels), "x") for i in range(levels)]
+        return _doc(_META, *units, _para("§ 1", "Text."))
+
+    with pytest.raises(AdapterRefusal) as err:
+        parse_gii(act(gii.MAX_HEADING))
+    assert err.value.reason == "headings too long to be headings"
+    assert [p.number for p in parse_gii(act(2000)).provisions if p.number] == ["§ 1"]
+    many = [x for i in range(20) for x in (_unit(f"{i + 100}", "T" * 1000, "x"), _para(f"§ {i}", "Text."))]
+    assert len([p for p in parse_gii(_doc(_META, *many)).provisions if p.number]) == 20, "side by side they are not added up"

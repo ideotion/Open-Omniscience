@@ -519,7 +519,7 @@
               data-on-change="updateSourceEnabled(${s.id}, this.checked)"></td>
         <td><button class="tiny ghost" data-on-click="toggleSourceTrail(${s.id})" title="${esc(t("Discovery"))}">${esc(t("Trail"))}</button>
         <button class="tiny ghost" data-on-click="qualifyAssist(${s.id}, this)" title="${esc(t("Ask the local model whether this source's stored articles read as articles or as navigation soup. A PROPOSAL to review beside the auditor's own evidence — it never changes this source's status or tags."))}">${esc(t("AI check"))}</button>
-        <button class="tiny danger" data-on-click="deleteSource(${s.id}, ${esc(JSON.stringify(s.name))})">Delete</button></td>
+        <button class="tiny danger" data-on-click="deleteSource(${s.id}, ${esc(JSON.stringify(s.name))}, ${_isLawLane(s)})">Delete</button></td>
       </tr>
       <tr id="src-trail-${s.id}" style="display:none"><td colspan="9"></td></tr>`;
     }
@@ -562,7 +562,7 @@
         let btns = "";
         if (notOurs || dp.dismissed) {
           btns += ` <button class="tiny danger" title="${esc(t("Deletes this source's remaining articles everywhere. This cannot be undone."))}"`
-            + ` data-on-click="deleteSource(${s.id}, ${esc(JSON.stringify(s.name))})">${esc(t("Finish deleting"))}</button>`;
+            + ` data-on-click="deleteSource(${s.id}, ${esc(JSON.stringify(s.name))}, ${_isLawLane(s)})">${esc(t("Finish deleting"))}</button>`;
         }
         if (notOurs && !dp.dismissed && dp.readable !== false) {
           btns += ` <button class="tiny ghost" title="${esc(t("Hides this prompt. Nothing is deleted and nothing comes back: the source is shown as partly deleted."))}"`
@@ -824,8 +824,12 @@
       catch (e) { toast(_failMsg("Update failed: {error}", e), "err"); loadManagedSources(); }
     }
 
-    async function deleteSource(id, name) {
-      if (!confirm(`Delete source "${name}"? This also removes its stored articles.`)) return;
+    // The app's own shelf for one country's tracked laws (law.<jurisdiction>.local): its articles are copies of laws read elsewhere.
+    function _isLawLane(s) { return /^law\..+\.local$/.test(s.domain || ""); }
+    async function deleteSource(id, name, lawLane) {
+      const lt = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((x) => x);
+      const back = lawLane ? "\n\n" + lt("These are copies of laws. A law you still follow or collect puts its copy back when it is read again: stop following or collecting it first if you want the copy gone.") : "";
+      if (!confirm(`Delete source "${name}"? This also removes its stored articles.${back}`)) return;
       try { await api("/api/sources/" + id + "?confirm=true", {method: "DELETE"});
         toast("Source deleted."); loadManagedSources(); loadSources(); loadDbStats(); }
       catch (e) {

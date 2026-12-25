@@ -19,7 +19,7 @@ import logging
 from pathlib import Path
 
 import yaml
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, defer
 
 from src.catalog.countries import config_country
 from src.database.models import LawDocument
@@ -314,6 +314,24 @@ def source_is_verified(source: dict) -> bool:
     return status in RESEARCH_VERIFIED_STATUSES or verified_tier(source)["tier"] in ("live", "fixture")
 
 
+#: How a listed portal is known, best first (Q924, row 1377). ``live`` and ``fixture`` are this app's own reading
+#: (:func:`verified_tier`); the other three say how research found the portal, and that this app never read it.
+PORTAL_EVIDENCE: tuple[str, ...] = ("live", "fixture", "fetched", "search-verified", "none")
+
+
+def portal_evidence(source: dict) -> dict:
+    """Pure: ``{"basis": one of PORTAL_EVIDENCE, "as_of": its date or None}`` for one catalogue row."""
+    app = verified_tier(source)
+    if app["tier"] in ("live", "fixture"):
+        return {"basis": app["tier"], "as_of": str(app["as_of"]) if app["as_of"] else None}
+    block = source.get("verification")
+    block = block if isinstance(block, dict) else {}
+    status = str(block.get("status") or "").strip().lower()
+    if status not in RESEARCH_VERIFIED_STATUSES:
+        return {"basis": "none", "as_of": None}
+    return {"basis": status, "as_of": str(block["retrieved_at"]) if block.get("retrieved_at") else None}
+
+
 def source_for_url(url: str | None, catalog: dict | None = None) -> dict | None:
     """The catalogue row whose domain serves ``url``, or ``None``. Pure.
 
@@ -472,6 +490,28 @@ def format_move_targets(catalog: dict | None) -> dict[tuple[str, str], str]:
     return out
 
 
+def catalogue_document_countries(catalog: dict | None = None) -> dict[tuple[str, str], str]:
+    """``(jurisdiction, url) -> country`` for every shipped document that states one, under its current address and every
+    address it used to have, so a row registered at an old address is still recognised as the catalogue's.
+
+    An unreadable catalogue answers empty: nothing is known to be shipped, and no document is claimed to be."""
+    if catalog is None:
+        try:
+            catalog = load_legal_catalog()
+        except Exception as exc:  # noqa: BLE001 - a list of tracked laws must still load when the catalogue file is broken
+            _LOG.warning("law catalogue unreadable; no document recognised as shipped (%s)", type(exc).__name__)
+            return {}
+    out: dict[tuple[str, str], str] = {}
+    for d in (catalog or {}).get("documents") or ():
+        country, url = d.get("country"), d.get("url")
+        if not country or not isinstance(url, str) or not url.strip():
+            continue
+        juris = law_jurisdiction(d.get("jurisdiction"))
+        for address in (url.strip(), *_previous_urls(dict(d))):
+            out.setdefault((juris, address), country)
+    return out
+
+
 def register_documents(
     session: Session, path: Path | None = None, generated_path: Path | None = None
 ) -> dict[str, int]:
@@ -495,7 +535,13 @@ def register_documents(
     docs = registrable_documents(load_legal_catalog(path, generated_path))
     # Keyed through the same spelling the catalogue is read in: a row an older user catalogue registered as
     # ``gb`` or ``GB`` is the document the catalogue now calls ``uk``, not a second one.
-    existing_rows = {(law_jurisdiction(row.jurisdiction), row.url): row for row in session.query(LawDocument).all()}
+    # Only the catalogue's own addresses, and no text: a library can hold thousands of collected laws (row 1367), and this runs at start.
+    addresses = sorted({u for d in docs for u in (d["url"], *_previous_urls(d))})
+    existing_rows: dict[tuple[str, str], LawDocument] = {}
+    for i in range(0, len(addresses), 500):
+        rows = session.query(LawDocument).options(defer(LawDocument.baseline_text), defer(LawDocument.latest_text))
+        for known in rows.filter(LawDocument.url.in_(addresses[i : i + 500])):
+            existing_rows[(law_jurisdiction(known.jurisdiction), known.url)] = known
     created = 0
     healed = 0
     relanguaged: list = []  # the corpus articles whose language was just set: their mentions carry the old one until re-indexed
@@ -532,11 +578,11 @@ def register_documents(
                 # document itself is healed.
                 if row.language:
                     from src.database.models import Article
-                    from src.law.corpus import law_canonical_url
+                    from src.law.corpus import law_article_key
 
                     art = (
                         session.query(Article)
-                        .filter(Article.canonical_url == law_canonical_url(row))
+                        .filter(Article.canonical_url == law_article_key(session, row))
                         .first()
                     )
                     if art is not None and art.language != row.language:

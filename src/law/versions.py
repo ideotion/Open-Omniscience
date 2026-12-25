@@ -21,17 +21,24 @@ version a search says was in force on a date is the version the reader shows for
 "UNTIL" IS THE NEXT VERSION THIS INSTANCE HOLDS, NOT A REPEAL DATE. A version's
 ``valid_to`` is the effective date of the next version held here. A version skipped
 between two polls is invisible to this rule, and the payload's caveat says so.
+
+A LAW CAN GO BACK TO A TEXT IT HAD BEFORE (row 1531). That text then holds from the day this
+instance saw it again, a second span of the same version, always placed by observation: the
+date its source states belongs to the first time.
 """
 
 from __future__ import annotations
 
 import logging
 import re
+from bisect import bisect_right
 from dataclasses import dataclass
 from datetime import datetime
+from itertools import accumulate
 from typing import TYPE_CHECKING
 
 from src.database.models import LawDocument, LawRevision, LawRevisionSummary
+from src.law.changes import returns_of
 from src.law.track import REORDER_ONLY_DIFF, law_reorder_kind
 from src.monitoring.secret_scrub import log_failure
 from src.versioned.compare import Part, compare_parts, part_text, side_by_side
@@ -85,6 +92,8 @@ class VersionRow:
     #: The next held version's ``valid_from``; ``None`` for the newest.
     valid_to: str | None = None
     valid_to_sort: str | None = None
+    #: This span is a return to the version, not its first time (row 1531).
+    returned: bool = False
 
 
 def _dating_of(rev) -> str:
@@ -94,8 +103,39 @@ def _dating_of(rev) -> str:
     return "unrecorded"
 
 
-def effective_versions(rows) -> list[VersionRow]:
+def _returned_spans(placed: list[VersionRow], returns) -> list[VersionRow]:
+    """The later spans of versions a law went back to, each placed on the day it was seen again, or on the day the text it takes the
+    place of was to start, where that is later: a text taken back before its day was in force for no time at all.
+
+    Never before a version already read by then, whatever date that one states (a text published ahead of its date and taken back
+    was never in force after the return). A return that a version read LATER is dated on or before has no span of its own."""
+    by_id = {v.revision_id: v for v in placed}
+    # (A version read later with no day at all says nothing about when it held, so it takes no earlier return away.)
+    # Read in the order the texts were seen, so each return costs one search and not a walk over every version.
+    seen = sorted(placed, key=lambda v: v.observed_at or datetime.min)
+    moments = [v.observed_at or datetime.min for v in seen]
+    newest_before = list(accumulate((v.sort_day or "" for v in seen), max))
+    oldest_after = list(accumulate((v.sort_day or "9999" for v in reversed(seen)), min))[::-1]
+    out = []
+    for ret in returns:
+        version, seen_at = by_id.get(ret.revision_id), ret.observed_at
+        if version is None or seen_at is None:
+            continue
+        shown = seen_at.strftime("%Y-%m-%d")
+        read_later = bisect_right(moments, seen_at)
+        day = max(shown, newest_before[read_later - 1]) if read_later else shown
+        if read_later < len(seen) and oldest_after[read_later] <= day:
+            continue
+        out.append(VersionRow(revision_id=version.revision_id, lane_key=version.lane_key, valid_from=day, sort_day=day,
+                              partial=False, dating="observed", observed_at=seen_at, returned=True))
+    return out
+
+
+def effective_versions(rows, returns=()) -> list[VersionRow]:
     """Every held version, OLDEST first, each with its ``valid_from`` / ``valid_to``.
+
+    ``returns`` (``revision_id``, ``observed_at``) are the times the law went back to one of them: each is a further row of the
+    same version, marked ``returned``.
 
     ``rows`` are ``LawRevision``-shaped (id, lane_key, valid_on, valid_on_dating,
     observed_at). A stated date is used only when the row's dating says the source
@@ -125,7 +165,10 @@ def effective_versions(rows) -> list[VersionRow]:
                 observed_at=observed,
             )
         )
+    placed += _returned_spans(placed, returns)
     placed.sort(key=lambda v: (v.sort_day or "", v.observed_at or datetime.min, v.revision_id))
+    # Two spans of one version in a row are one span.
+    placed = [v for i, v in enumerate(placed) if not (v.returned and i and placed[i - 1].revision_id == v.revision_id)]
     out: list[VersionRow] = []
     for i, v in enumerate(placed):
         nxt = placed[i + 1] if i + 1 < len(placed) else None
@@ -140,6 +183,7 @@ def effective_versions(rows) -> list[VersionRow]:
                 observed_at=v.observed_at,
                 valid_to=nxt.valid_from if nxt else None,
                 valid_to_sort=nxt.sort_day if nxt else None,
+                returned=v.returned,
             )
         )
     return out
@@ -241,7 +285,7 @@ def _lane_facts(db: Session, doc: LawDocument) -> dict:
         # instance tracks it, and a sibling with no corpus row is listed as not held.
         docs = {
             d.lane_key: d
-            for d in db.query(LawDocument).filter(LawDocument.lane_key.in_(list(keys))).all()
+            for d in db.query(LawDocument.lane_key, LawDocument.id, LawDocument.title).filter(LawDocument.lane_key.in_(list(keys)))
         }
         out["languages"] = [
             {
@@ -261,7 +305,12 @@ def _lane_facts(db: Session, doc: LawDocument) -> dict:
 def reader_payload(db: Session, doc: LawDocument) -> dict:
     """The shared version reader's payload for one law document (newest version first)."""
     rows = _revision_rows(db, doc.id)
-    placed = effective_versions(rows)
+    spans = effective_versions(rows, returns_of(db, doc.id))
+    placed = [v for v in spans if not v.returned]
+    again: dict[int, list[dict]] = {}
+    for v in spans:
+        if v.returned:
+            again.setdefault(v.revision_id, []).append({"from": v.valid_from, "until": v.valid_to})
     by_id = {r.id: r for r in rows}
     summaries = _latest_summaries(db, [v.revision_id for v in placed])
     versions = []
@@ -279,6 +328,8 @@ def reader_payload(db: Session, doc: LawDocument) -> dict:
                 "observed_at": v.observed_at.isoformat() if v.observed_at else None,
                 "valid_from": v.valid_from,
                 "valid_to": v.valid_to,
+                # Row 1531: the later times the law had this same text, oldest first.
+                "again": again.get(v.revision_id, []),
                 "partial": v.partial,
                 "dating": v.dating,
                 "has_text": bool(r.has_text),

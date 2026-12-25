@@ -487,7 +487,8 @@
              onSelectRange: _brushToCorpus(r.term, "week")});
           // Row 459 (R853): how many of the drawn articles have no date of their own, for the range drawn.
           const ud = $("ins-trend-undated");
-          if (ud) ud.innerHTML = ooUndatedLine(tr.undated, pts.length === allPts.length ? null : pts.map(pt => pt.date));
+          if (ud) ud.innerHTML = ooUndatedLine(tr.undated, pts.length === allPts.length ? null : pts.map(pt => pt.date))
+            + ooLawsLeftOutLine(tr.law_texts_left_out);  // R1179
         };
         const insDef = _buildTrendScope($("ins-trend-scope"), allPts, insDraw);
         insDraw(_windowTrendPoints(allPts, insDef.from, insDef.to));
@@ -1229,7 +1230,8 @@
         ooChart(host, [{label: _conjExpr(h.last), unit: t("articles"),
           points: pts.map((p2) => ({t: p2.date, v: p2.count}))}], {height: 180, zeroBase: true});
         // Row 459 (R853): how many of the set's drawn articles have no date of their own.
-        host.insertAdjacentHTML("afterend", ooUndatedLine((h.last.trend || {}).undated));
+        host.insertAdjacentHTML("afterend", ooUndatedLine((h.last.trend || {}).undated)
+          + ooLawsLeftOutLine((h.last.trend || {}).law_texts_left_out));  // R1179
       }
       if (h.contrast) {
         const t = _conjI18n().t, tf = _conjI18n().tf;
@@ -1589,7 +1591,8 @@
           t => mentionsArticlesText(t.mentions, t.articles));
         // The method is a FIXED server sentence, so it is keyed like every other one.
         const T = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
-        $("trd-method").textContent = rising.method ? _kwTf("Rising = {method}", {method: T(rising.method)}) : "";
+        $("trd-method").textContent = [rising.method ? _kwTf("Rising = {method}", {method: T(rising.method)}) : "",
+          ooLawsLeftOutText(rising.law_texts_left_out)].filter(Boolean).join(" ");
         const bc = $("trd-basis"); if (bc) bc.innerHTML = basisChip(top.counts, top.basis || rising.basis);
       } catch (e) { toast(_failMsg("Trends failed: {error}", e), "err"); }
       if (now) loadTrendWindows(true); else loadTrendWindows();
@@ -1648,7 +1651,7 @@
           // a partial answer with NO window finished is "not computed", which is not "nothing is rising"
           ? `<div class="muted" role="status">${esc(t(d.caveat))}</div>`
           : `<div class="muted">${esc(t("No rising keywords in this window yet."))}</div>`);
-        const note = $("trd-windows-note"); if (note) note.textContent = d.caveat ? t(d.caveat) : "";
+        const note = $("trd-windows-note"); if (note) note.textContent = [d.caveat ? t(d.caveat) : "", ooLawsLeftOutText(d.law_texts_left_out)].filter(Boolean).join(" ");
         // If a non-default lens (slope / small multiples) is active, re-render it with
         // the fresh payload (visibility was already set by setTrendLens).
         if (_trdLens === "slope") renderTrendSlope();
@@ -1678,7 +1681,7 @@
       const title = x.term + " — " + (LABELS[w.label] || w.label);
       const points = x.series.map(p => ({t: p.date, v: p.count}));
       // Row 459 (R853): the enlarged chart carries the undated line beside the caveat.
-      const note = [d.caveat ? t(d.caveat) : "", ooUndatedText(x.undated)].filter(Boolean).join(" ");
+      const note = [d.caveat ? t(d.caveat) : "", ooUndatedText(x.undated), ooLawsLeftOutText(w.law_texts_left_out)].filter(Boolean).join(" ");
       chartEnlarge(title, [{label: x.term, labelIsData: true, unit: t("mentions"), points}], note, {titleIsData: true});
     }
 

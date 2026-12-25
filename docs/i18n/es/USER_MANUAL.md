@@ -1590,7 +1590,7 @@ Tiene seis subpestañas:
   de investigación**, nunca la fuente oficial y **no constituye asesoramiento jurídico**: cada registro enlaza
   a su boletín oficial. Por defecto se carga un catálogo mundial de fuentes oficiales reales
   (`legislation.gov.uk`, EUR-Lex, Légifrance, govinfo, WIPO Lex, USPTO, EPO, …).
-  Una fuente de ese catálogo no es una ley seguida: solo lo son los documentos de la lista, salvo los marcados «no rastreado». La pantalla indica, según los recuentos guardados, cuántos documentos contiene la lista (incluidos los que ya no se siguen) y de qué jurisdicciones. La aplicación aún no reúne todas las leyes de un país.
+  Una fuente de ese catálogo no es una ley seguida: solo lo son los documentos de la lista, salvo los marcados «no rastreado». La pantalla indica, según los recuentos guardados, cuántos documentos contiene la lista (incluidos los que ya no se siguen) y de qué jurisdicciones. Por ahora, la aplicación solo puede reunir todas las leyes de un país: las leyes federales de Alemania (véase más abajo).
   **Rastrear cambios ahora** descarga los documentos seguidos mediante el descargador
   ético, guardando una referencia y después **diferencias** fieles, con una marca para los cambios grandes; **Cambios
   legales señalados** los enumera (jurisdicción · título · Δ bytes · motivos) con las diferencias y
@@ -3600,7 +3600,7 @@ almacenamos datos públicos de revisiones; no se obtiene nada hasta que se ejecu
 
 ## Derecho mundial: seguimiento de cambios en leyes, boletines oficiales y PI
 
-> **Estado:** `0.06` Fase E. El seguimiento de cambios de un conjunto elegido de documentos está publicado; reunir todas las leyes de un país aún no está construido (véase más abajo).
+> **Estado:** `0.06` Fase E. El seguimiento de cambios de un conjunto elegido de documentos está publicado; reunir todas las leyes de un país solo es posible por ahora para un país, Alemania (véase más abajo).
 > Reutiliza el motor de seguimiento de cambios (`src/wiki`) y los motores compartidos de
 > `src/signals/`.
 
@@ -3631,6 +3631,48 @@ leyes muestra entonces una línea **Subdivisión**. El informe de cobertura de l
 familias (estados de EE. UU., Länder alemanes, provincias canadienses, cantones suizos y estados de la India), 130 jurisdicciones, cada una en uno de cuatro estados: seguida, verificada pero aún no seguida, no verificada, o sin fuente admisible; las demás unidades de primer nivel de esos mismos países se informan aparte. En una instalación nueva ninguna está seguida ni verificada: aún no se han
 leído los archivos robots ni las licencias de las fuentes candidatas, y una candidata nunca
 cuenta como verificada. Esta sección aún no tiene pantalla propia.
+
+### Añadir una ley por su cuenta, y el país para el que cuenta
+
+**Gobiernos → Derecho → Rastrear un documento por URL** pregunta de quién es la ley. Elija el país,
+o la Unión Europea o Internacional para una ley que no es de un solo país (esas no cuentan para
+ningún país). Esa elección es la que usan las cifras de cobertura en **Fuentes vivas → Derecho**:
+una ley que no indica país no se cuenta para ninguno. En esa lista, un país sin nada en seguimiento
+tiene un enlace **añadir una ley** que abre el formulario con el país ya elegido.
+
+Las leyes añadidas antes de la versión 0.8 pueden mostrar **país no indicado**, porque el formulario
+no lo preguntaba. Use **indicar país** junto a ellas en la lista de leyes seguidas. No se descarga
+nada y no se adivina nada a partir de la dirección. **cambiar país** corrige una elección
+equivocada. Una ley incluida con la aplicación toma su país del catálogo, por lo que no ofrece
+ninguna de las dos opciones.
+
+Una ley seguida no es una noticia: la aplicación no conoce su fecha de publicación, solo el día en
+que la leyó. Por eso los textos de las leyes seguidas quedan fuera de las palabras en tendencia, de
+las cronologías, del mapa de un periodo y de los grupos en alza, y una línea bajo esas vistas dice
+cuántos son. Siguen contando en la búsqueda y en los totales de una palabra.
+
+### Recopilar las leyes de un país desde la lista del editor
+
+Algunos editores listan todas sus leyes en un archivo. **Gobiernos → Derecho → Recopilar las leyes de un país** puede leer esa lista y
+recopilar las leyes a partir de ella. En esta versión hay un solo editor: las leyes federales de
+Alemania, en `www.gesetze-im-internet.de`.
+
+1. **Leer la lista del editor** pide al editor su lista y nada más. La página muestra entonces cuántas leyes nombra la
+   lista, por tipo. La lista no indica el tipo, así que la aplicación lo lee en el título.
+2. Elija qué recopilar: leyes y códigos, todo lo listado, o solo las leyes que elija con la búsqueda
+   de abajo. **Empezar a recopilar** dice qué se va a pedir y le pregunta antes.
+3. Desde entonces, cada pasada de recopilación lee como máximo 25 leyes, hasta tener todas las
+   elegidas. Después, cada ley se vuelve a leer más o menos una vez al mes y la lista una vez por
+   semana. Solo ocurre mientras la aplicación recopila y **Leyes vigiladas en cada pasada** está activado en **Ajustes**. **Dejar de recopilar** lo
+   termina y conserva las leyes.
+
+El recuento muestra siempre dos números: las leyes guardadas aquí y las que el editor listaba el día
+en que se leyó la lista. Una ley que no se pudo leer aparece con el motivo y se pide de nuevo un día
+después, y luego tras esperas cada vez más largas, de hasta un mes. Una ley que sale de la lista se conserva, y la página no dice que haya sido derogada.
+
+Los lectores de esta aplicación se probaron con copias de los archivos de este editor, nunca con su
+sitio real. Hasta que haya leído una primera ley, considérelo sin probar. Una biblioteca restaurada en
+otro ordenador desde una copia de seguridad no recopila nada hasta que empiece a recopilar allí.
 
 ### Cómo funciona el seguimiento (reutiliza el motor de Wikipedia)
 
@@ -3722,6 +3764,8 @@ analítica de palabras clave funcionan sobre él como con cualquier otra fuente.
 | `GET /api/law/documents` | documentos rastreados (opcionalmente `?jurisdiction=`) |
 | `GET /api/law/documents/{id}` | un documento con su historial de cambios (diffs) |
 | `GET /api/law/changes` | cambios jurídicos recientes (marcados), del más nuevo al más antiguo |
+| `PUT /api/law/documents/{id}/country` | indicar de qué país es una ley que usted añadió (no se descarga nada) |
+| `/api/law/collections` | recopilar las leyes de un país: `GET` lo listado y lo guardado; `POST /{key}/list` (lee la lista) y `/{key}/start` (cada uno requiere `consent: true`), `/{key}/stop`, `/{key}/pick`; `GET /{key}/entries` busca en la lista |
 | `POST /api/law/track` | descargar ahora todos los documentos vigilados (descargador ético) |
 | `POST /api/law/seed` | (re)sembrar el catálogo mundial + registrar documentos |
 

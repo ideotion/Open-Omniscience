@@ -223,6 +223,19 @@
       return c.m == null ? tf("Articles without a date of their own: {n}, drawn at the day the app collected them; feed dates not counted", {n: v.n})
         : tf("Articles without a date of their own: {n}, drawn at the day the app collected them; with the feed's date: {m}", {n: v.n, m: v.m});
     }
+    // R1179: how many tracked law texts a figure about days leaves out; "" when there is none or it was not counted.
+    function ooLawsLeftOutText(n) {
+      if (typeof n !== "number" || !(n > 0)) return "";
+      const tf = (window.OOI18N && OOI18N.tf) ? OOI18N.tf : ((x, v) => String(x).replace(/\{(\w+)\}/g, (mm, k) => (v[k] == null ? mm : v[k])));
+      return tf("Tracked law texts left out: {n}. The app dates a law by the day it read it, so a collected law would look like news.",
+        {n: (typeof fmtNum === "function") ? fmtNum(n, 0) : String(n)});
+    }
+    function ooLawsLeftOutLine(n, totalsToo) {   // totalsToo: the view also shows totals, and those count the laws
+      const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((x) => x);
+      const said = ooLawsLeftOutText(n);
+      const text = said && totalsToo ? `${said} ${t("This concerns the trends and the small charts only: the totals still count these texts.")}` : said;
+      return text ? `<div class="hint undated-line">${esc(text)}</div>` : "";
+    }
     function ooUndatedMethod(u) {
       const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((x) => x);
       const kind = u && u.kind;

@@ -108,7 +108,7 @@ def across_channels(session, period: Period, *, terms: list[dict] | None = None)
     ``ix_mention_keyword_date`` index rather than a whole-period mention scan.
     Without those terms there is nothing to attribute, and the section says so.
     """
-    from src.analytics.quarantine_scope import not_counted
+    from src.analytics.law_slice import dated_by_day
     from src.database.derived_views import KeywordMentionRead
     from src.database.models import Keyword
     from src.database.stand_in import not_a_stand_in_article_id
@@ -178,7 +178,7 @@ def across_channels(session, period: Period, *, terms: list[dict] | None = None)
             # a mention kept for a lost article is no sighting: its source would be credited as the first channel to carry a concept
             not_a_stand_in_article_id(KeywordMentionRead.article_id),
             # R101: nor is a page the app judged not to be an article
-            not_counted(KeywordMentionRead.article_id),
+            dated_by_day(KeywordMentionRead.article_id),
         )
         .group_by(KeywordMentionRead.keyword_id, KeywordMentionRead.source_id)
         .all()
@@ -273,7 +273,7 @@ def by_topic_tag(session, period: Period) -> dict:
     tag at all, so the untagged share is reported — a topic table that quietly
     covers a tenth of the corpus while looking complete is worse than none.
     """
-    from src.analytics.quarantine_scope import not_counted
+    from src.analytics.law_slice import dated_by_day
     from src.database.derived_views import KeywordMentionRead
     from src.database.models import KeywordTag
 
@@ -281,7 +281,7 @@ def by_topic_tag(session, period: Period) -> dict:
     in_period = and_(
         KeywordMentionRead.observed_on >= lo,
         KeywordMentionRead.observed_on < hi,
-        not_counted(KeywordMentionRead.article_id),  # R101
+        dated_by_day(KeywordMentionRead.article_id),  # R101
     )
 
     try:
@@ -354,49 +354,46 @@ def changes_of_record(session, period: Period) -> dict:
     identity, where the CHANGE is the news rather than the document. Counts are
     exact; the example lists are bounded and say so.
     """
-    from src.database.models import LawDocument, LawRevision, WikiPage, WikiRevision
-    from src.law.track import REORDER_ONLY_DIFF, law_reorder_clause, law_reorder_kind
+    from src.database.models import LawDocument, WikiPage, WikiRevision
+    from src.law.changes import NEW_TEXT, RETURN, change_events
+    from src.law.track import REORDER_ONLY_DIFF, law_reorder_kind
 
     lo, hi = _bounds(period)
     out: dict[str, Any] = {"section": "changes_of_record", "window": _window_of(period)}
 
     try:
-        law_q = session.query(LawRevision).filter(
-            LawRevision.observed_at >= lo, LawRevision.observed_at < hi
-        )
-        out["law_revisions"] = int(law_q.count())
+        events = change_events()  # a law's first capture is not a change of record; going back to an earlier text is (row 1531)
+        in_period = and_(events.c.observed_at >= lo, events.c.observed_at < hi)
+
+        def counted(*only) -> int:
+            return int(session.query(func.count()).select_from(events).filter(in_period, *only).scalar() or 0)
+
+        out["law_revisions"] = counted(events.c.kind == NEW_TEXT)
         # R1136: a text that was only reordered is flagged but not "large"; it is counted
         # and named on its own, never folded into the large ones or shown as no change.
-        reorder = law_reorder_clause()
-        out["law_revisions_flagged"] = int(law_q.filter(LawRevision.flagged.is_(True), ~reorder).count())
-        out["law_revisions_reordered"] = int(law_q.filter(reorder).count())
+        out["law_revisions_flagged"] = counted(events.c.kind == NEW_TEXT, events.c.flagged, ~events.c.moved_only)
+        out["law_revisions_reordered"] = counted(events.c.kind == NEW_TEXT, events.c.moved_only)
+        out["law_returns"] = counted(events.c.kind == RETURN)
         rows = (
-            session.query(
-                LawRevision.observed_at,
-                LawRevision.delta_bytes,
-                LawRevision.flagged,
-                (func.coalesce(LawRevision.diff, "") == REORDER_ONLY_DIFF),
-                LawRevision.flag_reasons,
-                LawDocument.title,
-                LawDocument.jurisdiction,
-            )
-            .outerjoin(LawDocument, LawDocument.id == LawRevision.document_id)
-            .filter(LawRevision.observed_at >= lo, LawRevision.observed_at < hi)
-            .order_by(LawRevision.observed_at.desc())
+            session.query(events, LawDocument.title, LawDocument.jurisdiction)
+            .outerjoin(LawDocument, LawDocument.id == events.c.document_id)
+            .filter(in_period)
+            .order_by(events.c.observed_at.desc())
             .limit(_EXAMPLES)
             .all()
         )
         out["law_examples"] = [
             {
-                "observed_at": str(r[0]) if r[0] else None,
-                "delta_bytes": int(r[1]) if r[1] is not None else None,
-                "flagged": bool(r[2]) and kind is None,
+                "observed_at": str(r.observed_at) if r.observed_at else None,
+                "delta_bytes": int(r.delta_bytes) if r.delta_bytes is not None else None,
+                "flagged": bool(r.flagged) and kind is None,
                 "reorder": kind,
-                "title": r[5],
-                "jurisdiction": r[6],
+                "went_back_to": str(r.text_of) if r.kind == RETURN and r.text_of else None,
+                "title": r.title,
+                "jurisdiction": r.jurisdiction,
             }
             for r in rows
-            for kind in [law_reorder_kind(r[4], REORDER_ONLY_DIFF if r[3] else None)]
+            for kind in [law_reorder_kind(r.flag_reasons, REORDER_ONLY_DIFF if r.reorder_only else None)]
         ]
     except Exception as exc:  # noqa: BLE001
         log_failure(_LOG, "bulletin: law changes unreadable", exc, level=logging.WARNING)
