@@ -1729,3 +1729,9 @@ Rows already in this docket: the newest owner/status Plan's working log and GitH
 |---|---|---|---|
 | 1489 | SIGNED FILES: STRICTER READING OF THE MANIFEST, coordinator-class (R1189). One reader (`src/utils/unique_json.py`) is used wherever a signature is checked over JSON, and says why when it refuses a file. Test: `tests/test_signed_files_repeated_field_row1489.py`, which also holds every `scripts/verify_*.py` to that reader | N1 | in 0.7.1 |
 | 1576 | CANCELLING A BACKUP: WHAT IS CLEANED UP, coordinator-class (R1216). A backup records in its own log which files it writes, before it writes them, and a cancel removes those files and that log. Test: `tests/test_cancelled_backup_cleanup.py` | N1 | in 0.7.1 |
+
+## 2026-12-25 (web lane K8): row 1588, for 0.7.1
+
+| # | Item | Owner | Size |
+|---|---|---|---|
+| 1588 | PUBLICATION DATES: THE PAGE-READING LIBRARIES STAY ON ONE TESTED LINE, coordinator-class. htmldate >=1.10.0,<1.11 and trafilatura >=2.1.0,<2.2 (the lock's line), in pyproject.toml, requirements.lock and `configs/external_artifacts.yml`; `src/ingest/date_patterns.py` goes when htmldate 1.11 is taken over. A dependency change: the update inside the app refuses it and names the installer. Tests: `tests/test_date_patterns.py`, `tests/test_install_routes_htmldate_row1588.py`, `tests/test_dependency_ceilings.py` | K8 | in 0.7.1 |
