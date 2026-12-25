@@ -1711,9 +1711,10 @@ def _unlink_unwritable(db: Path, pin: tuple, rec: dict) -> None:
         os.close(dfd)
 
 
-def _overwrite_separate_by_path(db: Path, pin: tuple, form: str) -> dict:
+def _overwrite_separate_by_path(db: Path, pin: tuple, form: str, head_ok: bool) -> dict:
     """Row 1610, where an open file cannot be unlinked (Windows): a store that is not shown to be encrypted is overwritten in full by its
-    name, the very file pinned only, then deleted. Its first page and its logs went before the keys. Never raises."""
+    name, the very file pinned only, then deleted. Its first page (``head_ok``: whether that
+    write was made) and its logs went before the keys. Never raises."""
     rec = _untouched("")
     rec.update(form=form)
     try:
@@ -1727,7 +1728,7 @@ def _overwrite_separate_by_path(db: Path, pin: tuple, form: str) -> dict:
         return rec
     rec["touched"] = True
     short = partials is not None and len(partials) > before
-    rec["state"] = "overwritten" if ok else "partially_overwritten" if short else "first_page"
+    rec["state"] = "overwritten" if ok else "partially_overwritten" if short else "first_page" if head_ok else "not_overwritten"
     rec["reason"] = None if ok else "write_failed"
     with contextlib.suppress(OSError):
         os.unlink(db)
@@ -1863,7 +1864,7 @@ def _finish_main_rewrite(report: dict, generation: int, own_open: int | None, *,
         head = kept(rec.pop("_held", []), _is_head)
         if rec["state"] is None:
             rec["state"] = "first_page" if head and head[0][3] > 0 else "not_overwritten"
-        rec["reason"] = rec["reason"] or "stopped"
+        rec["reason"] = "stopped"  # over an earlier reason: the separate stores are then not begun either (row 1610)
     except Exception:  # noqa: BLE001 - an erase result is never lost to its own bookkeeping
         rec["state"] = rec["state"] or "not_overwritten"
         rec["reason"] = rec["reason"] or "write_failed"
@@ -5605,7 +5606,7 @@ def _quick_crypto_erase(*, data_dir: Path | None, generation: int, missed: list[
             head_reals.add(str(db))
 
     # Where no handle can be kept (Windows), a separate store keeps its name until its body has been looked at, after the keys.
-    later: list[Path] = [] if by_handle else [db for db in dict.fromkeys(dbs) if db != library and db not in separate]
+    later: list[Path] = [] if by_handle else [db for db in dict.fromkeys(dbs) if db != library and db not in separate and db in head_ok]
     for db in dbs:
         for p in (db, db.with_name(db.name + "-shm")):
             if p in own_path or p in separate or p in later:
@@ -6005,7 +6006,7 @@ def _quick_crypto_erase(*, data_dir: Path | None, generation: int, missed: list[
 
     if not by_handle:  # row 1610 (Windows): after every key, and before the slow rest
         for db, (store_pin, form) in separate.items():
-            rec = _untouched("drive") if _under(db, base) and _off_drive() else _overwrite_separate_by_path(db, store_pin, form)
+            rec = _untouched("drive") if _under(db, base) and _off_drive() else _overwrite_separate_by_path(db, store_pin, form, bool(head_ok.get(db)))
             separate_recs.append((db, rec))
 
     # 6) Overwrite + unlink everything else still under the data dir, then rmtree. The
@@ -6273,7 +6274,7 @@ def _quick_crypto_erase(*, data_dir: Path | None, generation: int, missed: list[
         "corpus_encryption": corpus_encryption,
         # R815 / R817: the plaintext main database, in the data folder or outside it (None when there is none): never counted above.
         "plaintext_store": plaintext_store,
-        # Row 1610: by file name, each store kept apart from the library that was not shown to be encrypted (never in the counts above)
+        # Row 1610: by file name, each store kept apart from the library that was not shown to be encrypted (a file count above may hold it)
         "separate_stores": _separate_public(_SEPARATE_PENDING[generation]),
         "copies_destroyed": copies_destroyed,  # R823: by kind, head-only on evidence (and their side files), never a name
         "copies_overwritten": copies_overwritten,  # rewritten in full: never said as destroyed, never in "Wiped n/n"

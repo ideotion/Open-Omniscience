@@ -380,6 +380,38 @@ def test_without_kept_handles_a_store_that_vanishes_stops_nothing(tmp_path, monk
     assert "osm.db" in rep["headers_destroyed"] and not data.exists()
 
 
+@sqlcipher_only
+def test_without_kept_handles_a_store_no_write_reached_is_said_as_not_overwritten(tmp_path, monkeypatch):
+    monkeypatch.setattr(crypto_erase, "plaintext_body_rewrite_supported", lambda: False)
+    real = crypto_erase._overwrite
+    monkeypatch.setattr(crypto_erase, "_overwrite", lambda p, **kw: False if Path(p).name == "wiki.db" else real(p, **kw))
+    got = _by_name(_erase(_seed(tmp_path)))
+    assert (got["wiki.db"]["state"], got["wiki.db"]["reason"]) == ("not_overwritten", "write_failed")
+    assert got["custody_log.db"]["state"] == "overwritten"
+
+
+@posix_only
+@sqlcipher_only
+def test_a_stop_outside_the_writes_ends_them_too_after_an_earlier_fault(tmp_path, monkeypatch):
+    data = _seed(tmp_path, main="plain")
+    real, calls = crypto_erase._open_and_unlink_plain_at, []
+
+    def fault(db, *a):
+        rec = real(db, *a)
+        rec["reason"] = rec["reason"] or "changed"
+        return rec
+
+    def stop():
+        calls.append(1)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(crypto_erase, "_open_and_unlink_plain_at", fault)
+    monkeypatch.setattr(crypto_erase, "plain_rewrite_notice", stop)
+    rep = _erase(data)
+    assert rep["plaintext_store"]["reason"] == "stopped" and calls == [1]
+    assert {st["reason"] for st in rep["separate_stores"]} == {"stopped"}
+
+
 @pytest.mark.parametrize("left,code", [({}, 0), ({"state": "partially_overwritten", "reason": "reserve"}, 3), ({"deleted": False}, 3)])
 def test_the_command_line_s_exit_code_says_a_store_left_short(tmp_path, monkeypatch, capsys, left, code):
     from src.api import main
@@ -389,6 +421,7 @@ def test_the_command_line_s_exit_code_says_a_store_left_short(tmp_path, monkeypa
     rep = {"files_seen": 1, "files_wiped": 1, "removed": True, "encrypted_corpus": True, "corpus_encryption": "encrypted", "limit": "L", "data_dir": "D",
            "other_holder": "none", "scope": "data-folder", "separate_stores": [{**st, **left}]}
     monkeypatch.setenv("OO_DATA_DIR", str(tmp_path / "gone"))
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{(tmp_path / 'gone' / 'open_omniscience.db').as_posix()}")
     monkeypatch.setattr(panic, "panic_wipe", lambda **kw: rep)
     monkeypatch.setattr("src.safety.panic_wipe", lambda **kw: rep, raising=False)
     monkeypatch.setattr(main, "_library_elsewhere", lambda *a, **kw: ([], []))

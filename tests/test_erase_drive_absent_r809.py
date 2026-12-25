@@ -392,7 +392,8 @@ def test_a_drive_that_changes_after_the_keys_keeps_a_separate_store_left_for_las
     assert out["drive_lost"] is True and not key.exists(), out
     assert ("medical.db", False) not in pinned, "not even looked at once the drive changed"
     assert store.read_bytes()[4096:] == sealed[4096:], "nothing past the first page that went before the keys"
-    st = {s["store"]: s for s in out["separate_stores"]}["medical.db"]
+    (st,) = out["separate_stores"]  # a store that was never there has no line
+    assert st["store"] == "medical.db"
     assert (st["state"], st["reason"], st["touched"], st["deleted"]) == ("first_page", "drive", False, False), st
     assert "medical.db" not in out["headers_destroyed"]
 
