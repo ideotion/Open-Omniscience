@@ -15,6 +15,7 @@ the first daily update after an import applies from the copied cursor.
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from pathlib import Path
 
@@ -35,7 +36,7 @@ from src.osm.lane_models import (
     country_basis,
 )
 from src.versioned import store
-from src.versioned.models import VersionedChange
+from src.versioned.models import VersionedChange, VersionedGap
 from tests import test_osm_apply as T
 from tests._osm_lane_helpers import FIXTURE
 
@@ -249,6 +250,18 @@ def _ruin_a_name_map(con) -> None:
     con.execute("""UPDATE osm_objects SET names = '{"name:en":{"x":[1,2]}}' WHERE id = (SELECT min(id) FROM osm_objects)""")
 
 
+def _ruin_a_name(con) -> None:
+    con.execute("UPDATE osm_objects SET t_name = CAST(x'c3' AS TEXT) WHERE id = (SELECT min(id) FROM osm_objects)")
+
+
+def _ruin_the_country_name(con) -> None:
+    con.execute("UPDATE osm_countries SET name = CAST(x'ff' AS TEXT)")
+
+
+def _ruin_the_border_json(con) -> None:
+    con.execute("UPDATE osm_countries SET border_json = CAST(x'7b2261223a22ff227d' AS TEXT)")
+
+
 def _ruin_the_bbox(con) -> None:
     con.execute("""UPDATE osm_countries SET border_json = '{"bbox":["x",0,1,1]}'""")
 
@@ -275,6 +288,9 @@ def _drop_an_object(con) -> None:
         (_ruin_the_other_tags, "refused_unreadable"),
         (_ruin_the_cursor, "refused_unreadable"),
         (_ruin_a_name_map, "refused_unreadable"),
+        (_ruin_a_name, "refused_unreadable"),
+        (_ruin_the_country_name, "refused_unreadable"),
+        (_ruin_the_border_json, "refused_unreadable"),
         (_ruin_the_bbox, "refused_unreadable"),
         (_a_shape_too_long_for_its_nodes, "refused_unreadable"),
         (_drop_an_object, "refused_incomplete"),
@@ -290,6 +306,367 @@ def test_a_country_that_fails_a_readers_checks_is_refused_and_nothing_of_it_is_k
     counts = rep["tables"]["osm_countries"]
     assert counts["copied"] == 0 and counts[reason] == 1, counts
     assert _country_row() is None and _objects() == {} and _records()["feed"] == []
+
+
+def test_the_side_texts_of_a_copied_country_are_text_or_absent(machines, tmp_path):
+    """The country comes, every table it brings can be read whole, and what is left out is exactly what was damaged."""
+    a, b, use = machines
+    use(b)
+    _cut_here(b, day1=True)
+    _, _, want = _b_state(b, use)
+    assert len(want["tag_changes"]) >= 3 and want["feed"]
+    bad = "CAST(x'ff' AS TEXT)"
+
+    def edit(con) -> None:
+        first, second = (r[0] for r in con.execute("SELECT id FROM osm_tag_changes ORDER BY id LIMIT 2"))
+        con.execute(f"UPDATE osm_tag_changes SET old_value = {bad}, new_value = {bad}, object_event = {bad} WHERE id = ?", (first,))
+        con.execute(f"UPDATE osm_tag_changes SET key = {bad} WHERE id = ?", (second,))
+        con.execute(f"UPDATE osm_countries SET machine_json = {bad}")
+        con.execute("UPDATE osm_diff_runs SET counts_json = x'7b7d'")
+        con.execute(f"UPDATE versioned_changes SET cursor_token = {bad}, external_id = {bad}")
+        con.execute(
+            "INSERT INTO versioned_gaps (feed, detected_at, reason, from_token) SELECT feed, recorded_at, 'rebaseline', "
+            f"{bad} FROM versioned_changes LIMIT 1"
+        )
+        con.execute(f"INSERT INTO versioned_gaps (feed, detected_at, reason) SELECT feed, recorded_at, {bad} FROM versioned_changes LIMIT 1")
+
+    snap = _snap(b, use, tmp_path, edit=edit)
+    use(a)
+    rep = lane_merge.merge_lane_file("osm", snap, [None])
+    assert rep["tables"]["osm_countries"]["copied"] == 1
+    got = _records()
+    assert len(got["tag_changes"]) == len(want["tag_changes"]) - 1, "a change with no readable key says nothing"
+    assert [(f, ref) for f, ref, _ in got["feed"]] == [(f, ref) for f, ref, _ in want["feed"]]
+    assert all(token is None for _, _, token in got["feed"])
+    country = _country_row()
+    assert country is not None and country["machine_json"] is None
+    with store.lane_session("osm") as s:
+        assert all(r.counts_json is None for r in s.query(OsmDiffRun))
+        assert [(c.old_value, c.new_value, c.object_event) for c in s.query(OsmTagChange)].count((None, None, None)) == 1
+        assert [(g.reason, g.from_token) for g in s.query(VersionedGap)] == [("rebaseline", None)]
+
+
+_COPIED = (OsmCountry, OsmHistoryCut, OsmHistoryChange, OsmTagChange, OsmDiffRun, VersionedChange, VersionedGap, OsmObject)
+
+
+def _read_everything() -> int:
+    """Every row of every copied table, read as the app reads it and written as a page is sent."""
+    n = 0
+    with store.lane_session("osm") as s:
+        for model in _COPIED:
+            for row in s.query(model):
+                cells = {c.name: getattr(row, c.name) for c in model.__table__.columns}
+                for name, v in cells.items():
+                    if name.endswith("_json") and v:
+                        json.loads(v)
+                    cells[name] = v.hex() if isinstance(v, bytes) and name in ("geom", "border_rings") else v
+                    assert not isinstance(cells[name], bytes), (model.__table__.name, name)
+                json.dumps(cells, default=str, ensure_ascii=False, allow_nan=False).encode("utf-8")
+                n += 1
+    return n
+
+
+@pytest.mark.parametrize("model", _COPIED, ids=lambda m: m.__table__.name)
+def test_whatever_one_column_of_a_backup_holds_everything_copied_can_be_read(machines, tmp_path, model):
+    """Each column in turn, so one added later is asked too; of the many tag columns of the objects, one of each type."""
+    import shutil
+
+    a, b, use = machines
+    use(b)
+    assert ingest.ingest_country(FIXTURE, "ZZ", reader="python").status == "complete"
+    if model in (OsmTagChange, OsmDiffRun, VersionedChange, VersionedGap):
+        _records_of_a_day()
+    else:
+        assert history.ingest_history(HISTORY, FIXTURE, "ZZ", reader="python").status == "complete"
+    snap = _snap(b, use, tmp_path)
+    columns, types = [], set()
+    for c in model.__table__.columns:
+        kind = str(c.type.compile()), c.nullable, c.name.startswith("t_")
+        if c.name != "id" and (model is not OsmObject or not c.name.startswith("t_") or kind not in types):
+            types.add(kind)
+            columns.append((c.name, "DATE" in kind[0]))
+    table, damaged = model.__table__.name, tmp_path / "damaged.db"
+    # Every copy lands in one machine: a country it took is removed again, so the next one is copied and not kept.
+    use(a)
+    for name, is_time in columns:
+        for value in ("CAST(x'ff' AS TEXT)", "x'ff'", "9e999", "'{\"a\": \"\\ud800\"}'", "CAST(x'323032352d30312d30312030303a30303a303000ff' AS TEXT)",
+                      "CAST(x'7b2261223a2262227d00' AS TEXT)"):
+            shutil.copy2(snap, damaged)
+            con = sqlite3.connect(damaged)
+            try:
+                try:
+                    assert con.execute(f'UPDATE "{table}" SET "{name}" = {value} WHERE id = (SELECT min(id) FROM "{table}")').rowcount == 1
+                except sqlite3.IntegrityError:
+                    continue  # the schema itself does not take it
+                con.commit()
+            finally:
+                con.close()
+            try:
+                rep = lane_merge.merge_lane_file("osm", damaged, [None])
+            except lane_merge.LaneMergeError:
+                assert is_time, (name, value)
+            else:
+                assert not is_time and not rep.get("owed"), (name, value, rep["tables"]["osm_countries"])
+            _read_everything()
+            store.dispose_lane("osm")
+            con = sqlite3.connect(_db_path())
+            try:
+                for m in _COPIED:
+                    con.execute(f'DELETE FROM "{m.__table__.name}"')
+                con.commit()
+            finally:
+                con.close()
+            store.dispose_lane("osm")
+    lane_merge.merge_lane_file("osm", snap, [None])
+    assert _read_everything() > 10, "the undamaged backup still comes whole"
+
+
+def _records_of_a_day() -> None:
+    """One record of each kind a daily update leaves, beside the country just cut."""
+    from datetime import UTC, datetime
+
+    at = datetime(2026, 1, 2, tzinfo=UTC)
+    with store.lane_session("osm") as s:
+        s.add(OsmTagChange(osm_type="n", osm_id=1, key="name", change="modified", old_value="a", new_value="b", country_alpha3="ZZZ",
+                           recorded_at=at, diff_timestamp=at, object_version=2, object_event="created"))
+        s.add(OsmDiffRun(alpha3="ZZZ", sequence=101, diff_timestamp=at, applied_at=at, bytes_fetched=1, fetch_seconds=1.0,
+                         apply_seconds=1.0, counts_json="{}"))
+        feed = f"{A.FEED_PREFIX}ZZZ"
+        s.add(VersionedChange(change_ref="r1", feed=feed, change_kind="edit", recorded_at=at))
+        s.add(VersionedGap(feed=feed, detected_at=at, reason="rebaseline"))
+        s.commit()
+
+
+@pytest.mark.parametrize(
+    ("when", "comes"),
+    [
+        *((f"2025-01-11 00:00:00{rest}", True) for rest in ("", ".5", ".123456", ".123456789", "+00:00", ".123456+00:00")),
+        *((f"2025-01-11 00:00:00{rest}", False) for rest in (" ", ".", ".12x", ".5+00:005", "\n", "   Z", "+01:00", "+00:00+00:00", ".1234567890", "\0")),
+        ("0000-06-01 00:00:00.000000", False),
+        ("0001-01-01 00:00:00.000000", True),
+        ("9999-12-31 23:59:59.999999", True),
+        ("2025-01-31 23:59:59.999999", True),
+        ("2025-02-30 00:00:00", False),
+        ("2025-01-11 24:00:00", False),
+        ("2025-01-11 00:00:00" + " " * 40, False),
+        ("2025-01-11", False),
+        ("2025-01-11T00:00:00", False),
+    ],
+)
+def test_a_time_comes_only_in_a_shape_this_build_reads_back(machines, tmp_path, when, comes):
+    a, b, use = machines
+    use(b)
+    assert ingest.ingest_country(FIXTURE, "ZZ", reader="python").status == "complete"
+    snap = _snap(b, use, tmp_path, edit=lambda con: con.execute("UPDATE osm_objects SET timestamp = ?", (when,)))
+    use(a)
+    if comes:
+        assert lane_merge.merge_lane_file("osm", snap, [None])["tables"]["osm_countries"]["copied"] == 1
+        assert _read_everything() > 10
+    else:
+        with pytest.raises(lane_merge.LaneMergeError, match="timestamp"):
+            lane_merge.merge_lane_file("osm", snap, [None])
+        assert _country_row() is None
+
+
+def test_a_very_long_text_is_checked_in_about_its_own_size(machines, tmp_path, monkeypatch):
+    a, b, use = machines
+    use(b)
+    _cut_here(b)
+    snap = _snap(b, use, tmp_path, edit=lambda con: con.execute(
+        "UPDATE osm_objects SET t_name = replace(hex(zeroblob(2000000)), '0', 'a') WHERE id = (SELECT min(id) FROM osm_objects)"))
+    use(a)
+    seen: list[int] = []
+    real = lane_merge._is_text
+    monkeypatch.setattr(lane_merge, "_is_text", lambda raw, json_too: (seen.append(len(raw)), real(raw, json_too))[1])
+    rep = lane_merge.merge_lane_file("osm", snap, [None])
+    assert rep["tables"]["osm_countries"]["copied"] == 1
+    assert sorted(seen)[-1] == 4_000_000 and sum(n > 1_000_000 for n in seen) == 1, "each cell is looked at once, alone"
+
+
+def _with_an_index_of_before(path: Path, index: str, create: str | None, update: str) -> None:
+    """``update`` the file at ``path`` while its ``index`` keeps what it held before."""
+    def on(*statements: tuple) -> None:
+        con = sqlite3.connect(path)
+        try:
+            con.execute("PRAGMA writable_schema = ON")
+            for sql, *args in statements:
+                con.execute(sql, *args)
+            con.commit()
+        finally:
+            con.close()
+
+    if create:
+        on((create,))
+    con = sqlite3.connect(path)
+    try:
+        row = con.execute("SELECT type, name, tbl_name, rootpage, sql FROM sqlite_master WHERE name = ?", (index,)).fetchone()
+    finally:
+        con.close()
+    on(("DELETE FROM sqlite_master WHERE name = ?", (index,)))
+    on((update,))
+    on(("INSERT INTO sqlite_master (type, name, tbl_name, rootpage, sql) VALUES (?, ?, ?, ?, ?)", row))
+
+
+@pytest.mark.parametrize(
+    ("index", "create", "update"),
+    [
+        ("more", 'CREATE INDEX more ON osm_objects (country_alpha3, CAST("t_name" AS BLOB), "t_name")',
+         "UPDATE osm_objects SET t_name = CAST(x'ff' AS TEXT)"),
+        ("more", "CREATE INDEX more ON osm_objects (country_alpha3, geom, node_count)", "UPDATE osm_objects SET geom = x'05' WHERE osm_type = 'w'"),
+        ("ix_versioned_change_entity_time", None, "UPDATE versioned_changes SET occurred_at = '2025-13-01 00:00:00'"),
+        ("more", "CREATE INDEX more ON osm_objects (timestamp)", "UPDATE osm_objects SET timestamp = '2025-13-01 00:00:00'"),
+        ("more", "CREATE INDEX more ON osm_countries (alpha3, name)", "UPDATE osm_countries SET name = CAST(x'ff' AS TEXT)"),
+    ],
+)
+def test_the_checks_read_the_tables_and_not_an_index(machines, tmp_path, index, create, update):
+    a, b, use = machines
+    use(b)
+    assert ingest.ingest_country(FIXTURE, "ZZ", reader="python").status == "complete"
+    _records_of_a_day()
+    snap = _snap(b, use, tmp_path)
+    _with_an_index_of_before(snap, index, create, update)
+    use(a)
+    try:
+        counts = lane_merge.merge_lane_file("osm", snap, [None])["tables"]["osm_countries"]
+        assert counts["copied"] == 0 and counts["refused_unreadable"] == 1, counts
+    except lane_merge.LaneMergeError as exc:
+        assert "timestamp" in str(exc) and ("timestamp" in update or "occurred_at" in update)
+    assert _country_row() is None and _objects() == {}
+
+
+def test_a_country_listed_more_than_once_is_refused_once_and_the_others_come(machines, tmp_path, monkeypatch):
+    a, b, use = machines
+    use(b)
+    _cut_here(b)
+
+    def edit(con) -> None:
+        create = con.execute("SELECT sql FROM sqlite_master WHERE name = 'osm_countries'").fetchone()[0]
+        names = ", ".join(f'"{r[1]}"' for r in con.execute("PRAGMA table_info(osm_countries)") if r[1] not in ("id", "alpha3"))
+        assert "UNIQUE (alpha3)" in create
+        con.execute("ALTER TABLE osm_countries RENAME TO before")
+        con.execute(create.replace("UNIQUE (alpha3)", "CHECK (1)"))
+        con.execute(f'INSERT INTO osm_countries (alpha3, {names}) SELECT alpha3, {names} FROM before')
+        for _ in range(20):
+            con.execute(f"INSERT INTO osm_countries (alpha3, {names}) SELECT 'ABW', {names} FROM before")
+        con.execute("DROP TABLE before")
+
+    snap = _snap(b, use, tmp_path, edit=edit)
+    looked: list[str] = []
+    real = lane_merge._osm_validate
+    monkeypatch.setattr(lane_merge, "_osm_validate", lambda conn, alpha3, live: (looked.append(alpha3), real(conn, alpha3, live))[1])
+    use(a)
+    counts = lane_merge.merge_lane_file("osm", snap, [None])["tables"]["osm_countries"]
+    assert (counts["copied"], counts["refused_unreadable"], looked) == (1, 1, ["ZZZ"]), counts
+
+
+@pytest.mark.parametrize(("error", "count", "owed"), [("IntegrityError", "refused_unreadable", None), ("OperationalError", "not_copied_database_error", True)])
+def test_one_country_that_fails_in_an_encrypted_store_does_not_stop_the_others(machines, tmp_path, monkeypatch, error, count, owed):
+    from sqlcipher3 import dbapi2
+
+    a, b, use = machines
+    monkeypatch.delenv("OO_DB_PLAINTEXT", raising=False)
+    monkeypatch.setattr("src.database.connect._passphrase", "machine pass", raising=False)
+    use(b)
+    _cut_here(b)
+    with store.lane_session("osm") as s:
+        have = s.query(OsmCountry).one()
+        cells = {c.name: getattr(have, c.name) for c in OsmCountry.__table__.columns if c.name != "id"}
+        s.add(OsmCountry(**{**cells, "alpha2": "AW", "alpha3": "ABW", "counts_json": None}))
+        s.commit()
+    snap = _snap(b, use, tmp_path)
+    real = lane_merge._osm_copy_country
+
+    def copy(conn, alpha3, *rest):
+        if alpha3 == "ABW":
+            raise getattr(dbapi2, error)("as a damaged country fails")
+        return real(conn, alpha3, *rest)
+
+    monkeypatch.setattr(lane_merge, "_osm_copy_country", copy)
+    use(a)
+    rep = lane_merge.merge_lane_file("osm", snap, ["machine pass"])
+    counts = rep["tables"]["osm_countries"]
+    assert (counts["copied"], counts[count], rep.get("owed")) == (1, 1, owed), rep
+    assert _country_row() is not None
+
+
+@pytest.mark.parametrize("table", [m.__table__.name for m in _COPIED])
+def test_a_column_spelled_in_other_letters_refuses_the_maps_part(machines, tmp_path, table):
+    a, b, use = machines
+    use(b)
+    assert ingest.ingest_country(FIXTURE, "ZZ", reader="python").status == "complete"
+    snap = _snap(b, use, tmp_path)
+    con = sqlite3.connect(snap)
+    try:
+        name = next(r[1] for r in con.execute(f'PRAGMA table_info("{table}")') if r[2] == "DATETIME")
+        con.execute(f'ALTER TABLE "{table}" RENAME COLUMN "{name}" TO "{name.upper()}"')
+        con.commit()
+    finally:
+        con.close()
+    use(a)
+    with pytest.raises(lane_merge.LaneMergeError, match="spelled otherwise"):
+        lane_merge.merge_lane_file("osm", snap, [None])
+    assert _country_row() is None and _objects() == {}
+
+
+@pytest.mark.parametrize(
+    ("raw", "json_too", "want"),
+    [
+        (b'{"name:en":"x"}', 1, 1),
+        (b'{"name:en":"\\ud83d\\ude00"}', 1, 1),
+        (b'{"name:en":"\\ud800"}', 1, 0),
+        (b'{"name:en":"x"}\0', 1, 0),
+        ("é\0é".encode(), 0, 1),
+        (b"\xff", 0, 0),
+        (None, 0, 0),
+        (b"[" * 32 + b"]" * 32, 2, 1),
+        (b"[" * 33 + b"]" * 33, 2, 0),
+        (b'{"bbox":[1],"bbox":["x"]}', 2, 0),
+        (b"[1e999]", 2, 0),
+        (b"[" + b" " * lane_merge._OSM_TEXT_BYTES + b"]", 2, 0),
+    ],
+)
+def test_what_a_cell_of_text_may_hold(raw, json_too, want):
+    assert lane_merge._is_text(raw, json_too) == want
+
+
+def test_a_country_row_with_no_readable_name_does_not_stop_the_others(machines, tmp_path):
+    a, b, use = machines
+    use(b)
+    _cut_here(b)
+
+    def edit(con) -> None:
+        cols = [r[1] for r in con.execute("PRAGMA table_info(osm_countries)") if r[1] not in ("id", "alpha3", "status")]
+        names = ", ".join(cols)
+        for alpha3, status in (("CAST(x'ff' AS TEXT)", "status"), ("'QQQ'", "CAST(x'ff' AS TEXT)")):
+            con.execute(f"INSERT INTO osm_countries (alpha3, status, {names}) SELECT {alpha3}, {status}, {names} FROM osm_countries "
+                        "WHERE alpha3 = 'ZZZ'")
+
+    snap = _snap(b, use, tmp_path, edit=edit)
+    use(a)
+    counts = lane_merge.merge_lane_file("osm", snap, [None])["tables"]["osm_countries"]
+    assert (counts["copied"], counts["refused_unreadable"], counts["not_finished_in_backup"]) == (1, 1, 1), counts
+
+
+@pytest.mark.parametrize(
+    "ruin",
+    [
+        "UPDATE osm_history_changes SET new_value = CAST(x'ff' AS TEXT) WHERE id = (SELECT min(id) FROM osm_history_changes)",
+        "UPDATE osm_history_changes SET key = CAST(x'c3' AS TEXT), old_value = CAST(x'a9' AS TEXT) "
+        "WHERE id = (SELECT min(id) FROM osm_history_changes)",
+        "UPDATE osm_history_cuts SET history_name = CAST(x'ff' AS TEXT)",
+        "UPDATE osm_history_cuts SET error = x'01'",
+    ],
+)
+def test_a_damaged_history_text_refuses_the_country(machines, tmp_path, ruin):
+    a, b, use = machines
+    use(b)
+    assert ingest.ingest_country(FIXTURE, "ZZ", reader="python").status == "complete"
+    assert history.ingest_history(HISTORY, FIXTURE, "ZZ", reader="python").status == "complete"
+    snap = _snap(b, use, tmp_path, edit=lambda con: con.execute(ruin))
+    use(a)
+    counts = lane_merge.merge_lane_file("osm", snap, [None])["tables"]["osm_countries"]
+    assert counts["copied"] == 0 and counts["refused_unreadable"] == 1, counts
+    assert _country_row() is None and _objects() == {} and _records()["history"] == []
 
 
 def test_an_object_this_lane_already_holds_under_another_country_refuses_the_copy(machines, tmp_path):
@@ -370,8 +747,6 @@ def test_a_backup_carrying_the_maps_store_credits_openstreetmap_and_the_odbl(tmp
     """Q823 = a: OpenStreetMap's credit and the ODbL line wherever map data leaves the machine,
     and a backup that carries the maps store is such a place. Measured from the folder's own
     manifest, so a backup without the store carries no such line."""
-    import json
-
     from src.backup.export_summary import export_facts
 
     def keys(members):

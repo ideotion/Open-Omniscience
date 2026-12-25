@@ -90,11 +90,11 @@ def test_every_active_character_in_a_cell_is_escaped_without_a_markdown_parser()
     assert set("\\`*_[]()!<>#|~&$^@:") <= _CELL_ESCAPED
 
 
-def test_a_cell_leaves_out_bidirectional_controls():
+def test_a_cell_shows_bidirectional_controls_as_escapes():
     md = _md([_art(1, "safe\u202eevil\u2066x\u2069", source="S\u202dx")])
     row = next(x for x in md.splitlines() if x.startswith("| 1 |"))
     assert not any(c in row for c in "\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069"), repr(row)
-    assert "| safeevilx | Sx |" in row
+    assert "| safe\\<U+202E\\>evil\\<U+2066\\>x\\<U+2069\\> | S\\<U+202D\\>x |" in row, row
 
 
 def test_an_address_that_is_not_a_plain_web_address_is_text():
@@ -107,13 +107,14 @@ def test_an_address_that_is_not_a_plain_web_address_is_text():
     # a renderer could read these differently from the stored address, so they are text, never a link
     assert _url_cell("https://e.example/\\|b") == "`https://e.example/\\`\\|`b`"
     assert _url_cell("https://e.example/?a=&amp;b") == "`https://e.example/?a=&amp;b`"
-    assert _url_cell("https://e.example/\u202ex") == "`https://e.example/x`"
-    assert _url_cell("https://e.example/\u200fx") == "`https://e.example/x`"
-    assert _url_cell("https://e.example/\u061cx") == "`https://e.example/x`"
+    assert _url_cell("https://e.example/\u202ex") == "`https://e.example/<U+202E>x`"
+    assert _url_cell("https://e.example/\u200fx") == "`https://e.example/<U+200F>x`"
+    assert _url_cell("https://e.example/\u061cx") == "`https://e.example/<U+061C>x`"
     assert _url_cell("ftp://e.example/a`") == "`ftp://e.example/a`\\`", "a backtick stands outside the span"
-    for empty in ("", "   ", "\u200e", " \u200f ", "\u202e\u202c", "  \u061c "):
+    for empty in ("", "   ", "\t"):
         assert _url_cell(empty) == "", f"an empty address is an empty cell, not two backticks: {empty!r}"
-    assert _url_cell("https://e.example/\u200bx") == "`https://e.example/\u200bx`"
+    assert _url_cell("\u200e") == "`<U+200E>`", "a mark alone is shown, not dropped"
+    assert _url_cell("https://e.example/\u200bx") == "`https://e.example/<U+200B>x`"
     assert _url_cell("https://e.example/a`b c") == "`https://e.example/a`\\``b c`"
     assert _url_cell("https://e.example/`") == "`https://e.example/`\\`", "a backtick in <...> pairs with the hash cell's"
     assert not _url_cell("https://e.example/a^b").startswith("<")
@@ -187,10 +188,10 @@ def test_a_forged_stored_hash_stays_in_its_cell():
 def test_control_characters_are_shown_and_the_appendix_says_what_the_table_changes():
     md = _md([_art(1, "a\x1b[2Kb\x00\tc", url="https://e.example/\x08x")])
     row = next(x for x in md.splitlines() if x.startswith("| 1 |"))
-    assert "a\ufffd\\[2Kb\ufffd c" in row and "`https://e.example/\ufffdx`" in row
+    assert "a\\<U+001B\\>\\[2Kb\\<U+0000\\> c" in row and "`https://e.example/<U+0008>x`" in row, row
     assert not any(ord(c) < 32 for c in row)
-    assert ("In this table, line breaks and tabs are shown as spaces, invisible text-direction marks are left out, and "
-            "any other control character is shown as \ufffd. A signed evidence bundle of the same selection holds the title, "
+    assert ("In this table, line breaks and tabs are shown as spaces, and any other invisible "
+            "character is shown as `<U+code>`, except the joiners and selectors that shape letters and emoji. A signed evidence bundle of the same selection holds the title, "
             "the address and the kept hash as stored, and each source by its id.") in md
 
 

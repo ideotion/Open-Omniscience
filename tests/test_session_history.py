@@ -588,3 +588,52 @@ def test_the_liveness_file_is_replaced_through_a_unique_temp(tmp_path, monkeypat
     sh._SESSION_ID, sh._STARTED_MONO = "s", 0.0
     sh._write_liveness(1.0, 1.0)
     assert seen and all(f".tmp.{os.getpid()}." in n for n in seen), seen
+
+
+# --------------------------------------------------------------------------- #
+#  Which page libraries a session ran with
+# --------------------------------------------------------------------------- #
+def test_a_boot_names_the_page_libraries_and_the_one_the_last_session_had(ledger, monkeypatch):
+    from importlib import metadata
+
+    prev = {"state": "clean", "native_libs": {"installed": {"trafilatura": "9.8.7"}}}
+    sh.record_boot(prev)
+    [boot] = [r for r in sh.read_records() if r["kind"] == "boot"]
+    assert boot["page_libraries"] == {name: metadata.version(name) for name in ("htmldate", "trafilatura")}
+    assert boot["previous_trafilatura"] == "9.8.7"
+
+
+@pytest.mark.parametrize("prev", [
+    None, {}, {"native_libs": None}, {"native_libs": {"unreadable": "x"}}, {"native_libs": {"installed": []}},
+    {"native_libs": {"installed": {"trafilatura": {"unreadable": "not installed"}}}},
+    {"native_libs": {"installed": {"trafilatura": "a passphrase"}}},
+    {"native_libs": {"installed": {"trafilatura": "2.1.0\n"}}},
+    {"native_libs": {"installed": {"trafilatura": "2" * 500}}},
+])
+def test_anything_but_a_version_in_the_last_sessions_file_is_not_carried_on(ledger, prev):
+    assert sh.record_boot(prev)["previous_trafilatura"] is None
+
+
+def test_a_version_that_cannot_be_read_never_stops_the_start(ledger, monkeypatch):
+    from src.monitoring import native_libs
+
+    def boom(_name):
+        raise RuntimeError("no metadata")
+
+    monkeypatch.setattr(native_libs, "_dist_version", boom)
+    assert sh.record_boot(None)["page_libraries"] == {"htmldate": None, "trafilatura": None}
+    assert [r["kind"] for r in sh.read_records()] == ["boot"]
+
+
+def test_a_start_after_an_update_reads_the_last_sessions_library_before_overwriting_it(ledger, monkeypatch):
+    from src.monitoring import forensics
+
+    for name in ("_PREV_AT_BOOT", "_PREV_LOADED", "_WAL_AT_BOOT", "_PAGES_AT_BOOT", "_SESSION_STARTED_AT", "_SESSION_STARTED_MONO",
+                 "_OOM_AT_BOOT", "_BOOT_ID_AT_BOOT"):
+        monkeypatch.setattr(forensics, name, getattr(forensics, name), raising=False)  # restored at teardown: the start rewrites them
+    ledger.mkdir()
+    last = {"state": "clean", "started_at": "2023-11-01T00:00:00Z", "native_libs": {"installed": {"trafilatura": "9.8.7"}}}
+    (ledger / "session_state.json").write_text(json.dumps(last), encoding="utf-8")
+    forensics.record_session_start()
+    boots = [r for r in sh.read_records() if r["kind"] == "boot" and "page_libraries" in r]
+    assert [b["previous_trafilatura"] for b in boots] == ["9.8.7"]

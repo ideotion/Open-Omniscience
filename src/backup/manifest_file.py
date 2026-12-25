@@ -14,23 +14,26 @@ Copyright (C) 2026 Ideotion. GPL-3.0-or-later.
 
 from __future__ import annotations
 
-import json
 import os
 
 from src.backup.regular_file import adopt_fd, open_regular_fd
+from src.utils.unique_json import RepeatedFieldError, loads_unique
 
 #: A real manifest lists one small entry per file (about 200 bytes), so this holds some 300,000 files,
-#: and keeps what ``json.loads`` builds from it bounded too.
+#: and keeps what the JSON reader builds from it bounded too.
 MANIFEST_MAX_BYTES = 64 * 1024 * 1024
 
 
 def read_manifest_json(
-    path: str | os.PathLike, max_bytes: int | None = None, *, dir_fd: int | None = None
+    path: str | os.PathLike, max_bytes: int | None = None, *, dir_fd: int | None = None, name_repeated: bool = False
 ) -> object | None:
     """The manifest's JSON value, or ``None`` when it is missing, not a regular file, a link,
     larger than ``max_bytes`` (:data:`MANIFEST_MAX_BYTES` unless the caller's own format allows more,
     row 308), unreadable, not UTF-8 or not JSON (nesting included). With ``dir_fd``, ``path`` is a
-    name inside that folder handle (row 312: the import scan's no-follow folder handle)."""
+    name inside that folder handle (row 312: the import scan's no-follow folder handle).
+
+    One that gives a field twice (row 1489) is ``None`` too, since its signature could not vouch for what another
+    program reads in it; with ``name_repeated`` it raises :class:`RepeatedFieldError`, for a caller that tells the reader why."""
     if max_bytes is None:  # read at call time, so the module's ceiling stays the one place it is set
         max_bytes = MANIFEST_MAX_BYTES
     try:
@@ -47,7 +50,11 @@ def read_manifest_json(
             raw = f.read(max_bytes + 1)
         if len(raw) > max_bytes:
             return None
-        return json.loads(raw.decode("utf-8"))
+        return loads_unique(raw.decode("utf-8"))
+    except RepeatedFieldError:
+        if name_repeated:
+            raise
+        return None
     except (OSError, ValueError, RecursionError, MemoryError):
         return None
     finally:

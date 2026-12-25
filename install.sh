@@ -1083,6 +1083,30 @@ _oo_say_data() {   # where the data is and what this script will do about it, in
     fi
 }
 
+# Row 1506: a library or data folder placed by hand inside the .venv would go with it. OO_VENV_DATA names the first one found: a place
+# _oo_find_data named, or a library file by its name, so that it is found also when the app's Python could not answer.
+OO_VENV_DATA=""
+_oo_data_in_venv() {
+    local v p d
+    OO_VENV_DATA=""
+    [ -d "$SRC_DIR/.venv" ] && [ ! -L "$SRC_DIR/.venv" ] || return 1
+    v="$(cd -P -- "$SRC_DIR/.venv" 2>/dev/null && pwd -P)" || return 1
+    for p in "$OO_DATA_PATH" ${OO_DATA_ALSO[@]+"${OO_DATA_ALSO[@]}"}; do
+        [ -n "$p" ] && [ -e "$p" ] || continue
+        d="$p"; [ -d "$d" ] || d="$(dirname -- "$d")"
+        d="$(cd -P -- "$d" 2>/dev/null && pwd -P)" || continue
+        case "$d/" in "$v"/*) OO_VENV_DATA="$p"; return 0 ;; esac
+    done
+    p="$(find "$v" \( -name open_omniscience.db -o -name custody_ed25519.pem -o -name analytics.duckdb \) 2>/dev/null | head -n 1 || true)"
+    if [ -n "$p" ]; then OO_VENV_DATA="$p"; return 0; fi
+    # A setting that names a place in a .venv is enough to keep it, whatever the library is called and whatever was answered above.
+    case "${OO_DATA_DIR:-}${DATABASE_URL:-}${OO_COLUMNAR_DIR:-}" in
+        *.venv*) OO_VENV_DATA="the place named in this terminal's own settings (OO_DATA_DIR, DATABASE_URL or OO_COLUMNAR_DIR)"; return 0 ;;
+    esac
+    LC_ALL=C grep '^[^#]*\.venv' "$SRC_DIR/oo.env" >/dev/null 2>&1 || return 1
+    OO_VENV_DATA="the place named in $SRC_DIR/oo.env"
+}
+
 do_uninstall() {
     banner
     step "Uninstalling Open Omniscience"
@@ -1112,6 +1136,7 @@ do_uninstall() {
     say "  The following will be ${BOLD}removed${RST}:"
     local venv_id="absent"
     if [ -L "$SRC_DIR/.venv" ]; then say "    • virtualenv link (the link only, never what it points to):  $SRC_DIR/.venv"; venv_id="link"
+    elif _oo_data_in_venv; then venv_id="data"
     elif [ -d "$SRC_DIR/.venv" ]; then say "    • virtualenv:  $SRC_DIR/.venv"; venv_id="$(_oo_devino "$SRC_DIR/.venv" || echo unreadable)"; fi
     [ -f "$apps" ]               && say "    • launcher:    $apps"
     [ -f "$apps_desk" ]          && say "    • launcher:    $apps_desk"
@@ -1125,6 +1150,10 @@ do_uninstall() {
     [ -f "$autostart_file" ]     && say "    • autostart:   $autostart_file"
     [ -f "$mac_autostart" ]      && say "    • autostart:   $mac_autostart"
     say "  The app folder ($SRC_DIR) is ${BOLD}kept${RST}."
+    if [ "$venv_id" = data ]; then
+        say "  The virtualenv ($SRC_DIR/.venv) is ${BOLD}kept${RST}: data of the app is inside it:"
+        say "    • $(_oo_esc d "$OO_VENV_DATA")"
+    fi
     say "  Nothing on another disk, no mount point and nothing a link points to is removed: those are kept and named."
     say ""
     _oo_say_data
@@ -1133,7 +1162,9 @@ do_uninstall() {
     # OO_ASSUME_YES=1 confirms the venv/launcher removal non-interactively (for
     # scripted uninstalls). It deliberately does NOT auto-confirm data deletion
     # below -- destroying data always requires a real, interactive yes.
-    if [ "${OO_ASSUME_YES:-0}" != "1" ] && ! ask_yn "Proceed with removing the virtualenv and launcher?" n; then
+    local what="the virtualenv and launcher"
+    if [ "$venv_id" = data ]; then what="the launcher"; fi
+    if [ "${OO_ASSUME_YES:-0}" != "1" ] && ! ask_yn "Proceed with removing $what?" n; then
         warn "Aborted; nothing was removed."
         return 0
     fi
@@ -1144,8 +1175,11 @@ do_uninstall() {
           "$autostart_file" "$mac_autostart"
     command -v update-desktop-database >/dev/null 2>&1 && \
         update-desktop-database "$HOME/.local/share/applications" 2>/dev/null || true
-    if [ "$venv_id" != absent ]; then say "  Removing the virtualenv (this can take a minute)..."; fi
-    if oo_rm_bounded "$SRC_DIR/.venv" 0 "$venv_id"; then
+    if [ "$venv_id" != absent ] && [ "$venv_id" != data ]; then say "  Removing the virtualenv (this can take a minute)..."; fi
+    if [ "$venv_id" = data ]; then
+        ok "Removed the launcher."
+        warn "The virtualenv was kept, because data of the app was inside it. When that data is moved or deleted, and no line of oo.env names a place in it any more, run this again to remove it."
+    elif oo_rm_bounded "$SRC_DIR/.venv" 0 "$venv_id"; then
         ok "Removed virtualenv and launcher."
     else
         ok "Removed the launcher."

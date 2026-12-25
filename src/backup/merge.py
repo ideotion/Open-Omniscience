@@ -849,7 +849,7 @@ def swap_in_corpus(working: Path, target: Path, *, check: Callable[[], None] | N
             # forgetting fails closed: the new file is recorded again at its next keyed read).
             from src.database import at_rest_state
 
-            at_rest_state.forget("corpus", target)
+            at_rest_state.forget("corpus", at_rest_state.library_name(target))
 
 
 def _flush_live_corpus_parent(target: Path) -> None:
@@ -1137,6 +1137,7 @@ class DomainResult:
     # byte-unchanged (the same additive convention as `samples`/`conflicts`).
     deferred: int = 0
     note: str = ""
+    auto_off: int = 0  # imported AI prompts that would have run by themselves here, now off (row 1512)
     samples: list[str] = field(default_factory=list)
     conflicts: list[dict] = field(default_factory=list)
     # Sources the merge added as a NEW FEED under an outlet this store already holds (R148), each with its reason.
@@ -1152,6 +1153,8 @@ class DomainResult:
             d["deferred"] = self.deferred
         if self.note:
             d["note"] = self.note
+        if self.auto_off:
+            d["auto_off"] = self.auto_off
         if self.samples:
             d["samples"] = self.samples
         if self.conflicts:
@@ -8302,6 +8305,8 @@ def _merge_law(con, batch_id, results) -> None:
         " JOIN temp.map_law ml ON ml.old = i.document_id"
         " JOIN law_revisions t ON t.document_id = ml.new AND t.content_hash = i.content_hash",
     )
+    # Row 1502: the update below asks the map by its LOCAL id, once per revision of the library; without this it read the whole map each time.
+    con.execute("CREATE INDEX temp.map_law_rev_new ON map_law_rev (new)")
     # `diff_base_revision_id` is a self-reference within this table, so it is remapped
     # here rather than copied -- the same shape as `keyword_categories.parent_id`, and for
     # the same reason: an incoming local id names whatever row happens to hold it locally.
@@ -8944,11 +8949,17 @@ def _merge_ai_layer(con, batch_id, results) -> None:
         "SELECT COUNT(*) FROM inc.ai_custom_prompt i"  # nosec B608 # table/column names come from the app's OWN fixed schema maps (design doc D3), never input
         f" WHERE EXISTS (SELECT 1 FROM ai_custom_prompt m WHERE {p_key})",
     )
+    # Row 1512: "run automatically on new articles" is a permission this computer's user gives, so a backup never carries it in.
+    p.auto_off = _count(
+        con,
+        "SELECT COUNT(*) FROM inc.ai_custom_prompt i WHERE i.run_on_ingest IS 1 AND i.enabled IS 1"  # nosec B608 # table/column names come from the app's OWN fixed schema maps (design doc D3), never input
+        f" AND NOT EXISTS (SELECT 1 FROM ai_custom_prompt m WHERE {p_key})",
+    )
     p.new = _insert_tracked(
         con, batch_id, "ai_custom_prompt",
         "INSERT INTO main.ai_custom_prompt (label, output_kind, prompt_text, run_on_ingest,"  # nosec B608 # table/column names come from the app's OWN fixed schema maps (design doc D3), never input
         " enabled, created_at)"
-        " SELECT i.label, i.output_kind, i.prompt_text, i.run_on_ingest, i.enabled,"
+        " SELECT i.label, i.output_kind, i.prompt_text, 0, i.enabled,"
         " i.created_at FROM inc.ai_custom_prompt i"
         f" WHERE NOT EXISTS (SELECT 1 FROM ai_custom_prompt m WHERE {p_key})",
     )
@@ -11623,11 +11634,7 @@ def _verify_chain_rows(rows: Iterable[tuple]) -> tuple[bool, list[str], int]:
         nonlocal n
         for r in rows:
             n += 1
-            yield CustodyEntry(
-                seq=r[0], item_id=r[1], item_hash=r[2], action=r[3], actor=r[4],
-                metadata=json.loads(r[5] or "{}"), prev_entry_hash=r[6], entry_hash=r[7],
-                signature=json.loads(r[8] or "{}"), timestamp=json.loads(r[9] or "{}"),
-            )
+            yield CustodyEntry.from_row(r)
 
     ok, problems = verify_entries(_entries(), max_issues=_CUSTODY_MAX_ISSUES)
     return ok, problems, n
@@ -11815,10 +11822,13 @@ def merge_custody(staged_custody: Path, origin_fingerprint: str) -> dict:
 # --------------------------------------------------------------------------- #
 #  Orchestration
 # --------------------------------------------------------------------------- #
-def _prune_snapshots(keep: int = _SNAPSHOT_KEEP) -> list[str]:
+def _prune_snapshots(keep: int = _SNAPSHOT_KEEP, *, overwrite: bool = False, report: dict[str, list[str]] | None = None) -> list[str]:
+    """Keep the ``keep`` newest pre-restore copies. Row 1497: a restore leaves one not proven encrypted to the idle pass, which calls
+    this with ``overwrite`` (and ``report``, as :func:`prune_pre_restore_snapshots_by_age`)."""
     from src.backup.stream_backup import is_active_staging
 
-    snaps = sorted(data_dir().glob("pre-restore-*.db"), key=lambda p: p.name, reverse=True)
+    # the app's own names only: a planted one would take a kept copy's place
+    snaps = sorted((p for p in data_dir().glob("pre-restore-*.db") if _SNAPSHOT_TS_RE.fullmatch(p.name)), key=lambda p: p.name, reverse=True)
     removed = []
     owed = _net_owed_by_unverified_activation()
     for p in snaps[keep:]:
@@ -11837,15 +11847,12 @@ def _prune_snapshots(keep: int = _SNAPSHOT_KEEP) -> list[str]:
             # here; it becomes fair game again the instant its own restore
             # releases the guard.
             continue
-        try:
-            p.unlink()
+        # Row 1497: never one made since the last clean import; one not proven encrypted waits for the idle pass, which overwrites it
+        done = _own_net().sweep_copy(p.name, overwrite=overwrite)
+        if done in ("removed", "partial"):
             removed.append(p.name)
-        except OSError:  # pragma: no cover
-            pass
-        else:
-            from src.database import at_rest_state
-
-            at_rest_state.forget_copy(p)  # R823 / R828 (4): its record entry goes with it
+        if report is not None and p.name not in report.setdefault(done, []):
+            report[done].append(p.name)
     return removed
 
 
@@ -11867,7 +11874,9 @@ def _snapshot_max_age_hours() -> float:
 _SNAPSHOT_TS_RE = re.compile(r"^pre-restore-(\d{8}T\d{6}Z)\.db$")
 
 
-def prune_pre_restore_snapshots_by_age(max_age_hours: float | None = None) -> list[str]:
+def prune_pre_restore_snapshots_by_age(
+    max_age_hours: float | None = None, *, overwrite: bool = True, report: dict[str, list[str]] | None = None
+) -> list[str]:
     """Remove ``pre-restore-<ts>.db`` safety-net snapshots older than
     ``max_age_hours``.
 
@@ -11882,7 +11891,11 @@ def prune_pre_restore_snapshots_by_age(max_age_hours: float | None = None) -> li
     -- is NEVER touched regardless of its age; the count-based policy above is
     unconditional and untouched by this function. Only files matching the exact
     self-generated ``pre-restore-<ISO8601Z>.db`` shape are ever considered --
-    an unrecognized name is never guessed at, never touched."""
+    an unrecognized name is never guessed at, never touched.
+
+    ROW 1497 (coordinator, 2026-12-24). One made since the last import that completed with a clean check is NEVER taken, whatever its
+    age: it may be the only good copy. One not proven encrypted is overwritten before it is removed; ``overwrite=False`` (a start)
+    leaves it for the idle pass. ``report`` collects the names by outcome (:func:`src.backup.own_net.sweep_copy`)."""
     from src.backup.stream_backup import is_active_staging
 
     hours = max_age_hours if max_age_hours is not None else _snapshot_max_age_hours()
@@ -11934,15 +11947,11 @@ def prune_pre_restore_snapshots_by_age(max_age_hours: float | None = None) -> li
             continue  # R827 R7(a): kept while an activation's whole-file check is owed
         if is_active_staging(p):
             continue  # an in-flight restore's own snapshot -- never touched
-        try:
-            p.unlink()
+        done = _own_net().sweep_copy(p.name, overwrite=overwrite)
+        if done in ("removed", "partial"):
             removed.append(p.name)
-        except OSError:  # pragma: no cover
-            pass
-        else:
-            from src.database import at_rest_state
-
-            at_rest_state.forget_copy(p)  # R823 / R828 (4): its record entry goes with it
+        if report is not None and p.name not in report.setdefault(done, []):
+            report[done].append(p.name)
     return removed
 
 

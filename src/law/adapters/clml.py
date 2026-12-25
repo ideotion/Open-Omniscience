@@ -42,10 +42,10 @@ from __future__ import annotations
 import re
 
 from defusedxml.common import DefusedXmlException
-from defusedxml.ElementTree import fromstring as _safe_fromstring
 
-from src.law.adapters import TEXT_RECOVERY_FLOOR, AdapterRefusal, ParsedLaw, Provision
+from src.law.adapters import TEXT_RECOVERY_FLOOR, AdapterRefusal, ParsedLaw, Provision, checked_path
 from src.monitoring.secret_scrub import record_text
+from src.xml_read import safe_xml_root
 
 FORMAT = "clml"
 
@@ -126,6 +126,11 @@ _VALID = {"valid", "validdate", "pointintime", "dct:valid"}
 
 _WS_RE = re.compile(r"\s+")
 
+#: Levels of elements this adapter walks (its walks call themselves). A real Act has a few dozen.
+MAX_DEPTH = 400
+#: Containers one inside the other (Part, Chapter, block). As in the German adapter: no real Act comes near it.
+MAX_CONTAINERS = 32
+
 
 def _local(tag: str) -> str:
     """Local name of a possibly namespaced tag, lowercased.
@@ -155,7 +160,7 @@ def _text_excluding(el, exclude: set) -> str:
     parts: list[str] = []
 
     def walk(node) -> None:
-        if any(node is x for x in exclude):
+        if node in exclude:  # an element is equal to itself only
             return
         if node.text:
             parts.append(node.text)
@@ -198,9 +203,12 @@ def _metadata_elements(root) -> list:
     into a multi-second stall elsewhere in this codebase.
     """
     out: list = []
+    seen: set = set()
     for el in root.iter():
-        if _local(el.tag) in _METADATA:
-            out.extend(el.iter())
+        if _local(el.tag) in _METADATA and el not in seen:  # one inside another is already there
+            inside = list(el.iter())
+            seen.update(inside)
+            out.extend(inside)
     return out
 
 
@@ -218,14 +226,17 @@ def _read_metadata(root) -> dict:
         "document_number": None,
         "year": None,
     }
+    empty: set = set()  # what a title without a word holds: none in there has one either
     for el in _metadata_elements(root):
         name = _local(el.tag)
         if name in _ENACTED and out["enacted_on"] is None:
             out["enacted_on"] = _date_of(el)
         elif name in _VALID and out["valid_on"] is None:
             out["valid_on"] = _date_of(el)
-        elif name in _HEADING and out["title"] is None:
+        elif name in _HEADING and out["title"] is None and el not in empty:
             out["title"] = _norm(_all_text(el)) or None
+            if out["title"] is None:
+                empty.update(el.iter())
         elif name == "number" and out["document_number"] is None:
             out["document_number"] = _date_of(el)
         elif name == "year" and out["year"] is None:
@@ -260,7 +271,7 @@ def parse_clml(data: bytes | str, *, retrieved_on: str | None = None) -> ParsedL
             raise AdapterRefusal("not utf-8 xml", detail=record_text(exc)) from exc
 
     try:
-        root = _safe_fromstring(data)
+        root = safe_xml_root(data, max_depth=MAX_DEPTH)
     except DefusedXmlException as exc:  # entity expansion / external entity
         raise AdapterRefusal("unsafe xml refused", detail=type(exc).__name__) from exc
     except Exception as exc:  # noqa: BLE001 - any malformed input is one refusal reason
@@ -279,7 +290,7 @@ def parse_clml(data: bytes | str, *, retrieved_on: str | None = None) -> ParsedL
     unknown: dict[str, int] = {}
     captured: list[str] = []
 
-    def walk(el, path: tuple[str, ...]) -> None:
+    def walk(el, path: tuple[str, ...], containers: int = 0, in_label: bool = False) -> None:
         name = _local(el.tag)
         if name in _METADATA:
             return  # publisher metadata is not law text
@@ -287,7 +298,11 @@ def parse_clml(data: bytes | str, *, retrieved_on: str | None = None) -> ParsedL
             provisions.append(_provision(el, path, name))
             captured.append(_all_text(el))
             return  # subsections belong to their section, not beside it
-        if name in _CONTAINERS or _PROVISION_GROUP_RE.match(name):
+        # Inside a heading or a number nothing is a container: its text is already in the label it belongs to.
+        if not in_label and (name in _CONTAINERS or _PROVISION_GROUP_RE.match(name)):
+            containers += 1
+            if containers > MAX_CONTAINERS:
+                raise AdapterRefusal("structure nested too deeply", detail=f"more than {MAX_CONTAINERS} levels")
             heading_el = _first_child_named(el, _HEADING)
             number_el = _first_child_named(el, _NUMBER)
             label = " ".join(
@@ -317,14 +332,15 @@ def parse_clml(data: bytes | str, *, retrieved_on: str | None = None) -> ParsedL
                 # Recovered into the path rather than into a provision, but recovered:
                 # not counting it would make a complete parse read as lossy.
                 captured.append(label)
-            child_path = (*path, label) if label else path
+            child_path = checked_path((*path, label)) if label else path
             for child in el:
-                walk(child, child_path)
+                walk(child, child_path, containers)
             return
         if name not in _TRANSPARENT and name not in _HEADING and name not in _NUMBER:
             unknown[name] = unknown.get(name, 0) + 1
+        in_label = in_label or name in _HEADING or name in _NUMBER
         for child in el:
-            walk(child, path)
+            walk(child, path, containers, in_label)
 
     for child in body:
         walk(child, ())

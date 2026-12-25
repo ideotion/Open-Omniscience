@@ -10,6 +10,7 @@ surfaced not crashed, only one job runs at a time, an empty passphrase is refuse
 restore runs to ``done``.
 """
 
+import json
 import threading
 import time
 from pathlib import Path
@@ -74,14 +75,13 @@ def test_backup_runs_to_done_and_strips_envelope(tmp_path):
     assert "envelope" not in st["summary"]  # the signing-key envelope is never leaked to status
 
 
-def test_cancel_stops_and_cleans_the_partial_set(tmp_path):
+def _cancelled_while_running(d: Path, write) -> dict:
+    """A backup into ``d`` that has done ``write(d)`` and is cancelled then; the status it ends with."""
     started = threading.Event()
-    d = tmp_path / "d"
 
     def fake(dest, pw, *, should_stop, progress_cb, **k):
         Path(dest).mkdir(parents=True, exist_ok=True)
-        (Path(dest) / "vol-00001.ooenc").write_bytes(b"partial")
-        (Path(dest) / "volumes.json").write_text("{}", encoding="utf-8")
+        write(Path(dest))
         started.set()
         while not should_stop():
             time.sleep(0.01)
@@ -91,9 +91,35 @@ def test_cancel_stops_and_cleans_the_partial_set(tmp_path):
     mgr.start_backup(str(d), "pw", _backup_fn=fake)
     assert started.wait(2)
     mgr.cancel()
-    st = _wait(mgr)
+    return _wait(mgr)
+
+
+def test_cancel_stops_and_cleans_the_partial_set(tmp_path):
+    """What a build writes before it is finished: its log with its mark, volumes with that mark in their names, one of them
+    half written, and no manifest."""
+    from src.backup.stream_backup import _BUILDING_KIND, BUILDING_NAME, _vol_name
+
+    def write(dest: Path) -> None:
+        (dest / BUILDING_NAME).write_text(
+            json.dumps({"kind": _BUILDING_KIND, "volumes": [], "written_tokens": ["a1b2c3"], "written_parity": []}), encoding="utf-8")
+        (dest / _vol_name("corpus.db", 0, "a1b2c3")).write_bytes(b"partial")
+        (dest / (_vol_name("corpus.db", 1, "a1b2c3") + ".oopart")).write_bytes(b"half")
+
+    d = tmp_path / "d"
+    st = _cancelled_while_running(d, write)
     assert st["state"] == "cancelled"
-    assert not (d / "vol-00001.ooenc").exists() and not (d / "volumes.json").exists()
+    assert list(d.iterdir()) == []
+
+
+def test_cancel_leaves_files_that_no_record_names(tmp_path):
+    def write(dest: Path) -> None:
+        (dest / "vol-00001.ooenc").write_bytes(b"a set of another version")
+        (dest / "volumes.json").write_text("{}", encoding="utf-8")
+
+    d = tmp_path / "d"
+    st = _cancelled_while_running(d, write)
+    assert st["state"] == "cancelled"
+    assert sorted(p.name for p in d.iterdir()) == ["vol-00001.ooenc", "volumes.json"]
 
 
 def test_error_is_surfaced(tmp_path):

@@ -1705,6 +1705,8 @@ karena Anda memberikan `--accept-unendorsed-rotation`: baris VERIFIED-nya lalu m
 
 **Kode keluar adalah hasilnya.** Setiap pemeriksa luring (`verify_custody.py`, `verify_evidence.py`, `verify_claim_trail.py`) diakhiri dengan baris `RESULT` yang dibuat hanya dari kode keluarnya; baris `VERIFIED` miliknya sendiri menyatakan hal yang sama. Baris lain yang tampak seperti putusan adalah teks yang dikutip dari bundel, dan jika ada apa pun di layar yang berbeda dengan `RESULT`, `RESULT`-lah jawabannya.
 
+**Berkas bertanda tangan yang memuat bidang yang sama dua kali ditolak.** JSON mengizinkannya, tetapi dua program lalu bisa membaca isi yang berbeda dalam berkas yang sama, sehingga tanda tangannya tidak dapat menjaminnya. Pemeriksa luring, pemeriksaan di aplikasi sendiri, impor anotasi, dan pemulihan menolak berkas seperti itu dan menyebutkan alasannya. Tidak ada berkas yang ditulis aplikasi ini yang seperti itu.
+
 Rancangan lengkapnya — dan apa persisnya yang dibuktikan dan **tidak** dibuktikan oleh setiap mekanisme — ada
 di [`docs/USER_MANUAL.md`](USER_MANUAL.md). *(Rencana perombakan untuk membuat
 tab ini sangat mudah dipakai dan sebagian besar otomatis tercatat di
@@ -2086,8 +2088,9 @@ dijelaskan di atas ([3.2](#32-kumpulkan-di-pengaturan--lanjutan--pengumpulan),
     di-scrape dan disimpulkan dari sumber publik. Korpus teks biasa yang sudah ada tetap
     berfungsi tanpa diubah; **Pengaturan → Lanjutan → Keamanan → "Enkripsi korpus ini…"** mengonversi
     satu korpus *di tempat* (persetujuan eksplisit, verifikasi penuh sebelum pertukaran, dan
-    snapshot teks biasa yang sengaja disimpan sebagai jalan keluar Anda — hapus snapshot itu setelah
-    Anda berhasil membuka kunci). Mengenkripsi tidak menghapus disk secara aman:
+    snapshot teks biasa yang sengaja disimpan sebagai jalan keluar Anda — panel yang sama
+    menampilkannya bersama berkas tidak terenkripsi lain yang ditemukan aplikasi, masing-masing dengan tombol Hapus bila aman;
+    berkas yang perlu disimpan disertai alasannya). Mengenkripsi tidak menghapus disk secara aman:
     berkas teks biasa sebelumnya ditimpa sekali lalu dihapus bila sistem berkas
     mengizinkannya (sistem berkas yang tidak dapat membuat tautan kedua, seperti FAT,
     hanya menghapusnya), tetapi
@@ -2095,8 +2098,8 @@ dijelaskan di atas ([3.2](#32-kumpulkan-di-pengaturan--lanjutan--pengumpulan),
     sementara aplikasi (termasuk folder offload analitik) dihapus, bukan
     ditimpa, sehingga isinya mungkin tetap dapat dipulihkan dari disk sampai ruangnya
     dipakai ulang, demikian pula isi snapshot setelah Anda menghapusnya. Enkripsi disk penuh yang aktif saat
-    berkas-berkas itu ditulis melindunginya; menimpa ruang kosong (ditawarkan setelah
-    hapus darurat) mungkin membantu, tetapi tidak andal pada SSD atau sistem berkas
+    berkas-berkas itu ditulis melindunginya; menimpa ruang kosong (penimpaan milik
+    aplikasi sendiri tidak berjalan setelah hapus darurat atas pustaka terenkripsi pada versi ini) mungkin membantu, tetapi tidak andal pada SSD atau sistem berkas
     copy-on-write. Enkripsikan
     dari panel ini, bukan dengan `scripts/encrypt_db.py`, selagi aplikasi berjalan. **Doctor** (`GET /api/system/doctor`,
     dan panel yang sama) membuktikan keadaan *sebenarnya* dari setiap penyimpanan dengan membaca
@@ -2195,6 +2198,8 @@ dijelaskan di atas ([3.2](#32-kumpulkan-di-pengaturan--lanjutan--pengumpulan),
     `.dist-info` milik paket terpasang di tingkat teratasnya; berisi folder paket milik Python yang menjalankan aplikasi
     (di luar `.venv` milik aplikasi sendiri dan Python dari pemasangnya); atau adalah, atau berisi, folder rumah Anda atau
     akar sebuah drive.
+    Jika pustaka atau folder data Anda berada di dalam `.venv` itu dan tidak sedang dihapus, seluruh `.venv` dipertahankan
+    dan Anda diberi tahu alasannya; `install.sh --uninstall` dan `install.ps1 -Uninstall` melakukan hal yang sama.
     `.venv` yang berupa tautan hanya dihapus bersama folder aplikasi, sebagai tautan. Virtualenv yang ditunjuknya tidak
     pernah dihapus melalui tautan itu; bila virtualenv itu berada di dalam folder aplikasi, dan tidak di dalam folder data
     atau penyimpanan kolom Anda, folder aplikasi dan tautan itu sama-sama dipertahankan.
@@ -3833,7 +3838,7 @@ isinya, diikat oleh **akar Merkle dengan pemisahan domain** dan **tanda tangan E
 Verifikasi secara luring dengan `scripts/verify_evidence.py <bundle.json> [signer_pubkey]`.
 Tersedia di `POST /api/reports/evidence` dan `/api/reports/evidence/verify`.
 
-Paket yang dibuat dari pencarian memuat **setiap** artikel yang cocok, bukan hanya yang paling relevan: manifes mencatat kueri, jumlah kecocokan yang tepat, dan bahwa himpunannya lengkap, dan verifikasi mencocokkan jumlah itu dengan item. Pencarian yang cocok dengan lebih dari 100.000 artikel (`OO_EVIDENCE_MAX_ARTICLES`) ditolak sebelum apa pun ditulis, dengan jumlah tepatnya, agar Anda dapat mempersempitnya. Lampiran metode mengikuti aturan yang sama dan selalu menampilkan jumlah tepat. Sebelum 0.7, paket dari pencarian dengan lebih dari 20.000 kecocokan hanya memuat 20.000 teratas tanpa menyebutkannya: buat ulang paket seperti itu. Hal yang sama berlaku untuk lampiran metode yang dibuat saat itu. Verifikasi memeriksa bahwa paket konsisten dengan dirinya sendiri (pernyataan penanda tangan terhadap item yang dimuatnya); verifikasi tidak dapat mengetahui apakah paket yang dibuat sebelum 0.7, yang tidak memiliki catatan ini, telah dipotong. Batas dibaca saat aplikasi dimulai.
+Paket yang dibuat dari pencarian memuat **setiap** artikel yang cocok, bukan hanya yang paling relevan: manifes mencatat kueri, jumlah kecocokan yang tepat, dan bahwa himpunannya lengkap, dan verifikasi mencocokkan jumlah itu dengan item. Pencarian yang cocok dengan lebih dari 100.000 artikel (`OO_EVIDENCE_MAX_ARTICLES`) ditolak sebelum apa pun ditulis, dengan jumlah tepatnya, agar Anda dapat mempersempitnya. Lampiran metode mengikuti aturan yang sama dan selalu menampilkan jumlah tepat. Sebelum 0.7, paket dari pencarian dengan lebih dari 20.000 kecocokan hanya memuat 20.000 teratas tanpa menyebutkannya: buat ulang paket seperti itu. Hal yang sama berlaku untuk lampiran metode yang dibuat saat itu. Verifikasi memeriksa bahwa paket konsisten dengan dirinya sendiri (pernyataan penanda tangan terhadap item yang dimuatnya); verifikasi tidak dapat mengetahui apakah paket yang dibuat sebelum 0.7, yang tidak memiliki catatan ini, telah dipotong. Batas dibaca saat aplikasi dimulai. Pembacaan pustaka untuk satu berkas semacam ini dibatasi 600 detik (`OO_EVIDENCE_READ_LIMIT_S`, 10 hingga 3600): naikkan nilainya bila pilihan besar pada disk yang lambat ditolak karena terlalu lama.
 
 Kunci penandatanganan berada di `keys/evidence_ed25519.pem` di dalam folder data Anda. Pada penyimpanan
 terenkripsi, kunci itu dibungkus dengan frasa sandi Anda (kunci yang dibuat sebelumnya dibungkus, tanpa diubah, saat pertama kali

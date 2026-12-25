@@ -19,6 +19,7 @@
     let _evDone = null;       // {filename, bytes, count, pub} once saved
     let _evWired = false;
     let _evSeq = 0;
+    let _evAsking = null;   // row 1525: the review being asked for, {key, done}; the server makes one at a time
 
     // digit grouping like the rest of the app (fmtNum lives in another module; plain in node)
     function _evNum(n) { return (typeof fmtNum === "function") ? fmtNum(n, 0) : String(n); }
@@ -104,6 +105,35 @@
       return Object.assign({}, scope, {expected});
     }
 
+    // row 1261: an invisible character a reader typed or a ring holds (a bidi override or isolate, a zero-width or format
+    // character, a control character, a filler) is shown as a visible escape such as <U+202E>, so it can never reorder or
+    // hide what the review shows, nor close the isolate around a word early. The rules are methods.py's _shown: a joiner is
+    // kept once where it shapes letters or an emoji (after ASCII only a non-joiner before an Arabic-script letter), a variation
+    // selector once after a symbol, a digit or an ideograph, a sign that is drawn, and the tag runs of the three real flags.
+    // Text that itself reads as an escape has its "<" escaped, so every escape shown is one.
+    function evVisible(s) {
+      // a line break or tab reads as a space, as the appendix prints it (one final break is dropped, as Python's splitlines does)
+      const line = String(s == null ? "" : s).replace(/(?:\r\n|[\n\r\v\f\x1c-\x1e\x85\u2028\u2029])$/, "")
+        .replace(/\r\n|[\t\n\r\v\f\x1c-\x1e\x85\u2028\u2029]/g, " ")
+        .replace(/<(?=U\+[0-9A-F]{4,6}>)/g, "<U+003C>");
+      const hidden = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180f\u2065\u2800\u3164\uffa0\ufff0-\ufff8\u{16fe4}\u{1d159}\u{e0000}-\u{e0fff}]/u;
+      const takesSelector = /(?![\x00-\x7f])[\p{S}\p{P}\u2139\u3005-\u3007\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\u{20000}-\u{3ffff}]|[0-9#*]/u;
+      const drawn = /[\u0600-\u0605\u06dd\u070f\u0890\u0891\u08e2\u{110bd}\u{110cd}]/u;
+      const flags = ["gbeng", "gbsct", "gbwls"].map((c) => Array.from(c, (x) => String.fromCodePoint(0xe0000 + x.charCodeAt(0))).join("") + "\u{e007f}");
+      const chars = Array.from(line), joiner = (c) => c === "\u200c" || c === "\u200d";
+      let out = "", before = "";
+      for (let i = 0; i < chars.length; i++) {
+        const ch = chars[i];
+        const flag = ch === "\u{1f3f4}" ? flags.find((f) => chars.slice(i + 1, i + 7).join("") === f) : "";
+        if (flag) { out += ch + flag; i += 6; before = "\u{e007f}"; continue; }
+        const shown = joiner(ch) ? !joiner(before) && (before > "\x7f" || (ch === "\u200c" && before !== "" && /^[\u0620-\u064a\u066e-\u06d3]/.test(chars[i + 1] || "")))
+          : drawn.test(ch) ? true : /[\ufe00-\ufe0f\u{e0100}-\u{e01ef}]/u.test(ch) ? takesSelector.test(before) : !hidden.test(ch);
+        out += shown ? ch : "<U+" + ch.codePointAt(0).toString(16).toUpperCase().padStart(4, "0") + ">";
+        before = ch;
+      }
+      return out;
+    }
+
     // Row 1214 (R1101): how the search was read, as Search read it: the forms in other languages each word added (and
     // their languages), a word left as typed because it has several meanings, or expansion off. Text only.
     function evidenceReadingHtml(plan, t, tf) {
@@ -126,7 +156,7 @@
       const terms = (r.expanded_terms || []).map((x) => {
         const langs = x.languages || {};
         // each word isolated (FSI…PDI) so a right-to-left form cannot reorder its neighbours
-        const iso = (w) => "\u2068" + w + "\u2069";
+        const iso = (w) => "\u2068" + evVisible(w) + "\u2069";
         const parts = Object.keys(langs).sort().map((l) => l + ": " + (langs[l] || []).map(iso).join(", "));
         return iso(x.term) + " → " + parts.join("; ");
       });
@@ -136,25 +166,25 @@
       const nw = (r.not_widened && typeof r.not_widened === "object") ? r.not_widened : {};
       const list = (v) => (Array.isArray(v) ? v : []);
       const unwidened = [].concat(list(nw.phrases).map((x) => "\u201c" + x + "\u201d"), list(nw.prefixes),
-        list(nw.near_groups).map((x) => "NEAR(" + x + ")"), list(nw.field_filters)).map((w) => "\u2068" + w + "\u2069");
+        list(nw.near_groups).map((x) => "NEAR(" + x + ")"), list(nw.field_filters)).map((w) => "\u2068" + evVisible(w) + "\u2069");
       // read B: "added nothing" only when no word was left as typed for its several meanings either
       let out = terms.length
         ? `<p class="muted">${esc(tf("Also searched in other languages, as in Search: {terms}", {terms: terms.join(" · ")}))}</p>`
         : (several.length || (r.not_expanded_single_letter || []).length || unwidened.length ? "" : `<p class="muted">${esc(t("The app's list of forms in other languages added nothing to this search."))}</p>`);
       if (unwidened.length) out += `<p class="muted">${esc(tf("Searched as typed: {terms}. Search widens a whole word or a whole quoted phrase, never the words inside a phrase, a prefix, a NEAR group or a filter such as author:name.", {terms: unwidened.join(", ")}))}</p>`;
-      if (several.length) out += `<p class="muted">${esc(tf("Not widened, because each has several meanings: {terms}", {terms: several.map((w) => "\u2068" + w + "\u2069").join(", ")}))}</p>`;
+      if (several.length) out += `<p class="muted">${esc(tf("Not widened, because each has several meanings: {terms}", {terms: several.map((w) => "\u2068" + evVisible(w) + "\u2069").join(", ")}))}</p>`;
       const letters = r.not_expanded_single_letter || [];
-      if (letters.length) out += `<p class="muted">${esc(tf("Not widened, because each is a single letter (as in Search): {terms}", {terms: letters.map((w) => "\u2068" + w + "\u2069").join(", ")}))}</p>`;
+      if (letters.length) out += `<p class="muted">${esc(tf("Not widened, because each is a single letter (as in Search): {terms}", {terms: letters.map((w) => "\u2068" + evVisible(w) + "\u2069").join(", ")}))}</p>`;
       // read B: a meaning chosen in Search that the word does not have was ignored there, and the review says so too
       (r.senses_not_applied || []).forEach((pin) => {
         const word = String(pin).replace(/:[^:]*$/, "");
-        out += `<p class="muted">${esc("\u2068" + word + "\u2069: " + t("The sense you chose is not one this word belongs to, so it was ignored."))}</p>`;
+        out += `<p class="muted">${esc("\u2068" + evVisible(word) + "\u2069: " + t("The sense you chose is not one this word belongs to, so it was ignored."))}</p>`;
       });
       // row 1322: a meaning chosen in Search that was applied, by its concept's name where the record holds one
       const chosen = list(r.senses).map((pin) => {
         const m = /^([\s\S]*):([^:]*)$/.exec(String(pin)) || [null, String(pin), ""];
         const hit = (r.expanded_terms || []).find((x) => x && x.term === m[1]);
-        return "\u2068" + m[1] + "\u2069 (\u2068" + ((hit && hit.concept) || m[2]) + "\u2069)";
+        return "\u2068" + evVisible(m[1]) + "\u2069 (\u2068" + evVisible((hit && hit.concept) || m[2]) + "\u2069)";
       });
       if (chosen.length) out += `<p class="muted">${esc(tf("Read with the meaning you chose: {terms}", {terms: chosen.join(", ")}))}</p>`;
       return out + factLine;
@@ -169,9 +199,9 @@
         "mentions_from", "mentions_to", "provenance"];
       const f = plan && plan.filters;
       if (!f || typeof f !== "object") return "";
-      // a value's own directional controls are removed first, so it cannot close its isolate early and reorder the
-      // rest of the line (security read s1)
-      const iso = (w) => "\u2068" + String(w).replace(/[\u202a-\u202e\u2066-\u2069\u200e\u200f\u061c]/g, "") + "\u2069";
+      // a value's invisible characters are shown as escapes first (row 1261), so it cannot close its isolate early and
+      // reorder the rest of the line (security read s1)
+      const iso = (w) => "\u2068" + evVisible(w) + "\u2069";
       const list = (v) => (Array.isArray(v) ? v : [v]).map(iso).join(", ");
       const has = (k) => f[k] != null && f[k] !== "";
       const range = (a, b) => (has(a) ? iso(f[a]) : "…") + " – " + (has(b) ? iso(f[b]) : "…");
@@ -216,7 +246,7 @@
         + evidenceDossierHtml(plan, t, tf)
         + `<p class="card-caveat">${esc(t("Plaintext: the file is not encrypted. It lists each article's address, title and date, and anyone who has the file can read them. The articles' text is not in it, only its SHA-256."))}</p>`
         + `<p class="card-caveat">${esc(caseName
-          ? tf("The case name written in the file, readable by anyone who has it: {name}", {name: "\u2068" + caseName + "\u2069"})
+          ? tf("The case name written in the file, readable by anyone who has it: {name}", {name: "\u2068" + evVisible(caseName) + "\u2069"})
           : t("No case name is written in the file."))}</p>`
         + `<p class="card-caveat">${esc(signer.state === "unreadable"
           ? t("A key file is already on this machine but cannot be read as an Ed25519 key, so saving will fail. Nothing is replaced for you: move that file aside, or restore the right one.")
@@ -319,6 +349,15 @@
       return d.indexOf("refused: the item's dossier changed since the review") === 0 ? "dossier" : "";
     }
 
+    // Row 1179: the server's whole refusal when the search's count ran past the statement deadline (evidence_scope.SCOPE_COUNT_TIMEOUT).
+    const _EV_COUNT_TIMEOUT = "Counting the articles this search matches took too long, so nothing was written. Narrow the search (more words, or source: for one source) and try again.";
+
+    // Row 1525: and the one when the whole read of the library ran past its limit (signed_read.READ_TIMEOUT).
+    const _EV_READ_TIMEOUT = "Reading the library for this file took too long, so nothing was written. Choose fewer articles or narrow the search, and try again.";
+
+    // Row 1525: and the one while another evidence file or appendix is being made (signed_read.ANOTHER_READ).
+    const _EV_ANOTHER_READ = "Another evidence file or appendix is being made from your library. Wait for it to finish, then try again. Nothing was written.";
+
     // Row 1135 (R1078): a search scope too large for one file is refused with its exact count, before anything is
     // read or written. Said in the reader's language; any other failure keeps its own message. ``opts.noReview``: the
     // methods appendix has no review step, so a changed list is said as the articles selected, not what a review showed.
@@ -353,6 +392,8 @@
       if (err && err.status === 409 && typeof d === "string" && d.indexOf(keyLead) === 0) {
         return tf("The evidence signing key could not be used, so nothing was signed and no new key was made. The reason: {reason}", {reason: d.slice(keyLead.length)});
       }
+      if (err && err.status === 503 && (d === _EV_COUNT_TIMEOUT || d === _EV_READ_TIMEOUT)) return tf(d, {});
+      if (err && err.status === 429 && d === _EV_ANOTHER_READ) return tf(d, {});
       if (!err || err.status !== 413 || !d || d.reason !== "scope_too_large") return null;
       const vars = {n: _evNum(d.matching), max: _evNum(d.limit)};
       return d.kind === "ids"
@@ -366,10 +407,23 @@
       const t = _evT();
       if (!sel) { toast(t("Enter a search query to scope the evidence bundle."), "err"); return; }
       _evidenceWire();
+      // a second click on the same selection waits for the answer already asked for; another selection is asked next
+      const key = JSON.stringify(sel);
+      if (_evAsking && _evAsking.key === key && _evAsking.seq === _evSeq) return;
       const seq = ++_evSeq;
-      let plan;
+      while (_evAsking) {
+        await _evAsking.done;
+        if (seq !== _evSeq) return;
+      }
+      let plan, answered;
+      _evAsking = {key, seq, done: new Promise((r) => { answered = r; })};
       try {
-        plan = await api("/api/reports/evidence/plan", {method: "POST", body: JSON.stringify(sel)});
+        try {
+          plan = await api("/api/reports/evidence/plan", {method: "POST", body: key});
+        } finally {
+          _evAsking = null;
+          answered();
+        }
       } catch (e) {
         if (seq === _evSeq) toast(evidenceScopeRefusal(e, _evTf()) || _failMsg("Evidence export: {error}", e), "err");
         return;
@@ -405,6 +459,7 @@
           : t("signature valid; paste the signer's key to prove who signed it"))}</p>`;
       }
       const known = [
+        [/^the file gives the same field twice/, t("The file gives the same field twice, so two programs could read different content in it. It is refused, whatever its signature says.")],  // row 1489
         [/^no manifest/, t("This file is not an evidence bundle (no manifest).")],
         [/untrusted key/, t("Signed by a different key than the one you gave.")],
         [/merkle root mismatch/, t("Changed since signing: an entry was altered, added or removed.")],
@@ -430,14 +485,22 @@
     }
 
     function imageCheckHtml(meta, t, tf) {
+      // row 1261: a file's own text, with its invisible characters shown; the NUL padding cameras write at the end is dropped
+      // (counted back from the end: a pattern would rescan a long run of them that something follows)
+      const shown = (v) => {
+        const s = String(v == null ? "" : v);
+        let n = s.length;
+        while (n && s.charCodeAt(n - 1) === 0) n--;
+        return evVisible(s.slice(0, n));
+      };
       const exif = (meta && meta.exif) || {}, gps = (meta && meta.gps) || {};
       const lines = [];
-      lines.push(`<b>${esc(String(meta.format || "?"))}</b> · ${esc(tf("{w} × {h} px", {w: meta.width, h: meta.height}))}`);
-      const taken = exif.DateTimeOriginal || exif.DateTimeDigitized || exif.DateTime;
-      lines.push(esc(taken ? tf("Date in the file: {d}", {d: String(taken)}) : t("No date in the file.")));
-      const cam = [exif.Make, exif.Model].filter(Boolean).map(String).join(" ").trim();
+      lines.push(`<b>${esc(shown(meta.format || "?"))}</b> · ${esc(tf("{w} × {h} px", {w: meta.width, h: meta.height}))}`);
+      const taken = shown(exif.DateTimeOriginal) || shown(exif.DateTimeDigitized) || shown(exif.DateTime);
+      lines.push(esc(taken ? tf("Date in the file: {d}", {d: taken}) : t("No date in the file.")));
+      const cam = [exif.Make, exif.Model].map(shown).filter(Boolean).join(" ").trim();
       if (cam) lines.push(esc(tf("Camera: {c}", {c: cam})));
-      if (exif.Software) lines.push(esc(tf("Software: {s}", {s: String(exif.Software)})));
+      if (shown(exif.Software)) lines.push(esc(tf("Software: {s}", {s: shown(exif.Software)})));
       const lat = gpsDecimal(gps.GPSLatitude, gps.GPSLatitudeRef), lon = gpsDecimal(gps.GPSLongitude, gps.GPSLongitudeRef);
       if (lat != null && lon != null) {
         lines.push(esc(tf("Location in the file: {lat}, {lon}", {lat: lat.toFixed(5), lon: lon.toFixed(5)})));
@@ -448,7 +511,7 @@
       const keys = Object.keys(exif).sort();
       const all = keys.length
         ? `<details><summary>${esc(tf("All tags ({n})", {n: keys.length}))}</summary><table class="mini">`
-          + keys.map((k) => `<tr><td><code>${esc(k)}</code></td><td>${esc(typeof exif[k] === "object" ? JSON.stringify(exif[k]) : String(exif[k]))}</td></tr>`).join("")
+          + keys.map((k) => `<tr><td><code>${esc(shown(k))}</code></td><td>${esc(shown(typeof exif[k] === "object" ? JSON.stringify(exif[k]) : exif[k]))}</td></tr>`).join("")
           + `</table></details>`
         : "";
       return `<p>${lines.join("<br>")}</p>`
@@ -476,13 +539,14 @@
           out.innerHTML = imageCheckHtml(d, t, tf);
           return;
         }
+        const text = await file.text();
         let bundle;
-        try { bundle = JSON.parse(await file.text()); } catch (e) { bundle = null; }
+        try { bundle = JSON.parse(text); } catch (e) { bundle = null; }
         if (!bundle || typeof bundle !== "object") { out.textContent = t("Choose an evidence bundle (.json) or an image."); return; }
         const keyEl = $("cust-check-key");
         // the bundle's key is lowercase hex; a key pasted in capitals is the same key
         const key = keyEl ? keyEl.value.trim().toLowerCase() : "";
-        const res = await api("/api/reports/evidence/verify", {method: "POST", body: JSON.stringify({bundle, trusted_public_key: key || null})});
+        const res = await api("/api/reports/evidence/verify", {method: "POST", body: signedFileBody(text, {trusted_public_key: key || null})});
         out.innerHTML = bundleCheckHtml(res, t, tf);
       } catch (e) {
         out.textContent = t("The file could not be checked:") + " " + ((e && e.message) || String(e));

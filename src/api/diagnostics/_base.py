@@ -18,7 +18,9 @@ import pathlib
 
 from fastapi import APIRouter
 
-router = APIRouter(prefix="/api/diagnostics", tags=["diagnostics"])
+from src.api.shared_file_route import SharedFileRoute
+
+router = APIRouter(prefix="/api/diagnostics", tags=["diagnostics"], route_class=SharedFileRoute)
 _LOG = logging.getLogger("api.diagnostics")
 
 # 5,000 bounds the REPORT (how many keywords a file prints per language), never the counting:

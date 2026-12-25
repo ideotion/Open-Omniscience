@@ -294,10 +294,12 @@ def test_the_lane_route_serves_the_points(lane, scope, monkeypatch):
     _page(lane, "en", "Fixture Hall", HALL, 1)
     lane.commit()
     scope('[["FXL", "2026-10-01"]]', [], _geo({"2 Fixture Road, Fixtureville": [_hit(48.85, 2.35)]}))
+    monkeypatch.setattr(L, "time", SimpleNamespace(monotonic=lambda: 0.0))  # the route's own time budget: a pause of the machine is no part of this test
     from src.api.wiki_lane import lane_located_addresses
 
     out = lane_located_addresses(limit=2000)
-    assert out["measured"] is True and out["n"] == 1 and out["truncated"] is False
+    # a wrong answer names itself: whether the read was complete, and what became of the address
+    assert out["measured"] is True and out["n"] == 1 and out["truncated"] is False, {k: v for k, v in out.items() if k != "method"}
     assert out["points"][0]["title"] == "Fixture Hall"
     capped = lane_located_addresses(limit=1)
     assert capped["n"] == 1 and capped["total_located"] == 1

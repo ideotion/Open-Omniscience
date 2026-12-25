@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-25,ingest,row 1588 the page-reading libraries stay on one tested release line,shipped,PR #2816,pyproject.toml;requirements.lock;src/ingest/date_patterns.py;tests/test_install_routes_htmldate_row1588.py,"htmldate >=1.10.0,<1.11 and trafilatura >=2.1.0,<2.2: new articles are stored with the publication date their page states. A dependency change, so it needs the installer."

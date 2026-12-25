@@ -2855,12 +2855,16 @@
     async function importAnnotations(input) {
       const file = input.files && input.files[0]; if (!file) return;
       try {
-        const bundle = JSON.parse(await file.text());
-        const r = await api("/api/annotations/import", {method:"POST", body: JSON.stringify({bundle})});
+        const text = await file.text();
+        const r = await api("/api/annotations/import", {method:"POST", body: signedFileBody(text)});
         toast(`Imported ${r.annotations} annotation(s) from ${r.author_id} · ${r.author_name}`);
         loadAuthors();
-      } catch (e) { toast(_failMsg("Import failed: {error}", e), "err"); }
-      finally { input.value = ""; }
+      } catch (e) {
+        const twice = /gives the same field twice/.test(String((e && e.message) || ""));  // row 1489
+        const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
+        toast(_failMsg("Import failed: {error}", twice
+          ? new Error(t("The file gives the same field twice, so two programs could read different content in it. It is refused, whatever its signature says.")) : e), "err");
+      } finally { input.value = ""; }
     }
     // An imported author: the whole of their key, then the name they gave themselves.
     function _annoNamed(name, id) {

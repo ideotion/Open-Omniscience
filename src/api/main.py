@@ -77,7 +77,12 @@ from src.api.search_filters import (
     published_until,
     result_ordering,
 )
-from src.api.search_refusal import refuse_query_limits, search_query_http_error
+from src.api.search_refusal import (
+    refuse_exclusions_only,
+    refuse_query_limits,
+    refuse_unsearchable,
+    search_query_http_error,
+)
 from src.catalog.provenance import (
     PROVENANCE_CLASSES,
     provenance_of,
@@ -101,6 +106,7 @@ from src.safety.state_file import BUSY_DETAIL as STATE_BUSY_WORDS
 from src.safety.state_file import StateFileUnavailable
 from src.utils.access_log import install_access_line_filter
 from src.utils.log_query_scrub import query_shape
+from src.utils.log_typed_text import text_said
 from src.utils.logging_config import setup_logging, uvicorn_log_config
 
 # Configure logging using shared config
@@ -742,7 +748,7 @@ def _run_startup_upkeep() -> None:
     try:
         from src.backup.merge import prune_pre_restore_snapshots_by_age
 
-        _removed = prune_pre_restore_snapshots_by_age()
+        _removed = prune_pre_restore_snapshots_by_age(overwrite=False)  # row 1497: a start never waits for an overwrite
         if _removed:
             logger.info(f"pruned {len(_removed)} aged pre-restore snapshot(s)")
     except Exception as exc:  # noqa: BLE001 - the janitor must never block startup
@@ -1122,19 +1128,23 @@ async def lifespan(app: FastAPI):
         # Never "stop using disposable VMs" — only how to keep the corpus.
         _persist = data_dir_persistence()
         if _persist.get("at_risk") is True:
-            logger.warning("data-dir persistence: %s", _persist.get("note"))
+            from src.utils.log_typed_scrub import PERSISTENCE_SAID
+
+            logger.warning("data-dir persistence: %s", PERSISTENCE_SAID.decode())  # row 1241: never the folder's path
         # R711: a data folder shared with other files (a home folder, a drive root...) is said at every start; both pages show
         # it too (data-volume.js), because an emergency wipe there removes only the app's own files.
         from src.paths import data_dir as _scope_dir
         from src.safety.data_scope import startup_warning
 
         _scope_note = startup_warning(_scope_dir())
-        from src.launch_env import notice as _folder_notice
         from src.paths import LAUNCH as _launch
+        from src.utils.log_typed_scrub import LEFT_ASIDE_SAID, SCOPE_SAID
 
-        for _note in (_scope_note, _folder_notice(_launch)):
-            if _note:
-                logger.warning("data folder: %s", _note)
+        # row 1241: these lines never carry a folder's path; the pages name the folders
+        if _scope_note:
+            logger.warning("data folder: %s", SCOPE_SAID.decode())
+        if _launch.state == "two-libraries":
+            logger.warning("data folder: %s", LEFT_ASIDE_SAID.decode())
     except Exception as exc:  # noqa: BLE001 - forensics must never block startup
         log_failure(logger, "could not stamp the session sentinel", exc, level=logging.WARNING)
 
@@ -1468,6 +1478,7 @@ metrics_app = make_asgi_app()
 app.mount("/metrics", metrics_app)
 
 # Rate limiter setup
+from src.api import export_slots
 from src.api.cross_site import refuse_cross_site_get
 from src.api.export_slots import (
     ARTICLES,
@@ -1796,6 +1807,14 @@ async def health_check():
         if _log_scrub.get("left"):
             # Row 1237 (R1111): past search text could not be removed from these api log files; said, never claimed done.
             out["api_log_query_text_left"] = list(_log_scrub["left"])
+    except Exception:  # noqa: BLE001 - health never fails on this question
+        pass
+    try:
+        from src.utils.log_typed_scrub import STATE as _typed_scrub
+
+        if _typed_scrub.get("left"):
+            # Row 1241 (R1131): past typed text could not be removed from these log files; said, never claimed done.
+            out["log_typed_text_left"] = list(_typed_scrub["left"])
     except Exception:  # noqa: BLE001 - health never fails on this question
         pass
     return out
@@ -3123,12 +3142,7 @@ def _query_articles(
         source_type=source_type,
     )
     from src.api.search_filters import AdvancedSearch
-    from src.database.fts import (
-        EXCLUSIONS_ONLY_CODE,
-        EXCLUSIONS_ONLY_NOTICE,
-        field_only_where,
-        is_exclusions_only,
-    )
+    from src.database.fts import field_only_where
 
     adv = adv if isinstance(adv, AdvancedSearch) else AdvancedSearch()
     filters.extend(adv.conditions(session))
@@ -3172,14 +3186,8 @@ def _query_articles(
             # sources table reads it through each segment's mirror.
             _fo_names_sources = "sources" in _fo[0]
             query = None
-        elif is_exclusions_only(query):
-            # Row 1030 (audit D4-1): exclusions alone name nothing to look for. Refused, in the list and the export
-            # alike, with the omnibar's own words -- never answered with every article, the excluded ones included.
-            raise HTTPException(
-                # Row 1122 (G-2): marked a translation key, so every surface (simple mode, the analysis subtabs) shows it in
-                # the reader's language, not only the main list that knows the code.
-                status_code=400, detail={"error": EXCLUSIONS_ONLY_NOTICE, "code": EXCLUSIONS_ONLY_CODE, "i18n": True}
-            )
+        else:
+            refuse_exclusions_only(query)
 
     fts_ids: list | None = None
     _fts_truncated = False  # row 1055: the ranked list was cut at _MAX_FTS_CANDIDATES (the undated count is then a lower bound)
@@ -4090,6 +4098,15 @@ def _export_exact_total(db, **kw) -> int | None:
     if not seg_cov and _cf.read_missed_segments(before):
         return None  # segment files exist and were not counted: not every file
     return int(total)
+
+
+@app.get("/api/articles/export/ready", status_code=204)
+async def export_ready(query: str | None = None, _here: None = Depends(refuse_cross_site_get)) -> None:
+    """Whether an export asked for now would be made (row 1557): 204, or the refusal it would get for its query or because an export is already
+    running. The page asks before it starts the download, because a browser gives a page no way to see why a download was refused. Async: it must
+    answer while every shared thread is busy."""
+    refuse_unsearchable(query)
+    export_slots.claim(ARTICLES).release()
 
 
 @app.get("/api/articles/export")
@@ -5302,7 +5319,7 @@ def list_sources(
     above records — shipping a second parameter that does it would be repeating
     it on the same route.
     """
-    logger.info("List sources request (limit=%s offset=%s fields=%s)", limit, offset, fields)
+    logger.info("List sources request (limit=%s offset=%s fields=%s)", limit, offset, text_said(fields))
     want: list[str] | None = None
     if fields is not None:
         want = [f.strip() for f in fields.split(",") if f.strip()]
@@ -5662,6 +5679,7 @@ def _panic_cli(*, force: bool, one_of_both: bool = False) -> None:
         CORPUS_ENCRYPTION,
         _plain_sentence,
         plaintext_store_sentences,
+        separate_store_sentences,
     )
     from src.safety.data_scope import in_use_not_there, named_places, stores_in
 
@@ -5707,8 +5725,10 @@ def _panic_cli(*, force: bool, one_of_both: bool = False) -> None:
             print(line)
         if report.get("plaintext_store"):
             print(_plain_sentence(report.get("encrypted_corpus")))  # R815 (3) / R819: plaintext, or could not be determined
+        for line in separate_store_sentences(report):
+            print(line)
         sys.exit(2)
-    nothing = not report.get("files_wiped") and not report.get("plaintext_store") and not report.get("drive_lost")
+    nothing = not report.get("files_wiped") and not report.get("plaintext_store") and not report.get("separate_stores") and not report.get("drive_lost")
     # a database outside the folder that was erased is what the erase was for: the folder not being there is then no failure
     # (only the unused default folder: a recorded or named one that is not there may be on a drive that is not connected)
     there = was_there or (main_db is not None and not os.path.lexists(main_db) and _is_unused_default(target))
@@ -5731,6 +5751,8 @@ def _panic_cli(*, force: bool, one_of_both: bool = False) -> None:
     if report.get("corpus_encryption") in CORPUS_ENCRYPTION:
         print(CORPUS_ENCRYPTION[report["corpus_encryption"]])  # R819 (4): encrypted, not encrypted, or could not be determined
     for line in plaintext_store_sentences(report):  # R815 (2): the plaintext main database outside the folder, never in "Wiped"
+        print(line)
+    for line in separate_store_sentences(report):  # row 1610: the other databases that were not encrypted, one line each
         print(line)
     if report.get("scope") == "app-only":
         # R711: a folder the app does not own keeps everything that is not the app's, and the folder itself.
@@ -5781,7 +5803,11 @@ def _panic_cli(*, force: bool, one_of_both: bool = False) -> None:
         left += not_there
     for line in left:
         print("THE ERASE IS NOT COMPLETE: " + line)
-    doubt = holder == "held" or any(report.get(k) for k in (
+    # row 1610: a database kept apart that was not overwritten in full and deleted (its own line above says why)
+    short = any(st.get("state") != "overwritten" or st.get("reason") or not st.get("deleted") for st in report.get("separate_stores") or [])
+    if short:
+        print("THE ERASE MAY BE INCOMPLETE: a database kept apart from the library, named above, was not overwritten in full and deleted.")
+    doubt = short or holder == "held" or any(report.get(k) for k in (
         "partially_overwritten", "not_overwritten", "unlisted_folders", "mounts_left", "folder_back"))
     if report.get("scope") == "data-folder" and not nothing and not kept_db and stores_in(target) != []:
         doubt = True

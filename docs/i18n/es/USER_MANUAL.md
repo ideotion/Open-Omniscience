@@ -1737,6 +1737,8 @@ simple «verificado», ya que aceptarlo no demuestra nada sobre quién hizo ese 
 
 **El código de salida es el resultado.** Cada verificador sin conexión (`verify_custody.py`, `verify_evidence.py`, `verify_claim_trail.py`) termina con una línea `RESULT` construida solo a partir de su código de salida; su propia línea `VERIFIED` dice lo mismo. Cualquier otra línea que parezca un veredicto es texto citado del paquete, y si algo en la pantalla contradice `RESULT`, la respuesta es `RESULT`.
 
+**Se rechaza un archivo firmado que incluye dos veces el mismo campo.** JSON lo permite, pero entonces dos programas pueden leer contenidos distintos en el mismo archivo, así que su firma no puede responder por él. Los verificadores sin conexión, las comprobaciones de la propia aplicación, la importación de anotaciones y una restauración rechazan un archivo así y dicen por qué. Ningún archivo que escribe esta aplicación hace esto.
+
 El diseño completo, y exactamente lo que cada mecanismo demuestra y lo que **no** demuestra, está
 en [`docs/USER_MANUAL.md`](USER_MANUAL.md). *(Una revisión prevista para que
 esta pestaña sea a prueba de errores y en gran parte automática se recoge en
@@ -2116,16 +2118,17 @@ Las **cifras** oficiales no están aquí en absoluto: son datos, así que viven 
     extrajo y dedujo de fuentes públicas. Los corpus existentes en texto plano siguen
     funcionando sin cambios; **Ajustes → Avanzado → Seguridad → "Cifrar este corpus…"** convierte
     uno *in situ* (consentimiento explícito, verificación completa antes del intercambio y una
-    instantánea en texto plano conservada deliberadamente como vía de escape: bórrela cuando
-    haya desbloqueado correctamente). Cifrar no borra el disco de forma segura: el archivo anterior
+    instantánea en texto plano conservada deliberadamente como vía de escape; el mismo panel
+    la muestra, junto con los demás archivos sin cifrar que encuentra la aplicación, cada uno con un botón Borrar cuando es
+    seguro; los archivos que debe conservar indican el motivo). Cifrar no borra el disco de forma segura: el archivo anterior
     en texto plano se sobrescribe una vez y luego se elimina donde el sistema de archivos lo permite (uno que
     no puede crear un segundo enlace, como FAT, solo lo deja eliminado), pero
     los SSD y los sistemas de archivos de copia en escritura pueden conservar sus bloques antiguos, y los
     archivos temporales de la aplicación (incluidas las carpetas temporales donde los análisis vuelcan datos al disco) se eliminan, no se
     sobrescriben, así que su contenido puede seguir siendo recuperable del disco hasta que este
     se reutilice, y lo mismo el de la instantánea después de que la borre. El cifrado de disco completo que estuviera activado cuando
-    se escribieron los protege; sobrescribir el espacio libre (que se ofrece tras un
-    borrado de emergencia) puede ayudar, pero no de forma fiable en SSD ni en sistemas de archivos de copia
+    se escribieron los protege; sobrescribir el espacio libre (la sobrescritura propia
+    de la aplicación no funciona en esta versión tras el borrado de emergencia de una biblioteca cifrada) puede ayudar, pero no de forma fiable en SSD ni en sistemas de archivos de copia
     en escritura. Cifre
     desde este panel y no con `scripts/encrypt_db.py` mientras la aplicación se ejecuta. El **doctor** (`GET /api/system/doctor`,
     y el mismo panel) certifica el estado *real* de cada almacén leyendo las
@@ -2228,6 +2231,8 @@ Las **cifras** oficiales no están aquí en absoluto: son datos, así que viven 
     su nivel superior el `.dist-info` de un paquete instalado; contiene la carpeta de paquetes del
     Python que ejecuta la aplicación (sin contar el `.venv` propio de la aplicación ni el Python de
     su instalador); o es, o contiene, su carpeta personal o la raíz de una unidad.
+    Si su biblioteca o su carpeta de datos está dentro de ese `.venv` y no se va a borrar, se conserva todo el `.venv`
+    y se le explica el motivo; `install.sh --uninstall` e `install.ps1 -Uninstall` hacen lo mismo.
     Un `.venv` que es un enlace solo se elimina junto con la carpeta de la aplicación, y como
     enlace. El entorno virtual al que apunta nunca se elimina a través de él; cuando ese entorno
     virtual está dentro de la carpeta de la aplicación, y no en su carpeta de datos ni en su almacén
@@ -3902,7 +3907,7 @@ del contenido, unidos por una **raíz de Merkle con separación de dominio** y u
 Verifíquelos sin conexión con `scripts/verify_evidence.py <bundle.json> [signer_pubkey]`.
 Expuesto en `POST /api/reports/evidence` y `/api/reports/evidence/verify`.
 
-Un paquete hecho a partir de una búsqueda contiene **todos** los artículos que encontró, nunca solo los más pertinentes: el manifiesto registra la consulta, el número exacto de resultados y que el conjunto está completo, y la verificación compara ese número con los elementos. Una búsqueda que encuentra más de 100 000 artículos (`OO_EVIDENCE_MAX_ARTICLES`) se rechaza antes de escribir nada, con el número exacto, para que pueda acotarla; el anexo metodológico sigue la misma regla y siempre muestra el número exacto. Antes de la 0.7, un paquete hecho a partir de una búsqueda con más de 20 000 resultados contenía solo los 20 000 mejores sin decirlo: vuelva a hacerlo. Lo mismo vale para un anexo metodológico hecho entonces. La verificación comprueba que un paquete es coherente consigo mismo (la declaración del firmante frente a los elementos que contiene); no puede saber si un paquete hecho antes de la 0.7, que no tiene ese registro, fue recortado. El límite se lee al iniciar la aplicación.
+Un paquete hecho a partir de una búsqueda contiene **todos** los artículos que encontró, nunca solo los más pertinentes: el manifiesto registra la consulta, el número exacto de resultados y que el conjunto está completo, y la verificación compara ese número con los elementos. Una búsqueda que encuentra más de 100 000 artículos (`OO_EVIDENCE_MAX_ARTICLES`) se rechaza antes de escribir nada, con el número exacto, para que pueda acotarla; el anexo metodológico sigue la misma regla y siempre muestra el número exacto. Antes de la 0.7, un paquete hecho a partir de una búsqueda con más de 20 000 resultados contenía solo los 20 000 mejores sin decirlo: vuelva a hacerlo. Lo mismo vale para un anexo metodológico hecho entonces. La verificación comprueba que un paquete es coherente consigo mismo (la declaración del firmante frente a los elementos que contiene); no puede saber si un paquete hecho antes de la 0.7, que no tiene ese registro, fue recortado. El límite se lee al iniciar la aplicación. La lectura de la biblioteca para un archivo de este tipo está limitada a 600 segundos (`OO_EVIDENCE_READ_LIMIT_S`, de 10 a 3600): aumente el valor si una selección grande en un disco lento se rechaza por tardar demasiado.
 
 La clave de firma se guarda en `keys/evidence_ed25519.pem` dentro de su carpeta de datos. En un almacén
 cifrado queda envuelta bajo su frase de contraseña (una clave creada antes se envuelve, sin cambios, la primera vez

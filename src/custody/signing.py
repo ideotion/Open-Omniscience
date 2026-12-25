@@ -51,6 +51,7 @@ from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
 
 from src.custody import keyfile, pem_bounds
 from src.monitoring.secret_scrub import env_secret, passphrase_bytes, record_text
+from src.utils.unique_json import REPEATED_FIELD, gives_a_field_twice
 
 # --------------------------------------------------------------------------- #
 # Post-quantum backend (optional, import-guarded)
@@ -151,6 +152,15 @@ class NotEd25519KeyError(SigningError):
     """Row 1293: the key file holds (or opened to) a key of another algorithm, refused before OpenSSL reads it."""
 
 
+class KeyLockedError(SigningError):
+    """The key file has the form of an encrypted key and no passphrase is held, so nothing was tried on it (row 1556)."""
+
+
+class KeyNotOpenedError(SigningError):
+    """The key file has the form of an encrypted key and the passphrase held does not open it (row 1556): another
+    passphrase and an altered file fail the same check, so which of the two it is cannot be told."""
+
+
 class PostQuantumUnavailable(SigningError):
     """Post-quantum signing is wanted and the log's key has an ML-DSA half, but this machine lacks the library: nothing
     is signed with the Ed25519 half alone (custody rows 42-44), and an entry stays owed until the library is back."""
@@ -232,6 +242,10 @@ def _unwrap(blob: bytes, passphrase: bytes) -> bytes:
 #               PKCS8 derives its key with PBKDF2-HMAC-SHA256 at 2048 rounds, 0.3 ms a guess, which made this file the
 #               cheapest place to test a guess at the database passphrase (SQLCipher prices one at 170 ms).
 _PEM_START = b"-----BEGIN"
+#: What :func:`_wrap` adds to what it encrypts: the salt, the nonce and the GCM tag.
+_WRAP_EXTRA = 16 + 12 + 16
+#: The length of a wrapped Ed25519 key file: the 32 key bytes, wrapped.
+_WRAPPED_ED25519_LEN = 32 + _WRAP_EXTRA
 
 
 def seal_ed25519_key(key: Ed25519PrivateKey, passphrase: bytes | None) -> bytes:
@@ -321,7 +335,7 @@ def parse_ed25519_key(
                     "replaced for you: move it aside to have a new key made."
                 ) from None
             if not passphrase:
-                raise SigningError(
+                raise KeyLockedError(
                     f"the signing key {path.name} is wrapped but no passphrase is held "
                     "(unlock the app first)"
                 )
@@ -339,15 +353,18 @@ def parse_ed25519_key(
             except Exception:  # noqa: BLE001 - a wrong passphrase and a damaged file end here alike
                 pem = None
             if pem is None:
-                raise SigningError(_NOT_OPENED.format(name=path.name))
+                raise KeyNotOpenedError(_NOT_OPENED.format(name=path.name))
         if not isinstance(pem, Ed25519PrivateKey):
             raise SigningError(
                 f"{path.name} does not hold an Ed25519 private key (found {type(pem).__name__}); "
                 "this signer only uses Ed25519."
             )
         return pem, form
+    # Row 1556: only a file of the exact length of a wrapped key is said to be one; any other length is a damaged file, which
+    # the same refusals name in the same words but which no passphrase would open.
+    whole = len(raw) == _WRAPPED_ED25519_LEN
     if not passphrase:
-        raise SigningError(
+        raise (KeyLockedError if whole else SigningError)(
             f"the signing key {path.name} is wrapped but no passphrase is held "
             "(unlock the app first)"
         )
@@ -357,7 +374,7 @@ def parse_ed25519_key(
     except Exception:  # noqa: BLE001 - the tag check, a short blob and a wrong-length seed all end here
         key = None
     if key is None:
-        raise SigningError(_NOT_OPENED.format(name=path.name))
+        raise (KeyNotOpenedError if whole else SigningError)(_NOT_OPENED.format(name=path.name))
     return key, form
 
 
@@ -391,8 +408,8 @@ def parse_mldsa_key(path: Path, raw: bytes, passphrase: bytes | None) -> tuple[b
             # public key + secret key; anything else is refused, never used as a key
             # (audit 0.5.0 A-018: the still-wrapped blob used to be split into a
             # garbage key pair and signed with, silently).
-            if len(raw) != _mldsa_plain_len():
-                raise SigningError(
+            if len(raw) != (plain_len := _mldsa_plain_len()):
+                raise (KeyNotOpenedError if len(raw) == plain_len + _WRAP_EXTRA else SigningError)(
                     "the ML-DSA custody key could not be unwrapped with the passphrase held "
                     "(a wrong passphrase, or the key file was altered)"
                 ) from None
@@ -402,8 +419,8 @@ def parse_mldsa_key(path: Path, raw: bytes, passphrase: bytes | None) -> tuple[b
         # No passphrase held: only a blob of exactly the plain key length is a plaintext
         # key; a longer one is still wrapped, and splitting it would sign with garbage
         # (the same defect as above, audit 0.5.0 A-018, read-response).
-        if len(raw) != _mldsa_plain_len():
-            raise SigningError(
+        if len(raw) != (plain_len := _mldsa_plain_len()):
+            raise (KeyLockedError if len(raw) == plain_len + _WRAP_EXTRA else SigningError)(
                 "the ML-DSA custody key is wrapped but no passphrase is held (unlock the app first)"
             )
         data = raw
@@ -772,6 +789,8 @@ def verify(
     """
     alg = signature.get("algorithm")
     ed = signature.get("ed25519") or {}
+    if gives_a_field_twice(signature, ed, signature.get("ml_dsa")):
+        return False, REPEATED_FIELD  # row 1489: nothing signs the signature's own fields
 
     if pinned is not None:
         if ed.get("pub") != pinned.ed25519_pub:

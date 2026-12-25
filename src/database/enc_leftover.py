@@ -32,6 +32,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from src.database.file_identity import places
+
 if TYPE_CHECKING:
     from src.backup.own_net import Folder
 
@@ -190,7 +192,8 @@ def _candidates(rows: list[tuple[str, Path]]) -> list[tuple[Path, str, str]]:
     """``(folder, file name, store id)`` of every file of the leftover shape beside a store whose name it carries."""
     by_folder: dict[Path, dict[str, str]] = {}
     for sid, p in rows:
-        by_folder.setdefault(p.parent, {})[p.name] = sid
+        for at in places(p):  # row 1505: beside the real file too, when the store's name is a link
+            by_folder.setdefault(at.parent, {})[at.name] = sid
     out: list[tuple[Path, str, str]] = []
     for folder, names in sorted(by_folder.items()):
         try:

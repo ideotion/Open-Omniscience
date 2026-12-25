@@ -21,6 +21,7 @@ import urllib.parse
 from datetime import UTC, datetime
 from importlib.metadata import PackageNotFoundError, version
 
+from src.reporting.signed_read import as_of_words
 from src.verification.fixity import HASH_KINDS
 
 METHODS_SCHEMA = "oo-methods-1"
@@ -33,17 +34,87 @@ def _app_version() -> str:
         return "unknown"
 
 
+#: Row 1261: the zero-width non-joiner and joiner shape letters in Persian, Indic scripts and emoji, so they are kept there;
+#: straight after an ASCII character (or first) they shape nothing and could split a word unseen, so they are shown, and so
+#: is each further one of a run. One exception: a non-joiner between an ASCII character and an Arabic-script letter, as
+#: Persian writes a suffix on a Latin acronym or a number.
+_JOINERS = frozenset("\u200c\u200d")
+_ARABIC_LETTER = re.compile("[\u0620-\u064a\u066e-\u06d3]")
+
+#: Row 1261: format characters (category Cf) that are nevertheless drawn: the Arabic, Syriac and Kaithi number and verse signs.
+_DRAWN_SIGNS = frozenset("\u0600\u0601\u0602\u0603\u0604\u0605\u06dd\u070f\u0890\u0891\u08e2\U000110bd\U000110cd")
+
+#: Row 1261: the three flags written with tag characters (England, Scotland, Wales): the only tag runs kept.
+_TAG_FLAGS = tuple("\U0001f3f4" + "".join(chr(0xE0000 + ord(c)) for c in code) + "\U000e007f"
+                   for code in ("gbeng", "gbsct", "gbwls"))
+
+#: Row 1261: text that itself reads as one of the escapes: its ``<`` is escaped, so every ``<U+code>`` printed is an escape.
+_LOOKS_ESCAPED = re.compile(r"<(?=U\+[0-9A-F]{4,6}>)")
+
+#: Row 1261: invisible although not a control: the combining grapheme joiner, the Hangul fillers, the Khmer inherent
+#: vowels, the Mongolian free variation selectors, the blank braille cell, two blank fillers, and code points Unicode
+#: reserves as ignorable. The review's ``evVisible`` lists the same characters.
+_INVISIBLE_LETTERS = frozenset("\u034f\u115f\u1160\u17b4\u17b5\u180b\u180c\u180d\u180f\u2065\u2800\u3164\uffa0"
+                               "\ufff0\ufff1\ufff2\ufff3\ufff4\ufff5\ufff6\ufff7\ufff8\U00016fe4\U0001d159")
+
+#: Row 1261: the characters a variation selector really changes the look of besides symbols: CJK ideographs.
+_IDEOGRAPH = re.compile("[\u3005-\u3007\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\U00020000-\U0003ffff]")
+
+
+def _shown(ch: str, before: str, after: str) -> bool:
+    """Whether ``ch`` is printed as it is, given the characters before and after it (``""`` at either end)."""
+    code = ord(ch)
+    if ch in _JOINERS:
+        if before in _JOINERS:
+            return False
+        return before > "\x7f" or (ch == "\u200c" and bool(before) and _ARABIC_LETTER.match(after) is not None)
+    if ch in _DRAWN_SIGNS:
+        return True
+    if 0xFE00 <= code <= 0xFE0F or 0xE0100 <= code <= 0xE01EF:
+        # a variation selector: kept once, after a symbol, a digit or an ideograph (an emoji, a name's exact glyph); of the
+        # ASCII characters only those a keycap is made of, and U+2139 (the information sign) although it counts as a letter
+        if before <= "\x7f":
+            return bool(before) and before in "0123456789#*"
+        return before == "\u2139" or unicodedata.category(before)[0] in "SP" or _IDEOGRAPH.match(before) is not None
+    if ch in _INVISIBLE_LETTERS or 0xE0000 <= code <= 0xE0FFF:
+        return False
+    return unicodedata.category(ch) not in ("Cc", "Cf", "Cs", "Zl", "Zp")
+
+
+def _visible(text: str) -> str:
+    """Row 1261: ``text`` with each invisible character (a bidi override or isolate, a zero-width or format character, a
+    control character, a lone surrogate, a filler) as a visible escape such as ``<U+202E>``, so text a reader typed or a
+    ring holds can never reorder or hide what the published appendix shows; a tab reads as the space FTS reads it as."""
+    text = _LOOKS_ESCAPED.sub("<U+003C>", text)
+    out, before, i = [], "", 0
+    while i < len(text):
+        ch = text[i]
+        flag = next((f for f in _TAG_FLAGS if text.startswith(f, i)), None) if ch == "\U0001f3f4" else None
+        if flag:
+            out.append(flag)
+            before, i = flag[-1], i + len(flag)
+            continue
+        out.append(" " if ch == "\t" else ch if _shown(ch, before, text[i + 1:i + 2]) else f"<U+{ord(ch):04X}>")
+        before, i = ch, i + 1
+    return "".join(out)
+
+
 def _one_line(text: str) -> str:
     """A value printed into one Markdown line: every line break becomes a space, so a query or case name cannot add
-    lines of its own (a fake count line, a heading) to the appendix; FTS reads any whitespace the same way."""
-    return " ".join(str(text).splitlines())
+    lines of its own (a fake count line, a heading) to the appendix; FTS reads any whitespace the same way. Row 1261:
+    every other invisible character is shown as a visible escape (:func:`_visible`)."""
+    return _visible(" ".join(str(text).splitlines()))
 
 
 def _code_span(text: str) -> str:
     """``text`` as one Markdown code span that shows it as written: the fence is one backtick longer than the longest
     run inside it, and padded when the text starts or ends with a backtick or a space, since CommonMark would otherwise
     read the backtick as part of the fence or strip a space from each end."""
-    text = _one_line(text)
+    return _fence(_one_line(text) or "(empty)")
+
+
+def _fence(text: str) -> str:
+    """:func:`_code_span` for a text already on one line with its invisible characters shown."""
     longest = run = 0
     for ch in text:
         run = run + 1 if ch == "`" else 0
@@ -179,26 +250,12 @@ def _reading_lines(reading: dict | None) -> list[str]:
 _CELL_ESCAPED = frozenset("\\`*_[]()!<>#|~&$^@:")
 
 
-#: Row 1181: bidirectional embedding, override and isolate controls, and the bidirectional marks (LRM, RLM, ALM). In a cell
-#: they could reorder the rest of the row in a plain-text view of the appendix (the source, date, address and hash columns),
-#: so a cell leaves them out.
-_BIDI_CONTROLS = frozenset("\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069\u200e\u200f\u061c")
-
-
-def _clean(text: str) -> str:
-    """A stored value on one line for a table cell: line breaks and tabs as spaces, bidirectional controls left out, any
-    other control character (an escape sequence could rewrite the row in a terminal) as a visible U+FFFD. The appendix
-    says so under its table."""
-    return "".join("\ufffd" if unicodedata.category(ch) == "Cc" else ch
-                   for ch in _one_line(text).replace("\t", " ") if ch not in _BIDI_CONTROLS)
-
-
 def _cell(text: str) -> str:
     """Row 1181: a value printed into one table cell, shown as written: on one line (a line break would end the row and
-    start a broken one), without bidirectional controls, and with Markdown's active characters escaped, so a title or
+    start a broken one), its invisible characters shown as escapes (row 1261), and with Markdown's active characters escaped, so a title or
     source name from a scraped page is never rendered as a link, an image, raw HTML or a second column. (A GFM viewer may
     still link a bare web address in the text; the link shows its own address.)"""
-    return "".join("\\" + ch if ch in _CELL_ESCAPED else ch for ch in _clean(text))
+    return "".join("\\" + ch if ch in _CELL_ESCAPED else ch for ch in _one_line(text))
 
 
 #: The address a cell may link: a plain host name (no sign-in part, no other script; each label 63 and the whole ``_MAX_HOST`` characters at most), then
@@ -211,23 +268,23 @@ _ENTITY = re.compile(r"&[#A-Za-z0-9]+;")
 
 
 def _no_hidden(text: str) -> bool:
-    """No control or invisible format (Cf, e.g. a bidirectional override or a zero-width) character, no line or paragraph
+    """No character shown as an escape (row 1261), no control or invisible format (Cf, e.g. a bidirectional override or a zero-width) character, no line or paragraph
     separator and no space other than the plain one (a no-break space or a separator would show as nothing or a break)."""
-    return not any(unicodedata.category(ch) in ("Cc", "Cf", "Zl", "Zp") or (unicodedata.category(ch) == "Zs" and ch != " ")
-                   for ch in text)
+    return _visible(text) == text and not any(unicodedata.category(ch) in ("Cc", "Cf", "Zl", "Zp") or (unicodedata.category(ch) == "Zs" and ch != " ")
+                                              for ch in text)
 
 
 def _code_cell(text: str) -> str:
-    """Row 1181: a value printed into one table cell as a code span: shown as stored, on one line and without
-    bidirectional controls or marks, never read as Markdown and never turned into a link, even by a viewer that links
+    """Row 1181: a value printed into one table cell as a code span: shown as stored, on one line and with
+    its invisible characters shown as escapes (row 1261), never read as Markdown and never turned into a link, even by a viewer that links
     bare web addresses. A ``|``, a backtick or a ``$`` stands escaped BETWEEN spans, never inside one: inside, a backslash
     stored just before a ``|`` would pair with the escaping backslash, and the bare ``|`` would end the cell and push the
     rest of the value into the next column (the hash's); and some renderers pair a ``$`` or a backtick with one in a later
     cell. An empty or all-space value is an empty cell (an empty span would show its two backticks)."""
-    body = _clean(text)
+    body = _one_line(text)
     if not body.strip():
         return ""
-    return "".join("\\" + part if part in ("|", "`", "$") else _code_span(part) if part else ""
+    return "".join("\\" + part if part in ("|", "`", "$") else _fence(part) if part else ""
                    for part in re.split(r"([|`$])", body))
 
 
@@ -295,6 +352,7 @@ def build_methods_markdown(
     reading: dict | None = None,
     filters: dict | None = None,
     shown: int | None = None,
+    library_read: dict | None = None,
 ) -> str:
     """Render the appendix. ``articles`` are ORM Article rows (already selected), in id order, any iterable.
 
@@ -304,7 +362,8 @@ def build_methods_markdown(
     ``ids_given``: for an explicit id list, how many ids the request named, so ids that are not stored articles are
     accounted for rather than silently dropped. ``left_out`` (row 1178, R1097): listed articles left out because they are
     quarantined or from a source being deleted, counted by reason; they are in neither the table nor the count.
-    ``shown`` (row 1335): for an id list narrowed by ``filters`` (the "Show" choice), how many of its ids passed them."""
+    ``shown`` (row 1335): for an id list narrowed by ``filters`` (the "Show" choice), how many of its ids passed them.
+    ``library_read`` (row 1525): the moment every figure and article here was read at."""
     now = datetime.now(UTC).isoformat(timespec="seconds")
     if isinstance(articles, list | tuple):
         articles = sorted(articles, key=lambda x: x.id)
@@ -312,7 +371,7 @@ def build_methods_markdown(
     for i, a in enumerate(articles, 1):
         pub = a.published_at.date().isoformat() if a.published_at else ""
         src = _cell(getattr(a.source, "name", "") or "")
-        title = _cell(a.title or "(untitled)")
+        title = _cell(a.title or "").strip() or "(untitled)"
         url = _url_cell(a.url)
         rows.append(f"| {i} | {title} | {src} | {pub} | {url} | {' | '.join(_hash_cells(a))} |")
     n = len(rows)
@@ -324,7 +383,8 @@ def build_methods_markdown(
     lines.append("")
     lines.append("## Selection")
     if query:
-        lines.append(f"- **Query (as entered, line breaks shown as spaces; Boolean FTS):** {_code_span(query)}")
+        lines.append(f"- **Query (as entered, line breaks and tabs shown as spaces, invisible characters shown as <U+code> except those that shape letters and emoji; "
+                     f"the evidence bundle holds the exact text; Boolean FTS):** {_code_span(query)}")
         lines.extend(_reading_lines(reading))
         lines.extend(_filter_lines(filters))
         which = ("every article the search matched that passes every filter above" if filters
@@ -349,6 +409,8 @@ def build_methods_markdown(
             lines.append(f"- **Left out:** {n_out} listed article(s), in neither the table nor the count: "
                          f"{lo.get('quarantined', 0)} set aside (quarantined), "
                          f"{lo.get('source_being_deleted', 0)} from a source being deleted.")
+    if (as_of := as_of_words(library_read)) is not None:
+        lines.append(f"- **Library read at:** {as_of}; every article and count here is from that one state of it")
     lines.append(f"- **Corpus at generation time:** {corpus_total} stored articles"
                  + (f", published {corpus_range[0]} → {corpus_range[1]}"
                     if corpus_range[0] else ""))
@@ -364,8 +426,9 @@ def build_methods_markdown(
     lines.extend(rows)
     lines.append("")
     lines.append(
-        "In this table, line breaks and tabs are shown as spaces, invisible text-direction marks are left out, and any "
-        "other control character is shown as \ufffd. A signed evidence bundle of the same selection "
+        "In this table, line breaks and tabs are shown as spaces, and any other invisible character is shown as `<U+code>`, "
+        "except the joiners and selectors that shape letters and emoji. "
+        "A signed evidence bundle of the same selection "
         "holds the title, the address and the kept hash as stored, and each source by its id."
     )
     lines.append("")
