@@ -3086,7 +3086,7 @@
   "Its Growth = recent rate ÷ earlier rate": "その増加率 = 直近の頻度 ÷ 以前の頻度",
   "Its answers are stored as tentative (≈) translations, never in the keyword index; the keyword and search surfaces show them where they apply.": "その回答は暫定(≈)の翻訳として保存され、キーワード索引には決して入りません。キーワードと検索の画面では、該当する箇所に表示されます。",
   "Its first bytes read as encrypted. It may be incomplete; your store itself is not changed.": "先頭バイトは暗号化されているものとして読み取れます。不完全な可能性があります。ストア自体は変更されません。",
-  "Its first page was overwritten.": "最初のページを上書きしました。",
+  "Its first page was overwritten.": "先頭ページを上書きしました。",
   "Its historical share": "過去の割合",
   "Its mentions in the 30 days before that": "その前の30日間の言及数",
   "Its near-identical text joins were made with a method this version does not know, so its path counts may differ from what this version would find.": "このファイルのほぼ同一の文章による結び付けは、このバージョンが知らない方法で行われたため、経路の数はこのバージョンで得られるものと異なる可能性があります。",
