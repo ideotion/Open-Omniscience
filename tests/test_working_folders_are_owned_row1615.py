@@ -1,7 +1,6 @@
-"""Row 1615: every temporary name the app can make in its data folder is one an erase knows as the app's.
+"""Row 1615: the temporary names the app makes in its data folder are names an erase knows as the app's.
 
-A working folder left by a stop holds a whole copy of a store. In a data folder the app does not own (``OO_DATA_DIR`` naming a folder
-with other things in it) an erase removes only the names on ``data_scope``'s list, so one missing there stays, readable.
+The scan reads the ``tempfile`` calls and the two helpers around them; names made another way are fixed cases below.
 
 Open Omniscience - Global Intelligence Platform for Investigative Journalism
 Copyright (C) 2026 Ideotion. GPL-3.0-or-later.
@@ -89,6 +88,20 @@ def test_every_working_folder_the_leftovers_list_knows_is_owned():
     assert set(leftovers.FOLDERS) | set(leftovers.DEST_FOLDERS) <= set(data_scope._WORK_FOLDERS)
     for prefix in data_scope._WORK_FOLDERS:
         assert is_app_owned(prefix + "ab12cd34") and is_app_owned(prefix + "ab12cd34", shared=True), prefix
+
+
+@pytest.mark.parametrize("name", [
+    "import_queue.tmp", "search_reindex_job.tmp", "search_reindex_report.tmp", "keyword_fold_job.tmp", "keyword_fold_report.tmp",
+    "collect_perf.jsonl.4711.140245.part", "reindex_job.json.0a1b2c3d.tmp", ".oo-linkprobe-0a1b2c3d", ".oo-linkprobe-0a1b2c3d.twin",
+    ".merge-probe-4711", ".merge-probe-walk-4711", "app_settings.json.tmp", "app_settings.json.tmp.4711.140245",
+])
+def test_a_temporary_name_made_without_tempfile_is_owned_too(name):
+    assert is_app_owned(name) and is_app_owned(name, shared=True)
+
+
+@pytest.mark.parametrize("name", ["notes.tmp", "notes.json.0a1b2c3d.tmp", "film.mkv.1.2.part", "models.tmp", "oo-snapshot-mine"])
+def test_a_person_s_temporary_name_is_not_claimed(name):
+    assert not is_app_owned(name, shared=True)
 
 
 @pytest.mark.parametrize("prefix", data_scope._WORK_FOLDERS)
