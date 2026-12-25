@@ -472,7 +472,7 @@ def test_install_sh_keeps_a_virtualenv_with_data_inside(copy, tmp_path, how):
 
 @pytest.mark.skipif(os.name != "posix", reason="install.sh")
 @pytest.mark.parametrize("python, setting", [
-    (False, "export DATABASE_URL='sqlite:///{0}/mine.sqlite'\n"), (True, "export DATABASE_URL='sqlite:///{0}/mine.sqlite\n"),
+    ("named", "export DATABASE_URL='sqlite:///{0}/mine.sqlite\n"), (False, "export DATABASE_URL='sqlite:///{0}/mine.sqlite'\n"), (True, "export DATABASE_URL='sqlite:///{0}/mine.sqlite\n"),
     (False, "export OO_DATA_DIR='{0}'\n")])
 def test_install_sh_keeps_a_virtualenv_a_setting_points_into_when_nobody_can_say_where_the_data_is(copy, tmp_path, python, setting):
     inside = _library(copy / ".venv" / "OOS data")
@@ -481,9 +481,19 @@ def test_install_sh_keeps_a_virtualenv_a_setting_points_into_when_nobody_can_say
     (inside / "open_omniscience.db").rename(inside / "mine.sqlite")
     (inside / "keys" / "custody_ed25519.pem").rename(inside / "keys" / "other.pem")
     (copy / "oo.env").write_text(setting.format(inside), encoding="utf-8")
-    said = _sh(copy, tmp_path, "y")
+    # "named": the person did what the first run said, and named the data folder in the terminal
+    said = _sh(copy, tmp_path, "ynn", **({"OO_DATA_DIR": str(_library(copy / "data"))} if python == "named" else {}))
     assert (inside / "mine.sqlite").exists() and "Removed virtualenv" not in said, said
-    assert "the place named in" in said and "No data was deleted" in said, said
+    assert "the place named in" in said and "Data deleted" not in said, said
+
+
+@pytest.mark.skipif(os.name != "posix", reason="install.sh")
+@pytest.mark.parametrize("name", ["custody_ed25519.pem", "analytics.duckdb"])
+def test_install_sh_finds_the_apps_own_files_in_a_virtualenv_when_nothing_names_them(copy, tmp_path, name):
+    (copy / ".venv" / "kept").mkdir(parents=True)
+    (copy / ".venv" / "kept" / name).write_bytes(b"x")
+    said = _sh(copy, tmp_path, "y")
+    assert (copy / ".venv" / "kept" / name).exists() and "Removed virtualenv" not in said, said
 
 
 @pytest.mark.skipif(_powershell() is None, reason="needs pwsh/powershell")

@@ -919,8 +919,7 @@ function Get-OoDataInVenv {
     $found = Get-ChildItem -LiteralPath $Venv -Recurse -Force -ErrorAction SilentlyContinue |
         Where-Object { $_.Name -in @('open_omniscience.db', 'custody_ed25519.pem', 'analytics.duckdb') } | Select-Object -First 1
     if ($found) { return $found.FullName }
-    # No answer about where the data is: a setting that names a place in a .venv is enough to keep it, whatever the library is called.
-    if ($Data.state -ne 'unresolved') { return $null }
+    # A setting that names a place in a .venv is enough to keep it, whatever the library is called and whatever was answered above.
     if ("$env:OO_DATA_DIR $env:DATABASE_URL $env:OO_COLUMNAR_DIR" -like '*.venv*') {
         return "the place named in this terminal's own settings (OO_DATA_DIR, DATABASE_URL or OO_COLUMNAR_DIR)"
     }
@@ -1230,7 +1229,8 @@ if (Test-Path -LiteralPath $venvPython) {
         # very pip step that runs next -- and under `irm | iex` stdin is redirected, so
         # a prompt would answer itself. Say what is happening instead.
         # Row 1506: unless somebody put a library or a data folder in it by hand.
-        $venvData = Get-OoDataInVenv $venv (Get-OoDataFolder $target)
+        $full = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($target)
+        $venvData = Get-OoDataInVenv (Join-Path $full '.venv') (Get-OoDataFolder $full)
         if ($venvData) {
             Stop-WithError "The .venv must be replaced ($venvMismatch), and data of the app is inside it: $($venvData -replace '\p{Cc}', '?')" @(
                 'Nothing was removed. Move that data out of the .venv folder, then re-run.'

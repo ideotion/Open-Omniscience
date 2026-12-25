@@ -31,9 +31,14 @@ if [ -f "$DIR/oo.env" ]; then
         . "$DIR/oo.env" || true
         export OO_LAUNCH_ENV_READ=shell  # the app takes what this shell read and does not read the file again (src/launch_env.py)
     else
-        # Nothing in it is used, and the app reads it itself: it does not start when a place for its data is named there.
-        printf '%s\n' "The settings file $DIR/oo.env is damaged or does not say clearly where the data is (a quote that is never closed, a missing export, a space without quotes, for example), so its settings are not used." >&2
-        unset OO_LAUNCH_ENV_READ
+        # Not started without it: the default folder would be opened in place of the recorded one, or a Tor or proxy setting in the
+        # file would be dropped and the next fetch would show this computer's own address.
+        echo "Open Omniscience can't start: its settings file is damaged, or does not say clearly where your data is:" >&2
+        echo "    $DIR/oo.env" >&2
+        echo "Look for a quote that is never closed, a missing \"export\", or a folder name with a space and no quotes." >&2
+        echo "Correct the file, then start the app again. Nothing was changed." >&2
+        read -r -p "Press Enter to close..." _ || true
+        exit 1
     fi
 else
     unset OO_LAUNCH_ENV_READ

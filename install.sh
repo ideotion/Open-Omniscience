@@ -1099,8 +1099,7 @@ _oo_data_in_venv() {
     done
     p="$(find "$v" \( -name open_omniscience.db -o -name custody_ed25519.pem -o -name analytics.duckdb \) 2>/dev/null | head -n 1 || true)"
     if [ -n "$p" ]; then OO_VENV_DATA="$p"; return 0; fi
-    # No answer about where the data is: a setting that names a place in a .venv is enough to keep it, whatever the library is called.
-    [ "$OO_DATA_STATE" = unresolved ] || return 1
+    # A setting that names a place in a .venv is enough to keep it, whatever the library is called and whatever was answered above.
     case "${OO_DATA_DIR:-}${DATABASE_URL:-}${OO_COLUMNAR_DIR:-}" in
         *.venv*) OO_VENV_DATA="the place named in this terminal's own settings (OO_DATA_DIR, DATABASE_URL or OO_COLUMNAR_DIR)"; return 0 ;;
     esac

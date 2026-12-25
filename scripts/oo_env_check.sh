@@ -15,15 +15,17 @@ _oo_file="$1"
 # shellcheck disable=SC1090
 . "$_oo_file" >/dev/null 2>&1 </dev/null
 export LC_ALL=C
-for name in OO_DATA_DIR DATABASE_URL OO_COLUMNAR_DIR XDG_DATA_HOME; do
-    empty="^[[:space:]]*(export[[:space:]]+)?$name=(\"\"|'')?[[:blank:]]*(#.*)?\$"
-    grep -E "^[^#]*$name" "$_oo_file" 2>/dev/null | grep -Eqv "$empty" || continue
+before="(^|[^A-Za-z0-9_#])"
+for name in OO_DATA_DIR OO_DATA_VOLUME_ID DATABASE_URL OO_COLUMNAR_DIR XDG_DATA_HOME; do
+    # only a line that gives the name a value counts: not one that reads it, unsets it, empties it, or holds it in a longer name
+    empty="$before$name=((\"\"|'')([[:blank:]]|\$)|[[:blank:]]*(#.*)?\$)"
+    grep -E "^([^#]*[^A-Za-z0-9_#])?$name[[:space:]]*=" "$_oo_file" 2>/dev/null | grep -Eqv "$empty" || continue
     # shellcheck disable=SC2016
     value="$("$BASH" -c 'printf %s "${!1:-}"' _ "$name")"   # what a program started from here would get
     [ -n "$value" ] || exit 1
     odd=0
     case "$value" in (*[[:cntrl:]]*) odd=1 ;; esac
-    cut="^[[:space:]]*export[[:space:]]+$name=[^\"'\\[:space:]]+[[:blank:]]+[^#;&|=[:space:]]+([[:space:]]|\$)"
+    cut="^([^#]*[^A-Za-z0-9_#])?$name=[^\"'\\[:space:]]+[[:blank:]]+[^#;&|<>=[:space:]]+([[:space:]]|\$)"
     if grep -Eq "$cut" "$_oo_file"; then odd=1; fi
     if [ "$odd" = 1 ] && [ ! -e "${value#sqlite:///}" ]; then exit 1; fi
 done
