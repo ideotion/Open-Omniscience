@@ -437,6 +437,37 @@ def _records_of_a_day() -> None:
         s.commit()
 
 
+@pytest.mark.parametrize(
+    ("when", "comes"),
+    [
+        *((f"2025-01-11 00:00:00{rest}", True) for rest in ("", ".5", ".123456", ".123456789", "+00:00", ".123456+00:00")),
+        *((f"2025-01-11 00:00:00{rest}", False) for rest in (" ", ".", ".12x", ".5+00:005", "\n", "   Z", "+01:00", "+00:00+00:00", ".1234567890", "\0")),
+        ("0000-06-01 00:00:00.000000", False),
+        ("0001-01-01 00:00:00.000000", True),
+        ("9999-12-31 23:59:59.999999", True),
+        ("2025-01-31 23:59:59.999999", True),
+        ("2025-02-30 00:00:00", False),
+        ("2025-01-11 24:00:00", False),
+        ("2025-01-11 00:00:00" + " " * 40, False),
+        ("2025-01-11", False),
+        ("2025-01-11T00:00:00", False),
+    ],
+)
+def test_a_time_comes_only_in_a_shape_this_build_reads_back(machines, tmp_path, when, comes):
+    a, b, use = machines
+    use(b)
+    assert ingest.ingest_country(FIXTURE, "ZZ", reader="python").status == "complete"
+    snap = _snap(b, use, tmp_path, edit=lambda con: con.execute("UPDATE osm_objects SET timestamp = ?", (when,)))
+    use(a)
+    if comes:
+        assert lane_merge.merge_lane_file("osm", snap, [None])["tables"]["osm_countries"]["copied"] == 1
+        assert _read_everything() > 10
+    else:
+        with pytest.raises(lane_merge.LaneMergeError, match="timestamp"):
+            lane_merge.merge_lane_file("osm", snap, [None])
+        assert _country_row() is None
+
+
 def test_a_very_long_text_is_checked_in_about_its_own_size(machines, tmp_path, monkeypatch):
     a, b, use = machines
     use(b)

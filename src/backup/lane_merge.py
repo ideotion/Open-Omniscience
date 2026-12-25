@@ -64,11 +64,12 @@ import contextlib
 import hashlib
 import json
 import logging
+import re
 import sqlite3
 import threading
 import time
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -299,6 +300,27 @@ _READ_TABLES = frozenset(
 )
 
 
+def _sql_function(conn: Any, name: str, args: int, answer: Callable[..., int]) -> None:
+    try:
+        conn.create_function(name, args, answer, deterministic=True)
+    except TypeError:  # an older DB-API without the keyword
+        conn.create_function(name, args, answer)
+
+
+_TIME = re.compile(rb"\d{4}-\d\d-\d\d (?:[01]\d|2[0-3]):\d\d:\d\d(\.\d{1,9})?(\+00:00)?")
+
+
+def _is_time(raw: object) -> int:
+    """Whether a cell's bytes are a time as this app stores it, which its columns can read back: to the second or finer, in UTC."""
+    if not isinstance(raw, bytes) or _TIME.fullmatch(raw) is None:
+        return 0
+    try:
+        datetime.fromisoformat(raw.decode("ascii"))
+    except ValueError:
+        return 0
+    return 1
+
+
 def _refuse_unsafe_inc(conn: Any) -> None:
     """Refuse a member whose tables the merge reads are not plain tables.
 
@@ -316,6 +338,7 @@ def _refuse_unsafe_inc(conn: Any) -> None:
     if conn.execute("SELECT 1 FROM inc.sqlite_master WHERE type = 'view' LIMIT 1").fetchone() is not None:
         raise LaneMergeError("the lane member holds a view, which no lane this build writes has; refusing to merge it")
     rows = conn.execute("SELECT type, name, sql FROM inc.sqlite_master WHERE lower(name) IN ({})".format(",".join("?" * len(_READ_TABLES))), tuple(sorted(_READ_TABLES))).fetchall()  # noqa: S608  # nosec B608 # placeholders only
+    _sql_function(conn, "oo_is_time", 1, _is_time)
     for typ, name, sql in rows:
         if typ != "table" or str(sql or "").lstrip().upper().startswith("CREATE VIRTUAL"):
             raise LaneMergeError("the lane member holds a table this build does not merge from (not a plain table); refusing to merge it")
@@ -330,7 +353,8 @@ def _refuse_unsafe_inc(conn: Any) -> None:
         # Timestamps are copied as they are stored, so one this build could not read back
         # (an integer, a 13th month) would be committed and break every later read of the
         # table. Any such value refuses the member before anything is written. The whole value is
-        # looked at: a time to the second, then nothing or a point and up to nine digits.
+        # looked at, by the reader the columns use and not by SQLite's own datetime(), whose
+        # answer near the end of a month depends on the library's version.
         live_types = {str(r[1]): str(r[2] or "").upper() for r in conn.execute(f'PRAGMA main.table_info("{name}")')}
         inc_cols = {str(r[1]) for r in conn.execute(f'PRAGMA inc.table_info("{name}")')}
         # SQLite reads a column whatever its letter case, and the checks here go by its exact name.
@@ -341,9 +365,7 @@ def _refuse_unsafe_inc(conn: Any) -> None:
                 continue
             bad = conn.execute(
                 f'SELECT 1 FROM inc."{name}" NOT INDEXED WHERE "{col}" IS NOT NULL AND (typeof("{col}") != \'text\' '  # noqa: S608  # nosec B608 # names are the live schema's own, filtered to _READ_TABLES
-                f'OR datetime("{col}") IS NULL OR substr("{col}", 1, 19) != datetime("{col}") OR "{col}" < \'0001\' '
-                f'OR length(CAST("{col}" AS BLOB)) != length("{col}") OR length("{col}") NOT IN (19, 21, 22, 23, 24, 25, 26, 27, 28, 29) '
-                f'OR (length("{col}") > 19 AND (substr("{col}", 20, 1) != \'.\' OR substr("{col}", 21) GLOB \'*[^0-9]*\'))) LIMIT 1'
+                f'OR length(CAST("{col}" AS BLOB)) > 35 OR NOT oo_is_time(CAST("{col}" AS BLOB))) LIMIT 1'
             ).fetchone()
             if bad is not None:
                 raise LaneMergeError("the lane member holds a timestamp this build cannot read; refusing to merge it")
@@ -1258,7 +1280,7 @@ def _is_text(raw: object, json_too: object) -> int:
 
 
 def _osm_is_text(cell: str, json_too: int = 0) -> str:
-    return f"(typeof({cell}) = 'text' AND length({cell}) <= {_OSM_TEXT_BYTES} AND oo_is_text(CAST({cell} AS BLOB), {json_too}))"
+    return f"(typeof({cell}) = 'text' AND length(CAST({cell} AS BLOB)) <= {_OSM_TEXT_BYTES} AND oo_is_text(CAST({cell} AS BLOB), {json_too}))"
 
 
 #: The JSON columns of the maps lane outside ``osm_objects``' tag columns.
@@ -1650,10 +1672,7 @@ def _merge_osm(conn: Any, out: dict[str, Any]) -> None:
     tables["osm_countries"] = counts
     if not all(_has(conn, "inc", t) for t in ("osm_countries", "osm_objects")):
         return
-    try:
-        conn.create_function("oo_is_text", 2, _is_text, deterministic=True)
-    except TypeError:  # an older DB-API without the keyword
-        conn.create_function("oo_is_text", 2, _is_text)
+    _sql_function(conn, "oo_is_text", 2, _is_text)
     live_objects = set(_columns(conn, "main", "osm_objects"))
     # A tag column a NEWER build added would have nowhere to go here, and the object would
     # come out with a tag missing. Such a backup's countries wait for a build that knows it.
