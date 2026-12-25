@@ -81,7 +81,7 @@ class El {
 const CORE = ["_ooLiveWatch", "_ooLiveMark", "_ooLiveForeign", "_ooLiveDrop", "_ooLiveDraw", "_ooLiveTake", "ooLive", "ooLiveHtml",
   "ooLiveRepaint"];
 const FNS = ["_govTf", "loadGovCountries", "loadGovCountry", "renderGovCompare", "loadGovAggregate", "renderGovGroup", "loadGovMap", "renderGovMap",
-  "govLoadStandard", "_lawPointerLine", "loadLawPointer", "_lawFailedText", "lawSummarize", "lawReturnWords", "lawVerdictLabel", "lawAddDocument"];
+  "govLoadStandard", "_lawPointerLine", "loadLawPointer", "_lawFailedText", "lawSummarize", "lawReturnHtml", "lawReturnDiffHtml", "lawReturnWords", "lawVerdictLabel", "lawAddDocument"];
 const IDS = ["gov-country", "gov-country-data", "gov-law-pointer", "gov-cmp-a", "gov-cmp-b", "gov-cmp-body", "gov-agg-body",
   "gov-grp-pick", "gov-grp-ind", "gov-grp-year", "gov-grp-body", "gov-map-ind", "gov-map-year", "gov-map-host",
   "gov-map-caveat", "law-add-msg", "law-add-country", "law-add-lang", "law-add-title", "law-add-url", "law-add-official"];
@@ -109,12 +109,13 @@ function harness(answers, extra) {
     "const _ooLiveNodes = new Set();", "let _ooLiveObs = null;",
     "let _govCountriesInit = false, _govCountryLast = null, _govCmpLast = null, _govAggLast = null, _govGrpLast = null;",
     "let _govMapLast = null, _govMapData = null, _govMapInit = true, _govInds = [], _govSubtabs = null;",
+    "const _lawReturnRead = new Map();",
     ...CORE.map(extract), ...FNS.map(extract),
     "return { fns: {" + FNS.join(",") + ", ooLiveRepaint}, mapLast: (v) => { if (v !== undefined) _govMapLast = v; return _govMapLast; } };",
   ].join("\n");
   const env = Object.assign({
     window, OOI18N, document, MutationObserver: undefined, console, esc, $: (id) => nodes[id] || null, api,
-    toast() {}, fmtNum: (x) => String(x), ooCountryCompare: (a, b) => (a < b ? -1 : 1), _govPickLabel: (c) => c,
+    toast() {}, fmtNum: (x) => String(x), fmtDateTime: (x) => String(x), ooCountryCompare: (a, b) => (a < b ? -1 : 1), _govPickLabel: (c) => c,
     loadGovIndicators: async () => {}, _govCountryHtml: () => "<div>COUNTRY</div>", _govCompareHtml: () => "<table>CMP</table>",
     _govAggHtml: () => "<div>AGG</div>", _govGroupHtml: () => "<div>GRP</div>", _govMapDraw: async () => {},
     lawAiSummaryHtml: () => "SUMMARY", loadLaw() {}, ensureOnline: async () => { calls.push("consent"); return true; },
@@ -287,6 +288,10 @@ const button = (label) => { const b = new El("BUTTON"); b.textContent = label; r
     await shown.fns.lawReturnWords(5, btn);
     assert.ok(box.innerHTML.includes("+new &lt;b&gt;") && !box.innerHTML.includes("<b>"), box.innerHTML);
     assert.deepStrictEqual(shown.calls, [url]);
+    // A switch draws the whole list again: what the reader opened is still open, and the others keep their button.
+    const line = (id) => shown.fns.lawReturnHtml({ id, text_of: "2026-05-03", times: 1 });
+    assert.ok(line(5).includes("+new &lt;b&gt;") && !line(5).includes("lawReturnWords("), line(5));
+    assert.ok(line(6).includes("lawReturnWords(6, this)") && !line(6).includes("law-diff"), line(6));
   }
 
   // 7. Add & track: the required line, the busy word and the result line (its robots words included) follow a switch.

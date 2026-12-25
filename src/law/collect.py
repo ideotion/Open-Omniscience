@@ -445,7 +445,7 @@ def _collect(session: Session, fetcher, coll: Collection, *, limit: int, seconds
         if outcome == "held":
             in_a_row = 0
             tally["held"] += int(res["status"] == "baseline")
-            tally["changed"] += int(res["status"] == "changed")
+            tally["changed"] += int(res["status"] == "changed" or bool(res.get("went_back")))
             continue
         tally["failed"] += 1
         in_a_row += 1

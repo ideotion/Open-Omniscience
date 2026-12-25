@@ -51,7 +51,7 @@ function extractConst(name) {
 const HELPERS = [
   "_sizeText", "humanBytes", "_storageLaneName", "_storageLaneHover", "_storageSignedBytes", "_storagePct",
   "_storageGrowthHtml", "_storageBudgetHtml", "_storageSizeHtml", "ooLabelText", "_jobWhy",
-  "_jobLabel", "_framedText", "ooLawDiffNote", "lawReturnHtml", "_govTf",
+  "_jobLabel", "_framedText", "ooLawDiffNote", "lawReturnHtml", "lawReturnDiffHtml", "renderLawWeek", "_livingT", "_livingTf", "_govTf",
 ];
 const LIVING = [
   "livingWhen", "livingSigned", "livingFactHtml", "livingGroupsHtml", "_livingUnmeasured",
@@ -81,6 +81,8 @@ const src =
   extractConst("_LAW_FLOOR_ORDER") + "\n" +
   extractConst("_LAW_COLLECT_COUNTRIES") + "\n" +
   extractConst("OO_LAW_DIFF_NOTES") + "\n" +
+  "const _lawReturnRead = new Map(); let _lawWeekLast = null; const _box = { innerHTML: '' }; const $ = () => _box;\n" +
+  "function lawMethodHtml() { return ''; } function week(d) { _lawWeekLast = d; renderLawWeek(); return _box.innerHTML; }\n" +
   "var window = {};\n" +
   // The Q302 display helpers are STUBBED to mark what passed through them: their own
   // behaviour (the alpha-3 / 639-2/T code, the localised hover) is pinned by
@@ -95,7 +97,7 @@ const src =
   "function ooLabelHtml(label, value) { return label + ' :: ' + value; }\n" +
   HELPERS.map(extract).join("\n") + "\n" +
   LIVING.map(extract).join("\n") + "\n" +
-  "module.exports = {humanBytes, _jobWhy, " + LIVING.join(", ") + "};";
+  "module.exports = {week, humanBytes, _jobWhy, " + LIVING.join(", ") + "};";
 const R = (() => {
   const m = { exports: {} };
   new Function("module", "exports", src)(m, m.exports);
@@ -387,6 +389,14 @@ const WIKI = {
   assert.ok(visible(back).includes("Went back to its text of ") && visible(back).includes("Times it went back to an earlier text: 3"), back);
   assert.ok(back.includes('data-on-click="lawReturnWords(5, this)"') && !visible(back).includes("No stored diff"));
   noJunk(back, "a return");
+  // "What changed this week" says which text it went back to; a count beside it only where it says more than that.
+  const week = (i) => visible(R.week({ window_days: 7, items: [{ title: "Act", jurisdiction: "gb", reader_url: "/r", newest: "2026-09-21T12:00:00", ...i }] }));
+  const once = week({ changes: 2, went_back: 1, newest_went_back_to: "2026-05-03T12:00:00" });
+  assert.ok(once.includes("1 new versions captured") && once.includes("Went back to its text of 2026-05-03") && !once.includes("Times it went back"), once);
+  const twice = week({ changes: 2, went_back: 2, newest_went_back_to: "2026-05-03T12:00:00" });
+  assert.ok(twice.includes("Went back to its text of 2026-05-03") && twice.includes("Times it went back to an earlier text: 2") && !twice.includes("new versions"), twice);
+  const since = week({ changes: 2, went_back: 1, newest_went_back_to: null });
+  assert.ok(!since.includes("Went back to its text") && since.includes("Times it went back to an earlier text: 1"), since);
 }
 
 // --- 8. map rows: the manager's word, the task manager's cause line ------------------- //

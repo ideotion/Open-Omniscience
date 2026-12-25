@@ -95,6 +95,39 @@ def test_the_law_coming_back_over_a_stored_cookie_page_is_not_a_return(session):
     assert session.query(LawTextReturn).count() == 0
 
 
+def test_two_overlapping_checks_never_make_a_return_of_a_new_text(tmp_path):
+    """The slower check still holds the state from before the other one stored the text it now reads."""
+    make = _store(tmp_path / "live.db")
+    with make() as first, make() as second:
+        doc = _law(first)
+        _read(first, doc, A)
+        slow = second.get(LawDocument, doc.id)
+        assert slow.last_hash == doc.last_hash
+        second.commit()
+
+        class _Overtaken(_Fetcher):
+            def fetch(self, url, **kw):
+                assert slow.last_hash  # its state is read; now the other check runs to its end
+                second.commit()
+                _ = slow.last_hash, slow.latest_text, slow.latest_text_revid, slow.baseline_text, slow.last_status
+                assert _read(first, doc, self.html) in ("changed", "reverted")
+                return super().fetch(url, **kw)
+
+        assert track_document(second, _Overtaken(B), slow)["status"] == "unchanged"
+        assert first.query(LawTextReturn).count() == 0 and slow.last_status == doc.last_status
+        assert track_document(second, _Overtaken(A), slow)["status"] == "unchanged"
+        assert first.query(LawTextReturn).count() == 1  # the real one, told once
+
+
+def test_a_check_counts_a_return_as_a_change(session):
+    from src.law.track import track_watched
+
+    doc = _law(session)
+    for html in (A, B):
+        _read(session, doc, html)
+    assert track_watched(session, _Fetcher(A))["changed"] == 1
+
+
 def test_every_change_reads_as_one_list(session):
     doc = _law(session)
     for html in (A, B, A, B):
@@ -149,6 +182,12 @@ def test_lists_and_counts_show_the_return_and_a_flipping_page_is_one_line(client
     assert c.get("/api/law/changes?flagged_only=true").json()["total"] == 0
     page = c.get(f"/api/law/documents/{doc.id}/view").text
     assert page.count("went back to a text this law had before") == 3
+    # The text shown holds from the day it was seen again, as the version list beside it says, and not from its first day.
+    s.query(LawRevision).filter_by(id=first.id).update({"observed_at": datetime(2026, 1, 1)})
+    s.commit()
+    page = c.get(f"/api/law/documents/{doc.id}/view").text
+    day = max(r["observed_at"] for r in detail["returns"])[:10]
+    assert f"<span>{day}</span>" in page.split("This text is in force from")[1][:200]
 
 
 def test_the_readers_of_changes_count_the_return(client):
@@ -210,7 +249,14 @@ def test_the_text_in_force_on_a_day_follows_the_return():
 def test_a_return_beats_a_text_dated_ahead_and_yields_to_one_read_later():
     # Version 2 was published for 20 June and taken back on the 15th: the first text still holds after the 20th.
     rows = [_V(1, datetime(2026, 1, 1), "2026-01-01"), _V(2, datetime(2026, 6, 10), "2026-06-20")]
-    assert _days(rows, [_R(1, datetime(2026, 6, 15))])[-1][0] == 1
+    # The second was in force for no time: no span of it runs backwards.
+    assert _days(rows, [_R(1, datetime(2026, 6, 15))]) == [
+        (1, "2026-01-01", "2026-06-20", False), (2, "2026-06-20", "2026-06-20", False), (1, "2026-06-20", None, True)]
+    # Published once more before its day: it starts on the day its source states.
+    assert _days(rows, [_R(1, datetime(2026, 6, 15)), _R(2, datetime(2026, 6, 17))])[-1][:2] == (2, "2026-06-20")
+    # A text read later whose stated date cannot be read says nothing about when it held.
+    odd = [*rows, _V(4, datetime(2026, 7, 1), "no date")]
+    assert any(returned for *_x, returned in _days(odd, [_R(1, datetime(2026, 6, 15))]))
     # Version 3, read on the 30th, says it has been in force since the 12th: the return has no time of its own.
     rows.append(_V(3, datetime(2026, 6, 30), "2026-06-12"))
     assert not any(returned for *_x, returned in _days(rows, [_R(1, datetime(2026, 6, 15))]))
@@ -299,6 +345,48 @@ def test_a_restore_brings_returns_over_on_this_librarys_ids_once(tmp_path):
     assert "law_text_returns" in str(again)
 
 
+def _set_returns(path, *days_and_texts):
+    """A law of texts 1 (read 1 January) and 2 (read 1 March), and the returns given."""
+    _exec(path, "UPDATE law_revisions SET observed_at = CASE id WHEN 1 THEN '2026-01-01 00:00:00.000000' ELSE '2026-03-01 00:00:00.000000' END")
+    _exec(path, "DELETE FROM law_text_returns")
+    for day, to in days_and_texts:
+        _exec(path, "INSERT INTO law_text_returns (document_id, observed_at, revision_id, from_revision_id, delta_bytes) VALUES (1, ?, ?, ?, 0)",
+              f"2026-{day} 00:00:00.000000", to, 3 - to)
+
+
+@pytest.mark.parametrize("theirs,ours,after", [
+    ([("05-03", 1)], [("05-01", 1)], [("05-01", 1)]),  # one return, seen on two days
+    ([("04-28", 1)], [("05-01", 1)], [("05-01", 1)]),
+    ([("05-01", 1), ("05-02", 1)], [], [("05-01", 1)]),
+    ([("05-01", 1), ("05-10", 2), ("05-20", 1)], [("05-02", 1)], [("05-02", 1), ("05-10", 2), ("05-20", 1)]),
+    ([("02-01", 1)], [], []),  # nothing was read between the text and its "return"
+])
+def test_one_return_seen_by_two_libraries_is_one_return(tmp_path, theirs, ours, after):
+    staged, working = tmp_path / "inc.db", tmp_path / "live.db"
+    for path, days in ((staged, theirs), (working, ours)):
+        _backup_with_a_return(path)
+        _set_returns(path, *days)
+    _merge(staged, working)
+    held = _q(working, "SELECT substr(observed_at, 6, 5), revision_id FROM law_text_returns ORDER BY observed_at")
+    assert held == after
+
+
+def test_a_return_another_library_told_of_first_is_not_recorded_again(tmp_path):
+    staged, working = tmp_path / "inc.db", tmp_path / "live.db"
+    _backup_with_a_return(staged)
+    with _store(working)() as s:
+        doc = _law(s)
+        for html in (A, B):
+            _read(s, doc, html)
+    _merge(staged, working)
+    with _store(working)() as s:
+        assert _read(s, s.query(LawDocument).one(), A) == "reverted"
+        assert s.query(LawTextReturn).count() == 1
+        for html in (B, A):
+            _read(s, s.query(LawDocument).one(), html)
+        assert s.query(LawTextReturn).count() == 3
+
+
 def test_a_made_up_backup_cannot_tie_a_return_to_another_law_or_an_unreadable_day(tmp_path):
     staged, working = tmp_path / "inc.db", tmp_path / "live.db"
     _backup_with_a_return(staged)
@@ -320,11 +408,11 @@ def test_a_made_up_backup_cannot_tie_a_return_to_another_law_or_an_unreadable_da
                       " VALUES (?, ?, ?, ?, ?, ?)", *row)
     # Kept, without what cannot be used: the text it left belongs to another law, and its size is not a number.
     _exec(staged, "INSERT INTO law_text_returns (document_id, observed_at, revision_id, from_revision_id, delta_bytes, flag_reasons)"
-                  " VALUES (1, '2026-02-02 00:00:00.000000', 1, 60, 'many', 'large_removal')")
+                  " VALUES (1, '2026-02-02 00:00:00.000000', 2, 60, 'many', 'large_removal')")
     # Kept, without reasons that are not this app's short codes: bytes no page could print, and a text of any size.
-    for day, reasons in ((3, b"\xff"), (4, "x" * 501), (5, "a\0b"), (6, "large_removal")):
+    for day, to, reasons in ((3, 1, b"\xff"), (4, 2, "x" * 501), (5, 1, "a\0b"), (6, 2, "large_removal")):
         _exec(staged, "INSERT INTO law_text_returns (document_id, observed_at, revision_id, from_revision_id, delta_bytes, flag_reasons)"
-                      " VALUES (1, ?, 1, NULL, 5, ?)", f"2026-02-0{day} 00:00:00.000000", reasons)
+                      " VALUES (1, ?, ?, NULL, 5, ?)", f"2026-02-0{day} 00:00:00.000000", to, reasons)
     with _store(working)() as s:
         s.commit()
     _merge(staged, working)

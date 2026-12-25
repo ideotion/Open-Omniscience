@@ -8380,8 +8380,23 @@ _LAW_RETURNS_IN = (
     " AND (length(i.observed_at) = 19 OR substr(i.observed_at, 20) GLOB '.[0-9][0-9][0-9][0-9][0-9][0-9]')"
     " AND substr(i.observed_at, 1, 4) > '0000' AND instr(i.observed_at, char(0)) = 0"
 )
-_LAW_RETURN_HELD = (
-    "SELECT 1 FROM main.law_text_returns t WHERE t.document_id = ml.new AND t.observed_at = i.observed_at"
+
+# A law reads as one text until the next change, so a second return to the text it already reads as is the same return, seen by
+# the other library at another moment. The row held here stands; of several new ones, the earliest does.
+_LAW_RETURNS_TOLD_TWICE = (
+    "DELETE FROM temp.law_returns_in WHERE rowid IN (WITH told AS ("
+    " SELECT document_id AS law, observed_at AS seen, id AS text_id, 0 AS incoming, 0 AS k FROM main.law_revisions"
+    "  WHERE observed_at IS NOT NULL AND document_id IN (SELECT document_id FROM temp.law_returns_in)"
+    " UNION ALL SELECT document_id, observed_at, revision_id, 0, 0 FROM main.law_text_returns"
+    "  WHERE document_id IN (SELECT document_id FROM temp.law_returns_in)"
+    " UNION ALL SELECT document_id, observed_at, revision_id, 1, rowid FROM temp.law_returns_in"
+    "), steps AS ("
+    " SELECT *, text_id IS NOT LAG(text_id) OVER (PARTITION BY law ORDER BY seen, incoming, k) AS moved FROM told"
+    "), runs AS ("
+    " SELECT *, SUM(moved) OVER (PARTITION BY law ORDER BY seen, incoming, k ROWS UNBOUNDED PRECEDING) AS run FROM steps"
+    "), places AS ("
+    " SELECT k, incoming, ROW_NUMBER() OVER (PARTITION BY law, run ORDER BY incoming, seen, k) AS place FROM runs"
+    ") SELECT k FROM places WHERE incoming = 1 AND place > 1)"
 )
 
 
@@ -8391,10 +8406,10 @@ def _merge_law_text_returns(con, batch_id) -> DomainResult:
     A law at one moment has one return (the table's own unique index), so the same law and moment is the same return and the row
     held here stands. The text it left is optional: where this library does not hold it, the row says so with NULL."""
     out = DomainResult()
-    out.duplicate = _count(con, "SELECT COUNT(*)" + _LAW_RETURNS_IN + " AND EXISTS (" + _LAW_RETURN_HELD + ")")  # nosec B608 # module literals only
-    out.new = _insert_tracked(
-        con, batch_id, "law_text_returns",
-        "INSERT OR IGNORE INTO main.law_text_returns (document_id, observed_at, revision_id, from_revision_id, delta_bytes, flag_reasons)"  # nosec B608 # module literals only
+    con.execute("DROP TABLE IF EXISTS temp.law_returns_in")
+    con.execute("CREATE TEMP TABLE law_returns_in (document_id INTEGER, observed_at, revision_id INTEGER, from_id INTEGER, delta_bytes, flag_reasons)")
+    con.execute(
+        "INSERT INTO temp.law_returns_in"  # nosec B608 # module literals only
         " SELECT ml.new, i.observed_at, r.id,"
         " (SELECT f.id FROM temp.map_law_rev mf JOIN main.law_revisions f ON f.id = mf.new AND f.document_id = ml.new"
         "   WHERE mf.old = i.from_revision_id AND f.id <> r.id),"
@@ -8402,9 +8417,22 @@ def _merge_law_text_returns(con, batch_id) -> DomainResult:
         # the reasons this app writes are a few short codes: bytes, or a text long enough to be anything else, are not kept
         " CASE WHEN typeof(i.delta_bytes) = 'integer' AND typeof(i.flag_reasons) = 'text' AND length(i.flag_reasons) <= 500"
         " AND instr(i.flag_reasons, char(0)) = 0 THEN i.flag_reasons END"
-        + _LAW_RETURNS_IN + " AND NOT EXISTS (" + _LAW_RETURN_HELD + ")",
+        + _LAW_RETURNS_IN
     )
-    left_out = _count(con, "SELECT COUNT(*) FROM inc.law_text_returns") - out.new - out.duplicate
+    usable = _count(con, "SELECT COUNT(*) FROM temp.law_returns_in")
+    con.execute(
+        "DELETE FROM temp.law_returns_in WHERE EXISTS (SELECT 1 FROM main.law_text_returns t"
+        " WHERE t.document_id = law_returns_in.document_id AND t.observed_at = law_returns_in.observed_at)"
+    )
+    con.execute(_LAW_RETURNS_TOLD_TWICE)
+    out.new = _insert_tracked(
+        con, batch_id, "law_text_returns",
+        "INSERT OR IGNORE INTO main.law_text_returns (document_id, observed_at, revision_id, from_revision_id, delta_bytes, flag_reasons)"
+        " SELECT document_id, observed_at, revision_id, from_id, delta_bytes, flag_reasons FROM temp.law_returns_in ORDER BY rowid",
+    )
+    con.execute("DROP TABLE temp.law_returns_in")
+    out.duplicate = usable - out.new
+    left_out = _count(con, "SELECT COUNT(*) FROM inc.law_text_returns") - usable
     if left_out > 0:
         out.deferred = left_out
         out.note = "a return whose law or text is not in this library is left out (row 1531)"

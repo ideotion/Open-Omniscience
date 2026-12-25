@@ -23,7 +23,7 @@ from collections import Counter
 from datetime import UTC, datetime
 from urllib.parse import urlsplit
 
-from sqlalchemy import func, or_
+from sqlalchemy import func, or_, update
 from sqlalchemy import inspect as sa_inspect
 
 from src.database.models import LawDocument, LawRevision, LawTextReturn
@@ -449,6 +449,15 @@ def _record_return(session, doc: LawDocument, seen: LawRevision, text: str, now:
     transaction, so the return and the document's new state are stored together or not at all."""
     left, base_text, basis = _diff_anchor(session, doc)
     if base_text == text:
+        return
+    # Another library's copy of this law, joined to this one, may have told of this very return before this check saw it.
+    newest = (
+        session.query(LawTextReturn.revision_id, LawTextReturn.observed_at).filter_by(document_id=doc.id)
+        .order_by(LawTextReturn.observed_at.desc(), LawTextReturn.id.desc()).first()
+    )
+    if newest is not None and newest.revision_id == seen.id and session.query(LawRevision.id).filter(
+        LawRevision.document_id == doc.id, LawRevision.observed_at > newest.observed_at
+    ).first() is None:
         return
     delta: int | None = None
     reasons = None
@@ -932,9 +941,22 @@ def track_document(
     # A revision with this exact text was seen before → a revert to a known version.
     seen = session.query(LawRevision).filter_by(document_id=doc.id, content_hash=h).first()
     if seen is not None:
+        # Two checks of one law can overlap, and the slower one still holds the state from before the other stored this text: the
+        # law did not go back, it was just read. One statement asks and moves the state, so only one check can say it.
+        moved_here = session.execute(
+            update(LawDocument)
+            .where(LawDocument.id == doc.id, or_(LawDocument.last_hash.is_(None), LawDocument.last_hash != h))
+            .values(last_hash=h)
+            .execution_options(synchronize_session=False)
+        ).rowcount
+        if not moved_here:
+            session.commit()
+            session.refresh(doc)
+            return {"document_id": doc.id, "status": "unchanged"}
         # Not where the text held is a consent or error page stored before the screen above existed (row 1372): the law coming
         # back over it was never away.
-        if raw_html is None or notice_kind(doc.latest_text) is None:
+        went_back = raw_html is None or notice_kind(doc.latest_text) is None
+        if went_back:
             _record_return(session, doc, seen, text, now)
         doc.last_hash = h
         doc.last_size = len(text)
@@ -943,7 +965,7 @@ def track_document(
         doc.latest_text_revid = seen.id
         session.commit()
         _ingest_to_corpus(session, doc, extractor)
-        return {"document_id": doc.id, "status": "reverted"}
+        return {"document_id": doc.id, "status": "reverted", "went_back": went_back}
 
     # Row 1372: a page that lost more than half of the stored text is more often a site in trouble than a law cut in two, and no
     # wording list covers every language. It is recorded once a second check reads the same text; until then nothing is stored
@@ -1338,7 +1360,7 @@ def track_watched(session, fetcher, *, limit_documents: int = 50, extractor=None
             tally["documents"] += 1
         if status == "baseline":
             tally["baselines"] += 1
-        elif status == "changed":
+        elif status == "changed" or res.get("went_back"):  # row 1531: back to an earlier text is a change too
             tally["changed"] += 1
             if res.get("flagged"):
                 tally["flagged"] += 1
@@ -1452,7 +1474,7 @@ def auto_track_due(
             asked += 1
         if status == "baseline":
             tally["baselines"] += 1
-        elif status == "changed":
+        elif status == "changed" or res.get("went_back"):  # row 1531: back to an earlier text is a change too
             tally["changed"] += 1
             if res.get("flagged"):
                 tally["flagged"] += 1

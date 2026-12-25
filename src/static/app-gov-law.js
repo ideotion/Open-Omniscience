@@ -1073,7 +1073,9 @@
         // Row 1531: a law's returns to an earlier text are one line that says how many there were, so the changes shown can be more than the lines.
         const shown = d.shown == null ? d.changes.length : d.shown;
         const cut = d.total > shown
-          ? `<p class="hint">${esc(tf("The newest {n} of {total} changes.", { n: fmtNum(shown, 0), total: fmtNum(d.total, 0) }))}</p>` : "";
+          ? `<p class="hint">${esc(shown > d.changes.length   // a line that stands for older returns too is not "the newest" alone
+              ? tf("{shown} of {total} shown.", { shown: fmtNum(shown, 0), total: fmtNum(d.total, 0) })
+              : tf("The newest {n} of {total} changes.", { n: fmtNum(shown, 0), total: fmtNum(d.total, 0) }))}</p>` : "";
         box.innerHTML = `<p class="hint">${esc(d.caveat ? t(d.caveat) : "")}</p>` + cut + d.changes.map(ch =>
           `<div class="panel" style="background:var(--panel2); margin-top:8px">
             <b>${ooCountryCell(ch.jurisdiction)}</b> · ${esc(ch.title)}
@@ -1094,7 +1096,14 @@
       const times = Number(ch.times) || 1;
       return `<div class="law-return"><b>${esc(_govTf("Went back to its text of {date}", { date: ch.text_of ? fmtDateTime(ch.text_of) : "—" }))}</b>`
         + (times > 1 ? ` <span class="hint">${esc(_govTf("Times it went back to an earlier text: {n}", { n: fmtNum(times, 0) }))}</span>` : "")
-        + ` <button class="secondary tiny" data-on-click="lawReturnWords(${Number(ch.id)}, this)">${esc(t("Show the words that changed"))}</button></div>`;
+        + (_lawReturnRead.has(Number(ch.id)) ? `<div>${lawReturnDiffHtml(_lawReturnRead.get(Number(ch.id)))}</div>`
+          : ` <button class="secondary tiny" data-on-click="lawReturnWords(${Number(ch.id)}, this)">${esc(t("Show the words that changed"))}</button>`) + `</div>`;
+    }
+    // The words the reader opened, by return: a language switch draws the whole list again, and closes nothing that was open.
+    const _lawReturnRead = new Map();
+    function lawReturnDiffHtml(d) {
+      const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((x) => x);
+      return d.available ? renderDiff(d.diff) : `<div class="muted">${esc(t("One of the two texts is not stored on this machine, so the words cannot be compared."))}</div>`;
     }
     async function lawReturnWords(id, btn) {
       const t = (x) => (window.OOI18N && OOI18N.t) ? OOI18N.t(x) : x;   // looked up at each drawing, so a language switch redraws the words
@@ -1103,7 +1112,8 @@
       ooLive(box, () => t("Loading…"));
       try {
         const d = await api(`/api/law/returns/${Number(id)}`);
-        ooLiveHtml(box, () => d.available ? renderDiff(d.diff) : `<div class="muted">${esc(t("One of the two texts is not stored on this machine, so the words cannot be compared."))}</div>`);
+        _lawReturnRead.set(Number(id), d);
+        ooLiveHtml(box, () => lawReturnDiffHtml(d));
       } catch (e) {
         ooLive(box, () => _lawFailedText(e.message || e));
       }

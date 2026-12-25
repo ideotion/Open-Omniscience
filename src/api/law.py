@@ -846,7 +846,7 @@ def _valid_on_dating(shown, revs) -> str | None:
     return getattr(rev, "valid_on_dating", None) if rev is not None else None
 
 
-def _in_force_cell(shown, revs, _esc) -> str | None:
+def _in_force_cell(shown, revs, _esc, again=None) -> str | None:
     """The version's point in time, with Q905's dating label BESIDE it.
 
     Three outcomes, and the middle one is the ruling:
@@ -865,6 +865,8 @@ def _in_force_cell(shown, revs, _esc) -> str | None:
     rev = shown if shown is not None else (revs[0] if revs else None)
     if rev is None:
         return None
+    if shown is None and again is not None:
+        return f"<span>{_esc(again.strftime('%Y-%m-%d'))}</span> <span class='muted'>{_esc(_DATING_WORDS['observed'])}</span>"
     dating = getattr(rev, "valid_on_dating", None)
     stated = getattr(rev, "valid_on", None)
     if stated:
@@ -1243,6 +1245,12 @@ def view_law_document(
 
     # The current text's own revision first: not the newest one, where the law went back to an earlier text (row 1531).
     held_first = sorted(revs, key=lambda r: r.id != doc.latest_text_revid)
+    # Row 1531: a text the law went back to holds from the day it was seen again, not from its first day.
+    from src.law.versions import effective_versions
+
+    backs = returns_of(db, doc.id)
+    last = effective_versions(revs, backs)[-1] if revs and backs else None
+    again = last.observed_at if last is not None and last.returned and last.revision_id == doc.latest_text_revid else None
     shown, text, shown_note = _selected_version(doc, revs, version)
     # _selected_version is untyped (a revision or None); the id is read once, here.
     shown_id: int | None = getattr(shown, "id", None)
@@ -1394,7 +1402,6 @@ def view_law_document(
         ))
     left_days = {r.id: r.observed_at.strftime("%Y-%m-%d %H:%M") for r in revs if r.observed_at}
     # Row 1531: the days the law read again as a text it had before, among the changes by date. The text itself is one click away.
-    backs = returns_of(db, doc.id)
     for b in backs:
         reasons = [r for r in (b.flag_reasons or "").split(",") if r]
         size = f" · {b.delta_bytes:+d} bytes" if b.delta_bytes is not None else ""
@@ -1458,7 +1465,7 @@ def view_law_document(
             # standing in for three. `retrieved_on` is composed from the revision's own
             # `observed_at` rather than stored twice — the label says so.
             _row("Enacted", _html.escape(doc.enacted_on) if doc.enacted_on else None),
-            _row("This text is in force from", _in_force_cell(shown, held_first, _html.escape)),
+            _row("This text is in force from", _in_force_cell(shown, held_first, _html.escape, again=again)),
             _row(
                 "Captured by this instance",
                 _html.escape(_retrieved_on(doc, shown, held_first) or "") or None,

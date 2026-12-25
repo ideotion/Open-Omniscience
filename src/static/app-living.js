@@ -943,7 +943,8 @@
         + ` <span class="muted">${ooCountryCell(i.jurisdiction)}${i.language ? " · " + ooLangCell(i.language) : ""}</span>`
         // Row 1531: a return to an earlier text brought no new version; it is named, never counted as one.
         + (i.changes > (i.went_back || 0) ? ` · ${esc(tf("{n} new versions captured", { n: fmtNum(i.changes - (i.went_back || 0), 0) }))}` : "")
-        + (i.went_back ? ` · ${esc(tf("Times it went back to an earlier text: {n}", { n: fmtNum(i.went_back, 0) }))}` : "")
+        + (i.newest_went_back_to ? ` · ${esc(tf("Went back to its text of {date}", { date: livingWhen(i.newest_went_back_to, t) }))}` : "")
+        + (i.went_back > (i.newest_went_back_to ? 1 : 0) ? ` · ${esc(tf("Times it went back to an earlier text: {n}", { n: fmtNum(i.went_back, 0) }))}` : "")
         // R1136: versions that only reordered the text are named beside the count.
         + (i.reordered ? ` <span class="pill warn">${esc(tf("{k} with lines only moved or reordered", { k: fmtNum(i.reordered, 0) }))}</span>` : "")
         + ` · <span class="muted">${esc(livingWhen(i.newest, t))}</span></div>`).join("");

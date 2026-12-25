@@ -104,16 +104,18 @@ def _dating_of(rev) -> str:
 
 
 def _returned_spans(placed: list[VersionRow], returns) -> list[VersionRow]:
-    """The later spans of versions a law went back to, each placed on the day it was seen again.
+    """The later spans of versions a law went back to, each placed on the day it was seen again, or on the day the text it takes the
+    place of was to start, where that is later: a text taken back before its day was in force for no time at all.
 
     Never before a version already read by then, whatever date that one states (a text published ahead of its date and taken back
     was never in force after the return). A return that a version read LATER is dated on or before has no span of its own."""
     by_id = {v.revision_id: v for v in placed}
+    # (A version read later with no day at all says nothing about when it held, so it takes no earlier return away.)
     # Read in the order the texts were seen, so each return costs one search and not a walk over every version.
     seen = sorted(placed, key=lambda v: v.observed_at or datetime.min)
     moments = [v.observed_at or datetime.min for v in seen]
     newest_before = list(accumulate((v.sort_day or "" for v in seen), max))
-    oldest_after = list(accumulate((v.sort_day or "" for v in reversed(seen)), min))[::-1]
+    oldest_after = list(accumulate((v.sort_day or "9999" for v in reversed(seen)), min))[::-1]
     out = []
     for ret in returns:
         version, seen_at = by_id.get(ret.revision_id), ret.observed_at
@@ -124,7 +126,7 @@ def _returned_spans(placed: list[VersionRow], returns) -> list[VersionRow]:
         day = max(shown, newest_before[read_later - 1]) if read_later else shown
         if read_later < len(seen) and oldest_after[read_later] <= day:
             continue
-        out.append(VersionRow(revision_id=version.revision_id, lane_key=version.lane_key, valid_from=shown, sort_day=day,
+        out.append(VersionRow(revision_id=version.revision_id, lane_key=version.lane_key, valid_from=day, sort_day=day,
                               partial=False, dating="observed", observed_at=seen_at, returned=True))
     return out
 
