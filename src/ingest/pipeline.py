@@ -27,7 +27,13 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from src.database.models import Article, FeedFetchState, Source
-from src.ingest.dedup_front import answered_today, mark_stored, note_answered, seen_canonical_url, seen_content_hash
+from src.ingest.dedup_front import (
+    answered_today,
+    mark_stored,
+    note_answered,
+    seen_canonical_url,
+    seen_content_hash,
+)
 from src.monitoring.secret_scrub import log_failure, record_text
 
 if TYPE_CHECKING:

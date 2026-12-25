@@ -70,7 +70,7 @@ def test_a_line_cut_short_costs_one_host(large):
         out.write('{"https://cut.example": {"kind": "par')
     _add(large, "https://b.example")
     loaded = _loaded(large)
-    assert "https://a.example" in loaded and "https://b.example" in loaded and "https://cut.example" not in loaded
+    assert set(loaded) - {f"https://h{n}.example" for n in range(100)} == {"https://a.example", "https://b.example"}
 
 
 def test_ended_between_the_two_files_nothing_is_lost(large):
@@ -91,12 +91,12 @@ def test_an_answer_from_before_the_clock_was_set_back_loses_to_a_newer_one(large
         large.write_text(json.dumps({**json.loads(large.read_text(encoding="utf-8")), **ahead}), encoding="utf-8")
     else:
         ingest._robots_added(large).write_text(json.dumps(ahead) + "\n", encoding="utf-8")
-    assert "https://a.example" not in _loaded(large), "its age is not known, so the host is asked again"
+    assert _loaded(large).get("https://a.example") is None, "its age is not known, so the host is asked again"
     _add(large, "https://a.example")
     assert not _loaded(large)["https://a.example"][0].can_fetch("x", "https://a.example/new")
 
 
-@pytest.mark.parametrize("bad", [None, 5, [1], {"body": 7}])
+@pytest.mark.parametrize("bad", [None, 5, [1], {"body": 7, "fetched_at": 1.0}, {"kind": "allow_all"}])
 def test_a_damaged_entry_costs_only_itself(tmp_path, bad):
     path = tmp_path / "robots_cache.json"
     path.write_text(json.dumps({"https://bad.example": bad, "https://b.example": _entry()}), encoding="utf-8")

@@ -787,8 +787,9 @@ def _size_of(path: Path) -> int:
 
 
 def _dated_after(entry: Any, latest: float) -> bool:
+    """Whether a kept entry says it was read after ``latest``, or does not say when."""
     at = entry.get("fetched_at") if isinstance(entry, dict) else None
-    return isinstance(at, (int, float)) and at > latest
+    return not isinstance(at, (int, float)) or at > latest
 
 
 def _robots_sidecar(path: Path) -> dict:
