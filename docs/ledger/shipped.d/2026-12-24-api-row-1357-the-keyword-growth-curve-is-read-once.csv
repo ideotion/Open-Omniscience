@@ -1,2 +1,2 @@
 date,area,item,status,refs,key_paths,summary
-2026-12-24,api,row 1357 the keyword-growth curve is read once and ends by itself,shipped,PR pending,src/api/diagnostics/corpus.py,"The Diagnostics curve is a scan of every mention with no limit. Two presses now share one read, which ends at 300 s; the bundle keeps its own limit and is never refused as busy."
+2026-12-24,api,row 1357 the keyword-growth curve is read once and ends by itself,shipped,PR #2815,src/api/diagnostics/corpus.py,"The Diagnostics curve is a scan of every mention with no limit. Two presses now share one read, which ends at 300 s; the bundle keeps its own limit and is never refused as busy."
