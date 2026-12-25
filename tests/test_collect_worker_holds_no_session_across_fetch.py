@@ -293,7 +293,7 @@ class _RecordingFetcher:
             self._on_fetch()
         return f"body:{url}"
 
-    def declared_sitemaps(self, url):
+    def declared_sitemaps(self, url, *, redirect_scope=None):
         self.calls.append(f"sitemaps:{url}")
         return []
 

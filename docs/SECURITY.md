@@ -40,7 +40,7 @@ Open Omniscience targets a **single local user** on a **Qubes OS Debian AppVM**:
 
   **One consent, many hosts.** Every offline→online transition passes the ONE consent
   gate (`ensureOnline`, UI invariant #14): the consent popup or, on the first-launch guide's
-  last step, the same disclosure shown in the guide. It lists exactly the hosts below, per lane, so that single decision is an informed one. Every row is gated by the airplane
+  last step, the same disclosure shown in the guide. It lists exactly the hosts below, per lane, and says that a site's robots.txt may be served from another host, so that single decision is an informed one. Every row is gated by the airplane
   kill switch, which is enforced **process-wide at the socket level** — not only inside the
   fetcher — so a row that bypasses `EthicalFetcher` still cannot open a socket while
   offline.
@@ -559,7 +559,10 @@ Open Omniscience targets a **single local user** on a **Qubes OS Debian AppVM**:
   left idle. Only those pools are closed: any other client's pooled connection (a plain `requests`
   session, say `src/monitoring/preflight.py`'s) stays open, and the `putrequest` refusal is the
   barrier that keeps it from sending. A request
-  whose first line was already accepted when the Stop landed finishes, as the Stop has always meant.
+  whose first line was already accepted when the Stop landed is not taken back, but the ethical fetcher stops reading its answer:
+  the body of a page, feed or robots.txt is cut off within about a quarter of a second (a proxy reached over TLS excepted,
+  below; on Windows a host that has gone silent, whose read ends at the request's timeout).
+  Other clients' answers finish, as the Stop has always meant.
   **Residual, checked against the 16 socket-capable libraries the socket-importer ratchet
   (`tests/test_network_consent.py`) tracks:** this point sees only what is written through
   `http.client`. `requests`, `urllib3`, `urllib.request` (and so the OpenTimestamps calendar client,
@@ -751,10 +754,19 @@ down is a RECORD of that date and carries its own disposition table.)*
   the cap (so a gzip bomb never materialises). A robots.txt is read up to 1 MiB, inflated, and for at most 60 seconds
   once the host has answered; one past either, damaged, cut short, holding what no text file holds, or with more rules than the app applies is
   not used in part: nothing on that host is fetched until it is asked again, with the ordinary back-off. An address of more
-  than 8,192 characters, written out in full, is not checked against the rules, and not fetched. The time a host
+  than 8,192 characters, written out in full, is not checked against the rules, and not fetched. A site's robots.txt may be
+  served from another host: at most five redirects are followed, each through the proxy the app is set to use and under the
+  same offline and address checks as any request, so never to a private or local address, and each host they lead to sees a
+  request. Two more kinds are not followed, and the host they name is asked nothing. One goes from https down to http, for
+  any fetch: the site's robots.txt then counts as unreachable, and is asked again after the ordinary back-off. The other
+  leaves the site, where the fetch is kept to it (a crawl kept to its site, a sitemap search, the home page read for feed
+  links when a source is judged, a check held to named hosts): nothing is fetched, and the refusal is not kept as the
+  site's answer for other fetches; only where it led is remembered, for fetches kept to a site: for an
+  hour, or as long as an answer for the site is kept. A page or a feed is read for at most ten request timeouts in all, two minutes at
+  least (`OO_FETCH_BODY_DEADLINE`), however slowly it is sent; one compressed more than once is not read. The time a host
   takes over its response headers is bounded per read by the request timeout, not as a whole; so is the whole answer through a
   proxy that is itself reached over TLS. On Windows a host that goes silent during its answer can add one such timeout (30
-  seconds by default) to the 60 seconds, and to a Stop. SSRF is checked twice: the target is resolved
+  seconds by default) to these time limits, and to a Stop. SSRF is checked twice: the target is resolved
   and validated before the fetch, and — since 2026-09-07 — every address the request actually
   resolves or connects to is validated as it happens, closing the DNS-rebinding window
   between the two (`src/ingest/ssrf_guard.py`). In protected mode the proxy resolves the name,

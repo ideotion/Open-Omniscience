@@ -84,7 +84,7 @@ _ALLOWED: dict[str, tuple[int, str]] = {
     "src/events/feeds.py": (4, "Plan J"),  # the third and fourth: R397 (b) moves a damaged store to .damaged (where a drive has no hard links) and gives back a file that replaced it
     "src/geo/osm_downloads.py": (1, "OSM"),
     "src/hazards/store.py": (1, "Plan J"),
-    "src/ingest/__init__.py": (3, "export"),  # the third: R621's load-time scrub of a credentialed key, the same two files and in-process locks as the two writers, so it converts with them
+    "src/ingest/__init__.py": (4, "export"),  # two writers; R621's load-time scrub of a credentialed key and row 1457's added lines, the same files and in-process locks as the writers, so they convert with them
     "src/ingest/archive_backfill.py": (2, "export"),
     "src/ingest/import_job.py": (1, "export"),
     "src/jobs/progress_state.py": (2, "Q"),

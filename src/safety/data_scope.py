@@ -45,7 +45,7 @@ APP_FILES: frozenset[str] = frozenset({
     "legal_consent.json", "memory_stop.json", "narration_progress_state.json", "native_inflight.bin",
     "newsletter_import.json", "ollama_install_interrupted", "oo-export-request.json", "oo-folder-backup.json", "pass_journal.jsonl",
     "perception_extract_progress_state.json", "quarantine_job.json", "reindex_backlog.json", "reindex_job.json",
-    "robots_cache.json", "rollup_build.json", "rollup_stopped.json", "runs.jsonl", "safety_settings.json",
+    "robots_cache.json", "robots_cache.log", "rollup_build.json", "rollup_stopped.json", "runs.jsonl", "safety_settings.json",
     "scheduler_runs.jsonl", "scheduler_settings.json", "search_reindex_job.json", "search_reindex_report.json",
     "search_timing.jsonl", "search_timing_browse.jsonl", "session_history.jsonl", "session_hwm.json",
     "session_liveness.json", "session_pressure.json", "session_pressure_light.json", "session_state.json",

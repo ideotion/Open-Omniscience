@@ -192,9 +192,9 @@ def _spy_robots_checks(f) -> list[tuple[str, bool]]:
     calls: list[tuple[str, bool]] = []
     real = f._enforce_robots
 
-    def spy(url, host_key, parsed, *, hop=False):
+    def spy(url, host_key, parsed, *, hop=False, scope=None):
         calls.append((url, hop))
-        return real(url, host_key, parsed, hop=hop)
+        return real(url, host_key, parsed, hop=hop, scope=scope)
 
     f._enforce_robots = spy  # type: ignore[method-assign]
     return calls
@@ -1180,10 +1180,10 @@ def test_a_same_host_hop_to_an_empty_path_and_a_query_is_checked_as_the_root(tmp
 def _hop_robots_raises_value_error(f):
     real = f._enforce_robots
 
-    def check(url, host_key, parsed, *, hop=False):
+    def check(url, host_key, parsed, *, hop=False, scope=None):
         if hop:
             raise ValueError("planted inside the hop's robots check")
-        return real(url, host_key, parsed, hop=hop)
+        return real(url, host_key, parsed, hop=hop, scope=scope)
 
     f._enforce_robots = check  # type: ignore[method-assign]
 

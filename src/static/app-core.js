@@ -2084,6 +2084,8 @@
           out.push(by.unknown.map(line).join(""));
         }
         out.push(`<div class="hint" style="margin-top:6px">` + esc(_transportHint(kind, unreadable)) + `</div>`);
+        // Row 1522: a host no lane above can name in advance.
+        out.push(`<div class="hint">` + esc(t("A site may keep its robots.txt on another host: that host then gets a request too.")) + `</div>`);
         return out.join("");
       });
       // No marking call is needed: app-boot.js's MutationObserver adds

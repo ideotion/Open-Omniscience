@@ -50,6 +50,7 @@ from sqlalchemy.orm import Session
 from src.ingest import flush_stats
 from src.ingest.fetch_verdict import address_secrets, failure_url
 from src.monitoring.secret_scrub import log_failure
+from src.utils.url_utils import canonicalize_url
 from src.utils.url_utils import fetched_host as _fetched_host_of
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
@@ -298,7 +299,7 @@ class ArticleBatch:
 
     def _flush_batched(self, entries: list[_StagedArticle]) -> None:
         from src.database.models import Article
-        from src.ingest.dedup_front import mark_stored
+        from src.ingest.dedup_front import mark_stored, note_answered
         from src.ingest.pipeline import _CustodyBatch, _exists, _maybe_record_custody
 
         # Row 446: the flush's phases for the pass's ``collector_flush`` block (src/ingest/flush_stats.py). Clock reads only.
@@ -369,6 +370,7 @@ class ArticleBatch:
                 # front so a near-future re-check of the same content (the
                 # field-measured re-served-feed-item case) skips the DB entirely.
                 mark_stored(canonical_url=e.canonical_url, content_hash=e.content_hash)
+                note_answered(canonicalize_url(e.requested_url), e.canonical_url)
         if to_store:
             phases["after_commit"] = clock() - end
             flush_stats.record(phases, articles=len(to_store), hold_s=hold_s)
@@ -542,7 +544,7 @@ class ArticleBatch:
         an exhausted lock is logged + counted, never raised — no batch-mate is
         ever dropped because a sibling collided)."""
         from src.database.write import run_write_with_retry
-        from src.ingest.dedup_front import mark_stored
+        from src.ingest.dedup_front import mark_stored, note_answered
         from src.ingest.pipeline import (
             _exists,
             _maybe_index_keywords,
@@ -580,6 +582,7 @@ class ArticleBatch:
         _maybe_record_custody(article)
         # C12: populate the dedup front now the redo commit is CONFIRMED.
         mark_stored(canonical_url=staged.canonical_url, content_hash=staged.content_hash)
+        note_answered(canonicalize_url(staged.requested_url), staged.canonical_url)
         _maybe_index_keywords(self._session, article, self._source)
         self._store_links_committed(article.id, staged.links)
 

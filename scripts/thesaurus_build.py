@@ -281,31 +281,9 @@ def check_fetch_url(url: str, hosts: tuple[str, ...]) -> None:
 def _robots_fetcher(hosts: tuple[str, ...]) -> Any:
     """The app's ethical fetcher (its robots cache, user agent, transport and kill switch), held to ``hosts``: every
     request it makes for robots.txt, and every redirect hop of that read, is checked as a whole URL first."""
-    from src.ingest import BlockedTarget, EthicalFetcher
-    from src.safety.fetcher import RedirectRefused, make_fetcher, refuse_unlisted_host
+    from src.safety.fetcher import _host_held_fetcher
 
-    fetcher = make_fetcher()
-    real_get = fetcher.session.get
-
-    def _get(u: str, *a: Any, **kw: Any) -> Any:
-        try:
-            refuse_unlisted_host(u, hosts)
-        except RedirectRefused as exc:
-            raise BlockedTarget(f"refused: {exc}") from None
-        kw["allow_redirects"] = False  # hops are walked one judged hop at a time by the fetcher, never by the library
-        return real_get(u, *a, **kw)
-
-    fetcher.session.get = _get
-    real_guard = fetcher._guard_target
-
-    def _guard(host: str) -> None:
-        if host not in hosts:
-            raise BlockedTarget(f"refused: {host!r} is not one of {', '.join(hosts)}")
-        real_guard(host)
-
-    fetcher._guard_target = _guard
-    assert isinstance(fetcher, EthicalFetcher)
-    return fetcher
+    return _host_held_fetcher(hosts)
 
 
 def check_robots(url: str, hosts: tuple[str, ...], fetcher: Any = None) -> None:
