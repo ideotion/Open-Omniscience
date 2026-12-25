@@ -9819,7 +9819,7 @@
   "{shown} of {n} shown, the ones being tracked first.": "{shown} de {n} exibidas, as acompanhadas primeiro.",
   "{shown} of {total} addresses shown.": "{shown} de {total} endereços mostrados.",
   "{shown} of {total} offers are listed.": "{shown} de {total} ofertas estão listadas.",
-  "{shown} of {total} shown.": "{shown} de {total} mostrados.",
+  "{shown} of {total} shown.": "Exibindo {shown} de {total}.",
   "{shown} shown of {n} candidates": "{shown} de {n} candidatos mostrados",
   "{size} RAM detected": "{size} de RAM detetados",
   "{size} available": "{size} disponíveis",
