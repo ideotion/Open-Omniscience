@@ -501,7 +501,7 @@ Open Omniscience targets a **single local user** on a **Qubes OS Debian AppVM**:
   0.2.0 to 0.5.0 the main library too (the custody log since 0.2.0, the others since they exist, 0.4.0 or later). Until it is fixed: finish encrypting
   before relying on the panic erase, and treat the content of an unencrypted library erased this way as recoverable from that disk unless
   full-disk encryption was on.
-- **Limit of the panic erase of an encrypted library (row 1579).** The erase overwrites the first page of each encrypted database, which
+- **Limit of the panic erase of an encrypted library (row 1579; 0.2.0 to 0.7.1, the older versions from reading their code).** The erase overwrites the first page of each encrypted database, which
   holds the salt its key is made with, and its log, and deletes the files; the other pages are not overwritten. In ordinary use the database's log is emptied at
   checkpoints and deleted when the library is closed, without being overwritten, and its freed blocks can hold earlier copies of the first page. Someone who has the disk and the
   passphrase can use such a copy to read the pages that are still there. Measured on Linux, ext4, a 40 MB made-up library, straight after the
@@ -1313,7 +1313,8 @@ imply a protection we cannot deliver.
   links) for it remain; once it is overwritten in full or in part the result says those names now lead to the overwritten
   content, so a copy kept under another name is no longer usable; after a partial overwrite, that parts of the old
   content may still be readable through them. The crypto-erase guarantee (`_LIMIT_NOTE`, the page's "permanently
-  unrecoverable") is said only when the main database is positively known to be encrypted; a plaintext one fails closed to
+  unrecoverable") is said only when the main database is positively known to be encrypted (too strong against someone who also
+  has the passphrase: row 1579); a plaintext one fails closed to
   "not encrypted, old pages may remain on the disk, full-disk encryption is the remedy", one whose state could not be read to
   "could not be confirmed as encrypted", on the CLI, the HTTP answer, the page and the free-space overwrite after it.
   **Encrypted only on positive evidence (R819/R820, row 396).** A header that is not SQLite's is never by itself evidence
