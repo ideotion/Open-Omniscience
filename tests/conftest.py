@@ -1439,6 +1439,8 @@ def _panic_rescrub_drained():
 
     if crypto_erase.held_count():
         crypto_erase.rescrub_held(close=True)
+    for generation in list(crypto_erase._LINKED_HELD):  # row 1613: those behind a ``corpus`` link are kept apart
+        crypto_erase.rescrub_linked(generation, close=True)
 
 
 @pytest.fixture

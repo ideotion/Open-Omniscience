@@ -12,6 +12,8 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -19,6 +21,7 @@ import pytest
 from src.database import at_rest_state
 from src.database.connect import have_driver
 from src.safety import crypto_erase
+from tests.os_scope import scope_os_path
 from tests.test_erase_copies_r823 import _encrypted, _Kept, _plaintext, _segment_entry
 from tests.test_erase_hard_links_r839 import _run_watcher
 
@@ -183,16 +186,16 @@ def test_a_name_a_handle_kept_goes_once_it_is_closed(base, tmp_path, monkeypatch
     real = crypto_erase._unlink_same
     monkeypatch.setattr(crypto_erase, "_unlink_same", lambda p, ident, dfd=None: p not in held and real(p, ident, dfd))
     seen: dict = {}
-    retry = crypto_erase._retry_linked
+    retry = crypto_erase.rescrub_linked
 
-    def closed(generation):
+    def closed(generation, **kw):
         seen["names"] = sorted(p.name for p in away.iterdir())
         os.rename(away / "seg-1.db-wal", tmp_path / "gone.wal")
         (away / "seg-1.db-wal").write_bytes(b"another file")
         held.clear()
-        retry(generation)
+        retry(generation, **kw)
 
-    monkeypatch.setattr(crypto_erase, "_retry_linked", closed)
+    monkeypatch.setattr(crypto_erase, "rescrub_linked", closed)
     _erase(base)
     assert seen["names"] == ["seg-1.db", "seg-1.db-wal"]
     assert [p.name for p in away.iterdir()] == ["seg-1.db-wal"]
@@ -223,3 +226,187 @@ def test_the_uninstall_s_watcher_never_calls_a_junction_clean(base, tmp_path):
     said = _run_watcher(tmp_path, base)
     assert (away / "seg-1.db").read_bytes() == before
     assert "INCOMPLETE" in said or "KEPT" in said, said
+
+
+# --- Row 1613: the drive behind the link does not answer --------------------------------------------------------------------------
+
+
+@pytest.fixture
+def stuck(monkeypatch: pytest.MonkeyPatch):
+    """A drive that does not answer, until ``release``; the waits made short."""
+    release = threading.Event()
+    monkeypatch.setattr(crypto_erase, "_BEHIND_ANSWER_S", 2.0)
+    monkeypatch.setattr(crypto_erase, "_BEHIND_STALL_S", 2.0)
+    yield release
+    release.set()
+    _helpers_end()
+
+
+def _helpers_end() -> None:
+    for t in threading.enumerate():
+        if t.name == "erase-behind-link":
+            t.join(20)
+            assert not t.is_alive()
+
+
+def _key_file(base: Path) -> Path:
+    (base / "keys").mkdir()
+    key = base / "keys" / "custody_ed25519.pem"
+    key.write_bytes(b"k" * 100)
+    return key
+
+
+def _not_reached(report: dict, base: Path, key: Path) -> None:
+    assert not key.exists() and not (base / "open_omniscience.db").exists()
+    assert report["corpus_segments"]["corpus"] == "not_overwritten"
+    assert str(base / "corpus") in report["overwrite_failures"]
+    _never_clean(report, base)
+
+
+def test_the_look_behind_the_link_comes_after_the_keys(base, tmp_path, monkeypatch):
+    _behind(base, tmp_path)
+    key = _key_file(base)
+    real, seen = crypto_erase._corpus_behind_link, []
+
+    def _look(*a):
+        seen.append((key.exists(), (base / "open_omniscience.db").exists()))
+        return real(*a)
+
+    monkeypatch.setattr(crypto_erase, "_corpus_behind_link", _look)
+    report = _erase(base)
+    assert seen == [(False, False)]
+    assert report["corpus_segments"]["destroyed"] == 1
+
+
+def test_a_link_into_the_data_folder_itself_is_followed_as_any_other(base, tmp_path):
+    """The erase has latched that folder: the helper's writes are the erase's own."""
+    away = _behind(base, tmp_path)
+    (base / "corpus").unlink() if (base / "corpus").is_symlink() else os.rmdir(base / "corpus")
+    inside = base / "parts"
+    os.rename(away, inside)
+    _link(base / "corpus", inside)
+    kept = _Kept(inside / "seg-1.db") if os.name == "posix" else None
+    report = _erase(base)
+    assert (report["corpus_segments"]["destroyed"], report["corpus_segments"]["left"]) == (1, 0)
+    assert kept is None or kept.read()[:4096] != kept.before[:4096]
+
+
+def test_a_drive_that_never_answers_does_not_hold_the_erase(base, tmp_path, monkeypatch, stuck):
+    away = _behind(base, tmp_path)
+    before = (away / "seg-1.db").read_bytes()
+    key = _key_file(base)
+    real = os.path.realpath
+    scope_os_path(monkeypatch, crypto_erase, realpath=lambda p, **kw: (stuck.wait(60) if kw.get("strict") else None, real(p, **kw))[1])
+    started = time.monotonic()
+    report = _erase(base)
+    assert time.monotonic() - started < 30
+    _not_reached(report, base, key)
+    stuck.set()  # the drive answers after all: the helper does nothing more
+    _helpers_end()
+    assert (away / "seg-1.db").read_bytes() == before
+
+
+def test_a_drive_that_stops_at_a_part_is_given_up_and_its_part_never_written_later(base, tmp_path, monkeypatch, stuck):
+    away = _behind(base, tmp_path)
+    before = (away / "seg-1.db").read_bytes()
+    key = _key_file(base)
+    real = crypto_erase._named_by_record
+
+    def _slow(fd, ident, raws, name):
+        if name.endswith("seg-1"):
+            stuck.wait(60)
+        return real(fd, ident, raws, name)
+
+    monkeypatch.setattr(crypto_erase, "_named_by_record", _slow)
+    _not_reached(_erase(base), base, key)
+    stuck.set()
+    _helpers_end()
+    assert (away / "seg-1.db").read_bytes() == before
+    assert not any(crypto_erase._LINKED_HELD.values())
+
+
+def test_a_drive_that_stops_during_the_last_rewrite_is_not_asked_again(base, tmp_path, monkeypatch, stuck):
+    away = _behind(base, tmp_path)
+    old = away / f"seg-1.db.old-{_HEX}"
+    _plaintext(old)
+    key = _key_file(base)
+    real, held_at_the_stop = crypto_erase._corpus_settle, []
+
+    def _settle(sweep, raws):
+        held_at_the_stop.extend(f["fd"] for f in sweep["files"])
+        stuck.wait(60)
+        return real(sweep, raws)
+
+    monkeypatch.setattr(crypto_erase, "_corpus_settle", _settle)
+    report = _erase(base)
+    _not_reached(report, base, key)
+    assert held_at_the_stop
+    left = {fd for kept in (crypto_erase._HELD, crypto_erase._LINKED_HELD) for entries in kept.values() for fd, _kind, _cap in entries}
+    assert not left & set(held_at_the_stop)  # the late pass asks about none of them
+    stuck.set()
+    _helpers_end()
+    assert old.exists() and b"plaintext-row" in old.read_bytes()  # its first page went; the rest is not written later
+
+
+def test_a_drive_that_stops_after_the_last_rewrite_does_not_hold_the_report(base, tmp_path, monkeypatch, stuck):
+    """The kept descriptors there are in no pass over the others, and the pass over them is given up like the first look."""
+    _behind(base, tmp_path)
+    key = _key_file(base)
+    real, settled, asked = crypto_erase._corpus_settle, [], []
+    page = crypto_erase._linked_first_page
+
+    def _settle(sweep, raws):
+        real(sweep, raws)
+        settled.extend(f["fd"] for f in sweep["files"])
+        assert not {e[0] for entries in crypto_erase._HELD.values() for e in entries} & set(settled)
+
+    def _page(fd, size, **kw):
+        if fd in settled:
+            asked.append(fd)
+            stuck.wait(60)
+        return page(fd, size, **kw)
+
+    monkeypatch.setattr(crypto_erase, "_corpus_settle", _settle)
+    monkeypatch.setattr(crypto_erase, "_linked_first_page", _page)
+    started = time.monotonic()
+    report = _erase(base)
+    assert time.monotonic() - started < 30 and not key.exists()
+    assert report["corpus_segments"]["destroyed"] == 1 and settled and (asked or os.name != "posix")
+    _never_clean(report, base)
+
+
+def test_a_helper_that_wakes_up_removes_no_name(base, tmp_path, monkeypatch, stuck):
+    away = _behind(base, tmp_path)
+    (away / "seg-1.db-wal").write_bytes(b"w" * 9000)
+    key = _key_file(base)
+    real = crypto_erase._retry_ident
+
+    def _slow(path):
+        if path.name == "seg-1.db-wal":
+            stuck.wait(60)
+        return real(path)
+
+    monkeypatch.setattr(crypto_erase, "_retry_ident", _slow)
+    _not_reached(_erase(base), base, key)
+    stuck.set()
+    _helpers_end()
+    assert (away / "seg-1.db-wal").exists() and (away / "seg-1.db").exists()
+
+
+def test_a_slow_drive_that_gets_on_is_not_cut(stuck):
+    def _slow() -> str:
+        for _ in range(25):
+            crypto_erase._moving()
+            time.sleep(0.1)
+        return "done"
+
+    assert crypto_erase._behind_link(_slow) == (True, "done")
+    assert crypto_erase._behind_link(lambda: stuck.wait(60)) == (False, None)
+    assert crypto_erase._moving() is False  # outside a helper it says nothing
+
+
+def test_a_failure_behind_the_link_is_not_reached_and_never_raised():
+    def _fails() -> None:
+        raise ValueError("x")
+
+    assert crypto_erase._behind_link(_fails) == (False, None)
