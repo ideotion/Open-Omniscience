@@ -13,16 +13,19 @@ import shutil
 import subprocess
 import uuid
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
+from src.api import insights
 from src.api.ai import AiExtractRequest, AiPromptRunRequest, _resolve_work
-from src.api.llm import BulkLLMRequest, prepare_bulk_run
+from src.api.llm import BulkLLMRequest, get_llm_client, prepare_bulk_run
 from src.api.main import app
 from src.api.run_selection import check_run_scope, scoped_search
-from src.database.models import AiCustomPrompt, Article
+from src.database.models import AiCustomPrompt, Article, DerivedMeta
+from src.database.segment_delete import INTENT_PREFIX
 from src.database.session import SessionLocal, session_scope
 from src.monitoring import tasks
 from tests.test_export_filters_row1223 import _listed, _seed
@@ -48,7 +51,7 @@ def _taken(body: dict) -> list[set[int]]:
             check_run_scope(req)
             out.append({w.article_id for w in _resolve_work(
                 db, article_ids=req.article_ids, query=req.query, source=req.source, language=req.language,
-                start_date=req.start_date, end_date=req.end_date, cap=None, search=scoped_search(req))})
+                start_date=req.start_date, end_date=req.end_date, cap=None, search=scoped_search(req) if req.scope is not None else None)})
     return out
 
 
@@ -120,6 +123,47 @@ def _a_prompt() -> int:
         s.add(p)
         s.flush()
         return p.id
+
+
+@pytest.mark.parametrize("custom", [False, True])
+def test_the_extractor_routes_hand_the_scope_on(monkeypatch, custom):
+    marker = "run" + uuid.uuid4().hex[:10]
+    _seed(marker)
+    query, asked = f"harbour AND {marker}", []
+
+    class _Model:
+        def generate(self, prompt, **kw):
+            asked.append(prompt)
+            return SimpleNamespace(text="harbour", model="m")
+
+    app.dependency_overrides[get_llm_client] = _Model
+    path = f"/api/ai/prompts/{_a_prompt()}/run" if custom else "/api/ai/keywords/extract"
+    try:
+        with TestClient(app) as client:
+            shown = _listed(client, {"query": query, "language": "fr"})
+            r = client.post(path, json={"query": query, "model": "m", "scope": {"expand": False, "filters": {"language": "fr"}}})
+    finally:
+        app.dependency_overrides.pop(get_llm_client, None)
+    assert r.status_code == 200, r.text
+    lines = [json.loads(x) for x in r.text.splitlines() if x.strip()]
+    assert lines[-1]["event"] == "done" and lines[-1]["total"] == len(shown) and 0 < len(shown) < 16
+    assert {x["article_id"] for x in lines if "article_id" in x} == shown
+
+
+def test_a_source_being_deleted_is_left_out_of_a_named_set():
+    ids = _seed("run" + uuid.uuid4().hex[:10])["ids"]
+    with session_scope() as s:
+        sid = s.get(Article, ids[0]).source_id
+        gone = {i for i in ids if s.get(Article, i).source_id == sid}
+        s.add(DerivedMeta(key=INTENT_PREFIX + str(sid), value=json.dumps({"v": 2, "source": sid, "segments": [], "shifts": {}})))
+    try:
+        assert gone and gone < set(ids)
+        for got in _taken({"article_ids": ids}):
+            assert got == set(ids) - gone
+    finally:
+        with session_scope() as s:
+            s.query(DerivedMeta).filter(DerivedMeta.key == INTENT_PREFIX + str(sid)).delete()
+        insights._read_cache.clear()
 
 
 def test_a_waiting_run_keeps_the_near_distance_it_was_asked_with(monkeypatch):

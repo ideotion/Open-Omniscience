@@ -1921,7 +1921,7 @@
         if (selLang) ids = await _anFacetDrillIds(ids, "language", selLang);
         _anIds = ids;
         const tb = _anTabs.find(x => x.id === _anActiveId);
-        if (tb) { tb.ids = ids.slice(); tb.kind = "ids"; _anRenderStrip(); _anSaveTabs(); }
+        if (tb) { tb.ids = ids.slice(); tb.idsOf = 0; tb.kind = "ids"; _anRenderStrip(); _anSaveTabs(); }
         const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
         const fs = _anFilterSummary();
         // Row 361: the note follows a language switch (ooLiveHtml); the filter values are data.

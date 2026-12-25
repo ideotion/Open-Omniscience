@@ -29,6 +29,7 @@ from sqlalchemy.orm import Session
 
 from src.ai_layer import store as ai_store
 from src.ai_layer.jobs import ArticleWork, extract_for_articles
+from src.analytics.quarantine_scope import deleting_ids_select
 from src.api.detached_stream import detached
 from src.api.llm import _label_model, active_model, get_llm_client
 from src.api.reporting import SearchReading
@@ -85,7 +86,8 @@ def _resolve_work(
                 ids.append(v)
         if cap is not None:
             ids = ids[:cap]
-        by_id = {a.id: a for a in db.query(Article).filter(Article.id.in_(ids)).filter(not_a_stand_in_article()).all()}
+        by_id = {a.id: a for a in db.query(Article).filter(Article.id.in_(ids)).filter(not_a_stand_in_article())
+                 .filter(Article.id.not_in(deleting_ids_select())).all()}  # R856 (4): never of a source being deleted
         articles = [by_id[i] for i in ids if i in by_id]
     elif search is not None or any([query, source, language, start_date, end_date]):
         from src.api.selection_cut import resolve_search

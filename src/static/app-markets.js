@@ -1968,6 +1968,12 @@
       el._ooChartRO = ro;
     }
 
+    // The value an indexed series calls 100: its first visible one that is not zero. A partly counted week (row 1475) is a
+    // poor 100, every whole week after it would read as a rise, so it is taken only when there is no other.
+    function _indexBase(vis) {
+      const first = vis.find((p) => p.v !== 0 && !p.part) || vis.find((p) => p.v !== 0);
+      return first ? first.v : 1;
+    }
     function ooChart(el, seriesList, opts = {}) {
       const t9 = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((x) => x);
       el.innerHTML = "";
@@ -2207,8 +2213,7 @@
         if (emptyState) { emptyState = false; readout.textContent = hintNow(); }
         if (opts.indexed) for (const s of all) {        // rebase each series to 100 at its first visible value
           const vis = s.pts.filter(p => p.t >= t0 && p.t <= t1);
-          const fnz = vis.find(p => p.v !== 0);
-          s._base = fnz ? fnz.v : (vis.length ? (vis[0].v || 1) : 1);
+          s._base = _indexBase(vis);
         }
         const vs = visible();
         drawLegend();

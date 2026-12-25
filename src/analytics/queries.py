@@ -21,6 +21,7 @@ import logging
 import math
 import os
 import time
+from calendar import monthrange
 from collections import Counter
 from collections.abc import Callable, Iterable, Sequence
 from datetime import date, timedelta
@@ -1007,11 +1008,10 @@ def _bucket_span(d: date, bucket: str) -> tuple[date, date]:
         return d, d
     if bucket == "month":
         first = d.replace(day=1)
-        nxt = (first.replace(year=first.year + 1, month=1) if first.month == 12
-               else first.replace(month=first.month + 1))
-        return first, nxt - timedelta(days=1)
+        return first, d.replace(day=monthrange(d.year, d.month)[1])
     monday = d - timedelta(days=d.weekday())        # ISO week, Monday-based
-    return monday, monday + timedelta(days=6)
+    # The last week of the year 9999 ends past the last date there is.
+    return monday, monday + min(timedelta(days=6), date.max - monday)
 
 
 #: Row 1475: past this many articles, a keyword's own rows are read and tested against the set; under it the planner may look
@@ -1224,18 +1224,16 @@ def trend(
     return single
 
 
-def part_counted_buckets(points: list[dict], *, bucket: str, today: Iterable[date], start: date | None = None,
-                         end: date | None = None) -> list[str]:
+def part_counted_buckets(points: list[dict], *, bucket: str, today: Iterable[date], starts: Iterable[date] = (),
+                         ends: Iterable[date] = ()) -> list[str]:
     """Row 1475: the drawn weeks or months only part of which is counted: the one ``today`` falls in (the reader's day
     and the UTC day, which are not always the same), and those a chosen
-    range (``start``/``end``, inclusive) cuts. A lower figure there is not a fall. A day is its own whole bucket."""
+    range (``starts``/``ends``, inclusive: the publication range's and the collection range's) cuts. A lower figure there is not a fall. A day is its own whole bucket."""
     if bucket == "day":
         return []
     cut = {_bucket_key(d, bucket) for d in today}
-    if start is not None and start > _bucket_span(start, bucket)[0]:
-        cut.add(_bucket_key(start, bucket))
-    if end is not None and end < _bucket_span(end, bucket)[1]:
-        cut.add(_bucket_key(end, bucket))
+    cut |= {_bucket_key(d, bucket) for d in starts if d > _bucket_span(d, bucket)[0]}
+    cut |= {_bucket_key(d, bucket) for d in ends if d < _bucket_span(d, bucket)[1]}
     return [p["date"] for p in points if p["date"] in cut]
 
 

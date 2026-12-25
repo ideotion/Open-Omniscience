@@ -93,6 +93,70 @@ def test_the_chosen_dates_bound_the_chart_and_a_cut_week_is_named(store):
     assert out["part_counted"] == ["2025-W02"]  # 9 February is a Sunday: that week is whole
 
 
+def test_a_week_cut_by_the_collection_dates_is_named_too(store):
+    c, ids = store
+    db = next(app.dependency_overrides[get_db]())
+    for i, day in zip(ids, _DATES, strict=True):
+        db.get(Article, i).created_at = datetime(day.year, day.month, day.day)
+    db.commit()
+    db.close()
+    out = _trend(c, query="harbour", collected_from="2025-01-08", collected_to="2025-03-05")
+    assert [p["date"] for p in out["points"]] == ["2025-W02", "2025-W06", "2025-W10"]
+    assert out["part_counted"] == ["2025-W02", "2025-W10"]
+    assert _trend(c, query="harbour", end_date="2025-03-05")["part_counted"] == ["2025-W10"]
+
+
+@pytest.mark.parametrize("bucket", ["week", "month", "day"])
+def test_the_last_dates_there_are_give_an_answer(store, bucket):
+    c, _ids = store
+    for params in ({"start_date": "9999-12-31"}, {"end_date": "9999-12-30"}, {"end_date": "9999-12-28"}, {"collected_from": "9999-12-31"}):
+        _trend(c, query="harbour", bucket=bucket, **params)
+    assert q._bucket_span(date(9999, 12, 30), "week") == (date(9999, 12, 27), date(9999, 12, 31))
+    assert q._bucket_span(date(9999, 12, 30), "month") == (date(9999, 12, 1), date(9999, 12, 31))
+    assert q._bucket_span(date(2024, 2, 10), "month") == (date(2024, 2, 1), date(2024, 2, 29))
+
+
+def test_the_utc_day_and_the_readers_day_both_run(monkeypatch, store):
+    """Just after midnight UTC on a Monday the reader may still be on the Sunday: both weeks are running."""
+    c, _ids = store
+
+    class _Day(date):
+        @classmethod
+        def today(cls):
+            return date(2025, 2, 9)
+
+    class _Now(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2025, 3, 5, tzinfo=tz)
+
+    monkeypatch.setattr(insights, "date", _Day)
+    monkeypatch.setattr(insights, "datetime", _Now)
+    assert _trend(c)["part_counted"] == ["2025-W06", "2025-W10"]
+
+
+def test_a_set_that_takes_too_long_to_list_is_the_library(store, monkeypatch):
+    from src.database.maintenance import StatementTimeout
+
+    def _slow(*_a, **_k):
+        raise StatementTimeout("too long")
+
+    c, _ids = store
+    monkeypatch.setattr(insights, "_memoised_resolution", _slow)
+    out = _trend(c, query="harbour")
+    assert out["scope"] == "library" and out["total"] == 10
+
+
+def test_the_undated_count_is_of_the_set_alone(store):
+    c, ids = store
+    db = next(app.dependency_overrides[get_db]())
+    for i in ids[:2]:
+        db.get(Article, i).published_at = None
+    db.commit()
+    db.close()
+    assert _trend(c)["undated"]["n"] == 2 and _trend(c, article_ids=f"{ids[0]},{ids[3]}")["undated"]["n"] == 1
+
+
 def test_an_exact_set_counts_only_its_articles(store):
     c, ids = store
     out = _trend(c, article_ids=f"{ids[0]},{ids[3]},{ids[3]},x")
@@ -167,6 +231,8 @@ def test_set_aside_articles_are_not_in_the_number(store):
     db.close()
     out = _trend(c, query="harbour", include_quarantined=True)
     assert (out["set_size"], out["articles"], out["total"]) == (3, 3, 1 + 2 + 3)
+    named = _trend(c, article_ids=f"{ids[0]},{ids[3]},987654")  # an id set too: neither the one set aside nor one there is not
+    assert (named["set_size"], named["articles"]) == (1, 1)
 
 
 def test_a_bad_date_or_id_is_refused_or_left_out(store):

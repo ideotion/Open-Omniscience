@@ -15,6 +15,7 @@ from __future__ import annotations
 import contextlib
 import copy
 import dataclasses
+import json
 import logging
 import os as _os
 import threading as _threading
@@ -25,12 +26,13 @@ from typing import Annotated, Any, cast
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from src.analytics import queries as q
 from src.analytics import readmodel as rm
 from src.analytics.convergence import find_convergences
-from src.analytics.quarantine_scope import split_not_screened, with_not_analysed
+from src.analytics.quarantine_scope import not_counted, split_not_screened, with_not_analysed
 from src.api import served_cache
 from src.api.heavy import HeavyBusy, flight_key, guarded_read, run_heavy
 from src.api.search_filters import AdvancedSearch, advanced_search_params
@@ -2990,7 +2992,14 @@ def _trend_set(
     most relevant articles alone would draw a rise or a fall nobody measured."""
     if article_ids:
         ids = {int(t) for t in article_ids.split(",") if t.strip().isdecimal() and len(t.strip()) < 20}
-        return ("set", sorted(ids)) if len(ids) <= _TREND_SET_MAX else ("library", None)
+        if len(ids) > _TREND_SET_MAX:
+            return "library", None
+        from src.database.models import Article
+
+        # Only the ones a chart counts, so the number the page gives is theirs.
+        named = func.json_each(json.dumps(sorted(ids))).table_valued("value")
+        return "set", sorted(i for (i,) in db.query(Article.id).filter(
+            Article.id.in_(select(named.c.value)), not_a_stand_in_article(), not_counted(Article.id)))
     # How words are read is not a filter: on its own it names no set.
     if not (any((query, source, start_date, end_date, language))
             or set(adv.to_dict()) - {"exact", "near", "lang_basis", "include_quarantined"}):
@@ -3097,7 +3106,8 @@ def insights_trend(
     ranged = scope == "set" and not article_ids
     out["part_counted"] = q.part_counted_buckets(
         out["points"], bucket=bucket, today={date.today(), datetime.now(UTC).date()},
-        start=_day_or_none(start_date) if ranged else None, end=_day_or_none(end_date) if ranged else None,
+        starts=[d for d in map(_day_or_none, (start_date, adv.collected_from)) if d and ranged],
+        ends=[d for d in map(_day_or_none, (end_date, adv.collected_to)) if d and ranged],
     )
     if scope is not None:
         out["scope"] = scope

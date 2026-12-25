@@ -21,4 +21,22 @@ h.open([1, 2, 3, 4, 5], "y");
 assert.deepStrictEqual(h.tab().ids, [1, 2, 3]);
 assert.strictEqual(h.cut(), "Showing the first 3 of 5.");
 assert.ok(extract("_anDrawArticles").includes('id="an-art-ids-cut"'));
-console.log("article_id_set_node_test.js: OK");
+
+// Narrowing a cut set replaces its ids, so the line about the cut goes with them.
+(async () => {
+  const tab = { id: "t0", kind: "ids", ids: [1, 2, 3], idsOf: 9 };
+  const nop = () => {};
+  const env = { _anArtFacetSel: { source: null, language: "fr" }, _anIds: tab.ids.slice(), _anTabs: [tab], _anActiveId: "t0",
+    _anFacetDrillIds: async () => [2], _anRenderStrip: nop, _anSaveTabs: nop, window: {}, _anFilterSummary: () => [], ooLiveHtml: nop,
+    $: nop, esc: String, loadAnalysis: nop, anParams: nop, fmtNum: String };
+  const src2 = `${extract("_anIdsCutText")}\nreturn { apply: async ${extract("anApplyArticlesFilter")}, cut: () => _anIdsCutText((s) => s) };`;
+  const f = new Function(...Object.keys(env), src2)(...Object.values(env));
+  assert.notStrictEqual(f.cut(), "");
+  await f.apply();
+  assert.deepStrictEqual([tab.ids, f.cut()], [[2], ""]);
+
+  // Row 1475: the Indexed view calls 100 the first whole week, a partly counted one only when there is no other.
+  const base = new Function(extract("_indexBase") + "\nreturn _indexBase;")();
+  assert.deepStrictEqual([[{ v: 7, part: true }, { v: 0 }, { v: 36 }], [{ v: 7, part: true }], [{ v: 0 }], []].map(base), [36, 7, 1, 1]);
+  console.log("article_id_set_node_test.js: OK");
+})();

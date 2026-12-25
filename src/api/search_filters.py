@@ -70,10 +70,9 @@ def _iso_date(value: str | None, name: str) -> str | None:
     if not value:
         return None
     try:
-        date.fromisoformat(value[:10])
+        return date.fromisoformat(value[:10]).isoformat()  # "20250101" in the one form every reader of it takes
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=f"{name} must be YYYY-MM-DD") from exc
-    return value[:10]
 
 
 @dataclass

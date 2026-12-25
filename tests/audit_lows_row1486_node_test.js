@@ -148,6 +148,8 @@ const run = (name) => new Function(...Object.keys(TEXT), extract(name) + "\nretu
   assert.ok(box.hidden);
   paint(install, { status: "dependencies_changed" });
   assert.ok(!box.hidden && box.kids[1].textContent === "one\ntwo" && box.kids[0].textContent === "To update it yourself:");
+  const calls = APP.match(/^\s+_updPaintInstall\(.*$/gm) || [];
+  assert.ok(calls.length === 2 && calls.every((c) => c.includes(", _updLastResult)")), "both callers hand the last result over");
   assert.ok(!/git pull/.test(extract("_updLastSay")), "a git pull leaves the releases");
 }
 console.log("audit_lows_row1486_node_test.js: OK");
