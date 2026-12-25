@@ -2096,8 +2096,8 @@ Os **números** oficiais não ficam aqui de jeito nenhum — eles são dados, po
     temporários do app (incluindo as pastas de descarga das análises) são excluídos, não
     sobrescritos, então o seu conteúdo pode continuar recuperável do disco até que ele
     seja reutilizado, e o do instantâneo também, depois que você o excluir. Uma criptografia de disco inteiro que estava ativa quando
-    eles foram gravados os protege; sobrescrever o espaço livre (oferecido após um
-    apagamento de emergência) pode ajudar, mas não de forma confiável em SSDs ou sistemas de arquivos com
+    eles foram gravados os protege; sobrescrever o espaço livre (a sobrescrita do
+    próprio app não funciona, nesta versão, após o apagamento de emergência de uma biblioteca criptografada) pode ajudar, mas não de forma confiável em SSDs ou sistemas de arquivos com
     cópia na escrita. Criptografe
     a partir deste painel, e não com `scripts/encrypt_db.py`, enquanto o app estiver rodando. O **doctor** (`GET /api/system/doctor`,
     e o mesmo painel) atesta o estado *real* de cada armazenamento lendo os

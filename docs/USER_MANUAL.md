@@ -2099,8 +2099,8 @@ Official **figures** are not here at all — they are data, so they live under
     temporary files (including the analytics offload folders) are deleted, not
     overwritten, so their contents may stay recoverable from the disk until it
     is reused, and so may the snapshot's after you delete it. Full-disk encryption that was on when
-    they were written protects them; overwriting free space (offered after a
-    panic wipe) may help, but not reliably on SSDs or copy-on-write file
+    they were written protects them; overwriting free space (the app's
+    own overwrite does not run after a panic wipe of an encrypted library in this version) may help, but not reliably on SSDs or copy-on-write file
     systems. Encrypt
     from this panel rather than `scripts/encrypt_db.py` while the app runs. The **doctor** (`GET /api/system/doctor`,
     and the same panel) attests the *real* state of every store by reading the

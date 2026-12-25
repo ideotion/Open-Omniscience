@@ -2210,8 +2210,8 @@ Les **chiffres** officiels ne sont pas du tout ici — ce sont des données, ils
     délestage des analyses) sont supprimés, pas écrasés : leur contenu peut donc rester
     récupérable sur le disque jusqu'à ce que l'espace soit réutilisé, de même que celui de
     l'instantané après que vous l'avez supprimé. Un chiffrement intégral du disque actif au moment
-    où ils ont été écrits les protège ; écraser l'espace libre (proposé après un effacement
-    d'urgence) peut aider, mais pas de façon fiable sur les SSD ni sur les systèmes de fichiers
+    où ils ont été écrits les protège ; écraser l'espace libre (l'écrasement de
+    l'application elle-même ne fonctionne pas, dans cette version, après l'effacement d'urgence d'une bibliothèque chiffrée) peut aider, mais pas de façon fiable sur les SSD ni sur les systèmes de fichiers
     en copie sur écriture. Chiffrez depuis ce panneau plutôt qu'avec `scripts/encrypt_db.py`
     pendant que l'application tourne. Le **doctor** (`GET /api/system/doctor`,
     et le même panneau) atteste l'état *réel* de chaque magasin de données en lisant les

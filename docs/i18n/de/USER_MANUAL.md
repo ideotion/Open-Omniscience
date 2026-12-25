@@ -2111,8 +2111,8 @@ Amtliche **Zahlen** stehen hier überhaupt nicht — sie sind Daten und liegen d
     Dateien der App (einschließlich der Auslagerungsordner der Analysen) werden gelöscht, nicht
     überschrieben, sodass ihr Inhalt von der Festplatte wiederherstellbar bleiben kann, bis sie
     wiederverwendet wird, und ebenso der des Schnappschusses, nachdem Sie ihn gelöscht haben. Eine Vollverschlüsselung der Festplatte, die
-    beim Schreiben eingeschaltet war, schützt sie; das Überschreiben des freien Speicherplatzes (angeboten nach einer
-    Notfall-Löschung) kann helfen, aber nicht zuverlässig auf SSDs oder Copy-on-Write-Datei-
+    beim Schreiben eingeschaltet war, schützt sie; das Überschreiben des freien Speicherplatzes (das App-eigene
+    Überschreiben läuft in dieser Version nach der Notfall-Löschung einer verschlüsselten Bibliothek nicht) kann helfen, aber nicht zuverlässig auf SSDs oder Copy-on-Write-Datei-
     systemen. Verschlüsseln Sie
     aus diesem Feld heraus statt mit `scripts/encrypt_db.py`, während die App läuft. Der **Doctor** (`GET /api/system/doctor`
     und dasselbe Feld) bestätigt den *tatsächlichen* Zustand jedes Speichers, indem er die

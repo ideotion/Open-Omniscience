@@ -2127,8 +2127,8 @@ Las **cifras** oficiales no están aquí en absoluto: son datos, así que viven 
     archivos temporales de la aplicación (incluidas las carpetas temporales donde los análisis vuelcan datos al disco) se eliminan, no se
     sobrescriben, así que su contenido puede seguir siendo recuperable del disco hasta que este
     se reutilice, y lo mismo el de la instantánea después de que la borre. El cifrado de disco completo que estuviera activado cuando
-    se escribieron los protege; sobrescribir el espacio libre (que se ofrece tras un
-    borrado de emergencia) puede ayudar, pero no de forma fiable en SSD ni en sistemas de archivos de copia
+    se escribieron los protege; sobrescribir el espacio libre (la sobrescritura propia
+    de la aplicación no funciona en esta versión tras el borrado de emergencia de una biblioteca cifrada) puede ayudar, pero no de forma fiable en SSD ni en sistemas de archivos de copia
     en escritura. Cifre
     desde este panel y no con `scripts/encrypt_db.py` mientras la aplicación se ejecuta. El **doctor** (`GET /api/system/doctor`,
     y el mismo panel) certifica el estado *real* de cada almacén leyendo las

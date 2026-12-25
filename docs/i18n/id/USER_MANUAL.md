@@ -2098,8 +2098,8 @@ dijelaskan di atas ([3.2](#32-kumpulkan-di-pengaturan--lanjutan--pengumpulan),
     sementara aplikasi (termasuk folder offload analitik) dihapus, bukan
     ditimpa, sehingga isinya mungkin tetap dapat dipulihkan dari disk sampai ruangnya
     dipakai ulang, demikian pula isi snapshot setelah Anda menghapusnya. Enkripsi disk penuh yang aktif saat
-    berkas-berkas itu ditulis melindunginya; menimpa ruang kosong (ditawarkan setelah
-    hapus darurat) mungkin membantu, tetapi tidak andal pada SSD atau sistem berkas
+    berkas-berkas itu ditulis melindunginya; menimpa ruang kosong (penimpaan milik
+    aplikasi sendiri tidak berjalan setelah hapus darurat atas pustaka terenkripsi pada versi ini) mungkin membantu, tetapi tidak andal pada SSD atau sistem berkas
     copy-on-write. Enkripsikan
     dari panel ini, bukan dengan `scripts/encrypt_db.py`, selagi aplikasi berjalan. **Doctor** (`GET /api/system/doctor`,
     dan panel yang sama) membuktikan keadaan *sebenarnya* dari setiap penyimpanan dengan membaca

@@ -485,21 +485,33 @@ Open Omniscience targets a **single local user** on a **Qubes OS Debian AppVM**:
   system API reaches the blocks those files occupied. Until the disk reuses them, their plaintext may be recoverable from
   a seized disk, exactly as an old database's freed pages are, and so may the escape-hatch snapshot's once it is deleted.
   Full-disk encryption that was on when those blocks were written protects them (turned on later, it reaches them only through
-  an in-place re-encryption of the disk); overwriting free space (offered after a panic wipe) may help and is not reliable on
-  SSDs or copy-on-write file systems. The encrypt panel says so beside its escape-hatch note and the
+  an in-place re-encryption of the disk); overwriting free space may help and is not reliable on
+  SSDs or copy-on-write file systems (the app's own overwrite, offered after a panic wipe, is at present refused when the
+  erased library was encrypted: row 1579). The encrypt panel says so beside its escape-hatch note and the
   panic wipe beside its free-space offer (×12). The panic wipe's full rewrite overwrites what is still a file, and the same
   limit applies to what is not. The operator CLI `scripts/encrypt_db.py` must run with the app stopped: run beside a live
   app it replaces the file under it, and the app's plaintext-era serves and folders stay until it restarts.
 - **The panic erase overwrites only the first page of a separate database that is not encrypted (row 1610, known limit).** The custody log
   and the separate stores (`custody_log.db`, `wiki.db`, `law.db`, `osm.db`, `medical.db`) are erased as encrypted databases are: the first
-  page, which holds the salt, and the logs are overwritten, and the file is deleted. That is enough for an encrypted one. One that is not
-  encrypted (a library never encrypted, or one whose encryption stopped partway, which leaves such a store beside an encrypted library) keeps the
+  page, which holds the salt, and the logs are overwritten, and the file is deleted. Without the passphrase, that makes an
+  encrypted one unreadable; with it, see the limit below (row 1579). One that is not encrypted (a library never encrypted, or one whose encryption stopped partway, which leaves such a store beside an encrypted library) keeps the
   rest of its content in the freed blocks of the disk, where a recovery tool may read it, and the result does not say so: neither its
   crypto-erase sentence nor `headers_destroyed` tells these apart. The main library is not affected on Linux and macOS (it is rewritten in
   full when it is not positively known to be encrypted); on Windows it gets its first page only, and the result says so. Affected: 0.6.0 to 0.7.1; in
   0.2.0 to 0.5.0 the main library too (the custody log since 0.2.0, the others since they exist, 0.4.0 or later). Until it is fixed: finish encrypting
   before relying on the panic erase, and treat the content of an unencrypted library erased this way as recoverable from that disk unless
   full-disk encryption was on.
+- **Limit of the panic erase of an encrypted library (row 1579).** The erase overwrites the first page of each encrypted database, which
+  holds the salt its key is made with, and its log, and deletes the files; the other pages are not overwritten. In ordinary use the database's log is emptied at
+  checkpoints and deleted when the library is closed, without being overwritten, and its freed blocks can hold earlier copies of the first page. Someone who has the disk and the
+  passphrase can use such a copy to read the pages that are still there. Measured on Linux, ext4, a 40 MB made-up library, straight after the
+  erase: 2,530 of its 2,531 pages could be read this way; on a file system mounted to discard freed blocks at once, none. Without the
+  passphrase no page can be read, as long as it cannot be guessed. The free-space overwrite offered after the erase is refused when the
+  erased library was encrypted, because the app then counts as locked. Run directly in tests, one pass left such copies: it always leaves 64 MB
+  free, the file system may reserve more, and the erase keeps the deleted files open for about 15 seconds. Three passes started 20 seconds
+  after the erase left none in three runs, which guarantees nothing. Not measured on Windows, macOS or an SSD. Full-disk encryption that was on
+  when the data was written protects against someone who does not also have its key. The Secure uninstall has the same limit; its optional
+  overwrite was not tested.
 - **A crash of the running app leaves no core dump where the platform allows it** (2026-10-06; by platform below). Once the store is unlocked its passphrase and key are in
   the memory of the process that opened it, and a native crash (SIGSEGV, SIGABRT, SIGBUS) asks the kernel to write that
   memory out as a core dump, to a file or to a program that keeps it for weeks (systemd-coredump, apport, abrt). So every
