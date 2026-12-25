@@ -19,7 +19,13 @@ import pytest
 
 from src.database.connect import have_driver
 from src.safety import crypto_erase
-from tests.test_erase_encryption_state_r819 import _encrypted_db, _forget_evidence, _ident, _no_evidence_from_other_tests, _record  # noqa: F401 - the fixture is autouse
+from tests.test_erase_encryption_state_r819 import (  # noqa: F401 - the fixture is autouse
+    _encrypted_db,
+    _forget_evidence,
+    _ident,
+    _no_evidence_from_other_tests,
+    _record,
+)
 from tests.test_erase_r865_rows515_517 import _ev, _watch
 
 MARK = b"ROW-1610-WITNESS-" * 64
