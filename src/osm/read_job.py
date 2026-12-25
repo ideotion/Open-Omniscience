@@ -453,7 +453,7 @@ def _worker(ctx: JobContext) -> dict[str, int]:
                     job["stopping"] = False
                     cancelled = ctx.stopping and not ctx.pausing_for_import
                     # Decided by why it stopped, seen when it did: an import can have withdrawn its request by now, and the read goes on.
-                    if outcome in ("stopped", "clear-stopped") and job.pop("_for_import", False) and not asked and not cancelled:
+                    if outcome in ("stopped", "clear-stopped") and (job.pop("_for_import", False) or ctx.pausing_for_import) and not asked and not cancelled:
                         job.update(state="queued", phase=None)
                         _QUEUE.insert(0, alpha3)
                     else:

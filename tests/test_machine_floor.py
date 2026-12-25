@@ -354,7 +354,7 @@ _MAP_CHILD = "osm/block_child.py"
 #: The limits a module may set, by module. The map reader's bind only the child process it runs in.
 _LIMITS_ALLOWED = {
     "monitoring/core_guard.py": {"resource.RLIMIT_CORE"},
-    _MAP_CHILD: {"resource.RLIMIT_CORE", "resource.RLIMIT_DATA"},
+    _MAP_CHILD: {"resource.RLIMIT_CORE", "resource.RLIMIT_CPU", "resource.RLIMIT_DATA"},
 }
 _MAP_CONSTANTS = {"ANSWER_LIMIT", "NODE", "RELATION", "STRUCTURAL", "WAY"}
 
@@ -413,8 +413,8 @@ def test_no_code_path_imposes_an_address_space_rlimit():
     untrusted PDFs with pypdf, and feeds with feedparser, and nothing else. They cap their own memory (and the
     first its CPU time) so one file cannot exhaust the machine. There the cap is the point, and it binds only them.
 
-    ``src/osm/block_child.py`` (row 1365) is the same kind of child for one downloaded map file, and caps core dumps and
-    PRIVATE memory (``RLIMIT_DATA``, never the address space). Its parent does import a few constants from it, so the
+    ``src/osm/block_child.py`` (row 1365) is the same kind of child for one downloaded map file, and caps core dumps,
+    processor time and PRIVATE memory (``RLIMIT_DATA``, never the address space). Its parent does import a few constants from it, so the
     test below holds that nothing but the script's own ``main`` can set those limits.
     """
     offenders = []

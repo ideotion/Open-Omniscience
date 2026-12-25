@@ -81,7 +81,8 @@ def stitch(segments: Iterable[Sequence[int]]) -> tuple[list[list[int]], int]:
 
 def mostly_open(segments: Iterable[Sequence[int]], rings: Iterable[Sequence[Any]]) -> bool:
     """More of a border's corners are outside its closed rings than in them: the file was cut through this country, and the rings left (an
-    island, an enclave) are not it. Reading by them would call the smaller part the country."""
+    island, an enclave) are not it. Reading by them would call the smaller part the country. A part of
+    the border that is not in the file at all is not seen here; the country's row keeps how many were expected and how many were found."""
     return 2 * sum(len(r) for r in rings) < sum(len(s) for s in segments)
 
 

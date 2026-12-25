@@ -99,7 +99,7 @@ const buttons = (html) => [...html.matchAll(/data-on-click="(\w+)\(/g)].map((m) 
     assert(buttons(cell({}, { buildings: false })).join() === "osmReadStart", "the other choice");
     assert(buttons(cell({ left_out: ["building"] }, { buildings: false })).length === 0, "that choice, read");
     const gone = cell({ missing: 12 }, {});
-    assert(buttons(gone).join() === "osmReadStart" && gone.includes("12 objects went with a country that was removed"), gone);
+    assert(buttons(gone).join() === "osmReadStart" && gone.includes("12 objects that were stored with a neighbouring country are no longer there"), gone);
   });
 
   await test("a second read that stopped can go on, and with its file deleted the file is offered again", () => {
@@ -258,6 +258,9 @@ const buttons = (html) => [...html.matchAll(/data-on-click="(\w+)\(/g)].map((m) 
     const yes = build("en", { reads: { AUT: { state: "running", what: "read" } } });
     yes.osmPickRemove("at");
     assert(yes.said.length === 1 && yes.calls.length === 1, "asked, and taken off");
+    const failed = build("en", { lane: { AUT: { alpha3: "AUT", status: "failed", unfinished: false } }, confirmed: false });
+    failed.osmPickRemove("at");
+    assert(failed.said.length === 1 && failed.calls.length === 0, "a first read that failed still holds what it read");
     const whole = build("en", { lane: { AUT: { alpha3: "AUT", status: "complete", unfinished: false } } });
     whole.osmPickRemove("at");
     assert(whole.said.length === 0 && whole.calls.length === 1, "nothing to ask");

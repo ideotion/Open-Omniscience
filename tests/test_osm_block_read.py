@@ -496,6 +496,18 @@ def test_an_object_that_moved_to_the_other_country_is_found_by_its_id(osm_lane_d
     counts, state = _of_other()
     for said, key in ((counts, "missing"), (state, "lost")):
         assert said[key] == 1 and said["shared"]["ZZZ"] == {"n": 1, "w": 0, "r": [], "ids": {"n": [5]}}
+        assert said[f"{key}_ids"] == ["n6"]
+
+
+def test_an_object_the_country_that_counts_it_holds_by_now_is_not_missing(osm_lane_dir, small_pieces):
+    """A daily file brought it there after the counts were made: it is no longer stored here, and nobody misses it."""
+    B.read_country(_file(osm_lane_dir), "ZZ")
+    _other({}, n=2, ids={"n": [5, 6]})
+    _hold_for_another([("n", 6)])
+    B.read_country(_file(osm_lane_dir), "ZZ")
+    counts, state = _of_other()
+    for said, key in ((counts, "missing"), (state, "lost")):
+        assert not said.get(key) and said["shared"]["ZZZ"] == {"n": 1, "w": 0, "r": [], "ids": {"n": [5]}}
 
 
 def test_past_the_limit_only_the_number_is_kept_and_the_place_decides(osm_lane_dir, small_pieces, monkeypatch):
@@ -605,11 +617,12 @@ def test_what_was_lost_while_a_country_was_being_read_is_on_its_row_when_it_ends
     with store.lane_session("osm") as s:
         row = s.query(OsmCountry).one()
         blob = json.loads(row.blob_json)
-        blob[B.STATE_KEY]["lost"] = 4
+        blob[B.STATE_KEY]["lost"], blob[B.STATE_KEY]["lost_ids"] = 4, ["r7"]
         row.blob_json = json.dumps(blob)
     assert B.read_country(path, "ZZ", readers=1).counts["missing"] == 4
     with store.lane_session("osm") as s:
-        assert B.missing(s.query(OsmCountry).one()) == 4
+        row = s.query(OsmCountry).one()
+        assert B.missing(row) == 4 and B.missing_ids(row) == {"r7"}
 
 
 def test_a_loss_told_while_the_country_is_being_read_survives_the_next_piece(osm_lane_dir, small_pieces):

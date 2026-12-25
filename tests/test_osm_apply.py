@@ -422,7 +422,24 @@ def test_what_a_daily_file_takes_out_is_told_to_the_country_that_counted_it_as_s
     assert A.update_country("ZZ", Mirror(SEQ0 + 1, {SEQ0 + 1: _osc(body)}), kill_switch=lambda: False).outcome == "applied"
     with store.lane_session("osm") as s:
         counts = json.loads(s.query(OsmCountry).filter_by(alpha3="YYY").one().counts_json)
-    assert counts == {"missing": 1, "shared": {"ZZZ": {"n": 0, "w": 0, "r": [], "ids": {"n": []}}}}
+    assert counts == {"missing": 1, "missing_ids": ["n6"], "shared": {"ZZZ": {"n": 0, "w": 0, "r": [], "ids": {"n": []}}}}
+
+
+def test_a_missing_object_a_daily_file_brings_or_deletes_is_missing_no_longer(cut, osm_lane_dir):
+    """The page asked to read the country again for objects it already held. An id nobody knows (the fourth) still counts."""
+    from src.osm.completeness import countries
+
+    with store.lane_session("osm") as s:
+        row = s.query(OsmCountry).one()
+        row.counts_json = json.dumps({**json.loads(row.counts_json), "missing": 4, "missing_ids": ["n901", "n902", "n903"]})
+    body = ('<modify><node id="901" version="9" timestamp="2025-01-02T00:00:00Z" lat="0.15" lon="0.15"><tag k="shop" v="bakery"/></node>'
+            '<node id="903" version="9" timestamp="2025-01-02T00:00:00Z" lat="80" lon="80"><tag k="shop" v="bakery"/></node></modify>'
+            '<delete><node id="902" version="9" timestamp="2025-01-02T00:00:00Z"/></delete>')
+    assert A.update_country("ZZ", Mirror(SEQ0 + 1, {SEQ0 + 1: _osc(body)}), kill_switch=lambda: False).outcome == "applied"
+    counts = json.loads(_country().counts_json)
+    assert (counts["missing"], counts["missing_ids"]) == (2, ["n903"])
+    said = countries()[0]
+    assert said["missing"] == 2 and "missing_ids" not in said["counts"], "the page is sent the number, not the list"
 
 
 def test_an_update_waits_for_a_second_read_that_stopped_half_way_and_changes_nothing(cut, osm_lane_dir, monkeypatch):

@@ -400,6 +400,17 @@ def admin1_state(alpha3: str, *, path: Path | None = None) -> dict:
             "outside": outside, "no_point": no_point}
 
 
+def counts_said(counts_json: str | None) -> dict | None:
+    """The country's counts without the lists of object ids kept beside them: the page and the reports need the numbers only."""
+    if not counts_json:
+        return None
+    counts = json.loads(counts_json)
+    counts.pop("missing_ids", None)
+    for held in (counts.get("shared") or {}).values():
+        held.pop("ids", None)
+    return counts
+
+
 def countries() -> list[dict]:
     """Every country the lane holds, with its recorded measurements. ``[]`` when the lane is absent."""
     from src.osm.block_read import STATE_KEY, left_out, missing, percent_read, tracked, unfinished
@@ -438,7 +449,7 @@ def countries() -> list[dict]:
                     "started_at": r.started_at.isoformat() if r.started_at else None,
                     "finished_at": r.finished_at.isoformat() if r.finished_at else None,
                     "ingest_seconds": r.ingest_seconds,
-                    "counts": json.loads(r.counts_json) if r.counts_json else None,
+                    "counts": counts_said(r.counts_json),
                     "blob": {k: v for k, v in json.loads(r.blob_json).items() if k != STATE_KEY} if r.blob_json else None,
                     # Row 1365: a read that did not finish (how much of the file it has been through), the kinds left out, and the
                     # objects that went when the country holding them was removed.

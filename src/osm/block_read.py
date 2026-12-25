@@ -504,12 +504,14 @@ def _take_shared(counts: dict[str, Any], lost_key: str | None, holder: str, gone
     relations = gone["r"] & set(entry["r"])
     entry["r"] = [i for i in entry["r"] if i not in relations]
     lost = len(relations)
+    named = [f"r{i}" for i in sorted(relations)]
     for t in "nw":
         known = _known(entry, t)
         if known is not None:
             n = len(known & gone[t])
             if n:
                 entry["ids"][t] = [i for i in entry["ids"][t] if i not in gone[t]]
+                named += [f"{t}{i}" for i in sorted(known & gone[t])]
         elif points[t] and rings:
             inside = _border(rings)
             n = min(entry[t], sum(inside.contains(lat, lon) for lat, lon in points[t]))
@@ -520,14 +522,36 @@ def _take_shared(counts: dict[str, Any], lost_key: str | None, holder: str, gone
         entry[t] -= n
         lost += n
     if lost and lost_key is not None:
-        counts[lost_key] = counts.get(lost_key, 0) + lost
+        _miss(counts, lost_key, lost, named)
     return lost > 0
+
+
+def _miss(counts: dict[str, Any], lost_key: str, n: int, named: list[str]) -> None:
+    """Count ``n`` more as missing, and keep which ones they are as far as that is known (:func:`come_back` takes them off again)."""
+    counts[lost_key] = counts.get(lost_key, 0) + n
+    if named:
+        ids = counts.setdefault(f"{lost_key}_ids", [])
+        ids += named[: max(0, SHARED_IDS - len(ids))]
+
+
+def missing_ids(country) -> frozenset[str]:
+    """The objects this country misses that are known by type and id (``"r101"``)."""
+    return frozenset(_loads(country.counts_json).get("missing_ids") or ())
+
+
+def come_back(country, found: set[str]) -> None:
+    """These of :func:`missing_ids` are missed no longer: a daily file brought them here, or deleted them from OpenStreetMap."""
+    counts = _loads(country.counts_json)
+    ids = [i for i in counts.get("missing_ids") or () if i not in found]
+    counts["missing"] = max(0, counts.get("missing", 0) - (len(counts.get("missing_ids") or ()) - len(ids)))
+    counts["missing_ids"] = ids
+    country.counts_json = json.dumps(counts, sort_keys=True)
 
 
 def tell_the_others(s, alpha3: str, gone: Sequence[tuple[str, int, float | None, float | None]], *, off_the_map: bool = False) -> None:
     """Objects this country no longer holds, which another country may count as stored here: that country now misses them, and its row says
     so. Both its own counts and those of a read of it that is not finished are corrected. ``off_the_map``: they were deleted from
-    OpenStreetMap or are of no kept kind any more, so nobody misses them."""
+    OpenStreetMap, are of no kept kind any more or are stored elsewhere, so nobody misses them."""
     from src.osm.lane_models import OsmCountry
 
     ids: dict[str, set[int]] = {t: {i for typ, i, _a, _o in gone if typ == t} for t in _TYPES}
@@ -557,18 +581,28 @@ def check_what_others_count(s, alpha3: str) -> None:
                 for t in "nw":
                     wanted[t].update(_known(entry, t) or ())
     sql = runner(s)
-    gone = [(t, i, None, None) for t in _TYPES for i in sorted(wanted[t] - _held_ids(sql, t, sorted(wanted[t]), alpha3))]
-    if gone:
-        tell_the_others(s, alpha3, gone)
+    missed: list[tuple[str, int, None, None]] = []
+    elsewhere: list[tuple[str, int, None, None]] = []
+    for t in _TYPES:
+        held = _holders(sql, t, sorted(wanted[t]))
+        for i in sorted(wanted[t]):
+            if i not in held:
+                missed.append((t, i, None, None))
+            elif held[i] != alpha3:  # stored with the country that counts it, or with a third one: it is there
+                elsewhere.append((t, i, None, None))
+    if missed:
+        tell_the_others(s, alpha3, missed)
+    if elsewhere:
+        tell_the_others(s, alpha3, elsewhere, off_the_map=True)
 
 
-def _held_ids(sql, osm_type: str, ids: list[int], alpha3: str) -> set[int]:
-    out: set[int] = set()
+def _holders(sql, osm_type: str, ids: list[int]) -> dict[int, str]:
+    out: dict[int, str] = {}
     for i in range(0, len(ids), _IN):
         part = ids[i : i + _IN]
-        out.update(r[0] for r in sql(
-            f"SELECT osm_id FROM osm_objects WHERE osm_type = ? AND osm_id IN ({','.join('?' * len(part))}) AND country_alpha3 = ?",  # noqa: S608  # nosec B608 # marks only
-            (osm_type, *part, alpha3),
+        out.update(tuple(r) for r in sql(
+            f"SELECT osm_id, country_alpha3 FROM osm_objects WHERE osm_type = ? AND osm_id IN ({','.join('?' * len(part))})",  # noqa: S608  # nosec B608 # marks only
+            (osm_type, *part),
         ))
     return out
 
@@ -674,7 +708,7 @@ def _take_corrections(state: dict[str, Any], row) -> None:
     stored = _loads(row.blob_json).get(STATE_KEY)
     if isinstance(stored, dict) and stored.get("started_at") == state["started_at"]:
         state["shared"] = stored["shared"]
-        state["lost"] = stored.get("lost", 0)
+        state["lost"], state["lost_ids"] = stored.get("lost", 0), stored.get("lost_ids", [])
 
 
 def _file_facts(path: Path, sequence: int | None) -> dict[str, Any]:
@@ -720,6 +754,9 @@ def sound(counts: Any, blob: Any) -> bool:
     for entry in (counts.get("shared") or {}).values():
         if not (whole(entry["n"]) and whole(entry["w"]) and ids(entry["r"]) and all(t in "nw" and ids(v) for t, v in entry.get("ids", {}).items())):
             return False
+    named = counts.get("missing_ids", [])
+    if not whole(counts.get("missing", 0)) or not isinstance(named, list) or not all(isinstance(i, str) for i in named):
+        return False
     if STATE_KEY not in blob:
         return True
     state = blob[STATE_KEY]
@@ -775,7 +812,8 @@ def all_lost(counts: dict[str, Any], lost_key: str, holder: str) -> bool:
     entry = (counts.get("shared") or {}).pop(holder, None)
     if entry is None:
         return False
-    counts[lost_key] = counts.get(lost_key, 0) + entry["n"] + entry["w"] + len(entry["r"])
+    named = [f"r{i}" for i in entry["r"]] + [f"{t}{i}" for t in "nw" for i in sorted(_known(entry, t) or ())]
+    _miss(counts, lost_key, entry["n"] + entry["w"] + len(entry["r"]), named)
     return True
 
 
@@ -1134,7 +1172,7 @@ def _finish(state: dict[str, Any], alpha3: str, path: Path, hdr, rings: bytes, r
         if state["leave_out"]:
             counts["left_out_kinds"] = state["leave_out"]
         if state.get("lost"):  # the country holding them gave them up while this one was being read
-            counts["missing"] = state["lost"]
+            counts["missing"], counts["missing_ids"] = state["lost"], state.get("lost_ids", [])
         facts = {k: v for k, v in state["border"].items() if k != "rings_hex"}
         report.counts, report.border, report.status, report.seconds = counts, facts, "complete", seconds
         report.blob = {"objects": sum(counts.get(k, 0) for k in T.KINDS), "extended_bytes": state["counts"].get("extended_bytes", 0)}

@@ -275,6 +275,14 @@ def _shared_objects_without_their_numbers(con) -> None:
     con.execute("""UPDATE osm_countries SET counts_json = json_set(counts_json, '$.shared', json('{"YYY": {"r": [1]}}'))""")
 
 
+def _a_missing_count_that_is_no_number(con) -> None:
+    con.execute("UPDATE osm_countries SET counts_json = json_set(counts_json, '$.missing', 'many')")
+
+
+def _missing_objects_that_are_no_list(con) -> None:
+    con.execute("UPDATE osm_countries SET counts_json = json_set(counts_json, '$.missing_ids', 7)")
+
+
 def _drop_an_object(con) -> None:
     con.execute("DELETE FROM osm_objects WHERE id = (SELECT max(id) FROM osm_objects)")
 
@@ -295,6 +303,8 @@ def _drop_an_object(con) -> None:
         (_a_place_reached_without_its_parts, "refused_unreadable"),
         (_a_place_reached_of_a_first_read, "refused_unreadable"),
         (_shared_objects_without_their_numbers, "refused_unreadable"),
+        (_a_missing_count_that_is_no_number, "refused_unreadable"),
+        (_missing_objects_that_are_no_list, "refused_unreadable"),
         (_drop_an_object, "refused_incomplete"),
     ],
 )

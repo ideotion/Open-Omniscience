@@ -25,6 +25,7 @@ def use_the_apps_folder() -> str:
     """The folder the app uses, as text. Raises when the app itself would not know it, or would open another library than the recorded one.
     Call before anything opens a store."""
     from src import launch_env, paths
+    from src.monitoring.secret_scrub import record_text
 
     settled = paths.LAUNCH
     why = launch_env.refusal(settled) if not os.environ.get("OO_DATA_DIR") else None
@@ -42,7 +43,7 @@ def use_the_apps_folder() -> str:
     try:
         return str(paths.data_dir())
     except OSError as exc:
-        raise HandRunRefused(str(exc)) from None
+        raise HandRunRefused(record_text(exc)) from None
 
 
 def refuse_a_wrong_passphrase() -> str | None:

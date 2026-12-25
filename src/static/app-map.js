@@ -3681,7 +3681,7 @@
     function _osmReadNotes(r, c, j, t, osmTf) {
       const out = [];
       if (j && j.state === "done" && j.sentence && !["read", "stopped", "removed"].includes(j.outcome)) out.push(t(j.sentence));
-      if (c && c.missing) out.push(osmTf("{n} objects went with a country that was removed. Read this one again to bring them back.", { n: fmtNum(c.missing, 0) }));
+      if (c && c.missing) out.push(osmTf("{n} objects that were stored with a neighbouring country are no longer there. Read this country again to bring them back.", { n: fmtNum(c.missing, 0) }));
       const shared = (c && c.status === "complete" && c.counts && c.counts.shared) || {};
       for (const a3 of Object.keys(shared)) {
         const n = (shared[a3].n || 0) + (shared[a3].w || 0) + (shared[a3].r || []).length;
@@ -3839,7 +3839,7 @@
       const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
       const r = ((_osmPicker || {}).selected || []).find((x) => x.cc === cc) || {}, c = _osmLaneByA3()[r.alpha3];
       // Its Stop, Continue and Remove buttons are only in this row, so a read that is not finished is said before the row goes.
-      if ((_osmReadLive(_osmReads[r.alpha3]) || (c && c.unfinished))
+      if ((_osmReadLive(_osmReads[r.alpha3]) || (c && (c.unfinished || c.status !== "complete")))
         && !confirm(t("The read of this country is not finished. Taking the country off this list does not stop it and does not free the disk it uses; add the country again to see it. Take it off the list?"))) return;
       const cur = ((_osmPicker || {}).selected || []).map((r) => r.cc);
       return _osmPickSave(cur.filter((c) => c !== cc));

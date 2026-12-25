@@ -61,9 +61,11 @@ from src.osm import tags as T
 from src.osm.block_read import (
     DiskFull,
     can_read,
+    come_back,
     forget,
     half_done,
     left_out,
+    missing_ids,
     read_country,
     tell_the_others,
     unfinished,
@@ -199,7 +201,7 @@ class _Ctx:
 
     def __init__(self, s: Session, alpha3: str, border: Border, relation_id: int | None, diff_timestamp: datetime | None = None,
                  leave_out: Iterable[str] = ()) -> None:
-        from src.osm.lane_models import osm_objects_table
+        from src.osm.lane_models import OsmCountry, osm_objects_table
 
         self.s = s
         self.alpha3 = alpha3
@@ -219,8 +221,20 @@ class _Ctx:
         #: What this file took out of the country, told to the countries that count some of it as stored here: gone from the map for
         #: everyone (True), or only from here (False).
         self.gone: dict[bool, list[tuple[str, int, float | None, float | None]]] = {True: [], False: []}
+        self._row = s.query(OsmCountry).filter_by(alpha3=alpha3).one_or_none()
+        #: What the country says it misses since another one gave it up, and what of it this file brings here or deletes from the map.
+        self._missed = missing_ids(self._row) if self._row is not None else frozenset()
+        self._found: set[str] = set()
+
+    def settle(self, c: OscChange) -> None:
+        """This country holds the object now, or nobody does."""
+        key = f"{c.osm_type}{c.osm_id}"
+        if key in self._missed:
+            self._found.add(key)
 
     def tell_the_others(self) -> None:
+        if self._found:
+            come_back(self._row, self._found)
         for off_the_map, gone in self.gone.items():
             if gone:
                 tell_the_others(self.s, self.alpha3, gone, off_the_map=off_the_map)
@@ -319,6 +333,7 @@ def _delete(ctx: _Ctx, c: OscChange, stored, *, off_the_map: bool) -> None:
 def _write(ctx: _Ctx, c: OscChange, stored, row: dict, counts: DiffCounts, *, keep_shape: bool = False) -> None:
     if stored is None:
         ctx.s.execute(insert(ctx.t), row)
+        ctx.settle(c)
         counts.inserted += 1
         return
     values = {k: v for k, v in row.items() if k not in ("osm_type", "osm_id")}
@@ -361,6 +376,8 @@ def _apply_node(ctx: _Ctx, c: OscChange, counts: DiffCounts) -> None:
             ctx.record_tags(c, stored, None, counts, event="deleted")
             _delete(ctx, c, stored, off_the_map=True)
             counts.deleted += 1
+        else:
+            ctx.settle(c)
         return
     kind, pkey, pval, notable = T.classify(c.tags, is_way=False)
     if _left_out(ctx, c, stored, kind, counts):
@@ -399,6 +416,8 @@ def _apply_way(ctx: _Ctx, c: OscChange, counts: DiffCounts) -> None:
             ctx.record_tags(c, stored, None, counts, event="deleted")
             _delete(ctx, c, stored, off_the_map=True)
             counts.deleted += 1
+        else:
+            ctx.settle(c)
         return
     kind, pkey, pval, notable = T.classify(c.tags, is_way=True)
     if _left_out(ctx, c, stored, kind, counts):
@@ -453,6 +472,8 @@ def _apply_relation(ctx: _Ctx, c: OscChange, counts: DiffCounts) -> None:
             ctx.record_tags(c, stored, None, counts, event="deleted")
             _delete(ctx, c, stored, off_the_map=True)
             counts.deleted += 1
+        else:
+            ctx.settle(c)
         return
     kind, pkey, pval, notable = T.classify(c.tags, is_way=False)
     if _left_out(ctx, c, stored, kind, counts):
