@@ -271,17 +271,19 @@ WHOLE_DIRS: tuple[str, ...] = tuple(sorted(APP_DIRS - set(SHAPED_DIRS) - {"keys"
 
 #: Endings the app adds to one of its names: an atomic write's temp (``<name>.tmp`` and ``file_lock.temp_name``'s
 #: ``<name>.tmp.<pid>.<thread>``), a lock sidecar (``file_lock._SIDECAR``), a damaged or partial copy, a state file kept aside as
-#: ``<name>.unreadable-<UTC time>[-n]`` (``src/safety/state_file.py``, row 1028). Stripped before the
+#: ``<name>.unreadable-<UTC time>[-n]``, ``<name>.<8 hex>.tmp`` (merge.py's re-index mark), ``<name>.<pid>.<thread>.part`` (collect_perf.py) (``src/safety/state_file.py``, row 1028). Stripped before the
 #: name is looked up, so ``app_settings.json.tmp`` is the app's because ``app_settings.json`` is.
-STRIP_RE = r"(?:\.tmp(?:\.\d+\.\d+)?|\.lock|\.damaged|\.part|\.partial|\.unreadable(?:-[0-9]{8}T[0-9]{6}Z(?:-[0-9]+)?)?)+$"
+STRIP_RE = r"(?:(?:\.[0-9a-f]{8})?\.tmp(?:\.\d+\.\d+)?|\.lock|\.damaged|(?:\.\d+\.\d+)?\.part|\.partial|\.unreadable(?:-[0-9]{8}T[0-9]{6}Z(?:-[0-9]+)?)?)+$"
 
 #: Databases whose ``-wal``, ``-shm`` and ``-journal`` are the app's too (the lane files are added at run time).
 _DB_NAMES = ("open_omniscience.db", "custody_log.db", "anchors.db")
 
+#: The app's working folders, each holding whole copies of a store while something runs (an encryption or an export, a backup, a restore,
+#: a merge check, the two bench tools): a stop leaves one behind. ``leftovers.FOLDERS`` is among them (row 1615, tested).
+_WORK_FOLDERS = (".oo-snapshot-", ".oo-backup-", ".restore-", ".merge-probe-", ".bak-build-", ".oo-unlock-", ".oo-wal-")
 #: Name shapes the app gives its copies and staging: a retained pre-restore snapshot, a pre-encryption copy, a repair's
 #: salvage and damaged copies, a backup or restore staging folder, a reassembling archive part, a free-space scrub file.
-_PREFIXES = ("pre-restore-", "pre-encrypt-", ".encrypt-at-next-start.", ".bak-build-", ".restore-", ".oo-vllm-pip-build", ".oo-backup-", ".oo_scrub_", ".merge-probe-",
-             "oo-osm-reference-run-")
+_PREFIXES = ("pre-restore-", "pre-encrypt-", ".encrypt-at-next-start.", *_WORK_FOLDERS, ".oo-vllm-pip-build", ".oo_scrub_", "oo-osm-reference-run-", ".oo-linkprobe-")
 _INFIXES = (".salvage-", ".damaged-", ".rebuild-", ".pre-rebuild-")
 _SUFFIXES = (".oopart", ".reassembling")
 
@@ -314,6 +316,8 @@ def owned_spec(lanes: tuple[str, ...] | None = None, *, shared: bool = False) ->
     names = APP_FILES | APP_DIRS | set(dbs) | {db + s for db in dbs for s in ("-wal", "-shm", "-journal")}
     if shared:
         names = names - COMMON_NAMES
+    # row 1615: some writers name their temp ``with_suffix(".tmp")``, which drops the ``.json``: ``import_queue.tmp``
+    names |= {n.rsplit(".", 1)[0] + ".tmp" for n in names if n.endswith((".json", ".jsonl"))}
     prefixes = [*_PREFIXES]
     for db in dbs:
         stem = db.rsplit(".", 1)[0]
@@ -507,7 +511,7 @@ def stores_in(folder: Path) -> list[str] | None:
     names = owned_names(folder)
     if names is None:
         return None
-    found = [n for n in names if (".db" in n or ".duckdb" in n or n.startswith(("pre-restore-", "pre-encrypt-", ".restore-", ".oo-backup-")))]
+    found = [n for n in names if (".db" in n or ".duckdb" in n or n.startswith(("pre-restore-", "pre-encrypt-", *_WORK_FOLDERS)))]
     found += [n for n in names if n in ("at_rest_encryption.json", "custody_pending.jsonl")]
     # the notes, AI runs and bulletins too: they hold what an erase exists to destroy (see COMMON_NAMES)
     for holder in ("keys", "corpus", "annotations", "triage", "bulletin"):
