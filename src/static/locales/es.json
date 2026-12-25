@@ -4108,7 +4108,7 @@
   "Not enough keywords indexed to draw a map yet.": "Aún no hay suficientes palabras clave indexadas para dibujar un mapa.",
   "Not enough stored data to compare these yet.": "Aún no hay datos almacenados suficientes para compararlos.",
   "Not enough windows to compare yet.": "Aún no hay ventanas suficientes para comparar.",
-  "Not erased, still at {path}": "No se borra, sigue en {path}",
+  "Not erased, still at {path}": "Sin borrar, sigue en {path}",
   "Not every folder could be checked now: anything on another disk, a mount point or a junction found when the uninstall runs is kept untouched, and the uninstall log names it.": "No se pudieron comprobar ahora todas las carpetas: todo lo que esté en otro disco, sea un punto de montaje o una unión (junction) y se encuentre al desinstalar se conserva intacto, y el registro de desinstalación lo nombra.",
   "Not every store could be measured, so this total is a lower bound. Hover a line for the reason.": "No se pudo medir cada almacén, así que este total es un mínimo. Pase el cursor sobre una línea para ver el motivo.",
   "Not everything could be confirmed erased: some data or key material may remain on this computer.": "No se pudo confirmar que todo se borrara: pueden quedar datos o material de claves en este ordenador.",

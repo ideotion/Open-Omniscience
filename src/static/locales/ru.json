@@ -2851,7 +2851,7 @@
   "If this copy is not encrypted, its data may remain recoverable on the disk after it is deleted.": "Если эта копия не зашифрована, после удаления её данные могут оставаться восстановимыми на диске.",
   "If this database was erased, no passphrase will open it.": "Если эта база данных была стёрта, её не откроет ни одна парольная фраза.",
   "If you deleted this folder on purpose, remove the OO_DATA_DIR and OO_DATA_VOLUME_ID lines from {env} to start with a new, empty corpus.": "Если вы удалили эту папку намеренно, уберите строки OO_DATA_DIR и OO_DATA_VOLUME_ID из {env}, чтобы начать с нового, пустого корпуса.",
-  "If your library file is kept outside the data folder (by a DATABASE_URL set by hand, or a link), it is NOT erased here. To erase it too, unlock the app and use its own uninstall, which has a box for it.": "Если файл вашей библиотеки хранится вне папки данных (из-за заданной вручную DATABASE_URL или ссылки), здесь он НЕ стирается. Чтобы стереть и его, разблокируйте приложение и удалите его через настройки: там для этого есть флажок.",
+  "If your library file is kept outside the data folder (by a DATABASE_URL set by hand, or a link), it is NOT erased here. To erase it too, unlock the app and use its own uninstall, which has a box for it.": "Если файл вашей библиотеки хранится вне папки данных (из-за заданной вручную DATABASE_URL или ссылки), здесь он НЕ стирается. Чтобы стереть и этот файл, разблокируйте приложение и запустите удаление приложения из него самого: там для этого есть флажок.",
   "Implausible capacity": "Неправдоподобная производительность",
   "Import": "Импорт",
   "Import .eml files": "Импортировать файлы .eml",

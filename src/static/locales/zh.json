@@ -563,7 +563,7 @@
   "Also delete the app folder.": "同时删除应用文件夹。",
   "Also fetch the text of other changed pages.": "同时获取其他已变更页面的文本。",
   "Also left, because the name is common and may be yours: {names}. Check them and remove what is the app’s.": "以下也被保留，因为名称常见，可能属于你：{names}。请检查并删除属于应用的内容。",
-  "Also overwrite and delete my library file outside the data folder, named below (irreversible)": "同时覆写并删除下方列出的、位于数据文件夹之外的文库文件（不可逆）",
+  "Also overwrite and delete my library file outside the data folder, named below (irreversible)": "同时覆写并删除下方列出的、位于数据文件夹之外的我的文库文件（不可逆）",
   "Also restore the Hugging Face models this backup carries": "同时恢复此备份包含的 Hugging Face 模型",
   "Also run the model bench: the frozen input set through the model task by task, on whichever backend is already serving. It starts, stops and switches nothing — it measures the machine as you arranged it. It builds the frozen inputs on first use and reuses them afterwards, so runs stay comparable. Minutes become tens of minutes; it is resumable, so cancelling keeps what it measured.": "同时运行模型评测：把冻结的输入集逐项任务送入模型，在当前已在服务的后端上运行。它不启动、不停止、不切换任何东西——它测量的是你所布置的这台机器。首次使用时构建冻结输入，之后重复使用，使各次运行保持可比。分钟会变成数十分钟；可续跑，取消会保留已测得的结果。",
   "Also scrape sources not yet judged": "同时抓取尚未判定的来源",
