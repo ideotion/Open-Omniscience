@@ -1612,7 +1612,11 @@ The panel has three parts:
   light it can't back up.** Key protection is shown too (`aes256gcm-scrypt` when a passphrase is
   held, from `OO_KEY_PASSPHRASE` or the database passphrase; `plaintext-0600` otherwise; and `pkcs8-pbkdf2`
   or `plaintext-0600` with a passphrase held, for a key from before 0.6 that could not be re-wrapped yet,
-  which says what its file really holds).
+  which says what its file really holds). When the custody key cannot be used, the status says why (it is encrypted
+  and the app holds no passphrase, the passphrase held does not open it, or its file cannot be read as a key), what to
+  do, and how many records are waiting. After an encrypted backup is restored into an installation that holds no
+  passphrase, its signing keys stay encrypted: the import's result says so, and says which passphrase opens
+  each (never the passphrase itself).
 - **View & verify chain.** Enter an item id (e.g. `article:42`) to **View chain**
   (sequence, action, actor, time, signature algorithm), **Verify** (re-checks chain
   links, hashes, signatures, timestamps), or **Export bundle** (an

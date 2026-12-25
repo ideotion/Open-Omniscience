@@ -4217,6 +4217,43 @@
       if (typeof openTaskManager === "function") openTaskManager();
     }
 
+    // Row 1556: the signing keys this run placed still encrypted, because the app held no passphrase: said in the import's own
+    // result, with what stops meanwhile and what opens each, and not only in the saved report. A held or discarded backup
+    // placed its keys too, so this does not ask how the item ended. Built when drawn, so a language switch re-words it.
+    const _UX_KEYS_LOCKED = "Signing keys restored from this backup are still encrypted, because the app held no passphrase:";
+    const _UX_KEY_OPENS = {
+      "backup": "{name}: opens with the backup's passphrase",
+      "corpus": "{name}: opens with the passphrase of the library in the backup",
+      "backup and corpus": "{name}: opens with the passphrase given for both the backup and its library",
+      "given": "{name}: opens with a passphrase given for this import",
+    };
+    const _UX_KEYS_LOCKED_EVIDENCE = "Until the evidence key is unlocked, backups and evidence bundles cannot be exported.";
+    const _UX_KEYS_LOCKED_CUSTODY = "Until the custody key is unlocked, no new custody record can be signed; while automatic logging is " +
+      "on, the records of newly collected articles wait in a queue.";
+    const _UX_KEYS_LOCKED_MIXED = "The app uses one passphrase for all its signing keys, so only the keys that one opens can be used at a time.";
+    const _UX_KEYS_LOCKED_WHO = "Once unlocked, this installation signs with the backup's keys, as the installation that made it; whoever has " +
+      "that backup and its passphrase can sign with them too.";
+    const _UX_KEYS_LOCKED_HOW = "To unlock them, set OO_KEY_PASSPHRASE to that passphrase and restart the app. Check it before you export " +
+      "anything: the app also encrypts its other signing keys with it at their next use, so a mistyped one would lock them too. Keep " +
+      "it set at every start.";
+    // ``groups``: per backup of the run, its title and the report's ``still_encrypted`` rows. Each backup has its own passphrases,
+    // so with several backups in the run each one's keys stand under its title.
+    function _uxLockedKeyLines(groups, t) {
+      const found = groups.map((g) => ({ title: g.title, keys: (Array.isArray(g.entries) ? g.entries : []).filter((e) => e && e.name)
+        .map((e) => ({ name: String(e.name).replace(/\\/g, "/").split("/").pop(),
+          role: Object.prototype.hasOwnProperty.call(_UX_KEY_OPENS, e.opened_with) ? e.opened_with : "given" })) }))
+        .filter((g) => g.keys.length);
+      if (!found.length) return [];
+      const keys = found.flatMap((g) => g.keys);
+      const has = (name) => keys.some((k) => k.name === name);
+      const lines = found.flatMap((g) => [...(groups.length > 1 ? [String(g.title || "")] : []), t(_UX_KEYS_LOCKED),
+        ...g.keys.map((k) => t(_UX_KEY_OPENS[k.role]).replace("{name}", () => k.name))]);
+      if (has("evidence_ed25519.pem")) lines.push(t(_UX_KEYS_LOCKED_EVIDENCE));
+      if (has("custody_ed25519.pem")) lines.push(t(_UX_KEYS_LOCKED_CUSTODY));
+      if (found.length > 1 || new Set(keys.map((k) => k.role)).size > 1) lines.push(t(_UX_KEYS_LOCKED_MIXED));
+      return lines.concat(t(_UX_KEYS_LOCKED_HOW), t(_UX_KEYS_LOCKED_WHO));
+    }
+
     // Extra, honest post-import signals a merge-restore's REPORT carries beyond the
     // per-table plan (corpus-delta 2026-07-20) -- pulled out once so every call site
     // (a live run, the legacy-restore loop, and the recovered last-completed-run) feeds
@@ -4238,6 +4275,7 @@
         // precisely because this helper exists so every one of them feeds the same
         // shape; adding it at a call site would have fixed one path and left the others.
         reindex_deferred: r.reindex_deferred || null,
+        locked_keys: ((r.side_files || {}).keys || {}).still_encrypted || null,  // row 1556
       };
     }
 
@@ -4970,7 +5008,8 @@
       // reads afterwards, and a restore that discarded three rotted files is not a
       // clean one. Built from the summaries' own `caveat` arrays, so a producer that
       // has nothing to say adds nothing.
-      const _refusals = summaries.flatMap((s2) => (s2 && s2.caveat) || []);
+      const _refusals = summaries.flatMap((s2) => (s2 && s2.caveat) || [])
+        .concat(_uxLockedKeyLines(summaries.map((s2) => ({ title: s2 && s2.title, entries: s2 && s2.locked_keys })), t));
       const refusalLine = _refusals.length
         ? `<div class="card-caveat" style="margin-top:6px">${_refusals.map(esc).join("<br>")}</div>` : "";
 

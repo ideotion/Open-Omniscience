@@ -83,6 +83,8 @@ const src = [
   extract("function _uxFmtS("),
   extract("function _uxTimingsView("),
   extract("function _uxPlanExtras("),
+  APP.slice(APP.indexOf("const _UX_KEYS_LOCKED = "), APP.indexOf("function _uxLockedKeyLines(")),  // row 1556: its sentences
+  extract("function _uxLockedKeyLines("),
   extract("function _renderImportSummary("),
   // A per-item error is shown through the page's reading of the server's own sentence
   // (the 2026-09-26 leftovers, Y9), which writes its sizes through `_sizeText`: both are
@@ -655,6 +657,33 @@ test("row 857 (review): a stopped corpus backup keeps 'nothing imported', and a 
     const html = render([{ title: "never-ran", state, elapsed_s: 0, kind: "corpus", plan: {} }], { state: "stopped", elapsed_s: 1, items_done: 0, items_total: 1 });
     assert(!html.includes("ux-peritem"), state + ": " + html);
   }
+});
+
+// Row 1556: a restore places its keys before the item's end is known, so what it placed still encrypted is said however it ended.
+const lockedRep = { plan: plan(3, 0), side_files: { keys: { still_encrypted: [{ name: "keys/evidence_ed25519.pem", opened_with: "backup" }] } } };
+for (const state of ["done", "discarded", "stopped"]) {
+  test("row 1556: a key placed still encrypted is named on the result of a " + state + " backup", () => {
+    const html = render([{ title: "bk", state, elapsed_s: 2, kind: "corpus", ...mod._uxPlanExtras(lockedRep), plan: plan(3, 0) }],
+      { state: state === "done" ? "done" : "error", elapsed_s: 9, items_done: state === "done" ? 1 : 0, items_total: 1 });
+    assert(html.includes("evidence_ed25519.pem: opens with the backup&#39;s passphrase"), html);
+    assert(html.includes("backups and evidence bundles cannot be exported"), html);
+  });
+}
+test("row 1556: nothing is said when no key was placed still encrypted", () => {
+  assert(!render([{ ...ok("bk", 3, 0), ...mod._uxPlanExtras({ plan: plan(3, 0) }) }], { state: "done", elapsed_s: 9, items_done: 1, items_total: 1 })
+    .includes("still encrypted"));
+});
+test("row 1556: the sentences are read when drawn, so a language switch re-words them", () => {
+  let mark = "A:";
+  globalThis.OOI18N = { t: (x) => mark + x, tf: (x, v) => mark + x.replace(/\{(\w+)\}/g, (m, k) => (v && v[k] != null) ? String(v[k]) : m) };
+  try {
+    const m2 = new Function("window", src)({ OOI18N: globalThis.OOI18N });
+    const rows = [{ ...ok("bk", 3, 0), ...m2._uxPlanExtras(lockedRep), plan: plan(3, 0) }];
+    const draw = () => { const host = { innerHTML: "" }; m2._renderImportSummary(host, rows, { state: "done", elapsed_s: 9, items_done: 1, items_total: 1 }); return host.innerHTML; };
+    assert(draw().includes("A:evidence_ed25519.pem: opens"));
+    mark = "B:";
+    assert(draw().includes("B:evidence_ed25519.pem: opens") && !draw().includes("A:"));
+  } finally { delete globalThis.OOI18N; }
 });
 
 console.log(`\n${passed} passed`);
