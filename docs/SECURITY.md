@@ -772,7 +772,10 @@ down is a RECORD of that date and carries its own disposition table.)*
   FTS5 `MATCH` is fully bound, and an injection-style search returns 400 or an empty match,
   never a 500. `bleach` allowlist for any HTML; `bcrypt` required for hashing (no silent
   fallback). No `eval`/`exec`/`pickle`/`yaml.load` sinks, asserted by a repo invariant.
-  Untrusted XML (Wikipedia dumps, sitemaps) parses through `defusedxml`.
+  Other people's XML (sitemaps, law texts, OpenStreetMap change files, PubMed files, Wikipedia dumps) is read
+  in one place, `src/xml_read.py`: `defusedxml` refuses entities and outside files, and a file past the reader's
+  limits (what it may declare, its names, its depth, the length of one tag) is refused. Change files, PubMed files and dumps
+  are read as a stream, one record of at most 16 MiB held at a time. Feeds are read in a process of their own.
 - **Ingested URLs.** `sanitize_url` strips whitespace before the scheme check, and
   `safe_href` allowlists http(s) before any ingested URL is rendered as a link, so a
   `javascript:` URL in a feed is inert text. Both catch `ValueError` only — an unexpected
