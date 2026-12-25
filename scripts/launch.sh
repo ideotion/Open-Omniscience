@@ -36,8 +36,11 @@ if [ -f "$DIR/oo.env" ]; then
                 if [ -n "${!OO_N:-}" ]; then OO_PLACES+=("$OO_N=${!OO_N}"); fi
             done
         fi
+        # A command in it that fails is no damage: the rest of the file counts ("|| true" alone is not enough in bash 3.2, macOS's).
+        set +e
         # shellcheck disable=SC1091
         . "$DIR/oo.env" || true
+        set -e
         if [ "${OO_UPDATE_SAME_PLACES:-}" = 1 ]; then
             unset OO_DATA_DIR OO_DATA_VOLUME_ID OO_COLUMNAR_DIR DATABASE_URL XDG_DATA_HOME OO_LAUNCH_ENV_READ || true
             # shellcheck disable=SC2163
