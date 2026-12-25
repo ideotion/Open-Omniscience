@@ -29,6 +29,7 @@ _DELIBERATE = {
     "test_gpu_arbitration.py": "a GUARD that releasing the card signals no process anywhere: the replacement records any os.kill, whoever calls it",
     "collect_without_posix.py": "runs as a CHILD process (never inside pytest) that removes the os names Windows lacks before it collects the suite (row 599): the removal is the point, and nothing else runs in it",
     "torture_helper.py": "runs as a CHILD process (never inside pytest) that SIGKILLs itself at the swap boundary: the replacement is the whole child's, and nothing else runs in it",
+    "slow_drive_child.py": "runs as a CHILD process (never inside pytest) that erases a throwaway folder beside a drive that does not answer: every os call must wait there, realpath's too",
     "test_session_hwm_light.py": "an OBSERVATION spy that passes through to the real os.open: it records every route into /proc the sampler could take, in any module it calls",
 }
 

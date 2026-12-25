@@ -491,16 +491,18 @@ Open Omniscience targets a **single local user** on a **Qubes OS Debian AppVM**:
   panic wipe beside its free-space offer (×12). The panic wipe's full rewrite overwrites what is still a file, and the same
   limit applies to what is not. The operator CLI `scripts/encrypt_db.py` must run with the app stopped: run beside a live
   app it replaces the file under it, and the app's plaintext-era serves and folders stay until it restarts.
-- **The panic erase overwrites only the first page of a separate database that is not encrypted (row 1610, known limit).** The custody log
-  and the separate stores (`custody_log.db`, `wiki.db`, `law.db`, `osm.db`, `medical.db`) are erased as encrypted databases are: the first
-  page, which holds the salt, and the logs are overwritten, and the file is deleted. Without the passphrase, that makes an
-  encrypted one unreadable; with it, see the limit below (row 1579). One that is not encrypted (a library never encrypted, or one whose encryption stopped partway, which leaves such a store beside an encrypted library) keeps the
-  rest of its content in the freed blocks of the disk, where a recovery tool may read it, and the result does not say so: neither its
-  crypto-erase sentence nor `headers_destroyed` tells these apart. The main library is not affected on Linux and macOS (it is rewritten in
-  full when it is not positively known to be encrypted); on Windows it gets its first page only, and the result says so. Affected: 0.6.0 to 0.7.1; in
-  0.2.0 to 0.5.0 the main library too (the custody log since 0.2.0, the others since they exist, 0.4.0 or later). Until it is fixed: finish encrypting
-  before relying on the panic erase, and treat the content of an unencrypted library erased this way as recoverable from that disk unless
-  full-disk encryption was on.
+- **A separate database that was not encrypted is overwritten in full by the panic erase (row 1610; fixed in 0.7.1).** The custody log and
+  the separate stores (`custody_log.db`, `wiki.db`, `law.db`, `osm.db`, `medical.db`) are erased as encrypted databases are: the first page,
+  which holds the salt, and the logs are overwritten, and the file is deleted. Without the passphrase, that makes an encrypted one
+  unreadable; with it, see the limit on the panic erase of an encrypted library (row 1579). One that is not encrypted (a library never encrypted, or one
+  whose encryption stopped partway) has no key to destroy: once the keys are gone it is overwritten in full, and the report names it
+  (`separate_stores`) with what became of it, a stop or a failed write included. It is judged by its own first bytes, and by the rest of the
+  file when those say nothing. No crypto-erase sentence is said beside it. The limits of an overwrite stay: an SSD, a copy-on-write file system or
+  a snapshot may keep old blocks, and pages SQLite freed or moved before the erase are out of reach; full-disk encryption is the remedy. A kill of the
+  app during the overwrite leaves the rest of the content in the freed blocks. On Windows the main library, when it is not encrypted, still
+  gets its first page only, and the result says so. **Before 0.7.1** such a store got its first page only, and
+  the result did not say so: 0.6.0 and 0.7.0; in 0.2.0 to 0.5.0 the main library too (the custody log since 0.2.0, the others since they exist,
+  0.4.0 or later). Treat an unencrypted library erased by one of these versions as recoverable from that disk unless full-disk encryption was on.
 - **Limit of the panic erase of an encrypted library (row 1579; 0.2.0 to 0.7.1, the older versions from reading their code).** The erase overwrites the first page of each encrypted database, which
   holds the salt its key is made with, and its log, and deletes the files; the other pages are not overwritten. In ordinary use the database's log is emptied at
   checkpoints and deleted when the library is closed, without being overwritten, and its freed blocks can hold earlier copies of the first page. Someone who has the disk and the
