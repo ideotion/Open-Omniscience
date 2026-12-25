@@ -40,7 +40,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 from sqlalchemy import text as sql
 
-from src.database.models import LawDocument, LawRevision
+from src.database.models import LawDocument, LawRevision, LawTextReturn
 from src.law.versions import effective_versions, in_force_on
 from src.monitoring.secret_scrub import log_failure
 
@@ -272,7 +272,13 @@ def search(
             LawRevision.observed_at,
         ).filter(LawRevision.document_id.in_(part)):
             stored.setdefault(v.document_id, []).append(v)
-    placed = {did: effective_versions(rows) for did, rows in stored.items()}
+    back: dict[int, list] = {}
+    for part in _parts(sorted(docs)):
+        for b in db.query(LawTextReturn.document_id, LawTextReturn.revision_id, LawTextReturn.observed_at).filter(
+            LawTextReturn.document_id.in_(part)
+        ):
+            back.setdefault(b.document_id, []).append(b)
+    placed = {did: effective_versions(rows, back.get(did, ())) for did, rows in stored.items()}
     matches = []
     cache: dict = {}
     for rev in sorted(revs, key=lambda r: (r.document_id, r.id)):
@@ -287,6 +293,9 @@ def search(
             current = in_force_on(versions, on)
             if current is None or current.revision_id != rev.id:
                 continue
+            row = current  # the time it was in force then, which can be a return to it (row 1531)
+        elif versions[-1].revision_id == rev.id:
+            row = versions[-1]
         matches.append((doc, rev.id, row, versions))
     hits = []
     for doc, rev_id, row, versions in matches[:limit]:
@@ -302,7 +311,7 @@ def search(
                 "valid_to": row.valid_to,
                 "partial": row.partial,
                 "dating": row.dating,
-                "current": row is versions[-1],
+                "current": rev_id == versions[-1].revision_id,
                 "snippet": snippet(text, query),
                 "other_languages": _siblings(db, doc, cache),
                 "reader_url": f"/api/law/documents/{doc.id}/view?version={rev_id}",

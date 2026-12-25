@@ -1070,20 +1070,43 @@
         // re-walk, L-7): the pill read "+120 bytes" and the links "open reader" in every
         // locale. The byte count is data -- fmtNum, its sign isolated so an Arabic page
         // cannot move it after the number (W9) -- and only the unit word translates.
-        const cut = d.total > d.changes.length
-          ? `<p class="hint">${esc(tf("The newest {n} of {total} changes.", { n: fmtNum(d.changes.length, 0), total: fmtNum(d.total, 0) }))}</p>` : "";
+        // Row 1531: a law's returns to an earlier text are one line that says how many there were, so the changes shown can be more than the lines.
+        const shown = d.shown == null ? d.changes.length : d.shown;
+        const cut = d.total > shown
+          ? `<p class="hint">${esc(tf("The newest {n} of {total} changes.", { n: fmtNum(shown, 0), total: fmtNum(d.total, 0) }))}</p>` : "";
         box.innerHTML = `<p class="hint">${esc(d.caveat ? t(d.caveat) : "")}</p>` + cut + d.changes.map(ch =>
           `<div class="panel" style="background:var(--panel2); margin-top:8px">
             <b>${ooCountryCell(ch.jurisdiction)}</b> · ${esc(ch.title)}
-            <span class="pill ${ch.flagged?'warn':''}">${esc(_lawBytes(ch.delta_bytes))}</span>
+            ${ch.delta_bytes == null ? "" : `<span class="pill ${ch.flagged?'warn':''}">${esc(_lawBytes(ch.delta_bytes))}</span>`}
             ${(ch.flag_reasons||[]).length?'<span class="hint">'+ch.flag_reasons.map(_lawFlagReason).join(', ')+'</span>':''}
             <div class="hint" style="margin-top:4px">${ch.observed_at?fmtDateTime(ch.observed_at):''} ·
               <a href="/api/law/documents/${ch.document_id}/view" target="_blank" rel="noopener" title="offline stored copy + history">${esc(t("open reader"))}</a> ·
               ${extLink(ch.official_url, t("official source ↗"), "muted")}</div>
-            ${renderDiff(ch.diff)}
-            <div class="law-ai-summary" data-rev="${ch.id}">${lawAiSummaryHtml(ch.id, ch.ai_summary)}</div>
+            ${ch.kind === "return" ? lawReturnHtml(ch)
+              : renderDiff(ch.diff) + `<div class="law-ai-summary" data-rev="${ch.id}">${lawAiSummaryHtml(ch.id, ch.ai_summary)}</div>`}
           </div>`).join("");
       } catch (e) { box.innerHTML = '<div class="muted">Could not load changes.</div>'; }
+    }
+    // Row 1531: a law that reads again as a text it had before. No new text was stored, so the line says which one came back, and
+    // the words that differ are worked out when they are asked for. The Living sources list draws the same lines.
+    function lawReturnHtml(ch) {
+      const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((x) => x);
+      const times = Number(ch.times) || 1;
+      return `<div class="law-return"><b>${esc(_govTf("Went back to its text of {date}", { date: ch.text_of ? fmtDateTime(ch.text_of) : "—" }))}</b>`
+        + (times > 1 ? ` <span class="hint">${esc(_govTf("Times it went back to an earlier text: {n}", { n: fmtNum(times, 0) }))}</span>` : "")
+        + ` <button class="secondary tiny" data-on-click="lawReturnWords(${Number(ch.id)}, this)">${esc(t("Show the words that changed"))}</button></div>`;
+    }
+    async function lawReturnWords(id, btn) {
+      const t = (x) => (window.OOI18N && OOI18N.t) ? OOI18N.t(x) : x;   // looked up at each drawing, so a language switch redraws the words
+      const box = document.createElement("div");
+      btn.replaceWith(box);
+      ooLive(box, () => t("Loading…"));
+      try {
+        const d = await api(`/api/law/returns/${Number(id)}`);
+        ooLiveHtml(box, () => d.available ? renderDiff(d.diff) : `<div class="muted">${esc(t("One of the two texts is not stored on this machine, so the words cannot be compared."))}</div>`);
+      } catch (e) {
+        ooLive(box, () => _lawFailedText(e.message || e));
+      }
     }
     // AI change summaries (S3, ruled): auto-populated for UI-language-floor
     // jurisdictions; every other change offers an on-demand button. Loopback local

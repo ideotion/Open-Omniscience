@@ -101,6 +101,7 @@ and a raw-DDL table are held to F2 exactly like a revision. Two consequences:
 | UCDP conflict store and the dossier tables (S08-01) | `S08-01` brief | Additive (new tables). |
 | `law_identifiers` (conditional) | `OPEN_QUEUE.md` | Additive (new lane table). |
 | `law_collections`, `law_list_entries` (row 1367) | R1179 (3) | Additive (two new lane tables, made empty at the next law check, import of a law store or list reading; nothing runs on update). |
+| `law_text_returns` (row 1531) | R1179, coordinator 2026-12-25 | Additive (one new corpus table, made empty on update in constant time; no text in it, nothing rebuilt or re-indexed). |
 | Functional index on `lower(sources.domain)` | `OPEN_QUEUE.md` | Additive (index), with the expression-index drift note it carries. |
 | R702 rebuild at new settings | `src/database/rebuild.py` | Not a schema change (a physical copy of an identical schema). |
 
@@ -272,6 +273,7 @@ main law_documents: id, jurisdiction, title, url, official_url, category, consol
 main law_format_changes: id, document_id, changed_at, from_url, to_url, from_format, to_format, from_hash, to_hash, from_baseline_hash, from_baseline_text, from_latest_text, from_latest_text_revid, reason
 main law_revision_summaries: id, revision_id, summary, model, prompt_version, prompt_text, created_at
 main law_revisions: id, document_id, observed_at, content_hash, size, delta_bytes, diff, full_text, flagged, flag_reasons, diff_basis, diff_base_revision_id, valid_on, valid_on_dating, lane_key, created_at
+main law_text_returns: id, document_id, observed_at, revision_id, from_revision_id, delta_bytes, flag_reasons
 main link_classification_rules: id, rule_name, pattern, classification_type, priority, is_active, created_at, updated_at
 main market_extraction_rules: id, source_id, category, symbol, label, url, selector, attribute, value_regex, currency, unit, market, enabled, last_run_at, last_status, created_at, updated_at
 main merge_batches: id, imported_at, artifact_kind, origin_fingerprint, app_version, alembic_rev, source_digest, manifest_json, counts_json, report_json, status

@@ -81,7 +81,7 @@ class El {
 const CORE = ["_ooLiveWatch", "_ooLiveMark", "_ooLiveForeign", "_ooLiveDrop", "_ooLiveDraw", "_ooLiveTake", "ooLive", "ooLiveHtml",
   "ooLiveRepaint"];
 const FNS = ["_govTf", "loadGovCountries", "loadGovCountry", "renderGovCompare", "loadGovAggregate", "renderGovGroup", "loadGovMap", "renderGovMap",
-  "govLoadStandard", "_lawPointerLine", "loadLawPointer", "_lawFailedText", "lawSummarize", "lawVerdictLabel", "lawAddDocument"];
+  "govLoadStandard", "_lawPointerLine", "loadLawPointer", "_lawFailedText", "lawSummarize", "lawReturnWords", "lawVerdictLabel", "lawAddDocument"];
 const IDS = ["gov-country", "gov-country-data", "gov-law-pointer", "gov-cmp-a", "gov-cmp-b", "gov-cmp-body", "gov-agg-body",
   "gov-grp-pick", "gov-grp-ind", "gov-grp-year", "gov-grp-body", "gov-map-ind", "gov-map-year", "gov-map-host",
   "gov-map-caveat", "law-add-msg", "law-add-country", "law-add-lang", "law-add-title", "law-add-url", "law-add-official"];
@@ -119,7 +119,7 @@ function harness(answers, extra) {
     _govAggHtml: () => "<div>AGG</div>", _govGroupHtml: () => "<div>GRP</div>", _govMapDraw: async () => {},
     lawAiSummaryHtml: () => "SUMMARY", loadLaw() {}, ensureOnline: async () => { calls.push("consent"); return true; },
     pollJobStatus: async () => ({ state: "done", result: { stored: 1 } }), _jobStillRunning: () => false,
-    openTaskManager: null,
+    openTaskManager: null, renderDiff: (d) => `<div class="law-diff">${esc(d)}</div>`,
   }, extra || {});
   const out = new Function(...Object.keys(env), src)(...Object.values(env));
   return {
@@ -268,6 +268,25 @@ const button = (label) => { const b = new El("BUTTON"); b.textContent = label; r
     assert.strictEqual(btn.disabled, false);
     // toast() writes text, so the reason is not escaped (an apostrophe would show as "&#39;").
     assert.strictEqual(h.fns._lawFailedText("can't"), FR["Failed:"] + " can't");
+  }
+
+  // 6b. Row 1531: the words a return changed are asked for once, and every word drawn follows a switch.
+  {
+    const url = "GET /api/law/returns/5", none = "One of the two texts is not stored on this machine, so the words cannot be compared.";
+    const h = harness({ [url]: "hold" });
+    const btn = button("Show the words that changed");
+    let box = null;
+    btn.replaceWith = (el) => { box = el; };
+    const p = h.fns.lawReturnWords(5, btn);
+    h.switchTo("fr");
+    assert.strictEqual(box.textContent, FR["Loading…"]);
+    h.held[0].resolve({ available: false, diff: "" }); await p;
+    assert.ok(box.innerHTML.includes(esc(FR[none])), box.innerHTML);
+    const shown = harness({ [url]: { available: true, diff: "-old\n+new <b>" } });
+    btn.replaceWith = (el) => { box = el; };
+    await shown.fns.lawReturnWords(5, btn);
+    assert.ok(box.innerHTML.includes("+new &lt;b&gt;") && !box.innerHTML.includes("<b>"), box.innerHTML);
+    assert.deepStrictEqual(shown.calls, [url]);
   }
 
   // 7. Add & track: the required line, the busy word and the result line (its robots words included) follow a switch.

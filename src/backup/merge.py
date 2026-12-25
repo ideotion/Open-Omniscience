@@ -4023,6 +4023,8 @@ _MERGE_HANDLED = {
     "law_documents", "law_revisions", "commodity_prices", "market_extraction_rules",
     # 2026-11-19, R753: a law document's move from one published format to another.
     "law_format_changes",
+    # 2026-12-25, row 1531: a law that went back to a text it had before.
+    "law_text_returns",
     "link_classification_rules", "source_credibility_rules", "source_candidates",
     "source_qualification_attempts", "host_mismatch_confirmed",
     # 2026-11-28, row 463 (R852): feed addresses proposed from a crawled page, and the operator's accept or dismiss of each.
@@ -8363,6 +8365,47 @@ def _merge_law(con, batch_id, results) -> None:
     results["law_revision_summaries"] = summ
     if _inc_has_table(con, "law_format_changes"):
         results["law_format_changes"] = _merge_law_format_changes(con, batch_id)
+    if _inc_has_table(con, "law_text_returns"):
+        results["law_text_returns"] = _merge_law_text_returns(con, batch_id)
+
+
+#: One incoming return, on the ids of this library. Both texts are looked up as revisions OF THE SAME LAW: a row that names
+#: another law's revision, one that did not come over, or a day that cannot be read is not a return this library can show.
+_LAW_RETURNS_IN = (
+    " FROM inc.law_text_returns i JOIN temp.map_law ml ON ml.old = i.document_id"
+    " JOIN temp.map_law_rev mr ON mr.old = i.revision_id"
+    " JOIN main.law_revisions r ON r.id = mr.new AND r.document_id = ml.new"
+    # a day exactly as this app writes one, so no reader of the table meets a string it cannot parse
+    " WHERE typeof(i.observed_at) = 'text' AND substr(i.observed_at, 1, 19) = datetime(substr(i.observed_at, 1, 19))"
+    " AND (length(i.observed_at) = 19 OR substr(i.observed_at, 20) GLOB '.[0-9][0-9][0-9][0-9][0-9][0-9]')"
+)
+_LAW_RETURN_HELD = (
+    "SELECT 1 FROM main.law_text_returns t WHERE t.document_id = ml.new AND t.observed_at = i.observed_at"
+)
+
+
+def _merge_law_text_returns(con, batch_id) -> DomainResult:
+    """Row 1531: the days a law went back to a text it had before. Additive, like the revisions they name.
+
+    A law at one moment has one return (the table's own unique index), so the same law and moment is the same return and the row
+    held here stands. The text it left is optional: where this library does not hold it, the row says so with NULL."""
+    out = DomainResult()
+    out.duplicate = _count(con, "SELECT COUNT(*)" + _LAW_RETURNS_IN + " AND EXISTS (" + _LAW_RETURN_HELD + ")")  # nosec B608 # module literals only
+    out.new = _insert_tracked(
+        con, batch_id, "law_text_returns",
+        "INSERT OR IGNORE INTO main.law_text_returns (document_id, observed_at, revision_id, from_revision_id, delta_bytes, flag_reasons)"  # nosec B608 # module literals only
+        " SELECT ml.new, i.observed_at, r.id,"
+        " (SELECT f.id FROM temp.map_law_rev mf JOIN main.law_revisions f ON f.id = mf.new AND f.document_id = ml.new"
+        "   WHERE mf.old = i.from_revision_id AND f.id <> r.id),"
+        " CASE WHEN typeof(i.delta_bytes) = 'integer' THEN i.delta_bytes END,"
+        " CASE WHEN typeof(i.delta_bytes) = 'integer' THEN i.flag_reasons END"
+        + _LAW_RETURNS_IN + " AND NOT EXISTS (" + _LAW_RETURN_HELD + ")",
+    )
+    left_out = _count(con, "SELECT COUNT(*) FROM inc.law_text_returns") - out.new - out.duplicate
+    if left_out > 0:
+        out.deferred = left_out
+        out.note = "a return whose law or text is not in this library is left out (row 1531)"
+    return out
 
 
 def _merge_law_format_changes(con, batch_id) -> DomainResult:

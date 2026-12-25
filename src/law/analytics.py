@@ -33,12 +33,13 @@ from collections import Counter, defaultdict
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 
-from sqlalchemy import func
+from sqlalchemy import literal
 from sqlalchemy.orm import Session
 
-from src.database.models import LawDocument, LawRevision
+from src.database.models import LawDocument, LawRevision, LawTextReturn
+from src.law.changes import RETURN, change_events
 from src.law.lane_models import LawProvision
-from src.law.track import REORDER_ONLY_DIFF, law_change_clause, law_reorder_kind
+from src.law.track import law_change_clause
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from collections.abc import Sequence
@@ -139,6 +140,14 @@ def provision_timeline(
     }
 
 
+def _return_rows(session: Session):
+    """Row 1531: a law that went back to an earlier text changed too. The same three columns as the versions' own query."""
+    return (
+        session.query(LawDocument.jurisdiction, LawTextReturn.observed_at, literal(True))
+        .join(LawTextReturn, LawTextReturn.document_id == LawDocument.id)
+    )
+
+
 def amendment_velocity(
     session: Session,
     *,
@@ -163,12 +172,14 @@ def amendment_velocity(
         .join(LawRevision, LawRevision.document_id == LawDocument.id)
         .filter(LawRevision.observed_at.isnot(None))
     )
+    back = _return_rows(session)
     if jurisdictions:
         query = query.filter(LawDocument.jurisdiction.in_(list(jurisdictions)))
+        back = back.filter(LawDocument.jurisdiction.in_(list(jurisdictions)))
 
     counts: dict[str, Counter] = defaultdict(Counter)
     excluded_baselines = 0
-    for jurisdiction, observed_at, change in query.all():
+    for jurisdiction, observed_at, change in query.all() + back.all():
         if not change:
             excluded_baselines += 1
             continue
@@ -207,7 +218,8 @@ def amendment_velocity(
         "method": (
             "One count per stored version per period, by the date this machine captured it. A "
             "document's first capture is left out, because it is a first sighting, not a change, "
-            "and how many were left out is shown."
+            "and how many were left out is shown. A law that went back to a text it had before counts "
+            "as a change on that day."
         ),
         "caveat_short": CAVEAT_SHORT_VELOCITY,
         "caveat": (
@@ -307,7 +319,7 @@ def amendment_map(session: Session, *, days: int = 365, now: datetime | None = N
         .join(LawRevision, LawRevision.document_id == LawDocument.id)
         .filter(LawRevision.observed_at.isnot(None))
         .all()
-    )
+    ) + _return_rows(session).all()
     placed: Counter = Counter()
     unplaced: Counter = Counter()
     newest: datetime | None = None
@@ -351,7 +363,8 @@ def amendment_map(session: Session, *, days: int = 365, now: datetime | None = N
         "method": (
             "One count per stored version that is not a document's first capture, "
             "captured inside the window, by the jurisdiction of its document. Drawn on an "
-            "equal-area projection."
+            "equal-area projection. A law that went back to a text it had before counts as a "
+            "change on that day."
         ),
         "caveat": (
             "What this install captured, not what the legislatures did: it depends on "
@@ -374,13 +387,12 @@ def changed_this_week(session: Session, *, days: int = 7, now: datetime | None =
     start = end - timedelta(days=max(1, int(days)))
     # Row 1483: the window is asked of the store, and no text is read. Every revision of every followed law used to be loaded
     # with its full text and its difference to be thrown away here.
+    events = change_events()
     rows = (
         session.query(LawDocument.id, LawDocument.title, LawDocument.jurisdiction, LawDocument.language,
-                      LawRevision.id.label("rev_id"), LawRevision.observed_at,
-                      LawRevision.flag_reasons,
-                      (func.coalesce(LawRevision.diff, "") == REORDER_ONLY_DIFF).label("reorder_only"))
-        .join(LawRevision, LawRevision.document_id == LawDocument.id)
-        .filter(LawDocument.watched.is_(True), law_change_clause(), LawRevision.observed_at >= start, LawRevision.observed_at <= end)
+                      events.c.revision_id, events.c.observed_at, events.c.moved_only, events.c.kind, events.c.text_of)
+        .join(events, events.c.document_id == LawDocument.id)
+        .filter(LawDocument.watched.is_(True), events.c.observed_at >= start, events.c.observed_at <= end)
         .all()
     )
     per: dict[int, dict] = {}
@@ -395,17 +407,23 @@ def changed_this_week(session: Session, *, days: int = 7, now: datetime | None =
                 "language": doc.language,
                 "changes": 0,
                 "reordered": 0,
+                "went_back": 0,
+                "newest_went_back_to": None,
                 "newest": None,
                 "newest_version": None,
                 "reader_url": f"/api/law/documents/{doc.id}/view",
             },
         )
         item["changes"] += 1
-        if law_reorder_kind(doc.flag_reasons, REORDER_ONLY_DIFF if doc.reorder_only else None):  # R1136: said beside the count, never hidden
+        back = doc.kind == RETURN  # row 1531: a change that brought no new version, said as what it is
+        if back:
+            item["went_back"] += 1
+        elif doc.moved_only:  # R1136: said beside the count, never hidden
             item["reordered"] += 1
         if item["newest"] is None or stamp.isoformat() > item["newest"]:
             item["newest"] = stamp.isoformat()
-            item["newest_version"] = doc.rev_id
+            item["newest_version"] = doc.revision_id
+            item["newest_went_back_to"] = doc.text_of.isoformat() if back and doc.text_of else None
     followed = session.query(LawDocument.id).filter(LawDocument.watched.is_(True)).count()
     items = sorted(per.values(), key=lambda x: x["newest"] or "", reverse=True)
     return {
@@ -418,7 +436,8 @@ def changed_this_week(session: Session, *, days: int = 7, now: datetime | None =
         "method": (
             "The documents you track whose text this instance saw change inside the "
             "window, with how many new versions were captured; a document's first "
-            "capture is not a change."
+            "capture is not a change. A law that went back to a text it had before counts as a "
+            "change on that day."
         ),
         "caveat": (
             "A change is seen only when a poll finds it: a law amended this week and not "

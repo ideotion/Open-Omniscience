@@ -610,7 +610,8 @@
         // R1136: a reorder-only revision says so in words, never as a bare code or "no change".
         const reasons = (c.flag_reasons || []).filter(Boolean)
           .map((x) => `<span class="pill warn">${esc(x === "reordered" ? t("reordered; order not compared") : x === "moved" ? t("lines moved; none added or removed") : x)}</span>`).join(" ");
-        const diff = (c.diff || "").trim()
+        const diff = c.kind === "return" ? lawReturnHtml(c)   // row 1531: the Law tab's own lines (app-gov-law.js)
+          : (c.diff || "").trim()
           // The change's id travels on the fold, so a repaint (a language switch) can
           // re-open exactly the diffs the reader had open (2026-09-27 re-walk O-3).
           ? `<details data-change-id="${esc(String(c.id == null ? "" : c.id))}"><summary>${esc(t("Stored diff"))}</summary><div class="living-diff">${livingDiffHtml(c.diff, true)}</div></details>`
@@ -940,7 +941,9 @@
       const rows = (d.items || []).map((i) => `<div class="living-row">`
         + `<a href="${esc(i.reader_url)}" target="_blank" rel="noopener">${esc(i.title || "?")}</a>`
         + ` <span class="muted">${ooCountryCell(i.jurisdiction)}${i.language ? " · " + ooLangCell(i.language) : ""}</span>`
-        + ` · ${esc(tf("{n} new versions captured", { n: fmtNum(i.changes, 0) }))}`
+        // Row 1531: a return to an earlier text brought no new version; it is named, never counted as one.
+        + (i.changes > (i.went_back || 0) ? ` · ${esc(tf("{n} new versions captured", { n: fmtNum(i.changes - (i.went_back || 0), 0) }))}` : "")
+        + (i.went_back ? ` · ${esc(tf("Times it went back to an earlier text: {n}", { n: fmtNum(i.went_back, 0) }))}` : "")
         // R1136: versions that only reordered the text are named beside the count.
         + (i.reordered ? ` <span class="pill warn">${esc(tf("{k} with lines only moved or reordered", { k: fmtNum(i.reordered, 0) }))}</span>` : "")
         + ` · <span class="muted">${esc(livingWhen(i.newest, t))}</span></div>`).join("");

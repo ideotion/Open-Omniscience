@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-25,law,"Row 1573: the open headings of a German law file are limited together",shipped,PR #2812,src/law/adapters/gii.py; tests/test_law_gii_adapter.py,"The limit was on each heading, so nested headings under it could still add up. The sum of the open headings is limited now, and a file over it is refused by name."

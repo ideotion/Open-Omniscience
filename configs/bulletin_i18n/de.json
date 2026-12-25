@@ -99,6 +99,8 @@
 
   "{n} bytes changed": "{n} Byte geändert",
   "flagged as large": "als umfangreich markiert",
+  "went back to its text of {date}": "zurück zum Text vom {date}",
+  "Times a law went back to an earlier text": "Rückkehr eines Gesetzes zu einem früheren Text, Anzahl",
   "reordered; order not compared": "umgeordnet; Reihenfolge nicht verglichen",
   "{n} ({flagged} flagged as large, {reordered} with lines only moved or reordered)": "{n} ({flagged} als umfangreich markiert, {reordered} mit nur verschobenen oder umgeordneten Zeilen)",
   "lines moved; none added or removed": "Zeilen verschoben; keine hinzugefügt oder entfernt",

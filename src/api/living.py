@@ -317,7 +317,7 @@ def _wiki_tracked(db: Session, since: datetime) -> dict[str, Any]:
 
 def _law(db: Session, since: datetime) -> dict[str, Any]:
     """The legal documents the law tracker follows, in the main database."""
-    from src.database.models import LawDocument, LawRevision
+    from src.database.models import LawDocument
 
     try:
         documents = db.query(func.count(LawDocument.id)).scalar() or 0
@@ -332,22 +332,14 @@ def _law(db: Session, since: datetime) -> dict[str, Any]:
             func.max(LawDocument.last_checked_at), func.min(LawDocument.last_checked_at)
         ).one()
         # The same rule /api/law/changes lists by: a first capture is
-        # not a change, a text that was only reordered is (R1136), so the count and the list below it agree.
-        from src.law.track import law_change_clause, law_flagged_clause
+        # not a change, a text that was only reordered is (R1136), and so is a return to an earlier text (row 1531), so the count
+        # and the list below it agree.
+        from src.law.changes import change_events
 
-        real = law_change_clause()
-        changes = (
-            db.query(func.count(LawRevision.id))
-            .filter(real, LawRevision.observed_at >= since)
-            .scalar()
-            or 0
-        )
-        flagged = (
-            db.query(func.count(LawRevision.id))
-            .filter(real, LawRevision.observed_at >= since, law_flagged_clause())
-            .scalar()
-            or 0
-        )
+        events = change_events()
+        recent = db.query(func.count()).select_from(events).filter(events.c.observed_at >= since)
+        changes = recent.scalar() or 0
+        flagged = recent.filter(events.c.flagged).scalar() or 0
     except SQLAlchemyError as exc:
         log_failure(_LOG, "living overview: the law tracker could not be read", exc, level=logging.WARNING)
         return _unreadable("the law tracker")

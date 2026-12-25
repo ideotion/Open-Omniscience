@@ -28,12 +28,19 @@ from src.database.country_form import order_key
 from src.database.models import LawDocument, LawRevision, LawRevisionSummary
 from src.database.session import get_db
 from src.ingest.pdf import is_not_fully_read
+from src.law.changes import (
+    NEW_TEXT,
+    RETURN,
+    change_events,
+    newest_return_only,
+    return_dict,
+    return_diff,
+    returns_of,
+)
 from src.law.track import (
     MOVED_REASON,
     REORDERED_REASON,
-    law_change_clause,
     law_flag_reasons,
-    law_flagged_clause,
     law_is_flagged,
 )
 from src.monitoring.secret_scrub import http_detail, log_failure
@@ -215,6 +222,7 @@ def _catalogue_country(doc: LawDocument) -> str | None:
 @router.get("/status")
 def law_status(db: Session = Depends(get_db)) -> dict:
     """Coverage overview: documents per jurisdiction + change/flag totals."""
+    events = change_events()
     by_jur: dict[str, int] = {
         jur: n
         for jur, n in db.query(LawDocument.jurisdiction, func.count(LawDocument.id))
@@ -230,11 +238,9 @@ def law_status(db: Session = Depends(get_db)) -> dict:
         .scalar()
         or 0,
         # R1136: a text that was only reordered is a change, and flagged, with a 0 delta.
-        "changes": db.query(func.count(LawRevision.id))
-        .filter(law_change_clause())
-        .scalar()
-        or 0,
-        "flagged": db.query(func.count(LawRevision.id)).filter(law_flagged_clause()).scalar() or 0,
+        # Row 1531: and so is a law that went back to an earlier text.
+        "changes": db.query(func.count()).select_from(events).scalar() or 0,
+        "flagged": db.query(func.count()).select_from(events).filter(events.c.flagged).scalar() or 0,
         # Field report 2026-07-17 (the law-vertical brief, S2): a working tracker with
         # no *flagged* amendments yet renders a bare "no changes" that reads identically
         # to a tracker that never ran. Surface the last pass so the two are distinguishable.
@@ -278,16 +284,13 @@ def law_documents(
         .group_by(LawRevision.document_id)
         .all()
     }
-    # Row 1374: the first capture is a version, not a change.
-    counted = db.query(LawRevision.document_id, func.count(LawRevision.id)).filter(law_change_clause()).group_by(LawRevision.document_id)
-    change_counts: dict[int, int] = {row[0]: row[1] for row in counted}
-    flag_counts: dict[int, int] = {
-        doc_id: n
-        for doc_id, n in db.query(LawRevision.document_id, func.count(LawRevision.id))
-        .filter(law_flagged_clause())  # R1136: 0.7 reorder-only rows too
-        .group_by(LawRevision.document_id)
-        .all()
-    }
+    # Row 1374: the first capture is a version, not a change. Row 1531: going back to an earlier text is one.
+    events = change_events()
+    counted = db.query(events.c.document_id, func.count(), func.sum(events.c.flagged)).group_by(events.c.document_id)
+    change_counts: dict[int, int] = {}
+    flag_counts: dict[int, int] = {}
+    for doc_id, n, n_flagged in counted:
+        change_counts[doc_id], flag_counts[doc_id] = n, int(n_flagged or 0)
     from src.law.catalog import catalogue_document_countries
 
     shipped = catalogue_document_countries()
@@ -322,38 +325,72 @@ def law_changes(
     the old flagged_only=True default. Flagging stays available as an opt-IN
     toggle (``flagged_only=true``), never the default.
     """
-    q = db.query(LawRevision, LawDocument).join(
-        LawDocument, LawDocument.id == LawRevision.document_id
-    ).options(defer(LawRevision.full_text), defer(LawDocument.baseline_text), defer(LawDocument.latest_text))
-    q = q.filter(law_change_clause())  # R1136: a reorder-only revision is listed, flagged
+    events = change_events()
+    q = db.query(events)
+    total_q = db.query(func.count()).select_from(events)
     if flagged_only:
-        q = q.filter(law_flagged_clause())
-    rows = q.order_by(LawRevision.observed_at.desc(), LawRevision.id.desc()).limit(limit).all()
-    by_rev = _latest_summaries_by_revision(db, [rev.id for rev, _doc in rows])
-    total = db.query(func.count(LawRevision.id)).filter(law_change_clause())
-    return {
-        "caveat": _CAVEAT,
-        "total": (total.filter(law_flagged_clause()) if flagged_only else total).scalar() or 0,
-        "changes": [
+        q, total_q = q.filter(events.c.flagged), total_q.filter(events.c.flagged)
+    rows = (
+        q.filter(newest_return_only(events, flagged_only=flagged_only))
+        .order_by(events.c.observed_at.desc(), events.c.kind.asc(), events.c.event_id.desc())
+        .limit(limit)
+        .all()
+    )
+    doc_ids = {r.document_id for r in rows}
+    docs = {d.id: d for d in db.query(LawDocument).options(defer(LawDocument.baseline_text), defer(LawDocument.latest_text))
+            .filter(LawDocument.id.in_(doc_ids))}
+    new_ids = [r.event_id for r in rows if r.kind == NEW_TEXT]
+    diffs = {i: d for i, d in db.query(LawRevision.id, LawRevision.diff).filter(LawRevision.id.in_(new_ids))}
+    by_rev = _latest_summaries_by_revision(db, new_ids)
+    back_ids = [r.document_id for r in rows if r.kind == RETURN]
+    times_q = db.query(events.c.document_id, func.count()).filter(events.c.kind == RETURN, events.c.document_id.in_(back_ids))
+    if flagged_only:
+        times_q = times_q.filter(events.c.flagged)
+    times = {i: int(n) for i, n in times_q.group_by(events.c.document_id)} if back_ids else {}
+    changes: list[dict] = []
+    for r in rows:
+        doc = docs.get(r.document_id)
+        if doc is None:  # removed between the two reads
+            continue
+        diff = (diffs.get(r.event_id) or "") if r.kind == NEW_TEXT else ""
+        changes.append(
             {
-                "id": rev.id,
+                "kind": r.kind,
+                "id": r.event_id,
                 "document_id": doc.id,
                 "jurisdiction": doc.jurisdiction,
                 "title": doc.title,
                 "official_url": doc.official_url or doc.url,
                 "category": doc.category,
-                "observed_at": rev.observed_at.isoformat() if rev.observed_at else None,
-                "delta_bytes": rev.delta_bytes,
-                "flagged": law_is_flagged(rev.flagged, rev.diff),
-                "flag_reasons": law_flag_reasons(rev.flag_reasons, rev.diff),
-                "diff": rev.diff or "",
+                "observed_at": r.observed_at.isoformat() if r.observed_at else None,
+                "delta_bytes": r.delta_bytes,
+                "flagged": bool(r.flagged),
+                "flag_reasons": law_flag_reasons(r.flag_reasons, diff),
+                "diff": diff,
+                # Row 1531: the text a law went back to, the day it was first read, and how often the law went back in all.
+                # Its words are worked out when asked for (/returns/{id}); a new text's are stored.
+                "text_of": r.text_of.isoformat() if r.text_of else None,
+                "times": times.get(r.document_id, 1) if r.kind == RETURN else 1,
                 # AI-derived, unreliable (S3, ruled): auto-populated for UI-language
                 # jurisdictions, else null until the on-demand button is clicked.
-                "ai_summary": _summary_dict(by_rev.get(rev.id)),
+                "ai_summary": _summary_dict(by_rev.get(r.event_id)) if r.kind == NEW_TEXT else None,
             }
-            for rev, doc in rows
-        ],
+        )
+    return {
+        "caveat": _CAVEAT,
+        "total": total_q.scalar() or 0,
+        "shown": sum(c["times"] for c in changes),
+        "changes": changes,
     }
+
+
+@router.get("/returns/{return_id}")
+def law_return(return_id: int, db: Session = Depends(get_db)) -> dict:
+    """The words a law lost and gained when it went back to an earlier text (row 1531), worked out from the two stored texts."""
+    out = return_diff(db, return_id)
+    if out is None:
+        raise HTTPException(status_code=404, detail="Change not found.")
+    return out
 
 
 @router.post("/track")
@@ -570,6 +607,8 @@ def law_document(document_id: int, db: Session = Depends(get_db)) -> dict:
             }
             for r in revs
         ],
+        # Row 1531: the days the law read again as one of the texts above.
+        "returns": [return_dict(r) for r in returns_of(db, doc.id)],
     }
 
 
@@ -1202,6 +1241,8 @@ def view_law_document(
         .all()
     )
 
+    # The current text's own revision first: not the newest one, where the law went back to an earlier text (row 1531).
+    held_first = sorted(revs, key=lambda r: r.id != doc.latest_text_revid)
     shown, text, shown_note = _selected_version(doc, revs, version)
     # _selected_version is untyped (a revision or None); the id is read once, here.
     shown_id: int | None = getattr(shown, "id", None)
@@ -1351,6 +1392,28 @@ def view_law_document(
             )
             + "</details>",
         ))
+    left_days = {r.id: r.observed_at.strftime("%Y-%m-%d %H:%M") for r in revs if r.observed_at}
+    # Row 1531: the days the law read again as a text it had before, among the changes by date. The text itself is one click away.
+    backs = returns_of(db, doc.id)
+    for b in backs:
+        reasons = [r for r in (b.flag_reasons or "").split(",") if r]
+        size = f" · {b.delta_bytes:+d} bytes" if b.delta_bytes is not None else ""
+        flags = f" · <span class='flag'>{_html.escape(', '.join(_FLAG_WORDS.get(c, c) for c in reasons))}</span>" if reasons else ""
+        left = (
+            f"<div class='mrow'><span>The text it left</span> <a href='?version={int(b.from_revision_id)}'>"
+            f"{_html.escape(left_days.get(b.from_revision_id) or '—')}</a></div>"
+            if b.from_revision_id is not None
+            else ""
+        )
+        first_read = b.text_of.strftime("%Y-%m-%d %H:%M") if b.text_of else "—"
+        dated.append((
+            b.observed_at,
+            f"<details class='rev back'><summary>{b.observed_at.strftime('%Y-%m-%d %H:%M')} · <span>went back to a text this law "
+            f"had before</span>{size}{flags}</summary>"
+            f"<div class='mrow'><span>That text, first read on</span> <a href='?version={int(b.revision_id)}'>{first_read}</a></div>"
+            f"{left}<div class='muted'><span>To see the words that differ, compare the two versions on this page.</span></div>"
+            "</details>",
+        ))
     if len(dated) > len(rev_items):
         rev_items = [item for _when, item in sorted(dated, key=lambda t: t[0].replace(tzinfo=None), reverse=True)]
     revs_html = (
@@ -1387,17 +1450,18 @@ def view_law_document(
                 else None,
             ),
             _row("Last status", _html.escape(doc.last_status) if doc.last_status else None),
-            _row("Changes recorded", str(len(revs)) if revs else None),
+            # Every list of changes counts the same: the first capture is not one (row 1374), going back to an earlier text is.
+            _row("Changes recorded", str(sum(1 for r in revs if r.diff is not None or r.delta_bytes) + len(backs)) if revs else None),
             # L0 defect 3 (Q917): the adapter's three dates, each shown only where it is
             # known, and each labelled with what it MEANS. "Published 2026-07-31" for a
             # 2018 Act was the maintainer's original complaint, and it came from one field
             # standing in for three. `retrieved_on` is composed from the revision's own
             # `observed_at` rather than stored twice — the label says so.
             _row("Enacted", _html.escape(doc.enacted_on) if doc.enacted_on else None),
-            _row("This text is in force from", _in_force_cell(shown, revs, _html.escape)),
+            _row("This text is in force from", _in_force_cell(shown, held_first, _html.escape)),
             _row(
                 "Captured by this instance",
-                _html.escape(_retrieved_on(doc, shown, revs) or "") or None,
+                _html.escape(_retrieved_on(doc, shown, held_first) or "") or None,
             ),
             _row("Showing", _shown_cell(doc, shown, _html.escape)),
             # The law model's block (Q927's licence, Q901's provenance, Q908's identity).

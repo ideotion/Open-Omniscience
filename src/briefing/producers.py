@@ -1867,28 +1867,29 @@ _LAW_DAYS = 30
 def law_change(session) -> list[Card]:
     """Recently flagged changes to tracked legal documents (a watch signal, never a verdict)."""
     from src.catalog.countries import country_display_code
-    from src.database.models import LawDocument, LawRevision
+    from src.database.models import LawDocument
+    from src.law.changes import RETURN, change_events, newest_return_only
     from src.law.track import (
         MOVED_REASON,
         REORDER_ONLY_DIFF,
         REORDERED_REASON,
         law_flag_reasons,
-        law_flagged_clause,
         law_reorder_kind,
     )
 
     # The columns the card shows, never the rows whole (row 1483): a law holds two full texts and a revision a third.
+    events = change_events()
     rows = (
         session.query(
-            LawRevision.delta_bytes, LawRevision.flag_reasons, LawRevision.content_hash,
-            (func.coalesce(LawRevision.diff, "") == REORDER_ONLY_DIFF).label("reorder_only"),
+            events.c.delta_bytes, events.c.flag_reasons, events.c.content_hash, events.c.reorder_only, events.c.kind, events.c.text_of,
             LawDocument.id, LawDocument.title, LawDocument.jurisdiction, LawDocument.category,
             LawDocument.official_url, LawDocument.url,
         )
-        .join(LawDocument, LawDocument.id == LawRevision.document_id)
-        .filter(law_flagged_clause())  # R1136: a reorder-only revision is flagged too
-        .filter(LawRevision.observed_at >= datetime.now(UTC) - timedelta(days=_LAW_DAYS))
-        .order_by(LawRevision.observed_at.desc(), LawRevision.id.desc())
+        .join(LawDocument, LawDocument.id == events.c.document_id)
+        .filter(events.c.flagged)  # R1136: a reorder-only revision is flagged too
+        .filter(events.c.observed_at >= datetime.now(UTC) - timedelta(days=_LAW_DAYS))
+        .filter(newest_return_only(events, flagged_only=True))  # row 1531: a page going between two texts is one card, not ten
+        .order_by(events.c.observed_at.desc(), events.c.kind.asc(), events.c.event_id.desc())
         .limit(_MAX_LAW)
         .all()
     )
@@ -1905,15 +1906,25 @@ def law_change(session) -> list[Card]:
         # document title staying data.
         jur = country_display_code(doc.jurisdiction) or "—"
         doc_title = doc.title[:70]
+        back = doc.kind == RETURN
+        went_back_to = f"{doc.text_of:%Y-%m-%d}" if back and doc.text_of else "—"
         math_rows = [
-            ("Size change of this revision (bytes)", f"{doc.delta_bytes:+}"),
+            ("Size change (bytes)" if back else "Size change of this revision (bytes)", f"{doc.delta_bytes:+}"),
             ("Flag reasons raised on it", str(reason_count)),
-            ("Compared against", "the stored baseline text"),
         ]
+        if not back:
+            math_rows.append(("Compared against", "the stored baseline text"))
         cards.append(
             Card(
                 type="law_change",
                 trigger=_trigger(
+                    "A legal document you track reads again as a text it had before, and the change was "
+                    "large, or only moved lines. The flag only means a human should read it — it is never "
+                    "a judgement about the law.",
+                    math_rows,
+                )
+                if back
+                else _trigger(
                     "A legal document you track changed compared with the version stored "
                     "before: its lines were only reordered, so no line was added or removed, "
                     "and the order was not compared. The flag only means a human should read "
@@ -1940,9 +1951,15 @@ def law_change(session) -> list[Card]:
                 title_vars={"jurisdiction": jur, "title": doc_title},
                 **_fx(
                     summary=[
+                        frame(
+                            "A tracked legal document went back to a text it had before, first read on "
+                            "{date}. Size change in bytes: {delta}.",
+                            date=went_back_to, delta=f"{doc.delta_bytes:+}",
+                        )
+                        if back
                         # R1136: a text that was only reordered has a 0 byte delta; the card
                         # says what happened instead of "changed by +0 bytes".
-                        frame(
+                        else frame(
                             "A tracked legal document was only reordered: no line was added or "
                             "removed, and the order was not compared."
                         )
@@ -1985,7 +2002,8 @@ def law_change(session) -> list[Card]:
                     }
                 ],
                 n=1,
-                key=f"law:{doc.id}:{doc.content_hash[:12]}",
+                # A page going between two texts gives two keys at most, so a card a person dismissed stays dismissed.
+                key=f"law:{doc.id}:{doc.content_hash[:12]}" + (":back" if back else ""),
             )
         )
     return cards
@@ -2009,17 +2027,18 @@ def law_new_text(session) -> list[Card]:
     :func:`law_change` shows only changes of 1,000 bytes and more, so a term cut from ten years to three never reached Home.
     This one counts and links, and judges nothing: a small change is not called important, and it is not left out either."""
     from src.catalog.countries import country_display_code
-    from src.database.models import LawDocument, LawRevision
+    from src.database.models import LawDocument
+    from src.law.changes import RETURN, change_events
     from src.law.collect import collected_ids
-    from src.law.track import law_change_clause
 
     now = datetime.now(UTC)
+    events = change_events()
     rows = (
-        session.query(LawRevision.id, LawRevision.observed_at, LawDocument.id.label("doc_id"), LawDocument.title,
+        session.query(events.c.kind, events.c.event_id, events.c.revision_id, events.c.observed_at, LawDocument.id.label("doc_id"), LawDocument.title,
                       LawDocument.jurisdiction, LawDocument.watched, LawDocument.official_url, LawDocument.url)
-        .join(LawDocument, LawDocument.id == LawRevision.document_id)
-        .filter(law_change_clause(), LawRevision.observed_at >= now - timedelta(days=_LAW_NEW_DAYS), LawRevision.observed_at <= now)
-        .order_by(LawRevision.observed_at.desc(), LawRevision.id.desc())
+        .join(LawDocument, LawDocument.id == events.c.document_id)
+        .filter(events.c.observed_at >= now - timedelta(days=_LAW_NEW_DAYS), events.c.observed_at <= now)
+        .order_by(events.c.observed_at.desc(), events.c.kind.asc(), events.c.event_id.desc())
         .all()
     )
     collected: set[int] = set()
@@ -2041,6 +2060,9 @@ def law_new_text(session) -> list[Card]:
         summary.append(frame("Laws you follow with a new text in the last {days} days: {n}.", days=_LAW_NEW_DAYS, n=len(followed)))
     if others:
         summary.append(frame("Collected laws with a new text in the last {days} days: {n}.", days=_LAW_NEW_DAYS, n=len(others)))
+    returned = [r for r in newest.values() if r.kind == RETURN]  # row 1531: the text is not new here, and the card says so
+    if returned:
+        summary.append(frame("Of these, now back to a text they had before: {n}.", n=len(returned)))
     return [
         Card(
             type="law_new_text",
@@ -2050,17 +2072,20 @@ def law_new_text(session) -> list[Card]:
                 [
                     ("Laws you follow with a new text", str(len(followed))),
                     ("Collected laws with a new text", str(len(others))),
-                    ("New versions stored", str(len(rows))),
+                    ("New versions stored", str(sum(1 for r in rows if r.kind != RETURN))),
+                    ("Times a law went back to an earlier text", str(sum(1 for r in rows if r.kind == RETURN))),
                     ("Days looked at", str(_LAW_NEW_DAYS)),
                 ],
             ),
             **_fx(title=[frame("Laws with a new text: {n}", n=len(newest))], summary=summary),
             bucket="watch",
             signal={"metric": "laws_with_a_new_text", "value": len(newest), "followed": len(followed), "collected": len(others)},
-            method="New versions stored in the window, counted once for each law. A law's first copy is not a change.",
+            method=(
+                "New versions stored in the window, counted once for each law. A law's first copy is not a change. "
+                "A law that went back to a text it had before counts as a change on that day."
+            ),
             caveat=(
-                "A change is seen only when the app reads the law again. A law that went back to a text already stored "
-                "is not counted. A date or a menu that changed on the page around the law can count too, so read what changed. This is a copy for research, not the official text and not legal advice."
+                "A change is seen only when the app reads the law again. A date or a menu that changed on the page around the law can count too, so read what changed. This is a copy for research, not the official text and not legal advice."
             ),
             evidence=[
                 {
@@ -2075,7 +2100,13 @@ def law_new_text(session) -> list[Card]:
             n=len(newest),
             # A dismissed card comes back when a law the reader FOLLOWS changes again. A collection is read all day long, so a
             # card that is only about collected laws comes back once a day at most.
-            key=f"law-new:{followed[0].id}" if followed else f"law-new:collected:{others[0].observed_at:%Y-%m-%d}",
+            # A page going back and forth between two texts comes back twice at most.
+            key=(
+                f"law-new:back:{followed[0].doc_id}:{followed[0].revision_id}" if followed[0].kind == RETURN
+                else f"law-new:{followed[0].event_id}"
+            )
+            if followed
+            else f"law-new:collected:{others[0].observed_at:%Y-%m-%d}",
         )
     ]
 

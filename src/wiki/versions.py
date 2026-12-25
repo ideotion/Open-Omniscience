@@ -245,6 +245,8 @@ def reader_payload(db: Session, page: WikiPage) -> dict:
                 # One payload shape with the law reader (R1136): a wiki revision is never
                 # recorded as a reorder-only version.
                 "reorder": None,
+                # And its later times are edits of their own, each a revision (the law reader's row 1531).
+                "again": [],
                 "local_url": None,
                 "external_url": revision_url(page.wiki, r["revid"])
                 if str(r["revid"]).isdigit()

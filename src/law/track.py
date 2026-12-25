@@ -26,14 +26,14 @@ from urllib.parse import urlsplit
 from sqlalchemy import func, or_
 from sqlalchemy import inspect as sa_inspect
 
-from src.database.models import LawDocument, LawRevision
+from src.database.models import LawDocument, LawRevision, LawTextReturn
 from src.database.write import is_integrity_error
 from src.law.model import mint_lane_key
 from src.law.page_screen import lost_most_of, notice_kind
 from src.monitoring.secret_scrub import log_failure, record_text
 from src.services.boilerplate import BOILERPLATE_STRIP_VERSION
 from src.versioned.diff_bound import bounded_opcodes, trimmed_ends
-from src.wiki.flagging import flag_revision
+from src.wiki.flagging import FlagResult, flag_revision
 
 _LOG = logging.getLogger(__name__)
 
@@ -423,6 +423,43 @@ def _adapter_date(parsed: object | None, field: str) -> str | None:
         return None
     value = getattr(parsed, field, None)
     return value if isinstance(value, str) and value.strip() else None
+
+
+def _measured(base_text: str, text: str) -> tuple[int, str, FlagResult]:
+    """The size change, the difference and the flag of one text read after another."""
+    delta = len(text) - len(base_text)
+    flag = flag_revision(delta_bytes=delta)
+    diff = _diff(base_text, text)
+    if is_reorder_only(diff):
+        flag.flagged = True
+        flag.reasons.append(REORDERED_REASON)
+    elif delta == 0 and _only_moved(base_text, text):
+        # Aligned, the moved lines show as removed and added; flagged so no list that skips a
+        # 0 byte delta leaves it out (R1136).
+        flag.flagged = True
+        flag.reasons.append(MOVED_REASON)
+    return delta, diff, flag
+
+
+def _record_return(session, doc: LawDocument, seen: LawRevision, text: str, now: datetime) -> None:
+    """Row 1531: the law reads again as a text already in its history. That is a change like any other, and ``law_revisions``
+    cannot hold it (one row per text), so it gets a row of its own that names the two texts and copies neither.
+
+    Called before the document is moved to ``seen``: the text it leaves is the one it still holds. Added to the caller's
+    transaction, so the return and the document's new state are stored together or not at all."""
+    left, base_text, basis = _diff_anchor(session, doc)
+    if base_text == text:
+        return
+    delta: int | None = None
+    reasons = None
+    if basis != "baseline":  # what the law read just before is known; the first capture is not that text
+        delta, _shown_on_demand, flag = _measured(base_text, text)
+        reasons = flag.reasons_csv() if flag.flagged else None
+    session.add(LawTextReturn(
+        document_id=doc.id, observed_at=now, revision_id=seen.id,
+        from_revision_id=left.id if (left is not None and basis == "previous" and left.id != seen.id) else None,
+        delta_bytes=delta, flag_reasons=reasons,
+    ))
 
 
 def _diff_anchor(session, doc: LawDocument) -> tuple[LawRevision | None, str, str]:
@@ -895,6 +932,10 @@ def track_document(
     # A revision with this exact text was seen before → a revert to a known version.
     seen = session.query(LawRevision).filter_by(document_id=doc.id, content_hash=h).first()
     if seen is not None:
+        # Not where the text held is a consent or error page stored before the screen above existed (row 1372): the law coming
+        # back over it was never away.
+        if raw_html is None or notice_kind(doc.latest_text) is None:
+            _record_return(session, doc, seen, text, now)
         doc.last_hash = h
         doc.last_size = len(text)
         doc.last_status = "reverted to a previously-seen version"
@@ -951,17 +992,7 @@ def track_document(
     # so this falls back to the baseline AND records `diff_basis="baseline"` -- a reader
     # can then see that this one row measures a different quantity from its neighbours.
     prev_rev, base_text, basis = _diff_anchor(session, doc)
-    delta = len(text) - len(base_text)
-    flag = flag_revision(delta_bytes=delta)
-    diff = _diff(base_text, text)
-    if is_reorder_only(diff):
-        flag.flagged = True
-        flag.reasons.append(REORDERED_REASON)
-    elif delta == 0 and _only_moved(base_text, text):
-        # Aligned, the moved lines show as removed and added; flagged so no list that skips a
-        # 0 byte delta leaves it out (R1136).
-        flag.flagged = True
-        flag.reasons.append(MOVED_REASON)
+    delta, diff, flag = _measured(base_text, text)
     rev = LawRevision(
         document_id=doc.id,
         observed_at=now,

@@ -79,6 +79,14 @@ process.on("unhandledRejection", (e) => { console.error(e); process.exit(1); });
   assert.ok(rtl.html.includes("\u2068+412\u2069 bytes") && rtl.html.includes("\u2068-36\u2069 bytes"), "isolated under rtl");
   assert.ok(!ltr.html.includes("\u2068"), "left-to-right output is unchanged");
 
+  // Row 1531: a law that went back to an earlier text. The version says when it held again, in the list and in its facts.
+  const back = [HELD[0], HELD[1], version(6, { label: "first captured snapshot", valid_from: "2026-04-01", valid_to: "2026-05-01",
+    again: [{ from: "2026-06-01", until: "2026-06-09" }, { from: "2026-07-02", until: null }] })];
+  const returned = (await open("ltr", back, "6")).html;
+  assert.ok(returned.includes("again from 2026-07-02, and still the text held</option>"), "the list names the last return");
+  assert.ok(returned.includes("from 2026-04-01 until 2026-05-01 · again from 2026-06-01 until 2026-06-09 · again from 2026-07-02, and still the text held"),
+    "the facts give every time the law had this text");
+
   // Opened on the oldest version: compared with the one that followed it, never with itself.
   const span = (r) => new URLSearchParams(r.asked.find((u) => u.includes("/compare?")).split("?")[1]);
   for (const [held, pin, from, next] of [[HELD, "6", "6", "7"], [HELD.slice(1), "6", "6", "7"], [HELD, "7", "6", "7"], [HELD, "8", "7", "8"]]) {

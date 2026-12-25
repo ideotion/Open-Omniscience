@@ -9,7 +9,7 @@ pending column is declared additive, is the audit's judgement and is not written
 
 ## 1. Main database: the migration chain
 
-Head: `f1150a7c2b9e` (96 migrations, base first).
+Head: `a1531b7d4e92` (97 migrations, base first).
 
 | # | revision | after | file |
 |---|---|---|---|
@@ -109,8 +109,9 @@ Head: `f1150a7c2b9e` (96 migrations, base first).
 | 94 | `d1085a5c3e7b` | `c3f7a1e9d5b2` | `d1085a5c3e7b_article_sample_checks.py` |
 | 95 | `e1149c0f1a7d` | `d1085a5c3e7b` | `e1149c0f1a7d_conflict_events.py` |
 | 96 | `f1150a7c2b9e` | `e1149c0f1a7d` | `f1150a7c2b9e_conflict_event_country_covering_index.py` |
+| 97 | `a1531b7d4e92` | `f1150a7c2b9e` | `a1531b7d4e92_law_text_returns.py` |
 
-## 2. Main database: tables (70, from `src/database/models.py`)
+## 2. Main database: tables (71, from `src/database/models.py`)
 
 ### `ai_custom_prompt`
 
@@ -779,6 +780,18 @@ Head: `f1150a7c2b9e` (96 migrations, base first).
 | `valid_on_dating` | VARCHAR(16) | yes |  |
 | `lane_key` | VARCHAR(36) | yes |  |
 | `created_at` | DATETIME | yes |  |
+
+### `law_text_returns`
+
+| column | type | null | key |
+|---|---|---|---|
+| `id` | INTEGER | no | primary |
+| `document_id` | INTEGER | no | foreign |
+| `observed_at` | DATETIME | no |  |
+| `revision_id` | INTEGER | no | foreign |
+| `from_revision_id` | INTEGER | yes | foreign |
+| `delta_bytes` | INTEGER | yes |  |
+| `flag_reasons` | VARCHAR(500) | yes |  |
 
 ### `link_classification_rules`
 

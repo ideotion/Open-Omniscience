@@ -51,7 +51,7 @@ function extractConst(name) {
 const HELPERS = [
   "_sizeText", "humanBytes", "_storageLaneName", "_storageLaneHover", "_storageSignedBytes", "_storagePct",
   "_storageGrowthHtml", "_storageBudgetHtml", "_storageSizeHtml", "ooLabelText", "_jobWhy",
-  "_jobLabel", "_framedText", "ooLawDiffNote",
+  "_jobLabel", "_framedText", "ooLawDiffNote", "lawReturnHtml", "_govTf",
 ];
 const LIVING = [
   "livingWhen", "livingSigned", "livingFactHtml", "livingGroupsHtml", "_livingUnmeasured",
@@ -66,6 +66,7 @@ const LIVING = [
 const src =
   "function ooLtrIsolate(s){return String(s==null?'':s);} function ooLtrPct(s){return String(s==null?'':s);}" + "\n" +
   "function ooIsoDate(s){return String(s==null?'':s).slice(0,10);}" + "\n" +
+  "function fmtNum(n){return String(n);} function fmtDateTime(s){return String(s).slice(0,10);}" + "\n" +
       extractConst("esc") + "\n" +
   extractConst("_LTR_ISOLATE") + "\n" +
   extract("_ltrIsolate") + "\n" +
@@ -380,6 +381,12 @@ const WIKI = {
   assert.ok(visible(de).includes("No stored diff") && !de.includes("<details"));
   assert.ok(visible(fr).includes("2026-09-20 12:00 UTC"));
   noJunk(rows, "the law rows");
+  // Row 1531: a law that went back to an earlier text: the text it went back to, how often, and its words on request.
+  const back = R.livingLawRowsHtml([{ kind: "return", id: 5, document_id: 7, jurisdiction: "fr", title: "Code civil",
+    observed_at: "2026-09-21T12:00:00", delta_bytes: -30, flag_reasons: [], diff: "", text_of: "2026-05-03T12:00:00", times: 3 }], t);
+  assert.ok(visible(back).includes("Went back to its text of ") && visible(back).includes("Times it went back to an earlier text: 3"), back);
+  assert.ok(back.includes('data-on-click="lawReturnWords(5, this)"') && !visible(back).includes("No stored diff"));
+  noJunk(back, "a return");
 }
 
 // --- 8. map rows: the manager's word, the task manager's cause line ------------------- //
