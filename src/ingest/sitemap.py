@@ -21,8 +21,8 @@ the brief's own value order:
   (c) populate/refresh ``Source.sitemap_url`` once a source's real sitemap is
       confirmed working, so later discovery skips straight to it.
 
-SAFETY (this is UNTRUSTED, network-fetched XML): parsed via ``defusedxml`` -- the
-SAME guard ``src.wiki.dumpread`` already uses against entity-expansion ("billion
+SAFETY (this is UNTRUSTED, network-fetched XML): parsed by ``src.xml_read``, the app's
+one limited reader over ``defusedxml``, against entity-expansion ("billion
 laughs") / external-entity (XXE) attacks the stdlib ``ElementTree`` is vulnerable
 to. Every fetch goes through :class:`~src.ingest.EthicalFetcher` (robots.txt
 fail-closed, per-host politeness, size-bounded via ``max_bytes``) -- there is no
@@ -45,7 +45,6 @@ from dataclasses import dataclass, field
 from urllib.parse import urlparse
 
 from defusedxml.common import DefusedXmlException
-from defusedxml.ElementTree import fromstring as _safe_fromstring
 from sqlalchemy.orm import Session
 
 from src.database.models import Source
@@ -54,6 +53,7 @@ from src.ingest.crawl import _kept_on_site, _off_site, _registrable_host
 from src.ingest.fetch_verdict import failure_url
 from src.ingest.pipeline import IngestResult, ingest_url
 from src.monitoring.secret_scrub import record_text
+from src.xml_read import safe_xml_root
 
 # Bounds -- a sitemap CAN legitimately be huge (a news site's index can list
 # thousands of child sitemaps); these keep ONE discovery call cheap + finite,
@@ -121,7 +121,7 @@ def parse_sitemap_xml(data: bytes | str) -> SitemapParseResult:
     if not data or not data.strip():
         raise SitemapError("empty sitemap body")
     try:
-        root = _safe_fromstring(data)
+        root = safe_xml_root(data)
     except DefusedXmlException as exc:
         raise SitemapError(f"refused unsafe XML (entity expansion/external entity): {record_text(exc, typed=False)}") from None
     except Exception as exc:  # noqa: BLE001 - any parse failure -> ONE typed error
@@ -154,7 +154,7 @@ def parse_sitemap_xml(data: bytes | str) -> SitemapParseResult:
             if loc:
                 urls.append(SitemapEntry(loc=loc, lastmod=lastmod))
         return SitemapParseResult(kind="urlset", urls=urls)
-    raise SitemapError(f"root element {root.tag!r} is neither sitemapindex nor urlset")
+    raise SitemapError(f"root element {root.tag[:200]!r} is neither sitemapindex nor urlset")
 
 
 def _off_host(url: str, base_host: str) -> bool | None:

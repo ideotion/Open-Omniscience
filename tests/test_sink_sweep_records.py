@@ -74,6 +74,9 @@ NOT_RECORDS: dict[str, dict[str, int]] = {
     # limit (PyYAML 6.0.4, libyaml 0.2.6) from a malformed document, at the helper and its two call sites; the refusal raised is a fixed
     # sentence, nothing of the exception or the document is stored, served or logged
     "src/utils/safe_yaml.py": {"the caught exception 'exc' is used outside a scrubbing call": 3},
+    # Row 1574: ``_shortened`` cuts the text of the parser's own refusal to 300 characters and hands the exception back to be raised, still
+    # typed; it stores, serves and logs nothing, and each caller's record goes through ``record_text`` as before
+    "src/xml_read.py": {"the caught exception 'exc' is used outside a scrubbing call": 7},
     # Row 265 (R696): ``failure_reason`` reads a failed climate fetch's exception CLASS chain, its status code, and its text only to
     # recognise our own fixed sentences (the kill-switch refusal, the GISTEMP/USGS size bounds); what it returns, and all that is
     # stored or served, is one token of ``FAILURE_REASONS``. The API hands the exception to it and re-raises it unchanged.
