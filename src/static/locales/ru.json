@@ -6939,6 +6939,7 @@
   "This checkout is not on the main branch.": "Эта копия не на основной ветке (main).",
   "This checkout's origin is not the project's repository.": "Источник (origin) этой копии — не репозиторий проекта.",
   "This collapse was applied to a group found with the earlier, less reliable method. It is kept. Check the sources; to confirm it, expand it and apply it again.": "Эта свёртка применена к группе, найденной прежним, менее надёжным методом. Она сохранена. Проверьте источники; чтобы подтвердить её, разверните и примените снова.",
+  "This concerns the trends and the small charts only: the totals still count these texts.": "Это касается только трендов и маленьких графиков: в общих числах эти тексты по-прежнему учитываются.",
   "This copy is not encrypted, so it is overwritten before it is deleted, which can take a while for a large copy. On an SSD or a copy-on-write file system, the drive may still keep old copies of its blocks.": "Эта копия не зашифрована, поэтому перед удалением её перезаписывают; для большой копии это может занять время. На SSD или в файловой системе с копированием при записи накопитель ещё может хранить старые копии её блоков.",
   "This copy is not encrypted: its data may remain recoverable on the disk after it is deleted.": "Эта копия не зашифрована: после удаления её данные могут оставаться восстановимыми на диске.",
   "This count could not be read.": "Это число не удалось прочитать.",

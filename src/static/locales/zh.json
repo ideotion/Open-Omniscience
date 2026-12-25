@@ -6939,6 +6939,7 @@
   "This checkout is not on the main branch.": "此副本不在主分支（main）上。",
   "This checkout's origin is not the project's repository.": "此副本的来源不是本项目的仓库。",
   "This collapse was applied to a group found with the earlier, less reliable method. It is kept. Check the sources; to confirm it, expand it and apply it again.": "此折叠应用于用早期较不可靠的方法找到的一个分组。它被保留。请核对来源；如要确认，请先展开，再重新应用。",
+  "This concerns the trends and the small charts only: the totals still count these texts.": "这只涉及趋势和小图表：总数仍然计入这些文本。",
   "This copy is not encrypted, so it is overwritten before it is deleted, which can take a while for a large copy. On an SSD or a copy-on-write file system, the drive may still keep old copies of its blocks.": "此副本未加密，因此会在删除前先覆写，大副本可能需要一些时间。在 SSD 或写时复制文件系统上，驱动器可能仍保留其数据块的旧副本。",
   "This copy is not encrypted: its data may remain recoverable on the disk after it is deleted.": "此副本未加密：删除后其数据可能仍可从磁盘恢复。",
   "This count could not be read.": "无法读取此计数。",

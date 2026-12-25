@@ -6939,6 +6939,7 @@
   "This checkout is not on the main branch.": "このチェックアウトはメインブランチ（main）にありません。",
   "This checkout's origin is not the project's repository.": "このチェックアウトの origin はプロジェクトのリポジトリではありません。",
   "This collapse was applied to a group found with the earlier, less reliable method. It is kept. Check the sources; to confirm it, expand it and apply it again.": "この統合は、信頼性の低い以前の方法で見つかったグループに適用されたものです。そのまま残してあります。情報源を確認してください。確定するには、展開してからもう一度適用してください。",
+  "This concerns the trends and the small charts only: the totals still count these texts.": "これはトレンドと小さなグラフだけの扱いです。合計にはこれらの本文も引き続き含まれます。",
   "This copy is not encrypted, so it is overwritten before it is deleted, which can take a while for a large copy. On an SSD or a copy-on-write file system, the drive may still keep old copies of its blocks.": "このコピーは暗号化されていないため、削除の前に上書きします。大きなコピーでは時間がかかることがあります。SSD やコピーオンライト方式のファイルシステムでは、ドライブがそのブロックの古いコピーを保持している可能性があります。",
   "This copy is not encrypted: its data may remain recoverable on the disk after it is deleted.": "このコピーは暗号化されていません。削除後もそのデータがディスクから復元できる可能性があります。",
   "This count could not be read.": "この数を読み取れませんでした。",

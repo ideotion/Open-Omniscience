@@ -6939,6 +6939,7 @@
   "This checkout is not on the main branch.": "Salinan ini tidak berada di cabang utama (main).",
   "This checkout's origin is not the project's repository.": "Asal salinan ini bukan repositori proyek.",
   "This collapse was applied to a group found with the earlier, less reliable method. It is kept. Check the sources; to confirm it, expand it and apply it again.": "Penggabungan ini diterapkan pada kelompok yang ditemukan dengan metode sebelumnya yang kurang andal. Penggabungan ini dipertahankan. Periksa sumbernya; untuk mengonfirmasinya, bentangkan lalu terapkan lagi.",
+  "This concerns the trends and the small charts only: the totals still count these texts.": "Ini hanya menyangkut tren dan grafik kecil: jumlah total tetap menghitung teks-teks ini.",
   "This copy is not encrypted, so it is overwritten before it is deleted, which can take a while for a large copy. On an SSD or a copy-on-write file system, the drive may still keep old copies of its blocks.": "Salinan ini tidak terenkripsi, jadi ditimpa sebelum dihapus, yang bisa memakan waktu untuk salinan besar. Pada SSD atau sistem berkas copy-on-write, drive mungkin masih menyimpan salinan lama dari blok-bloknya.",
   "This copy is not encrypted: its data may remain recoverable on the disk after it is deleted.": "Salinan ini tidak dienkripsi: datanya mungkin masih dapat dipulihkan dari disk setelah dihapus.",
   "This count could not be read.": "Hitungan ini tidak dapat dibaca.",

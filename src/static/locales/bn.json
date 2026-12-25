@@ -6939,6 +6939,7 @@
   "This checkout is not on the main branch.": "এই চেকআউট মূল শাখায় (main) নেই।",
   "This checkout's origin is not the project's repository.": "এই চেকআউটের origin প্রকল্পের রিপোজিটরি নয়।",
   "This collapse was applied to a group found with the earlier, less reliable method. It is kept. Check the sources; to confirm it, expand it and apply it again.": "এই সংকোচন আগের, কম নির্ভরযোগ্য পদ্ধতিতে পাওয়া একটি দলের ওপর প্রয়োগ করা হয়েছিল। এটি রাখা হয়েছে। উৎসগুলো যাচাই করুন; নিশ্চিত করতে এটি প্রসারিত করে আবার প্রয়োগ করুন।",
+  "This concerns the trends and the small charts only: the totals still count these texts.": "এটি শুধু প্রবণতা ও ছোট চার্টের ক্ষেত্রে প্রযোজ্য: মোট সংখ্যায় এই পাঠগুলো এখনও গোনা হয়।",
   "This copy is not encrypted, so it is overwritten before it is deleted, which can take a while for a large copy. On an SSD or a copy-on-write file system, the drive may still keep old copies of its blocks.": "এই কপিটি এনক্রিপ্ট করা নয়, তাই মোছার আগে এটি ওভাররাইট করা হয়, যা বড় কপির জন্য কিছু সময় নিতে পারে। SSD বা কপি-অন-রাইট ফাইল সিস্টেমে ড্রাইভ এখনও এর ব্লকগুলোর পুরোনো কপি রাখতে পারে।",
   "This copy is not encrypted: its data may remain recoverable on the disk after it is deleted.": "এই কপিটি এনক্রিপ্ট করা নয়: মোছার পরেও এর ডেটা ডিস্ক থেকে পুনরুদ্ধারযোগ্য থাকতে পারে।",
   "This count could not be read.": "এই গণনাটি পড়া যায়নি।",

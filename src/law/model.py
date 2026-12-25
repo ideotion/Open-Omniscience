@@ -752,7 +752,7 @@ def store_provisions(
     provisions = list(provisions)
     # The column holds 512 characters. Sections under very long headings can agree in all of them, and the second one was then
     # refused with the whole version: where that happens each keeps a mark of its full address at the end.
-    alike = Counter(prov.identifier[:512] for prov in provisions if len(prov.identifier) > 512)
+    alike = Counter(cut for _mark, cut in {(_hash(prov.identifier), prov.identifier[:512]) for prov in provisions if len(prov.identifier) >= 512})
     seen: set[str] = set()
     stored = 0
     for ordinal, prov in enumerate(provisions):

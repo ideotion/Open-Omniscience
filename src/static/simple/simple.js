@@ -638,7 +638,7 @@
         <${Row} k=${t("Topics scanned")} v=${fmtInt(w.scanned)}/>
         ${d.method ? html`<p class="s-method"><b>${t("Method")}</b> ${t(d.method)}</p>` : null}
         ${d.caveat ? html`<p class="s-caveat"><b>${t("Caveat")}</b> ${t(d.caveat)}</p>` : null}
-        ${window.ooLawsLeftOutText && window.ooLawsLeftOutText(d.law_texts_left_out) ? html`<p class="s-caveat">${window.ooLawsLeftOutText(d.law_texts_left_out)}</p>` : null}
+        ${window.ooLawsLeftOutText && window.ooLawsLeftOutText(w.law_texts_left_out) ? html`<p class="s-caveat">${window.ooLawsLeftOutText(w.law_texts_left_out)}</p>` : null}
         ${d.computed_at ? html`<${Row} k=${t("Computed")} v=${fmtTime(d.computed_at)}/>` : null}
       <//>
     </div>`;

@@ -360,3 +360,38 @@ def test_the_ranking_asks_for_a_few_rows_first_and_is_the_same(library, monkeypa
         got = rollup_serve.windowed_rows(library, days=7, limit=n)
         assert [r["mentions"] for r in got] == [r["mentions"] for r in every[:n]], n
         assert asked[0] <= n * 4
+
+
+def test_each_window_counts_the_laws_of_its_own_days(library):
+    old = date.today() - timedelta(days=100)
+    from src.database.models import Source
+
+    laws = library.query(Article).join(Source, Source.id == Article.source_id).filter(Source.domain.like("%law%")).all()
+    assert len(laws) == 25
+    for a in laws[:2]:
+        a.created_at, a.published_at = datetime(old.year, old.month, old.day, tzinfo=UTC), None
+    library.commit()
+    out = {"windows": [{"window_days": 7, "baseline_days": 30}, {"window_days": 30, "baseline_days": 90}]}
+    q.annotate_trending_undated(library, out)
+    assert [w["law_texts_left_out"] for w in out["windows"]] == [23, 25]
+    assert out["law_texts_left_out"] == 25, "a view of every window says the longest one's"
+
+
+def test_the_observatory_says_how_many_laws_its_trends_leave_out(library):
+    from src.analytics.observatory import observatory_payload
+
+    assert observatory_payload(library)["law_texts_left_out"] == 25
+
+
+def test_one_section_named_twice_is_stored_as_it_was(db):  # noqa: F811
+    from src.law.adapters import Provision
+    from src.law.model import provisions_for, store_provisions
+
+    create_lane("law")
+    long, twice = "x" * 600, "y" * 512
+    with lane_session("law") as lane:
+        store_provisions(lane, document_lane_key="d", revision_lane_key="r", provisions=[Provision("1", None, "t", (long,))] * 2)
+        assert [p.address for p in provisions_for(lane, "r")] == ["x" * 512]
+        made = [Provision(twice, None, "a"), Provision("1", None, "b", (twice,))]  # one is the whole beginning of the other
+        assert store_provisions(lane, document_lane_key="d", revision_lane_key="s", provisions=made) == 2
+        lane.rollback()

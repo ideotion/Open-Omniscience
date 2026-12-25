@@ -1019,7 +1019,7 @@
         if (panel) panel.hidden = false;
         const _hw = wk && wk.series_window;   // the axis the server sliced these against
         _homeTrendTerms = terms;              // stash so enlargeHomeTrend(i) needs no refetch
-        _homeTrendCaveat = d.caveat || ""; _homeTrendLaws = d.law_texts_left_out || 0;
+        _homeTrendCaveat = d.caveat || ""; _homeTrendLaws = (wk && wk.law_texts_left_out) || 0;
         _homeTrendLang = lang;
         // Held (row 367). These rows carry the translations of the language they were read for, so under
         // another language the hold keeps what it drew (M8's guard, as _renderOverviewTrends) and the re-read
@@ -1047,7 +1047,7 @@
               </div>${spark}${ooUndatedMark(x.undated)}</div>`;
           }).join("");
           return (drawn = `<div style="display:flex;gap:8px;flex-wrap:wrap">${cards}</div>`
-            + `<div class="hint muted" style="font-size:11px;margin-top:6px">${ooSaidHtml(d, "caveat")}</div>${ooLawsLeftOutLine(d.law_texts_left_out)}`);
+            + `<div class="hint muted" style="font-size:11px;margin-top:6px">${ooSaidHtml(d, "caveat")}</div>${ooLawsLeftOutLine(_homeTrendLaws)}`);
         });
         _renderOverviewTrends();   // the compact row folded into Overview (ruling 7a)
         _syncHomeSubtabs();

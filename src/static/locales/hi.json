@@ -6939,6 +6939,7 @@
   "This checkout is not on the main branch.": "यह चेकआउट मुख्य ब्रांच (main) पर नहीं है।",
   "This checkout's origin is not the project's repository.": "इस चेकआउट का origin प्रोजेक्ट का रिपॉज़िटरी नहीं है।",
   "This collapse was applied to a group found with the earlier, less reliable method. It is kept. Check the sources; to confirm it, expand it and apply it again.": "यह संक्षिप्तीकरण पिछली, कम भरोसेमंद विधि से मिले समूह पर लागू किया गया था। इसे बनाए रखा गया है। स्रोतों की जाँच करें; इसकी पुष्टि के लिए इसे विस्तृत करें और फिर से लागू करें।",
+  "This concerns the trends and the small charts only: the totals still count these texts.": "यह केवल रुझानों और छोटे चार्टों के बारे में है: कुल संख्याओं में ये पाठ अब भी गिने जाते हैं।",
   "This copy is not encrypted, so it is overwritten before it is deleted, which can take a while for a large copy. On an SSD or a copy-on-write file system, the drive may still keep old copies of its blocks.": "यह प्रति एन्क्रिप्टेड नहीं है, इसलिए हटाने से पहले इसे अधिलेखित किया जाता है, जिसमें बड़ी प्रति के लिए कुछ समय लग सकता है। SSD या कॉपी-ऑन-राइट फ़ाइल सिस्टम पर ड्राइव अब भी इसके ब्लॉकों की पुरानी प्रतियाँ रख सकती है।",
   "This copy is not encrypted: its data may remain recoverable on the disk after it is deleted.": "यह प्रति एन्क्रिप्ट नहीं है: हटाने के बाद भी इसका डेटा डिस्क पर पुनर्प्राप्त किया जा सकता है।",
   "This count could not be read.": "यह गिनती पढ़ी नहीं जा सकी।",

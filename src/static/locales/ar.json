@@ -6939,6 +6939,7 @@
   "This checkout is not on the main branch.": "هذه النسخة ليست على الفرع الرئيسي (main).",
   "This checkout's origin is not the project's repository.": "مصدر هذه النسخة (origin) ليس مستودع المشروع.",
   "This collapse was applied to a group found with the earlier, less reliable method. It is kept. Check the sources; to confirm it, expand it and apply it again.": "طُبّق هذا الدمج على مجموعة عُثر عليها بالطريقة السابقة الأقل موثوقية. وهو محفوظ كما هو. تحقّق من المصادر؛ ولتأكيده، وسّعه ثم طبّقه من جديد.",
+  "This concerns the trends and the small charts only: the totals still count these texts.": "يخص هذا الاتجاهات والرسوم البيانية الصغيرة فقط: أما المجاميع فلا تزال تحتسب هذه النصوص.",
   "This copy is not encrypted, so it is overwritten before it is deleted, which can take a while for a large copy. On an SSD or a copy-on-write file system, the drive may still keep old copies of its blocks.": "هذه النسخة غير مشفّرة، لذلك يُكتب فوقها قبل حذفها، وقد يستغرق ذلك بعض الوقت لنسخة كبيرة. على قرص SSD أو نظام ملفات بالنسخ عند الكتابة، قد يظل القرص يحتفظ بنسخ قديمة من كتلها.",
   "This copy is not encrypted: its data may remain recoverable on the disk after it is deleted.": "هذه النسخة غير مشفّرة: قد تبقى بياناتها قابلة للاسترجاع على القرص بعد حذفها.",
   "This count could not be read.": "تعذّرت قراءة هذا العدد.",

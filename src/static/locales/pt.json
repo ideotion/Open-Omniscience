@@ -6939,6 +6939,7 @@
   "This checkout is not on the main branch.": "Esta cópia não está no ramo principal (main).",
   "This checkout's origin is not the project's repository.": "A origem desta cópia não é o repositório do projeto.",
   "This collapse was applied to a group found with the earlier, less reliable method. It is kept. Check the sources; to confirm it, expand it and apply it again.": "Este agrupamento foi aplicado a um grupo encontrado com o método anterior, menos confiável. Ele é mantido. Verifique as fontes; para confirmá-lo, expanda-o e aplique-o novamente.",
+  "This concerns the trends and the small charts only: the totals still count these texts.": "Isso diz respeito apenas às tendências e aos gráficos pequenos: os totais continuam contando esses textos.",
   "This copy is not encrypted, so it is overwritten before it is deleted, which can take a while for a large copy. On an SSD or a copy-on-write file system, the drive may still keep old copies of its blocks.": "Esta cópia não está criptografada, então é sobrescrita antes de ser excluída, o que pode demorar para uma cópia grande. Em um SSD ou em um sistema de arquivos com cópia na escrita, a unidade ainda pode manter cópias antigas dos seus blocos.",
   "This copy is not encrypted: its data may remain recoverable on the disk after it is deleted.": "Esta cópia não está criptografada: seus dados podem continuar recuperáveis no disco depois que ela for excluída.",
   "This count could not be read.": "Esta contagem não pôde ser lida.",

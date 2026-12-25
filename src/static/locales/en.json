@@ -6939,6 +6939,7 @@
   "This checkout is not on the main branch.": "This checkout is not on the main branch.",
   "This checkout's origin is not the project's repository.": "This checkout's origin is not the project's repository.",
   "This collapse was applied to a group found with the earlier, less reliable method. It is kept. Check the sources; to confirm it, expand it and apply it again.": "This collapse was applied to a group found with the earlier, less reliable method. It is kept. Check the sources; to confirm it, expand it and apply it again.",
+  "This concerns the trends and the small charts only: the totals still count these texts.": "This concerns the trends and the small charts only: the totals still count these texts.",
   "This copy is not encrypted, so it is overwritten before it is deleted, which can take a while for a large copy. On an SSD or a copy-on-write file system, the drive may still keep old copies of its blocks.": "This copy is not encrypted, so it is overwritten before it is deleted, which can take a while for a large copy. On an SSD or a copy-on-write file system, the drive may still keep old copies of its blocks.",
   "This copy is not encrypted: its data may remain recoverable on the disk after it is deleted.": "This copy is not encrypted: its data may remain recoverable on the disk after it is deleted.",
   "This count could not be read.": "This count could not be read.",

@@ -315,12 +315,12 @@ const has = (el, s) => el.innerHTML.includes(s) || el.textContent.includes(s);
     h2.switchTo("en");
     assert.ok(has(box, esc("Enlarge the chart")), "back under the language they were read for, they redraw");
     // R1179: the caveat keeps its translation when the line about the law texts left out follows it.
-    const h3 = harness({ "GET /api/insights/trending-windows": { caveat: "Loading…", law_texts_left_out: 3, windows: [{ label: "7d",
+    const h3 = harness({ "GET /api/insights/trending-windows": { caveat: "Loading…", law_texts_left_out: 9, windows: [{ label: "7d", law_texts_left_out: 3,
       terms: [{ term: "storm", growth: 3, series: [{ date: "2026-11-01", count: 2 }] }] }] } });
     h3.switchTo("fr");
     await h3.fns.loadHomeTrends();
     assert.ok(has(h3.$("ov-trending"), esc(FR["Loading…"] + " laws left out: 3")), h3.$("ov-trending").innerHTML);
-    assert.ok(has(h3.$("home-trends"), "laws left out: 3"), "and Home's own panel says it");
+    assert.ok(has(h3.$("home-trends"), "laws left out: 3"), "and Home's own panel says it, with the count of the window it shows");
   }
 
   // 8. A subtab that arrives late: its label follows a switch.

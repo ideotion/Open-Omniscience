@@ -32,12 +32,13 @@ on every payload this module returns).
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 from functools import lru_cache
 from pathlib import Path
 
 import yaml
 
+from src.analytics.law_slice import law_texts_left_out
 from src.analytics.supergroup_stats import (
     _distinct_source_count,
     _language_breakdown,
@@ -181,6 +182,8 @@ def observatory_payload(
         "clusters": clusters,
         "galaxies": galaxies,
         "nebula": nebula,
+        # R1179: the rates leave them out, the measures count them; the page says both
+        "law_texts_left_out": law_texts_left_out(db, since=(today or date.today()) - timedelta(days=window_days + baseline_days)),
         "method": (
             "Universe tier: the ~12 scaffold domains (configs/keyword_supergroups.yml's "
             "'domain' field), each a DEDUPED union of its member galaxies' resolved "

@@ -3352,10 +3352,15 @@ def annotate_trending_undated(session, out: dict, *, country: str | None = None)
             for kid in ids:
                 found |= by_kw.get(kid, set())
             t["undated"] = block_for_undated_set(session, KIND_COLLECTION, found)
-    # R1179: said under the windows, counted over the longest one's own days (its baseline too)
-    reach = max((int(w.get("window_days") or 0) + int(w.get("baseline_days") or 0) for w in out.get("windows") or []), default=0)
-    if reach:
-        out["law_texts_left_out"] = law_texts_left_out(session, country=country, since=date.today() - timedelta(days=reach))
+    # R1179: each window's own days (its baseline too), for a view that shows one of them; the longest one's for a view of them all
+    longest = 0
+    for window in out.get("windows") or []:
+        reach = int(window.get("window_days") or 0) + int(window.get("baseline_days") or 0)
+        if not reach:
+            continue
+        window["law_texts_left_out"] = law_texts_left_out(session, country=country, since=date.today() - timedelta(days=reach))
+        if reach > longest:
+            longest, out["law_texts_left_out"] = reach, window["law_texts_left_out"]
     return out
 
 

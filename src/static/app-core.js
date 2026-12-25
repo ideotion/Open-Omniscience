@@ -230,8 +230,10 @@
       return tf("Tracked law texts left out: {n}. The app dates a law by the day it read it, so a collected law would look like news.",
         {n: (typeof fmtNum === "function") ? fmtNum(n, 0) : String(n)});
     }
-    function ooLawsLeftOutLine(n) {
-      const text = ooLawsLeftOutText(n);
+    function ooLawsLeftOutLine(n, totalsToo) {   // totalsToo: the view also shows totals, and those count the laws
+      const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((x) => x);
+      const said = ooLawsLeftOutText(n);
+      const text = said && totalsToo ? `${said} ${t("This concerns the trends and the small charts only: the totals still count these texts.")}` : said;
       return text ? `<div class="hint undated-line">${esc(text)}</div>` : "";
     }
     function ooUndatedMethod(u) {
