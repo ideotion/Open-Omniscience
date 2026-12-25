@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-25,scheduler,row 1468 Coverage is a tab of the task manager page,shipped,PR #2808,src/static/taskmanager.html; src/static/taskmanager.js; src/scheduler/coverage.py; tests/test_tm_coverage_row1468.py,"Coverage lived in the old popover, which nothing has opened since 2026-06-18. It is now a tab of /tasks, read when opened, with its method and caveat in 12 languages."
