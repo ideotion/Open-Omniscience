@@ -766,7 +766,7 @@ down is a RECORD of that date and carries its own disposition table.)*
   least (`OO_FETCH_BODY_DEADLINE`), however slowly it is sent; one compressed more than once is not read. The time a host
   takes over its response headers is bounded per read by the request timeout, not as a whole; so is the whole answer through a
   proxy that is itself reached over TLS. On Windows a host that goes silent during its answer can add one such timeout (30
-  seconds by default) to the 60 seconds, and to a Stop. SSRF is checked twice: the target is resolved
+  seconds by default) to these time limits, and to a Stop. SSRF is checked twice: the target is resolved
   and validated before the fetch, and — since 2026-09-07 — every address the request actually
   resolves or connects to is validated as it happens, closing the DNS-rebinding window
   between the two (`src/ingest/ssrf_guard.py`). In protected mode the proxy resolves the name,
