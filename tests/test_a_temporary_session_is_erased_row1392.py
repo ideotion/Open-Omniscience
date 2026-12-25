@@ -126,6 +126,27 @@ def test_what_the_person_saved_in_it_is_overwritten_too(places, monkeypatch, nam
     assert ino in written
 
 
+@pytest.mark.parametrize("told_by", ["the mount table", "the device number"])
+def test_what_is_attached_inside_it_is_left_alone(places, monkeypatch, told_by):
+    """A drive or a folder mounted below the session's folder is not the session's: what is in it was deleted."""
+    from src.safety import crypto_erase
+
+    root, _ = ephemeral._make()
+    at = root / "data" / "mine" / "drive"
+    at.mkdir(parents=True)
+    (at / "photo.jpg").write_bytes(b"not the session's")
+    (at.parent / "note.txt").write_text("the session's", encoding="utf-8")
+    if told_by == "the mount table":
+        monkeypatch.setattr(crypto_erase, "_mounts_below", lambda base: frozenset({at} if at.is_relative_to(base) else ()))
+    else:  # macOS, Windows
+        monkeypatch.setattr(crypto_erase, "_mounts_below", lambda base: frozenset())
+        monkeypatch.setattr(crypto_erase, "quick_crypto_erase", lambda **_k: {})  # it tells the drive by its own look at the device number
+        monkeypatch.setattr(ephemeral.os.path, "ismount", lambda p: os.fspath(p) == str(at))
+    short = ephemeral.erase(root)
+    assert (at / "photo.jpg").read_bytes() == b"not the session's" and [p for p in root.rglob("*") if p.is_file()] == [root / ephemeral.MARK, at / "photo.jpg"]
+    assert short == [f"something attached inside its folder was left as it is ({at}): detach it before you remove {root}"]
+
+
 def test_a_saved_file_that_could_not_be_overwritten_is_said(places, monkeypatch):
     from src.safety import crypto_erase
 

@@ -167,7 +167,9 @@ def erase(root: Path) -> list[str]:
         if left_over := _overwrite_the_rest(root):
             short.append(f"other files in its folder deleted without being overwritten in full: {left_over}")
         _remove(root)
-    if root.exists():
+    if attached := _attached(root):
+        short.append(f"something attached inside its folder was left as it is ({', '.join(map(str, sorted(attached)))}): detach it before you remove {root}")
+    elif root.exists():
         short.append(f"something is left in {root}: remove it by hand")
     return short
 
@@ -176,17 +178,31 @@ def _overwrite_the_rest(root: Path) -> int:
     """Overwrite every file the erase left because it is not the app's own: an export or a backup saved in this folder is the session's too. How many were not, in full."""
     from src.safety import crypto_erase
 
-    missed = 0
-    for top, _dirs, names in os.walk(root):  # follows no link
-        for p in (Path(top, name) for name in names if name != MARK):
-            seen, overwritten, _gone = crypto_erase._shred(p, keyed=False) if not p.is_symlink() else (False, None, False)
+    missed, mounts = 0, _attached(root)
+    for p, _at in crypto_erase._files_under([root], root, lambda _exc: None):  # follows no link
+        if p != root / MARK and not p.is_symlink() and not any(m == p or m in p.parents for m in mounts):
+            seen, overwritten, _gone = crypto_erase._shred(p, keyed=False)
             missed += seen and overwritten is not True
     return missed
 
 
+def _attached(root: Path) -> frozenset[Path]:
+    """The mounts below ``root``: another drive's, or another folder of the person's; the erase enters none (row 1326), and neither does what follows it."""
+    from src.safety import crypto_erase
+
+    found = set(crypto_erase._mounts_below(root))
+    for top, dirs, _names in os.walk(root):  # macOS and Windows keep no table to read: there another drive is told by its device number
+        found.update(Path(top, d) for d in dirs if os.path.ismount(os.path.join(top, d)))
+        dirs[:] = [d for d in dirs if Path(top, d) not in found]
+    return frozenset(found)
+
+
 def _remove(root: Path) -> None:
     """Every entry, then the mark, then the folder. A frame of its own: no cleanup surrounds its loop (``src/utils/interrupts.py``)."""
+    mounts = _attached(root)
     for entry in list(os.scandir(root)):
+        if any(Path(entry.path) in (m, *m.parents) for m in mounts):
+            continue  # its files are gone already, except the mount's own
         if entry.name != MARK:  # last: with it, the next temporary session can finish what this one could not
             if entry.is_dir(follow_symlinks=False):
                 shutil.rmtree(entry.path, ignore_errors=True)
