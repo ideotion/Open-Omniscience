@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-24,safety/uninstall,Row 1506: the Full uninstall keeps a library inside the app folder and names it,shipped,PR #2813,src/safety/uninstall_library.py; src/safety/uninstall.py; tests/test_uninstall_library_elsewhere_row1499.py,"Full deleted a library that DATABASE_URL put inside the app folder while it said the data is kept. It is now named before the confirm and kept, with its logs and the app's copies of it, and with the whole .venv when it is in there."

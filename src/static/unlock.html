@@ -122,7 +122,7 @@
     <div class="err" id="lg-msg"></div>
     <!-- Decline -> typed-confirm sub-panel (an accidental click can never uninstall). -->
     <div id="lg-decline-panel" class="hidden">
-      <div class="note danger"><p id="lg-decline-warn"></p></div>
+      <div class="note danger"><p id="lg-decline-warn"></p><p>If your library file is kept outside the data folder (by a DATABASE_URL set by hand, or a link), it is NOT erased here. To erase it too, unlock the app and use its own uninstall, which has a box for it.</p></div>
       <label for="lg-decline-input" id="lg-decline-type"></label>
       <input type="text" id="lg-decline-input" autocomplete="off" autocapitalize="characters" spellcheck="false">
       <button id="lg-decline-confirm" class="danger" disabled></button>
