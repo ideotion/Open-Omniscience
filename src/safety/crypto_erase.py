@@ -1616,7 +1616,7 @@ def _rewrite_plain(rec: dict, *, may_write: bool, between: Callable[[], object] 
                 # R797 (a): its log is never held to the reserve; its body is (final-head security read, row 332)
                 written, _total, why = _rewrite_fd(fd, zeros=kind == "shm", capped=kind != "whole", between=between)
             except KeyboardInterrupt:  # R818 (a): a stop partway is said, wherever a report is still made
-                stop = stop or "stopped"
+                stop = "stopped"  # over an earlier reason: the stores that follow are not begun either (row 1610)
                 written_any = True
                 break
             written_any = written_any or written > 0
@@ -1688,6 +1688,27 @@ def _is_plaintext_store(db: Path, pin: tuple, generation: int) -> bool:
         else:
             os.close(fd)
     return plain
+
+
+def _unlink_unwritable(db: Path, pin: tuple, rec: dict) -> None:
+    """Row 1610: a store that could not be opened for writing (a read-only file) loses its name all the same (R817 (4): deletion is never
+    traded for the rewrite), through its pinned folder's handle and only while the name still leads to the pinned file. ``rec`` then says
+    it was not overwritten, and whether it was deleted. Never raises."""
+    try:
+        dfd = os.open(pin[4], os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0))
+    except OSError:
+        return
+    try:
+        fst, st = os.fstat(dfd), os.stat(db.name, dir_fd=dfd, follow_symlinks=False)
+        if (fst.st_dev, fst.st_ino) != tuple(pin[2:4]) or (st.st_dev, st.st_ino) != tuple(pin[:2]):
+            return
+        rec.update(touched=True, reason="write_failed", other_names=max(0, st.st_nlink - 1))
+        os.unlink(db.name, dir_fd=dfd)
+        rec["deleted"] = True
+    except OSError:
+        pass  # said as it stands: not overwritten, and still there
+    finally:
+        os.close(dfd)
 
 
 def _overwrite_separate_by_path(db: Path, pin: tuple, form: str) -> dict:
@@ -5594,8 +5615,22 @@ def _quick_crypto_erase(*, data_dir: Path | None, generation: int, missed: list[
     if by_handle:
         for db, (store_pin, _form) in separate.items():
             # {"state": ...}: the app's record beside the stores was taken above
-            rec = _untouched("drive") if _under(db, base) and _off_drive() else \
-                _open_and_unlink_plain_at(db, store_pin, generation, missed, {"state": record_state})
+            off = _under(db, base) and _off_drive()
+            rec = _untouched("drive") if off else _open_and_unlink_plain_at(db, store_pin, generation, missed, {"state": record_state})
+            if not rec["touched"]:
+                rec["form"] = _form
+                if not off and _folder_is_pinned(db, store_pin):
+                    # As for the main database that was not touched: its log index and its logs, by path; then its name all the same.
+                    for suffix in ("-shm", "-wal", "-journal"):
+                        p = db.with_name(db.name + suffix)
+                        s, overwritten, w = _shred(p, keyed=False, refused=suffix != "-shm", zeros=suffix == "-shm", unreached=_unreached,
+                                                   head_bytes=_SQLCIPHER_PAGE1 if suffix == "-shm" else None, capped=False)
+                        seen += s
+                        wiped += w
+                        if s and overwritten is False:
+                            overwrite_failures.append(str(p))
+                            failed_writes.append(str(p))
+                    _unlink_unwritable(db, store_pin, rec)
             separate_recs.append((db, rec))
 
     # Only for a store known to be encrypted: a plaintext body has no salt to lose, and is rewritten whole by step 6.
@@ -5742,6 +5777,9 @@ def _quick_crypto_erase(*, data_dir: Path | None, generation: int, missed: list[
                     headers.remove(db.name)
 
     for db in later:
+        if _under(db, base) and _off_drive():  # another drive may be at its path now: nothing more is written or removed there
+            separate_recs.append((db, {**_untouched("drive"), "state": "first_page" if head_ok.get(db) else "not_overwritten"}))
+            continue
         store_pin = _pin_file(db)
         with contextlib.suppress(OSError):
             if isinstance(store_pin, tuple) and os.lstat(db).st_size > _SQLCIPHER_PAGE1 and not _body_at_verdict(db, store_pin):

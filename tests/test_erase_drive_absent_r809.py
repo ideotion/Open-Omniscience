@@ -376,6 +376,27 @@ def test_a_drive_that_changes_before_the_key_step_is_stopped_and_keeps_its_id(ma
     assert (data / "wiki_dumps" / "enwiki-latest-pages-articles.xml.bz2").read_bytes() == files[data / "wiki_dumps" / "enwiki-latest-pages-articles.xml.bz2"]
 
 
+def test_a_drive_that_changes_after_the_keys_keeps_a_separate_store_left_for_last(marked, monkeypatch):
+    """Row 1610, no kept handles (Windows): the last pass of a separate store runs after the keys, and never on another drive."""
+    data, _outside = marked
+    files = _app_files(data, marker_id="a1b2c3d4e5f60718")
+    store = data / "medical.db"
+    store.write_bytes(sealed := os.urandom(40960))
+    key = data / "keys" / "custody_ed25519.pem"
+    assert key in files
+    real_same, real_pin, pinned = crypto_erase._drive_same, crypto_erase._pin_file, []
+    monkeypatch.setattr(crypto_erase, "plaintext_body_rewrite_supported", lambda: False)
+    monkeypatch.setattr(crypto_erase, "_drive_same", lambda hold, want_id, *, marker: key.exists() and real_same(hold, want_id, marker=marker))
+    monkeypatch.setattr(crypto_erase, "_pin_file", lambda p: (pinned.append((p.name, key.exists())), real_pin(p))[1])
+    out = _erase(data)
+    assert out["drive_lost"] is True and not key.exists(), out
+    assert ("medical.db", False) not in pinned, "not even looked at once the drive changed"
+    assert store.read_bytes()[4096:] == sealed[4096:], "nothing past the first page that went before the keys"
+    st = {s["store"]: s for s in out["separate_stores"]}["medical.db"]
+    assert (st["state"], st["reason"], st["touched"], st["deleted"]) == ("first_page", "drive", False, False), st
+    assert "medical.db" not in out["headers_destroyed"]
+
+
 def test_the_real_cli_says_could_not_be_identified(tmp_path):
     import subprocess
     import sys

@@ -230,6 +230,49 @@ def test_the_way_without_kept_handles_overwrites_in_full_too(tmp_path, monkeypat
 
 @posix_only
 @sqlcipher_only
+def test_a_store_that_cannot_be_opened_for_writing_is_deleted_and_its_log_overwritten(tmp_path, monkeypatch):
+    """A read-only file kept elsewhere through a link: it goes, its log is overwritten, and its line says what was done."""
+    data = _seed(tmp_path)
+    away = tmp_path / "away"
+    away.mkdir()
+    os.replace(data / "wiki.db", away / "wiki.db")
+    os.symlink(away / "wiki.db", data / "wiki.db")
+    (away / "wiki.db-wal").write_bytes(MARK * 200)
+    os.link(away / "wiki.db", tmp_path / "third")
+    real = crypto_erase._open_and_unlink_plain_at
+    monkeypatch.setattr(crypto_erase, "_open_and_unlink_plain_at",
+                        lambda db, *a: crypto_erase._untouched("unidentified") if db.name == "wiki.db" else real(db, *a))
+    with open(away / "wiki.db-wal", "rb") as log:
+        st = _by_name(_erase(data))["wiki.db"]
+        assert MARK[:17] not in log.read()
+    assert (st["form"], st["state"], st["reason"], st["touched"], st["deleted"]) == ("plain", "not_overwritten", "write_failed", True, True), st
+    assert st["other_names"] >= 1 and list(away.iterdir()) == []
+
+
+@posix_only
+@sqlcipher_only
+def test_a_stop_ends_the_overwrites_even_after_an_earlier_fault(tmp_path, monkeypatch):
+    calls = []
+
+    def rewrite(fd, **kw):
+        calls.append(fd)
+        raise KeyboardInterrupt
+
+    data = _seed(tmp_path)
+    monkeypatch.setattr(crypto_erase, "_rewrite_fd", rewrite)
+    real = crypto_erase._open_and_unlink_plain_at
+
+    def fault(db, *a):
+        rec = real(db, *a)
+        rec["reason"] = "changed"
+        return rec
+
+    monkeypatch.setattr(crypto_erase, "_open_and_unlink_plain_at", fault)
+    assert {st["reason"] for st in _erase(data)["separate_stores"]} == {"stopped"} and len(calls) == 1
+
+
+@posix_only
+@sqlcipher_only
 def test_the_library_s_key_page_is_written_again_while_the_long_overwrite_runs(tmp_path, monkeypatch):
     """A commit already under way may put the salt page back in the deleted library: it never waits for the other stores to be done."""
     data = _seed(tmp_path)
@@ -383,6 +426,34 @@ def test_the_uninstall_overwrites_in_full_and_never_says_crypto_erase_alone(tmp_
         after = keyed.read()
     assert after[4096:] == sealed[4096:] and after[:4096] != sealed[:4096], "an encrypted one loses its first page only"
     assert "1 other database(s) were not shown to be encrypted: overwritten in full, not crypto-erased" in text and not data.exists(), text
+
+
+def test_the_uninstall_destroys_page_one_when_the_look_at_the_body_fails(tmp_path):
+    """A read error part-way leaves the position elsewhere: page 1 is written all the same, with no descriptor kept (as on Windows)."""
+    data = tmp_path / "oo-data"
+    data.mkdir()
+    db = data / "open_omniscience.db"
+    db.write_bytes(os.urandom(8192))
+    (data / "wiki.db").write_bytes(sealed := os.urandom(200 * 4096))
+    prelude = ("import os\n_read = os.read\n"
+               "def read(fd, n):\n"
+               "    if n > 16 and os.fstat(fd).st_size == 819200 and os.lseek(fd, 0, os.SEEK_CUR) >= 8192: raise OSError(5, 'EIO')\n"
+               "    return _read(fd, n)\nos.read = read\n")
+    with open(data / "wiki.db", "rb") as f:
+        if os.name == "nt":
+            pytest.skip("an open file cannot be unlinked there")
+        from src.safety import uninstall
+
+        was = uninstall._WATCHER_SRC
+        assert "MAX_KEPT = 64" in was
+        uninstall._WATCHER_SRC = was.replace("MAX_KEPT = 64", "MAX_KEPT = 0")
+        try:
+            _watch(tmp_path, {"wipe_data_dir": str(data), "main_db_name": db.name, "db_evidence": _ev(db), "enc_names": ["wiki.db"]}, prelude)
+        finally:
+            uninstall._WATCHER_SRC = was
+        after = f.read()
+    assert after[:4096] != sealed[:4096], "its salt page"
+    assert after[4096:] == sealed[4096:]
 
 
 # ---------------------------------------------------------------- the two pages
