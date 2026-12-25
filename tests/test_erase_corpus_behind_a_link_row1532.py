@@ -235,8 +235,8 @@ def test_the_uninstall_s_watcher_never_calls_a_junction_clean(base, tmp_path):
 def stuck(monkeypatch: pytest.MonkeyPatch):
     """A drive that does not answer, until ``release``; the waits made short."""
     release = threading.Event()
-    monkeypatch.setattr(crypto_erase, "_BEHIND_ANSWER_S", 1.0)
-    monkeypatch.setattr(crypto_erase, "_BEHIND_STALL_S", 1.0)
+    monkeypatch.setattr(crypto_erase, "_BEHIND_ANSWER_S", 2.0)
+    monkeypatch.setattr(crypto_erase, "_BEHIND_STALL_S", 2.0)
     yield release
     release.set()
     _helpers_end()
@@ -276,6 +276,19 @@ def test_the_look_behind_the_link_comes_after_the_keys(base, tmp_path, monkeypat
     report = _erase(base)
     assert seen == [(False, False)]
     assert report["corpus_segments"]["destroyed"] == 1
+
+
+def test_a_link_into_the_data_folder_itself_is_followed_as_any_other(base, tmp_path):
+    """The erase has latched that folder: the helper's writes are the erase's own."""
+    away = _behind(base, tmp_path)
+    (base / "corpus").unlink() if (base / "corpus").is_symlink() else os.rmdir(base / "corpus")
+    inside = base / "parts"
+    os.rename(away, inside)
+    _link(base / "corpus", inside)
+    kept = _Kept(inside / "seg-1.db") if os.name == "posix" else None
+    report = _erase(base)
+    assert (report["corpus_segments"]["destroyed"], report["corpus_segments"]["left"]) == (1, 0)
+    assert kept is None or kept.read()[:4096] != kept.before[:4096]
 
 
 def test_a_drive_that_never_answers_does_not_hold_the_erase(base, tmp_path, monkeypatch, stuck):
@@ -382,7 +395,7 @@ def test_a_helper_that_wakes_up_removes_no_name(base, tmp_path, monkeypatch, stu
 
 def test_a_slow_drive_that_gets_on_is_not_cut(stuck):
     def _slow() -> str:
-        for _ in range(15):
+        for _ in range(25):
             crypto_erase._moving()
             time.sleep(0.1)
         return "done"

@@ -668,13 +668,16 @@ def _behind_link(job: Callable[[], Any]) -> tuple[bool, Any]:
     ``(False, None)`` when the drive gave no answer within :data:`_BEHIND_ANSWER_S`, or made no progress for :data:`_BEHIND_STALL_S`
     (a rewrite that gets on is never cut), or the job failed. A call that hangs cannot be cut short from outside, so the thread is left
     behind; it does nothing more, should the drive answer later (:func:`_moving`)."""
+    from src.paths import erase_owned
+
     behind = _Behind()
     got: list[Any] = []
 
     def _run() -> None:
         _BEHIND.set(behind)  # in this thread's own copy of the context
         try:
-            got.append(job())
+            with erase_owned():  # the erase's own writes, also where the link leads into the folder it latched (R802): per thread
+                got.append(job())
         except _GivenUp:
             return
         except Exception as exc:  # noqa: BLE001 - never raises into the erase: said as not reached
@@ -683,10 +686,10 @@ def _behind_link(job: Callable[[], Any]) -> tuple[bool, Any]:
     helper = threading.Thread(target=contextvars.copy_context().run, args=(_run,), name="erase-behind-link", daemon=True)
     try:
         behind.last = time.monotonic()
-        helper.start()
-    except RuntimeError:  # no thread to be had: not looked at
-        return False, None
-    try:
+        try:
+            helper.start()
+        except RuntimeError:  # no thread to be had: not looked at
+            return False, None
         while True:
             with behind.lock:
                 wait = behind.last + behind.limit - time.monotonic()
@@ -1978,10 +1981,11 @@ def _forget_held(taken: dict[int, int]) -> None:
 
 
 def held_count(generation: int | None = None) -> int:
-    """How many descriptors :func:`rescrub_held` still holds: one wipe's with ``generation``, every wipe's without."""
+    """How many descriptors a late pass still has to let go (:func:`rescrub_held`, and :func:`rescrub_linked` for those behind the
+    ``corpus`` link): one wipe's with ``generation``, every wipe's without."""
     if generation is not None:
-        return len(_HELD.get(generation, ()))
-    return sum(len(v) for v in list(_HELD.values()))
+        return len(_HELD.get(generation, ())) + len(_LINKED_HELD.get(generation, ()))
+    return sum(len(v) for kept in (_HELD, _LINKED_HELD) for v in list(kept.values()))
 
 
 def _rewrite_held(held: list[tuple[int, str, int]], *, close: bool, deadline: float | None = None,
@@ -2978,12 +2982,12 @@ def _linked_take(path: Path, out: dict, kind: str, seg: str, raws: list[bytes] |
             os.close(fd)
         out["left"] += 1
         return False
-    if fs.st_nlink > 1:
-        _note_link(fs, keyed=True)
     zeros = extra and path.name.endswith("-shm")
     if posix:
         _hold_linked(generation, (fd, "shm_whole" if zeros else kind, fs.st_size + _HELD_GROWTH))
     head_ok = kind == "whole" or _linked_first_page(fd, fs.st_size, zeros=kind == "shm")
+    if fs.st_nlink > 1:
+        _note_link(fs, keyed=head_ok, refused=not head_ok)  # said as written only once it is
     rel = f"{RECOVERY_DIR}/{path.name}" if path.parent.name == RECOVERY_DIR and _RECOVERY_RE.match(path.name) else path.name
     f = {"name": path.name, "rel": rel, "seg": seg if not extra else f"beside:{seg}", "fd": fd, "kind": kind, "ident": ident,
          "head16": head, "head_ok": head_ok, "path": path, "zeros": zeros}
