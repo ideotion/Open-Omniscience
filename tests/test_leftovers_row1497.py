@@ -263,7 +263,7 @@ def test_a_file_a_repair_still_needs_or_one_just_written_is_kept(home):
     assert _listed(home)[work.name]["why"] == leftovers.RECENT
 
 
-def test_a_working_folder_goes_with_everything_in_it_and_nothing_a_link_leads_to(home, tmp_path):
+def test_a_working_folder_goes_with_everything_in_it_and_nothing_a_link_leads_to(home, tmp_path, monkeypatch):
     from src.backup.stream_backup import active_staging
 
     mine = tmp_path / "mine.txt"
@@ -274,6 +274,8 @@ def test_a_working_folder_goes_with_everything_in_it_and_nothing_a_link_leads_to
     for p in [*work.rglob("*"), work]:
         if POSIX or not p.is_symlink():
             os.utime(p, (OLD, OLD), **({"follow_symlinks": False} if POSIX else {}))
+    if not POSIX:   # a link's own time cannot be set there, and the one made just now would count as a recent change
+        monkeypatch.setattr(leftovers, "RECENT_S", 0.0)
     with active_staging(work):
         assert _listed(home)[work.name]["why"] == leftovers.IN_USE
     f = _listed(home)[work.name]
