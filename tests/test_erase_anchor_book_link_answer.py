@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
+import json
 import os
-import threading
-import time
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 
 from src.safety import crypto_erase
+from tests.os_scope import scope_os
 
 STAMP = "20261201T000000Z"
 
@@ -31,66 +33,28 @@ def _gone(data: Path) -> bool:
     return not (data / "open_omniscience.db").exists() and not (data / "keys" / "custody_ed25519.pem").exists()
 
 
-def _slow_drive(monkeypatch, away: Path, calls: list, gone) -> threading.Event:
-    """Every look at ``away``, or through a link that leads there, waits as on a network drive that does not answer. The calls are replaced
-    in ``os`` itself, so ``realpath``, ``Path.resolve`` and ``exists`` wait too."""
-    never = threading.Event()
-    real = {n: getattr(os, n) for n in ("lstat", "stat", "open", "scandir", "listdir", "readlink")}
-
-    def _leads_there(path, follows: bool) -> bool:
-        if not isinstance(path, str | os.PathLike):
-            return False
-        text = os.path.normpath(os.fspath(path))
-        for _hop in range(5):
-            if text.startswith(str(away)):
-                return True
-            if not follows:
-                return False
-            try:
-                text = os.path.normpath(os.path.join(os.path.dirname(text), real["readlink"](text)))
-            except OSError:
-                return False
-        return False
-
-    def _wrap(name):
-        def call(path=".", *a, **kw):
-            follows = name in ("stat", "open", "scandir", "listdir") and kw.get("follow_symlinks", True) is True and kw.get("dir_fd") is None
-            if name == "open" and a and a[0] & getattr(os, "O_NOFOLLOW", 0):
-                follows = False
-            if _leads_there(path, follows):
-                calls.append((threading.current_thread() is threading.main_thread(), gone()))
-                never.wait(20)
-            return real[name](path, *a, **kw)
-        return call
-
-    for n in real:
-        monkeypatch.setattr(os, n, _wrap(n))
-    return never
-
-
 @pytest.mark.skipif(os.name == "nt", reason="the slow drive is made of POSIX calls")
 @pytest.mark.parametrize("how", ["absolute", "relative", "chain"])
-def test_a_place_that_does_not_answer_holds_nothing_up(tmp_path, monkeypatch, how):
+def test_a_place_that_does_not_answer_holds_nothing_up(tmp_path, how):
     data, away = _data(tmp_path)
     if how != "absolute":
         (data / "anchors.db").unlink()
         (data / "anchors.db").symlink_to("../away/book.db" if how == "relative" else "mid")
         if how == "chain":
             (data / "mid").symlink_to(away / "book.db")
-    calls: list = []
-    with monkeypatch.context() as m:
-        never = _slow_drive(m, away, calls, lambda: _gone(data))
-        m.setattr(crypto_erase, "_BOOK_ANSWER_S", 0.2)
-        started = time.monotonic()
-        try:
-            report = crypto_erase.quick_crypto_erase(data_dir=data, confirm=True)
-            took = time.monotonic() - started
-        finally:
-            never.set()
-    assert took < 15 and _gone(data)
+    root = Path(__file__).resolve().parent.parent
+    env = {**os.environ, "PYTHONPATH": str(root), "OO_DATA_DIR": str(data), "OO_AUDIT_DIR": str(tmp_path / "logs"),
+           "OO_AUDIT_EARLIER_DIR": str(tmp_path / "logs"), "HOME": str(tmp_path / "home")}
+    env.pop("DATABASE_URL", None)
+    run = subprocess.run([sys.executable, str(root / "tests" / "slow_drive_child.py"), str(data), str(away)], env=env, cwd=root,
+                         capture_output=True, text=True, encoding="utf-8", timeout=120)
+    assert run.returncode == 0, run.stderr[-3000:]
+    got = json.loads(run.stdout.splitlines()[-1])
+    report, calls = got["report"], got["calls"]
+    assert got["took"] < 15 and _gone(data)
     assert calls and all(gone and not on_main for on_main, gone in calls), "only the thread asks, and only once the keys are gone"
     assert report["unlisted_folders"] == 1, "what was not looked at is said"
-    assert report["not_overwritten"] >= 1 or report.get("anchor_book_left"), "never a clean result while the book stays"
+    assert report["not_overwritten"] >= 1 or report["anchor_book_left"], "never a clean result while the book stays"
 
 
 def test_a_copy_beside_the_real_book_still_goes(tmp_path):
@@ -118,7 +82,7 @@ def test_a_kept_descriptor_of_the_book_is_not_asked_about_once_an_erase_started(
     assert not connect._leads_out_of_an_erase(str(inside)) and not connect._leads_out_of_an_erase(str(inside) + "-wal")
     looked: list[str] = []
     real_lstat = os.lstat
-    monkeypatch.setattr(os, "lstat", lambda p, *a, **kw: looked.append(str(p)) or real_lstat(p, *a, **kw))
+    scope_os(monkeypatch, connect, lstat=lambda p, *a, **kw: looked.append(str(p)) or real_lstat(p, *a, **kw))
     assert connect._leads_out_of_an_erase(str(book)) and looked == [], "a name outside is judged by its text alone"
     monkeypatch.undo()
     monkeypatch.setattr(paths, "_ERASED", (os.path.normcase(str(data)),))
@@ -134,7 +98,7 @@ def test_a_kept_descriptor_of_the_book_is_not_asked_about_once_an_erase_started(
                 m.setattr(connect, "_hdr_names", {(1, 1): names[0], (1, 2): str(inside)})
                 m.setattr(connect, "_hdr_uses", {})
                 m.setattr(connect, "_foreign_fd_keys", lambda ours: asked.append(-1))  # None: cannot tell, all kept
-                m.setattr(os, "fstat", lambda fd: asked.append(fd) or real_fstat(fd))
+                scope_os(m, connect, fstat=lambda fd: asked.append(fd) or real_fstat(fd))
                 connect._sweep()
             assert (asked == []) is there, "with the book kept, no descriptor is asked about"
     finally:
@@ -143,8 +107,6 @@ def test_a_kept_descriptor_of_the_book_is_not_asked_about_once_an_erase_started(
 
 
 def test_the_text_of_a_link_is_read_without_the_long_form_of_windows(tmp_path, monkeypatch):
-    from tests.os_scope import scope_os
-
     data, away = _data(tmp_path)
     assert crypto_erase._link_text(data / "anchors.db") == str(away / "book.db")
     assert crypto_erase._link_text(data / "keys" / "custody_ed25519.pem") is None
