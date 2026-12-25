@@ -16,6 +16,7 @@ from pathlib import Path
 import pytest
 
 import src.backup.stream_backup as sb
+from src.backup import regular_file, volumes
 from src.backup.stream_backup import (
     BUILDING_NAME,
     cleanup_cancelled_build,
@@ -23,6 +24,7 @@ from src.backup.stream_backup import (
     verify_stream_backup,
 )
 from src.backup.volumes import MANIFEST_NAME, VolumeError, VolumeStopped
+from tests.os_scope import scope_os
 from tests.test_stream_backup import VOL, _backup, _interrupt_after, _make_corpus
 
 
@@ -153,6 +155,7 @@ def test_a_manifest_that_is_not_a_file_costs_nothing(earlier, log_of):
 
 
 def _io_error_on(monkeypatch, name: str) -> None:
+    """The drive answers with an error when the file called ``name`` is opened for reading where the app opens it."""
     real = os.open
 
     def _open(path, *a, **k):
@@ -160,7 +163,8 @@ def _io_error_on(monkeypatch, name: str) -> None:
             raise OSError(errno.EIO, "Input/output error")
         return real(path, *a, **k)
 
-    monkeypatch.setattr(os, "open", _open)
+    for module in (volumes, regular_file):  # the manifest is opened in the first, a build's log through the second
+        scope_os(monkeypatch, module, open=_open)
 
 
 @LOGS
@@ -513,7 +517,7 @@ def test_a_volume_that_cannot_be_removed_now_is_removed_by_the_next_cancel(tmp_p
         return real(path, *a, **k)
 
     with monkeypatch.context() as m:
-        m.setattr(os, "unlink", _unlink)
+        scope_os(m, sb, unlink=_unlink)
         cleanup_cancelled_build(dest)
     assert set(_files(dest)) == {Path(kept[0]).name, BUILDING_NAME}
     assert cleanup_cancelled_build(dest) == 1
@@ -597,7 +601,7 @@ def test_a_drive_that_goes_away_during_the_clean_up_ends_it_quietly(earlier, mon
         raise OSError(errno.EIO, "Input/output error", str(path))
 
     with monkeypatch.context() as m:
-        m.setattr(sb.os, "listdir", _gone)
+        scope_os(m, sb, listdir=_gone)
         assert cleanup_cancelled_build(dest) == 0
     assert _files(dest) == now
     assert "could not be listed (OSError)" in caplog.text and str(dest) not in caplog.text
