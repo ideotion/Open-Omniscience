@@ -216,6 +216,23 @@ def _read_band(path: Path, offset: int, length: int) -> Any:
     return arr
 
 
+def _parity_count(n: int, parity_fraction: float) -> int:
+    return max(1, math.ceil(parity_fraction * n))
+
+
+def parity_names(count: int) -> list[str]:
+    """The names of a set's parity volumes, the same in every set."""
+    return [f"par-{j + 1:05d}.oopar" for j in range(count)]
+
+
+def names_to_write(n: int, parity_fraction: float) -> list[str]:
+    """Every name :func:`write_parity` creates for ``n`` data volumes: the parity volumes and their temporary files. None
+    when there are too many volumes for it, which it refuses."""
+    count = _parity_count(n, parity_fraction)
+    names = parity_names(count) if n + count < _GF_LIMIT else []
+    return [*names, *(name + ".oopart" for name in names)]
+
+
 def write_parity(
     out_dir: str | os.PathLike[str],
     *,
@@ -251,7 +268,7 @@ def write_parity(
     n = len(data_files)
     if n == 0:
         raise VolumeError("no volumes to protect")
-    m = parity_count if parity_count is not None else max(1, math.ceil(parity_fraction * n))
+    m = parity_count if parity_count is not None else _parity_count(n, parity_fraction)
     if n + m >= _GF_LIMIT:
         raise VolumeError(
             sentence.said(
@@ -264,7 +281,7 @@ def write_parity(
     g = _cauchy(m, n)
     mul = _mul_table()
 
-    par_paths = [out / f"par-{j + 1:05d}.oopar" for j in range(m)]
+    par_paths = [out / name for name in parity_names(m)]
     tmp_paths = [p.with_name(p.name + ".oopart") for p in par_paths]
     handles: list[Any] = []
     try:

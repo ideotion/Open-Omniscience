@@ -36,6 +36,7 @@ from src.backup.folder_backup import (
 )
 from src.backup.manifest_file import read_manifest_json
 from src.backup.stream_backup import (
+    _BUILDING_KIND,
     BUILDING_NAME,
     _crosscheck_envelope,
     _manifest_signature_state,
@@ -361,7 +362,7 @@ def test_cancelling_a_build_beside_it_removes_no_volume(volume_set, change):
     with pytest.raises(RepeatedFieldManifest, match=WHY):
         load_manifest(volume_set)
     assert WHY in (backup_manifest_refusal(volume_set) or ""), "said before an import starts, not inside it"
-    (volume_set / BUILDING_NAME).write_text("{}", encoding="utf-8")
+    (volume_set / BUILDING_NAME).write_text(json.dumps({"kind": _BUILDING_KIND, "written_tokens": []}), encoding="utf-8")
     assert cleanup_cancelled_build(volume_set) == 0
     assert sorted(p.name for p in volume_set.iterdir()) == before
 
