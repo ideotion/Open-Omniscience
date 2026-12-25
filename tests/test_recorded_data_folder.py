@@ -191,7 +191,9 @@ def test_what_the_launchers_shell_read_is_not_read_again(tmp_path):
     ("export OO_DATA_DIR= /x\n", "", "", True), ("export OO_DATA_DIR '/x'\n", "", "", True), ("OO_DATA_DIR: /x\n", "", "", True),
     ("OO_DATA_DIR=/nowhere/x; export OO_DATA_DIR\nexport DATABASE_URL= OO_PORT=1\n", "shell", "/nowhere/x", False),
     ("export OO_DATA_DIR=/x\nOO_FETCH_MODE=protected\n", "", "", True), ("export OO_FETCH_MODE=protected\r\n", "", "", True),
-    ("export OO_FETCH_MODE=Protected\n", "", "", True),
+    ("export OO_FETCH_MODE=Protected\n", "", "", True), ("expor OO_HTTP_PROXIES=a:1\n", "", "", True),
+    ("HTTPS_PROXY=socks5h://127.0.0.1:9050\n", "", "", True), ("export https_proxy=socks5h://127.0.0.1:9050\r\n", "", "", True),
+    ("export HTTPS_PROXY=socks5h://127.0.0.1:9050 OO_PORT=1\n", "shell", "", False),
     ("export OO_FETCH_MODE=protected\nexpor OO_HTTP_PROXY=socks5h://127.0.0.1:9050\n", "", "", True),
     ("export OO_FETCH_MODE=protected OO_HTTP_PROXY=socks5h://127.0.0.1:9050 # Tor\n", "shell", "", False),
     ("export OO_DATA_DIR=/x\necho hello\n", "shell", "/x", False),
@@ -208,11 +210,11 @@ def test_the_launcher_never_goes_on_with_part_of_a_damaged_file(tmp_path, body, 
     shutil.copy(REPO / "scripts" / "oo_env_check.sh", tmp_path / "scripts")
     script = tmp_path / "part.sh"
     script.write_text("set -euo pipefail\nDIR=\"$1\"\n" + block + 'printf "%s|%s" "${OO_LAUNCH_ENV_READ:-}" "${OO_DATA_DIR:-}"\n', encoding="utf-8")
-    env = {k: v for k, v in os.environ.items() if k not in (*launch_env.NAMES, READ_MARK)}
+    env = {k: v for k, v in os.environ.items() if k not in (*launch_env.NAMES, READ_MARK) and not k.lower().endswith("_proxy")}
     r = subprocess.run(["bash", str(script), str(tmp_path)], capture_output=True, text=True, timeout=60, env=env)
     want = (1, "", True) if said else (0, f"{mark}|{folder}", False)
     assert (r.returncode, r.stdout.removeprefix("hello\n"), "is damaged" in r.stderr) == want, r
-    if said and "OO_FETCH_MODE" not in body:
+    if said and any(name in body for name in launch_env.NAMES) and "OO_FETCH_MODE" not in body:
         got = settle(tmp_path / "oo.env", lambda _x: tmp_path / "data", {})
         assert got.state == "unreadable" and "could not be read" in (refusal(got) or "")
 

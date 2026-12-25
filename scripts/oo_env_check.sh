@@ -16,7 +16,8 @@ _oo_file="$1"
 . "$_oo_file" >/dev/null 2>&1 </dev/null
 export LC_ALL=C
 before="(^|[^A-Za-z0-9_#])"
-for name in OO_DATA_DIR OO_DATA_VOLUME_ID DATABASE_URL OO_COLUMNAR_DIR XDG_DATA_HOME OO_FETCH_MODE OO_HTTP_PROXY OO_HTTP_PROXIES; do
+for name in OO_DATA_DIR OO_DATA_VOLUME_ID DATABASE_URL OO_COLUMNAR_DIR XDG_DATA_HOME OO_FETCH_MODE OO_HTTP_PROXY OO_HTTP_PROXIES \
+    HTTPS_PROXY HTTP_PROXY ALL_PROXY https_proxy http_proxy all_proxy; do
     # only a line that gives the name a value counts: not one that reads it, unsets it, empties it, or holds it in a longer name
     empty="$before$name=((\"\"|'')([[:blank:];]|\$)|[[:blank:]]+[A-Za-z_][A-Za-z0-9_]*=|[[:blank:]]*(#.*)?\$)"
     # (the second pattern: the "=" itself is missing, "export OO_DATA_DIR /x" or "OO_DATA_DIR: /x")
