@@ -424,6 +424,7 @@ def retry_names_left(generation: int | None, *, last: bool = False) -> int:
     the callers and changes nothing). Never raises."""
     if generation is None:
         return 0
+    _retry_linked(generation)
     entry = _RETRY_NAMES.pop(generation, None)
     if not _open_names_stay() or not entry:
         return 0
@@ -2616,7 +2617,7 @@ _RECOVERY_RE = re.compile(r"^(seg-[1-9][0-9]{0,3})\.check\.db(-journal|-wal|-shm
 
 def _corpus_open(base: Path, generation: int, named_by: list[bytes] | None = None, records: list[bytes] | None = None) -> dict:
     """R826 / R797, the key-material pass: the folder ``<data>/corpus`` opened no-follow (a link or anything but a folder at its name
-    is never followed: it is left, counted as one foreign item), each of its segment files opened no-follow through that handle
+    is never entered: a file at the name is one foreign item, a link goes to :func:`_corpus_behind_link`), each of its segment files opened no-follow through that handle
     (R783), a regular file with one name only, kept with this wipe's descriptors (R789: never closed here), its identity and first
     16 bytes read, then its page 1 destroyed at once (a -shm head zeroed). Logs wait for the record (the coordinator's order).
     Anything else in the folder is counted, never named, never touched. ``named_by`` (app-only scope, R711: a broad data folder
@@ -2636,8 +2637,10 @@ def _corpus_open(base: Path, generation: int, named_by: list[bytes] | None = Non
     except OSError:
         out["state"] = "unreached"
         return out
+    if _kind(folder) == "link":
+        return _corpus_behind_link(folder, generation, list(records or ()))  # row 1532
     if not stat.S_ISDIR(st.st_mode):
-        out.update(state="foreign", foreign=1)  # a link or a file at the name: never followed, never written, left
+        out.update(state="foreign", foreign=1)  # a file at the name: never written, left
         return out
     if os.open not in os.supports_dir_fd or os.name != "posix":
         # Windows: steps 5b and 6 rewrite the folder's every byte by path, as before; but a folder that holds anything that is not
@@ -2770,6 +2773,148 @@ def _corpus_open(base: Path, generation: int, named_by: list[bytes] | None = Non
     if RECOVERY_DIR in names:
         _recovery_open(out, dfd, generation, named if named_by is not None else None)
     return out
+
+
+def _corpus_behind_link(folder: Path, generation: int, raws: list[bytes]) -> dict:
+    """Row 1532 (R1199), in the key-material pass: ``<data>/corpus`` is a link (a Windows junction to another drive: the app opens its
+    library parts through one). The link is kept and so is everything in the folder it leads to, except the files that are this
+    library's POSITIVELY: a part ``seg-<n>.db`` that one of the at-rest records (``raws``, read before any write) names by its own
+    identity and MAC, and, beside such a part only, its log, journal and index, and the files its rewrite or its recovery leaves by
+    their exact names. The folder is listed, never walked. Each file is opened by its real path, never through a link, judged and
+    written through that one descriptor: page 1 here, before the record goes; the rest as any part's (:func:`_corpus_logs`,
+    :func:`_corpus_settle`). A file with a part's name that no record names is never opened to write: counted as ``left``. Anything
+    else there is not counted: it is not the data folder's. The link is one foreign item, so the data folder is kept with it, and the
+    report names it (``mounts_left``) and is never a clean one. A target that cannot be listed is ``unreached``. Never raises."""
+    out: dict = {"state": "linked", "dfd": None, "files": [], "foreign": 1, "left": 0, "generation": generation, "linked": True}
+    try:
+        target = Path(os.path.realpath(folder, strict=True))
+        if not stat.S_ISDIR(os.stat(target).st_mode):
+            return out  # a link to a file: no part is there
+        names = sorted(os.listdir(target))
+    except (OSError, ValueError):
+        out["state"] = "unreached"  # a drive that is away, or not readable: the parts may be there
+        return out
+    named: set[str] = set()
+    todo: list[tuple[Path, str, str, bool]] = []  # (path, segment, kind, whether a rewrite's or a recovery's file)
+    for name in names:
+        m = _SEGMENT_RE.match(name)
+        if m is not None and not m.group(2):
+            if _linked_take(target / name, out, "head", m.group(1), raws):
+                named.add(m.group(1))
+        elif m is not None:
+            todo.append((target / name, m.group(1), "shm" if m.group(2) == "-shm" else "whole", False))
+        elif (hit := _leftover_match(name)) is not None:
+            todo.append((target / name, hit[1], "whole" if name.endswith("-journal") else "head", True))
+    if RECOVERY_DIR in names and _kind(target / RECOVERY_DIR) == "dir":
+        try:
+            for name in sorted(os.listdir(target / RECOVERY_DIR)):
+                m = _RECOVERY_RE.match(name)
+                if m is not None:
+                    todo.append((target / RECOVERY_DIR / name, m.group(1), "whole" if m.group(2) else "head", True))
+        except OSError:
+            out["left"] += 1  # there, but not looked at
+    elif RECOVERY_DIR in names:
+        out["left"] += 1  # a link or a file at the name: not followed, and said
+    for path, seg, kind, extra in todo:
+        if seg not in named:
+            out["left"] += 1  # beside no part a record names: never written
+            continue
+        _linked_take(path, out, kind, seg, None, extra=extra)
+    return out
+
+
+def _linked_take(path: Path, out: dict, kind: str, seg: str, raws: list[bytes] | None, *, extra: bool = False) -> bool:
+    """Row 1532: one file behind the ``corpus`` link, opened no-follow, and written (its first page, or a log index's head in zeros)
+    only when it is a regular file that a record in ``raws`` names (a part), or, with ``raws`` None (a file beside a named part), that
+    has one name only. Its descriptor is kept as any part's (R789; on Windows closed right before its name goes). Any other is
+    counted ``left``."""
+    from src.database.at_rest_state import SEGMENT_PREFIX
+
+    try:
+        if _kind(path) != "file":  # Windows has no O_NOFOLLOW: a link or a junction at the name is never opened
+            raise OSError(errno.ELOOP, "not a plain file")
+        pre = os.lstat(path)
+        fd = os.open(path, os.O_RDWR | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOCTTY", 0)
+                           | getattr(os, "O_BINARY", 0))
+    except FileNotFoundError:
+        return False
+    except OSError:
+        out["left"] += 1
+        return False
+    generation = out["generation"]
+    posix = os.name == "posix"
+    fs: os.stat_result | None = None
+    head = b""
+    ours = False
+    with contextlib.suppress(OSError):
+        fs = os.fstat(fd)
+        ident = (fs.st_dev, fs.st_ino)
+        same = stat.S_ISREG(fs.st_mode) and ident == (pre.st_dev, pre.st_ino) and bool(fs.st_ino)
+        ours = same and (_named_by_record(fd, ident, raws, SEGMENT_PREFIX + seg) if raws is not None else fs.st_nlink == 1)
+        if ours and raws is not None:
+            head = _read_at(fd, len(_SQLITE_MAGIC), 0)
+    if fs is None or not ours:
+        _note_link(fs, refused=True)  # R840: a no-op for a file with one name
+        if posix and fs is not None and stat.S_ISREG(fs.st_mode):
+            _HELD.setdefault(generation, []).append((fd, "park", 0))
+        else:
+            os.close(fd)
+        out["left"] += 1
+        return False
+    if fs.st_nlink > 1:
+        _note_link(fs, keyed=True)
+    zeros = extra and path.name.endswith("-shm")
+    if posix:
+        _HELD.setdefault(generation, []).append((fd, "shm_whole" if zeros else kind, fs.st_size + _HELD_GROWTH))
+    head_ok = kind == "whole" or _linked_first_page(fd, fs.st_size, zeros=kind == "shm")
+    rel = f"{RECOVERY_DIR}/{path.name}" if path.parent.name == RECOVERY_DIR and _RECOVERY_RE.match(path.name) else path.name
+    f = {"name": path.name, "rel": rel, "seg": seg if not extra else f"beside:{seg}", "fd": fd, "kind": kind, "ident": ident,
+         "head16": head, "head_ok": head_ok, "path": path, "zeros": zeros}
+    if extra:
+        f["copy" if rel != path.name else "leftover"] = True
+    out["files"].append(f)
+    return True
+
+
+def _linked_first_page(fd: int, size: int, *, zeros: bool = False) -> bool:
+    """The first page through a kept descriptor, random or in zeros, then synced; whether all of it was written. Never raises."""
+    try:
+        n = min(size, _SQLCIPHER_PAGE1)
+        ok = _write_at(fd, bytes(n) if zeros else os.urandom(n), 0) == n if n else True
+        os.fsync(fd)
+        return ok
+    except OSError:
+        return False
+
+
+#: Row 1532 (Windows): per erase, the files behind the ``corpus`` link whose names a handle kept: ``(path, identity, kind)``.
+_RETRY_LINKED: dict[int, list[tuple[Path, tuple[int, int, int | None], str]]] = {}
+
+
+def _linked_unlink(f: dict, generation: int) -> bool:
+    """Row 1532: the name of one file behind the ``corpus`` link, while it still holds the file judged. On Windows its descriptor is
+    closed first, and a name another handle still keeps is recorded for :func:`retry_names_left`."""
+    born = _retry_ident(f["path"])
+    if not f.get("closed"):
+        f["closed"] = True
+        _let_go(f["fd"])
+    if _unlink_same(f["path"], f["ident"]):
+        return True
+    if born is not None and born[:2] == f["ident"] and _open_names_stay():
+        _RETRY_LINKED.setdefault(generation, []).append((f["path"], born, f["kind"]))
+    return False
+
+
+def _retry_linked(generation: int) -> None:
+    """Row 1532 (Windows), once the pool is closed: a recorded file's first page (or its whole log) written once more, for what the
+    pool wrote since, then its name removed; only while the name holds the very file recorded. Never raises."""
+    for path, ident, kind in _RETRY_LINKED.pop(generation, []):
+        with contextlib.suppress(OSError, _NotThePinned):
+            if not _open_names_stay() or _kind(path) != "file" or _retry_ident(path) != ident:
+                continue
+            _overwrite(path, keyed=True, head_bytes=None if kind == "whole" else _SQLCIPHER_PAGE1, zeros=kind == "shm",
+                       capped=False, pin=ident[:2])
+            _unlink_same(path, ident[:2])
 
 
 def _leftover_match(name: str) -> tuple[str, str] | None:
@@ -2961,30 +3106,38 @@ def _records_before(base: Path, main_db: Path | None) -> list[bytes]:
     return [r for r in raws if r]
 
 
+def _linked_where(f: dict) -> str | None:
+    """Row 1532: the folder of a file kept by its path, for the free space where a descriptor cannot say it (Windows)."""
+    return str(f["path"].parent) if f.get("path") is not None else None
+
+
 def _corpus_logs(sweep: dict) -> None:
     """R826, after the record: each segment's log and journal rewritten whole through its kept handle (the coordinator's order:
     page 1, then the record, then the logs), and their names (and each index's) unlinked through the folder handle. A segment's
     own name waits for its outcome (:func:`_corpus_settle`): one without evidence keeps it until its body is rewritten, so a stop
     in between never leaves an unlinked plaintext body no later erase can find (security reads, row 402). Never raises."""
     dfd = sweep.get("dfd")
-    if dfd is None:
+    if dfd is None and not sweep.get("linked"):
         return
     for f in sweep["files"]:
         if f["kind"] == "whole":  # a recovery copy's -shm is "whole" here and "shm_whole" in _HELD (its lock bytes, zeros)
             # R797 (a): a log holds copies of the salt page, never held to the disk reserve; a recovery copy's -shm holds neither
             # page data nor salt, so it is written in zeros (R854, never random) and held to the reserve like a body
             zeros = bool(f.get("zeros"))
-            written, _total, stop = _rewrite_fd(f["fd"], capped=zeros, zeros=zeros)
+            written, _total, stop = _rewrite_fd(f["fd"], capped=zeros, zeros=zeros, where=_linked_where(f))
             # "Overwritten" until :func:`_corpus_settle` finds its segment proven: a settle that never runs (the drive changed)
             # never leaves a log, or a recovery copy's journal, said "destroyed" (security reads, R854)
             f["state"] = "overwritten" if stop is None else ("partially_overwritten" if written else "not_overwritten")
         if f["kind"] != "head":
-            _corpus_unlink(f, dfd)
+            _corpus_unlink(f, dfd, sweep["generation"])
 
 
-def _corpus_unlink(f: dict, dfd: int) -> None:
+def _corpus_unlink(f: dict, dfd: int | None, generation: int) -> None:
     """One segment file's name unlinked through the folder handle, only while it still holds the file judged (a recovery copy
-    through its own folder's handle, R854). Never raises."""
+    through its own folder's handle, R854; a file behind the ``corpus`` link by its real path, row 1532). Never raises."""
+    if f.get("path") is not None:
+        f["unlinked"] = _linked_unlink(f, generation)
+        return
     dfd = f.get("dir_fd", dfd)
     try:
         again = os.lstat(f["name"], dir_fd=dfd)
@@ -3024,13 +3177,15 @@ def _corpus_settle(sweep: dict, raws: list[bytes]) -> None:
             continue
         if f["seg"] in proven:
             f["state"] = "destroyed"
-            if dfd is not None:
-                _corpus_unlink(f, dfd)
+            if f.get("path") is not None:
+                _linked_first_page(f["fd"], _SQLCIPHER_PAGE1)  # row 1532: once more, for a commit that put it back since
+            if dfd is not None or f.get("path") is not None:
+                _corpus_unlink(f, dfd, sweep.get("generation", -1))
             continue
-        written, _total, stop = _rewrite_fd(f["fd"])
+        written, _total, stop = _rewrite_fd(f["fd"], where=_linked_where(f))
         f["state"] = "overwritten" if stop is None else ("partially_overwritten" if written else "not_overwritten")
-        if dfd is not None and stop is None:
-            _corpus_unlink(f, dfd)  # its name only now, after its whole body (security reads, row 402); a stop keeps it
+        if (dfd is not None or f.get("path") is not None) and stop is None:
+            _corpus_unlink(f, dfd, sweep.get("generation", -1))  # its name only now, after its whole body (security reads, row 402); a stop keeps it
         # Security reads (row 402): a holder (this process's pool, another process) can write plaintext pages back into it after
         # this rewrite, so the late pass rewrites it WHOLE, never its page 1 only (as the plaintext main store's body, R817/R818).
         for i, (fd, kind, cap) in enumerate(held):
@@ -4435,11 +4590,13 @@ def _audit_by_handle() -> bool:
 #: (:func:`_app_log_files`) is erased; anything else in the folder is left untouched and named apart, never erased and never counted
 #: against the erase.
 _LOG_NAME_SHAPE = re.compile(
-    r"(?P<base>[A-Za-z0-9_][A-Za-z0-9_.-]*?\.log|\.api-log-query-text-removed\.json)(?:\.(?P<rot>[1-9]\d{0,2}))?"
+    r"(?P<base>[A-Za-z0-9_][A-Za-z0-9_.-]*?\.log|\.api-log-query-text-removed\.json|\.logs-typed-text-removed\.json)(?:\.(?P<rot>[1-9]\d{0,2}))?"
     r"(?:\.lock|\.tmp\.\d+\.\d+|\.tmp\.\d+\.[0-9a-f]{12})?")
 #: On a filesystem that ignores letter case (Windows, macOS), ``API.LOG`` is the file the ``api.log`` handler appends to.
 _CASELESS_NAMES = sys.platform in ("win32", "darwin")
 _MARKER_BASE = ".api-log-query-text-removed.json"
+#: Row 1241: the other logs' clean-up marker (``log_typed_scrub``), beside row 1237's; it names no text, and is the app's.
+_TYPED_MARKER_BASE = ".logs-typed-text-removed.json"
 
 
 def _app_log_files() -> frozenset[str]:
@@ -4448,10 +4605,11 @@ def _app_log_files() -> frozenset[str]:
     itself, never its rotations or sidecars."""
     try:  # read only if loaded: importing it makes its log folder, and the erase never makes one
         logging_config = sys.modules["src.utils.logging_config"]
-        return frozenset((*logging_config.APP_LOG_FILES, *logging_config.OPENED_LOG_FILES, _MARKER_BASE))
+        return frozenset((*logging_config.APP_LOG_FILES, *logging_config.OPENED_LOG_FILES, _MARKER_BASE, _TYPED_MARKER_BASE))
     except Exception:  # noqa: BLE001 - the fixed list below is the same as the module's
         return frozenset(("api.log", "api.keyword.log", "api.keyword_analysis.log", "duckduckgo.log",
-                          "services.article_intelligence.log", "source_management_api.log", "source_manager.log", _MARKER_BASE))
+                          "services.article_intelligence.log", "source_management_api.log", "source_manager.log", _MARKER_BASE,
+                          _TYPED_MARKER_BASE))
 
 
 def _log_rotations() -> int:
@@ -5390,6 +5548,10 @@ def _quick_crypto_erase(*, data_dir: Path | None, generation: int, missed: list[
     # R826: each segment settled now, after 5b: with evidence its page 1 was enough; without, its whole file is rewritten here.
     if not _off_drive():
         _corpus_settle(corpus_sweep, record_raws)
+    for f in corpus_sweep.get("files", []):
+        if f.get("path") is not None and not f.get("closed"):
+            f["closed"] = True
+            _let_go(f["fd"])  # row 1532 (Windows): no handle stays open on a file that keeps its name
     # A segment rewritten only in part keeps its name for every later step too: never written by path, never unlinked (row 402).
     for f in corpus_sweep.get("files", []):
         if f["kind"] != "head" or f.get("state") not in ("partially_overwritten", "not_overwritten"):
@@ -5610,6 +5772,8 @@ def _quick_crypto_erase(*, data_dir: Path | None, generation: int, missed: list[
     unlisted_folders[:] = list(dict.fromkeys(unlisted_folders))  # 5b and 6 walk the same folders
     # the keys and corpus folders go by the app's own names even when mounted, so no walk names a mount there: named here
     by_name = [] if off_now else sorted(str(m) for m in _mounts_below(base) if m.relative_to(base).parts[0] in ("keys", CORPUS_DIR))
+    if not off_now and corpus_sweep.get("linked") and _kind(corpus_dir) != "absent":
+        by_name.append(str(corpus_dir))  # row 1532: the link stays, with whatever behind it was not this library's by a record
     mounts_left[:] = dict.fromkeys([*mounts_left, *by_name])
     if mounts_left:
         _LOG.error("CRYPTO-ERASE: did not remove %d folder(s) or file(s) mounted inside the data folder from another place; the erase "

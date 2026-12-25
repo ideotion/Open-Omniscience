@@ -142,3 +142,44 @@ def tokenise_paths(text: str, *, data_root: str | None = None) -> str:
         return _ABS.sub(one, text)
     except Exception:  # noqa: BLE001
         return "(path withheld)"
+
+
+#: A removable drive's folder, which Linux names after the person (``/run/media/<name>``; ``/media/<name>`` is read with this computer's own
+#: names, in the class, because a web server's ``/media/2024/a.jpg`` looks the same).
+_MEDIA = re.compile(rf"(?<![\w.<>~$…])/run/media{_SEP}{_NAME_POSIX}")
+#: A Windows profile as WSL and Git Bash write it (``/mnt/c/Users/<name>``, ``/c/Users/<name>``).
+_PROFILE_MOUNTED = re.compile(rf"(?<![\w.<>~$…])/(?:mnt/)?[A-Za-z]/Users{_SEP}{_NAME_WIN}")
+
+
+class HomePaths:
+    """Only the paths that name a person: under a home directory, a profile's folder or a removable drive's. Unlike
+    :func:`tokenise_paths` it leaves every other path, and so every web address, as it is, so it can read any text of a file made
+    to be sent. The roots are read once, when it is made: one per file."""
+
+    def __init__(self) -> None:
+        homes = _homes()
+        named = "|".join(sorted({re.escape(re.split(r"[\\/]+", h.rstrip("\\/"))[-1]) for h in homes}, key=len, reverse=True))
+        inside = [(root, how) for root, how in _roots() if how == "home" or self._shapes(root) != root
+                  or any(_root_pattern(h).match(root) for h in homes)]
+        self._roots = [(_root_pattern(root), how) for root, how in inside]
+        self._tilde = re.compile(rf"(?<![\w.$/\\])~(?:{named})(?=[\\/]|$)") if named else None
+        self._media = re.compile(rf"(?<![\w.<>~$…])/media{_SEP}(?:{named})(?=[\\/'\"\s]|$)") if named else None
+
+    @staticmethod
+    def _shapes(text: str) -> str:
+        for shape in (_PROFILE_UNC, _PROFILE_WIN, _PROFILE_MOUNTED, _PROFILE_POSIX, _MEDIA):
+            text = shape.sub("<home>", text)
+        return text
+
+    def __call__(self, text: str) -> str:
+        if "/" not in text and "\\" not in text and "~" not in text:
+            return text
+        said = text
+        for root, how in self._roots:
+            said = root.sub(f"<{how}>", said)
+        said = self._shapes(said)
+        if self._tilde is not None:
+            said = self._tilde.sub("<home>", said)
+        if self._media is not None:
+            said = self._media.sub("<home>", said)
+        return text if said == text else _TOKENISED.sub(_collapse, said)

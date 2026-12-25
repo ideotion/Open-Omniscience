@@ -1,0 +1,437 @@
+"""Row 1499: a library that ``DATABASE_URL`` (or a link) keeps outside the data folder.
+
+A Secure uninstall said "your data and keys will be overwritten" and left that library whole, or deleted it unwritten with the app
+folder around it, and neither the page nor the log named it. It is now erased when it is the very file this process opened, and
+named as not erased, with the reason, when it is not. Every folder here is the test's own; the child checks that before it asks.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+from src.safety import uninstall as U
+from src.safety import uninstall_library as L
+from tests._app_install import mark_app_install, with_app_ident
+from tests._watcher_script import watcher_file
+from tests.js_source_helper import function_source, read_static
+from tests.os_scope import scope_os
+
+ROOT = Path(__file__).resolve().parents[1]
+posix_only = pytest.mark.skipif(os.name != "posix", reason="the detached watcher is stopped with a Windows test runner's job")
+WORDS = b"the words of a kept article"
+
+_CHILD = """
+import json, os, sys
+from pathlib import Path
+from src.safety import uninstall as U
+top, app, opened, wipe, folder = Path(sys.argv[1]).resolve(), Path(sys.argv[2]), sys.argv[3] == "open", sys.argv[4] == "wipe", sys.argv[5] == "folder"
+if opened:
+    from sqlalchemy import text
+    from src.database.session import engine
+    c = engine.connect()
+    c.execute(text("CREATE TABLE t (x)"))
+    for i in range(300):
+        c.execute(text("INSERT INTO t VALUES ('the words of a kept article' || :i)"), {"i": i})
+    c.commit()
+    engine.connect().execute(text("SELECT count(*) FROM t"))   # a store made just now is known as the app's from the next connection on
+plan = U.plan_uninstall(app, remove_folder=folder, wipe_data=wipe)
+lib = plan["library"] or {}
+targets = [plan["src_dir"], plan["data_dir"], plan["audit_log"], str(Path.home())] + ([lib["path"]] if lib.get("path") else []) + ([plan["wipe_store_dir"]] if plan["wipe_store_dir"] else [])
+bad = [t for t in targets if not (t and os.path.isabs(t) and Path(t).resolve().is_relative_to(top))]
+if bad or plan["launchers"]:
+    sys.exit("refused: not a throwaway folder: %r %r" % (bad, plan["launchers"]))
+res = U.request_uninstall(confirm=True, src_dir=app, remove_folder=folder, wipe_data=wipe, _arm_shutdown=lambda: None)
+print("RESULT " + json.dumps({k: res.get(k) for k in ("library", "note", "data_kept", "kept_inside", "scheduled")}))
+"""
+
+
+@pytest.fixture
+def place(tmp_path):
+    top = Path(os.path.realpath(tmp_path))
+    app = mark_app_install(top / "app")
+    (top / "home").mkdir()
+    data = top / "data"
+    (data / "keys").mkdir(parents=True)
+    (data / "custody_log.db").write_bytes(b"x" * 5000)
+    (top / "elsewhere").mkdir()
+    (top / "elsewhere" / "mine.txt").write_text("the user's own", encoding="utf-8")
+    return top, app, data
+
+
+def _uninstall(top: Path, app: Path, lib: Path | None, *, key: str = "", opened: bool = True, wipe: bool = True, folder: bool = False) -> tuple[dict, str]:
+    home = top / "home"
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("OO_", "XDG_", "DATABASE_"))}
+    env |= {"HOME": str(home), "USERPROFILE": str(home), "PYTHONPATH": str(ROOT), "OO_DATA_DIR": str(top / "data"),
+            "OO_AUDIT_DIR": str(top / "audit"), "OO_AUDIT_EARLIER_DIR": str(top / "audit-earlier")}
+    env |= {"DATABASE_URL": f"sqlite:///{lib}"} if lib else {}
+    env |= {"OO_DB_PASSPHRASE": key} if key else {"OO_DB_PLAINTEXT": "1"}
+    got = subprocess.run([sys.executable, "-c", _CHILD, str(top), str(app), "open" if opened else "shut", "wipe" if wipe else "keep",
+                          "folder" if folder else "stay"], cwd=top, env=env, capture_output=True, text=True, timeout=120)
+    assert got.returncode == 0, got.stderr[-2000:]
+    res, log = json.loads(got.stdout.split("RESULT ", 1)[1]), home / ".open-omniscience-uninstall.log"
+    end = time.monotonic() + 90
+    while res["scheduled"] and time.monotonic() < end and "uninstall watcher done" not in (log.read_text(encoding="utf-8") if log.exists() else ""):
+        time.sleep(0.2)
+    return res, log.read_text(encoding="utf-8") if log.exists() else ""
+
+
+@posix_only
+@pytest.mark.parametrize("key", ["", "correct horse battery"])
+def test_the_library_elsewhere_is_erased_and_named(place, key):
+    top, app, _data = place
+    if key:
+        pytest.importorskip("sqlcipher3")
+    lib = top / "elsewhere" / "library.db"
+    lib.touch()
+    with lib.open("rb") as held:   # read through a handle of the test's own: what is on the disk after the name is gone
+        res, text = _uninstall(top, app, lib, key=key)
+        left = held.read()
+    assert res["library"]["what"] == "erase" and res["library"]["path"] == str(lib) and str(lib) in res["note"]
+    assert res["data_kept"] is False
+    rest = {p.name for p in lib.parent.iterdir()}
+    assert rest - {"at_rest_encryption.json", "at_rest_encryption.json.lock"} == {"mine.txt"}, text   # the record holds no key or word
+    assert left and WORDS not in left and not left.startswith(b"SQLite format 3"), "overwritten before its name went"
+    line = next(x for x in text.splitlines() if "erased the library file" in x)
+    assert ("salt page destroyed" if key else "overwritten") in line and "INCOMPLETE" not in text, text
+
+
+@posix_only
+def test_one_the_app_did_not_open_is_named_and_kept(place):
+    """MUTATION TARGET: the file taken by the setting's text alone."""
+    top, app, _data = place
+    lib = top / "elsewhere" / "library.db"
+    lib.write_bytes(b"SQLite format 3\x00" + WORDS * 400)
+    res, text = _uninstall(top, app, lib, opened=False)
+    assert (res["library"]["what"], res["library"]["why"]) == ("not_erased", "not_opened") and "will NOT be erased" in res["note"]
+    assert WORDS in lib.read_bytes()
+    assert "left the library file" in text and "THE ERASE MAY BE INCOMPLETE" in text, text
+
+
+@posix_only
+@pytest.mark.parametrize("case", ["erase", "shut", "keep"])
+def test_a_library_inside_the_app_folder_is_never_deleted_unwritten(place, case):
+    top, app, _data = place
+    lib = app / "var" / "library.db"
+    lib.parent.mkdir()
+    lib.write_bytes(b"" if case != "shut" else b"SQLite format 3\x00" + WORDS * 400)
+    beside = lib.parent / "notes.txt"
+    beside.write_text("mine", encoding="utf-8")
+    with lib.open("rb") as held:
+        res, text = _uninstall(top, app, lib, opened=case != "shut", wipe=case != "keep", folder=True)
+        left = held.read()
+    if case == "erase":
+        assert not app.exists() and WORDS not in left and left, text
+        assert "erased the library file" in text and "INCOMPLETE" not in text, text
+        return
+    assert WORDS in b"".join(p.read_bytes() for p in lib.parent.iterdir()) and not (app / "install.sh").exists(), text   # the rest of the app folder went around it
+    assert {"what": "library", "path": str(lib), "wiped": False} in res["kept_inside"]
+    assert "kept the library file" in text, text
+    # 0.7.0 (row 1403): in the modes that keep data, what lies beside the library stays with it
+    assert case != "keep" or beside.exists() and {"what": "data", "path": str(lib.parent.resolve()), "wiped": False} in res["kept_inside"], text
+
+
+@posix_only
+def test_a_library_reached_through_a_link_in_the_data_folder_is_erased_where_it_is(place):
+    top, app, data = place
+    lib = top / "elsewhere" / "library.db"
+    lib.touch()
+    (data / "open_omniscience.db").symlink_to(lib)
+    res, text = _uninstall(top, app, None)
+    assert res["library"]["path"] == str(lib)
+    assert not lib.exists() and (lib.parent / "mine.txt").exists(), text
+    assert "its target was not touched" not in text and "INCOMPLETE" not in text, text
+
+
+def _watch(tmp_path: Path, plan: dict, prelude: str = "") -> str:
+    dead = subprocess.Popen([sys.executable, "-c", "pass"])
+    dead.wait()
+    home = tmp_path / "home"
+    home.mkdir(exist_ok=True)
+    plan = with_app_ident({"files": [], "venv": None, "audit_log": str(tmp_path / "audit.log"), "wipe_asked": True, **plan})
+    plan["base_idents"] = U._base_idents(plan)
+    subprocess.run([sys.executable, watcher_file(prelude + U._WATCHER_SRC), str(dead.pid)], input=(json.dumps(plan) + "\n").encode("ascii"),
+                   timeout=120, check=True, env={**os.environ, "HOME": str(home), "USERPROFILE": str(home)})
+    return (tmp_path / "audit.log").read_text(encoding="utf-8")
+
+
+def _entry(lib: Path, **more) -> dict:
+    st = lib.stat()
+    return L.watcher_library({"what": "erase", "why": None, "path": str(lib), "form": "plain", "ident": [st.st_dev, st.st_ino], "copies": [], **more})
+
+
+@pytest.fixture
+def lib(tmp_path):
+    top = Path(os.path.realpath(tmp_path))
+    f = top / "elsewhere" / "library.db"
+    f.parent.mkdir()
+    f.write_bytes(b"SQLite format 3\x00" + WORDS * 400)
+    (f.parent / "library.db-wal").write_bytes(WORDS * 200)
+    (f.parent / "library.db.txt").write_text("the user's own", encoding="utf-8")
+    return f
+
+
+def test_the_watcher_takes_the_library_and_its_logs_and_nothing_beside_them(tmp_path, lib):
+    text = _watch(tmp_path, {"library": _entry(lib)})
+    assert [p.name for p in lib.parent.iterdir()] == ["library.db.txt"], text
+    assert "erased the library file" in text and "(2 of 2 files, overwritten)" in text, text
+
+
+@pytest.mark.parametrize("change", ["swapped", "gone", "folder"])
+def test_another_file_or_folder_under_the_name_is_left(tmp_path, lib, change):
+    entry = _entry(lib)
+    if change == "folder":
+        entry["folder_ident"] = [1, 1]
+    lib.rename(lib.with_name("the first"))
+    if change != "gone":
+        lib.write_bytes(b"another file")
+    text = _watch(tmp_path, {"library": entry})
+    assert change == "gone" or lib.read_bytes() == b"another file"
+    assert WORDS in lib.with_name("the first").read_bytes() and WORDS in (lib.parent / "library.db-wal").read_bytes()
+    assert "left the library file" in text and "THE ERASE MAY BE INCOMPLETE" in text and "erased the library" not in text, text
+
+
+@pytest.mark.skipif(not hasattr(os, "link") or os.name == "nt", reason="hard links (POSIX)")
+def test_a_library_with_another_name_is_never_called_erased(tmp_path, lib):
+    os.link(lib, tmp_path / "other name.db")
+    text = _watch(tmp_path, {"library": _entry(lib)})
+    assert WORDS in (tmp_path / "other name.db").read_bytes()
+    assert "THE ERASE IS NOT COMPLETE" in text and "only in part" in text, text
+
+
+COPIES = sorted(["pre-encrypt-20261224T101010Z-library.db", "library.db.enc-20261224T101010Z", "library.salvage-20261224T101010Z.db",
+                 "library.db.replaced-20261224T101010Z"])
+
+
+@pytest.mark.parametrize("where", ["elsewhere", "app"])
+def test_copies_the_app_made_beside_it_are_named_as_left(tmp_path, lib, where):
+    """The plaintext copy an encryption keeps is the whole library: never erased in silence, never "erased" while it stays."""
+    app = mark_app_install(tmp_path / "app")
+    if where == "app":
+        lib.parent.rename(app / "var")
+        lib = Path(os.path.realpath(app)) / "var" / "library.db"
+    for n in (*COPIES, "library.db.enc-notes", "my pre-encrypt-20261224T101010Z-library.db"):
+        (lib.parent / n).write_bytes(WORDS)
+    copies = L._copies(str(lib))
+    assert copies == [str(lib.parent / n) for n in COPIES]
+    entry = _entry(lib, copies=copies)
+    more = {"app_folder": str(app), "keep_dirs": [["library", str(lib), *entry["ident"]]]} if where == "app" else {}
+    text = _watch(tmp_path, {"library": entry, **more})
+    assert not lib.exists() and all(WORDS in Path(c).read_bytes() for c in copies), text
+    assert "copies of the library" in text and all(n in text for n in COPIES) and "THE ERASE IS NOT COMPLETE" in text, text
+    assert where != "app" or (not (app / "install.sh").exists() and "around the folder(s) kept inside it" in text), text
+
+
+def test_a_library_on_another_windows_drive_is_overwritten_first(tmp_path, lib):
+    """``os.path.relpath`` raises across two drives: the file was then removed unwritten."""
+    data = tmp_path / "data"
+    data.mkdir()
+    prelude = ("import os\n_rel = os.path.relpath\ndef _r(p, s=os.curdir):\n    if 'elsewhere' in str(p) and 'elsewhere' not in str(s): raise ValueError('mount D:')\n"
+               "    return _rel(p, s)\nos.path.relpath = _r\n")
+    with lib.open("rb") if os.name == "posix" else open(os.devnull, "rb") as held:
+        text = _watch(tmp_path, {"library": _entry(lib), "wipe_data_dir": str(data)}, prelude)
+        assert WORDS not in held.read()
+    assert "(2 of 2 files, overwritten)" in text, text
+
+
+def test_a_database_server_is_said_as_not_erased_and_its_address_never_shown(tmp_path, monkeypatch):
+    monkeypatch.setattr("src.api.unlock.main_db_path", lambda **_k: None)
+    lib = U._library_plan(str(tmp_path), wiping=True, broad=False)
+    assert (lib["what"], lib["why"], lib["path"]) == ("not_erased", "not_local", None)
+    assert U._library_parts({"library": lib}) == [{"i18n": L.NOTE_LIBRARY["not_local"]}]
+    assert U._library_plan(str(tmp_path), wiping=False, broad=False) is None
+
+
+@pytest.mark.parametrize(("why", "words"), [("not_local", "on a database server"), ("not_known", "could not find out")])
+def test_the_log_says_a_library_without_a_file_was_not_erased(tmp_path, why, words):
+    text = _watch(tmp_path, {"library": L.watcher_library({"what": "not_erased", "why": why, "path": None, "copies": []})})
+    assert words in text and "THE ERASE IS NOT COMPLETE" in text, text
+
+
+def test_a_library_that_is_not_there_is_named(tmp_path, monkeypatch):
+    """On an unplugged drive, or behind a link in the data folder whose target is gone."""
+    data = Path(os.path.realpath(tmp_path)) / "data"
+    data.mkdir()
+    gone = data.parent / "unplugged" / "library.db"
+    monkeypatch.setattr("src.api.unlock.main_db_path", lambda **_k: gone)
+    lib = U._library_plan(str(data), wiping=True, broad=False)
+    assert (lib["what"], lib["why"], lib["path"]) == ("not_erased", "not_found", str(gone))
+    text = _watch(tmp_path, {"library": L.watcher_library(lib)})
+    assert "left the library file" in text and "THE ERASE MAY BE INCOMPLETE" in text, text
+    assert U._library_plan(str(data), wiping=False, broad=False) is None
+    monkeypatch.setattr("src.api.unlock.main_db_path", lambda **_k: data / "open_omniscience.db")
+    assert U._library_plan(str(data), wiping=True, broad=False) is None, "a new install without a library yet"
+
+
+@posix_only
+@pytest.mark.parametrize("folder", [True, False])
+def test_the_venv_that_holds_the_library_is_kept_when_the_data_is(place, folder):
+    """Row 1506: Full deleted a library in the app folder while it said that the data is kept."""
+    top, app, _data = place
+    lib = app / ".venv" / "library.db"
+    (lib.parent / "bin").mkdir(parents=True)
+    (lib.parent / "pyvenv.cfg").write_text("home = /usr\n", encoding="utf-8")
+    lib.write_bytes(b"")
+    res, text = _uninstall(top, app, lib, wipe=False, folder=folder)
+    assert WORDS in b"".join(p.read_bytes() for p in lib.parent.iterdir() if p.is_file()) and (lib.parent / "bin").is_dir(), text
+    assert L.NOTE_LIBRARY["venv_kept"].format(path=lib) in res["note"] and "manually" not in res["note"], res["note"]
+    assert (app / "install.sh").exists() is not folder, text
+    assert not folder or "kept the virtualenv, which holds your library file," in text, text
+
+
+@pytest.mark.parametrize("sub", ["var", ".venv"])
+def test_a_data_folder_around_the_app_folder_keeps_nothing_of_it(tmp_path, monkeypatch, sub):
+    """Row 1506: the home folder as the data folder, the app below it: "your data is kept" says nothing of the app folder."""
+    home = Path(os.path.realpath(tmp_path))
+    app = home / "app"
+    lib = app / sub / "library.db"
+    lib.parent.mkdir(parents=True)
+    monkeypatch.setattr("src.api.unlock.main_db_path", lambda **_k: lib)
+
+    def plan(**more):
+        return U._library_plan(str(home), **{"wiping": False, "broad": True, "venv": str(app / ".venv"), "app": str(app), **more})
+
+    assert plan() is None, "nothing there yet"
+    copy = lib.parent / COPIES[-1]
+    copy.write_bytes(WORDS)
+    assert (plan()["what"], plan()["copies"]) == ("copies", [str(copy)]), "all there is left of it"
+    lib.write_bytes(WORDS)
+    got = plan()
+    assert (got["what"], got["why"], got["in_app"]) == ("keep", "venv_kept" if sub == ".venv" else None, True)
+    assert U._library_plan(str(lib.parent), wiping=False, broad=False, venv=None, app=str(app)) is None
+
+
+def test_one_inside_the_venv_is_said_to_go_with_it(tmp_path, monkeypatch):
+    venv = tmp_path / ".venv"
+    venv.mkdir()
+    (venv / "library.db").write_bytes(WORDS)
+    monkeypatch.setattr("src.api.unlock.main_db_path", lambda **_k: venv / "library.db")
+    lib = U._library_plan(str(tmp_path / "data"), wiping=True, broad=False, venv=str(venv))
+    assert lib["why"] == "in_venv" and U._library_parts({"library": lib})[0]["i18n"] == L.NOTE_LIBRARY["in_venv"]
+    text = _watch(tmp_path, {"library": L.watcher_library(lib)})
+    assert "was inside the virtualenv" in text and "INCOMPLETE" in text, text
+
+
+@posix_only
+def test_a_link_to_another_name_in_a_shared_data_folder_is_taken_up(tmp_path, monkeypatch):
+    """There the wipe goes by the app's own names, which the link's target does not have."""
+    (tmp_path / "real.db").write_bytes(WORDS)
+    (tmp_path / "named.db").symlink_to(tmp_path / "real.db")
+    monkeypatch.setattr("src.api.unlock.main_db_path", lambda **_k: tmp_path / "named.db")
+    assert U._library_plan(str(tmp_path), wiping=True, broad=True)["path"] == os.path.realpath(tmp_path / "real.db")
+    assert U._library_plan(str(tmp_path), wiping=True, broad=False) is None
+
+
+def test_the_lock_screen_says_it_before_the_question():
+    js = read_static("unlock.js")
+    assert 'const _LIBRARY_ELSEWHERE = "If your library file is kept outside the data folder' in js
+    body = function_source(js, "lockUninstall")
+    assert body.index("t(_LIBRARY_ELSEWHERE)") < body.index("if (!confirm(msg")
+    said = re.search(r'const _LIBRARY_ELSEWHERE = "([^"]+)"', js)[1]
+    assert f'<p id="lg-decline-warn"></p><p>{said}</p>' in read_static("unlock.html"), "declining the legal documents erases too, while locked"
+
+
+@posix_only
+def test_copies_beside_a_link_are_found_too(tmp_path, monkeypatch):
+    """The app names a copy after the path it was given, which is the link's; in the data folder the wipe takes it."""
+    top = Path(os.path.realpath(tmp_path))
+    for d in ("data", "a", "b"):
+        (top / d).mkdir()
+    (top / "b" / "real.db").write_bytes(WORDS)
+    for d in ("a", "data"):
+        (top / d / "link.db").symlink_to(top / "b" / "real.db")
+        copy = top / d / "pre-encrypt-20261224T101010Z-link.db"
+        copy.write_bytes(WORDS)
+        monkeypatch.setattr("src.api.unlock.main_db_path", lambda d=d, **_k: top / d / "link.db")
+        assert U._library_plan(str(top / "data"), wiping=True, broad=False)["copies"] == ([str(copy)] if d == "a" else [])
+    # the library itself in the data folder (its wipe takes it) or in the .venv, the link outside: the copy is named all the same
+    for d, what in (("data", "copies"), ("venv", "goes_with_venv")):
+        (top / d).mkdir(exist_ok=True)
+        (top / d / "real.db").write_bytes(WORDS)
+        (top / "a" / "link.db").unlink()
+        (top / "a" / "link.db").symlink_to(top / d / "real.db")
+        monkeypatch.setattr("src.api.unlock.main_db_path", lambda **_k: top / "a" / "link.db")
+        lib = U._library_plan(str(top / "data"), wiping=True, broad=False, venv=str(top / "venv"))
+        assert (lib["what"], lib["copies"]) == (what, [str(top / "a" / "pre-encrypt-20261224T101010Z-link.db")])
+        parts = U._library_parts({"library": lib, "wipe_data": True})
+        assert parts[-1]["i18n"] == L.NOTE_LIBRARY_COPIES and len(parts) == (1 if d == "data" else 2)
+        text = _watch(tmp_path, {"library": L.watcher_library(lib)})
+        assert "link.db" in text and "THE ERASE IS NOT COMPLETE" in text and "left the library file" not in text, text
+
+
+@posix_only
+def test_a_copy_in_the_app_folder_is_kept_whatever_its_folder_is_called(tmp_path, lib):
+    """MUTATION TARGET: a copy known by its path's spelling, which a mount or a letter case can give another form."""
+    app = Path(os.path.realpath(mark_app_install(tmp_path / "app")))
+    lib.parent.rename(app / "var")
+    copy = app / "var" / COPIES[-1]
+    copy.write_bytes(WORDS)
+    entry = _entry(app / "var" / "library.db", copies=[str(copy)])
+    entry["copies"][0][0] = str(tmp_path / "another spelling" / copy.name)
+    text = _watch(tmp_path, {"library": entry, "app_folder": str(app), "keep_dirs": [["library", entry["path"], *entry["ident"]]]})
+    assert copy.exists() and not (app / "install.sh").exists(), text
+
+
+def test_one_that_cannot_be_looked_at_is_named_and_an_address_never_shown(tmp_path, monkeypatch):
+    real, there = os.lstat, str(Path(os.path.realpath(tmp_path)) / "x" / "library.db")
+
+    def lstat(p, *a, **k):
+        if str(p) == there:
+            raise PermissionError(13, "no")
+        return real(p, *a, **k)
+
+    (tmp_path / "data").mkdir()
+    scope_os(monkeypatch, L, lstat=lstat)
+    monkeypatch.setattr("src.api.unlock.main_db_path", lambda **_k: Path(there))
+    for broad in (True, False):
+        lib = U._library_plan(str(tmp_path / "data"), wiping=True, broad=broad, venv=str(tmp_path / "none"))
+        assert (lib["why"], lib["path"]) == ("not_found", there)
+    (tmp_path / "x").mkdir()
+    for app in (tmp_path / "x", tmp_path / "app"):
+        kept = U._library_plan(str(tmp_path / "data"), wiping=False, broad=False, app=str(app))
+        assert kept["what"] == "keep" and L.keep_entry(kept)[1] == there, "never deleted unnamed with the app folder"
+        assert kept["in_app"] is (app.name == "x"), "and never said to be in it when it is not"
+    kept = U._library_plan(str(tmp_path / "data"), wiping=False, broad=False, venv=str(tmp_path / "x"), app=str(tmp_path))
+    assert kept["why"] == "venv_kept" and L.keep_entry(kept)[1] == os.path.realpath(tmp_path / "x")
+    there = str(Path(os.path.realpath(tmp_path)) / "data" / "keys" / "library.db")
+    assert U._library_plan(str(tmp_path / "data"), wiping=True, broad=False)["path"] == there, "where the wipe does not reach"
+    there = str(Path(os.path.realpath(tmp_path)) / "data" / "library.db")
+    assert U._library_plan(str(tmp_path / "data"), wiping=True, broad=False) is None
+    monkeypatch.setattr("src.api.unlock.main_db_path", lambda **_k: Path("sqlite+pysqlcipher://:SECRET@/x.db"))
+    assert "SECRET" not in repr(U._library_plan(str(tmp_path / "data"), wiping=True, broad=False))
+
+
+def test_a_library_that_cannot_be_looked_for_is_said(monkeypatch):
+    def boom(**_k):
+        raise OSError("no")
+    monkeypatch.setattr("src.api.unlock.main_db_path", boom)
+    assert U._library_parts({"library": U._library_plan(None, wiping=True, broad=False)}) == [{"i18n": L.NOTE_LIBRARY["not_known"]}]
+
+
+@pytest.mark.parametrize(("where", "broad", "named"), [("lib.db", False, False), ("lib.db", True, False), ("sub/lib.db", False, False),
+                                                      ("sub/lib.db", True, True), ("keys/lib.db", False, True), ("models/lib.db", False, True)])
+def test_a_library_the_data_folder_s_wipe_reaches_is_not_named_twice(tmp_path, monkeypatch, where, broad, named):
+    lib = tmp_path / where
+    lib.parent.mkdir(exist_ok=True)
+    lib.write_bytes(b"x" * 100)
+    monkeypatch.setattr("src.api.unlock.main_db_path", lambda **_k: lib)
+    assert (U._library_plan(str(tmp_path), wiping=True, broad=broad) is not None) is named
+    assert U._library_plan(str(tmp_path), wiping=False, broad=broad) is None
+
+
+def test_the_page_and_the_answer_say_the_same_sentences():
+    js = read_static("app-backup.js")
+    for k, words in L.NOTE_LIBRARY.items():
+        assert f'{k}: "{words}"' in js, k
+    body = function_source(js, "_uninstallPreviewHtml")
+    for part in (body, function_source(js, "_uninstallLibraryParts")):   # the preview, and the question itself (row 1506)
+        assert "_LIBRARY_LINES[lib.why || lib.what]" in part and U.NOTE_KEPT_INSIDE["library"] in part and L.NOTE_LIBRARY_COPIES in part
+    assert "p.venv_boundary || (p.library && p.library.venv) ? null" in body, 'never "No virtualenv found." of one that is kept'
+    ask = function_source(js, "uninstallApp")
+    assert ask.count("_uninstallLibraryParts(plan, tfr)") == 2 and ask.rindex("_uninstallLibraryParts(") < ask.index('t("Continue?")')

@@ -178,7 +178,8 @@ def _note_open(p: Path, keyed: bool) -> None:
 def last_open_of(ident: tuple[int, int]) -> str | None:
     """How this process last opened the file with this (device, inode): ``"keyed"``, ``"plain"``, or None (not since the last pool
     disposal, or the evidence could not be taken). A plain membership read, no descriptor test: for the at-rest record's
-    bookkeeping right after an open, never for the erase (which asks :func:`opened_with_key`)."""
+    bookkeeping right after an open, and for the uninstall to tell the library by its identity (row 1499); never as the erase's
+    evidence of encryption (which asks :func:`opened_with_key`)."""
     with _lock:
         if ident in _opened_with_key:
             return "keyed"

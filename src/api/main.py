@@ -101,6 +101,7 @@ from src.safety.state_file import BUSY_DETAIL as STATE_BUSY_WORDS
 from src.safety.state_file import StateFileUnavailable
 from src.utils.access_log import install_access_line_filter
 from src.utils.log_query_scrub import query_shape
+from src.utils.log_typed_text import text_said
 from src.utils.logging_config import setup_logging, uvicorn_log_config
 
 # Configure logging using shared config
@@ -1122,19 +1123,23 @@ async def lifespan(app: FastAPI):
         # Never "stop using disposable VMs" — only how to keep the corpus.
         _persist = data_dir_persistence()
         if _persist.get("at_risk") is True:
-            logger.warning("data-dir persistence: %s", _persist.get("note"))
+            from src.utils.log_typed_scrub import PERSISTENCE_SAID
+
+            logger.warning("data-dir persistence: %s", PERSISTENCE_SAID.decode())  # row 1241: never the folder's path
         # R711: a data folder shared with other files (a home folder, a drive root...) is said at every start; both pages show
         # it too (data-volume.js), because an emergency wipe there removes only the app's own files.
         from src.paths import data_dir as _scope_dir
         from src.safety.data_scope import startup_warning
 
         _scope_note = startup_warning(_scope_dir())
-        from src.launch_env import notice as _folder_notice
         from src.paths import LAUNCH as _launch
+        from src.utils.log_typed_scrub import LEFT_ASIDE_SAID, SCOPE_SAID
 
-        for _note in (_scope_note, _folder_notice(_launch)):
-            if _note:
-                logger.warning("data folder: %s", _note)
+        # row 1241: these lines never carry a folder's path; the pages name the folders
+        if _scope_note:
+            logger.warning("data folder: %s", SCOPE_SAID.decode())
+        if _launch.state == "two-libraries":
+            logger.warning("data folder: %s", LEFT_ASIDE_SAID.decode())
     except Exception as exc:  # noqa: BLE001 - forensics must never block startup
         log_failure(logger, "could not stamp the session sentinel", exc, level=logging.WARNING)
 
@@ -1796,6 +1801,14 @@ async def health_check():
         if _log_scrub.get("left"):
             # Row 1237 (R1111): past search text could not be removed from these api log files; said, never claimed done.
             out["api_log_query_text_left"] = list(_log_scrub["left"])
+    except Exception:  # noqa: BLE001 - health never fails on this question
+        pass
+    try:
+        from src.utils.log_typed_scrub import STATE as _typed_scrub
+
+        if _typed_scrub.get("left"):
+            # Row 1241 (R1131): past typed text could not be removed from these log files; said, never claimed done.
+            out["log_typed_text_left"] = list(_typed_scrub["left"])
     except Exception:  # noqa: BLE001 - health never fails on this question
         pass
     return out
@@ -5302,7 +5315,7 @@ def list_sources(
     above records — shipping a second parameter that does it would be repeating
     it on the same route.
     """
-    logger.info("List sources request (limit=%s offset=%s fields=%s)", limit, offset, fields)
+    logger.info("List sources request (limit=%s offset=%s fields=%s)", limit, offset, text_said(fields))
     want: list[str] | None = None
     if fields is not None:
         want = [f.strip() for f in fields.split(",") if f.strip()]

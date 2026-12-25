@@ -871,7 +871,7 @@ def data_location_set(body: DataLocationBody) -> dict:
     out = persist(body.path)
     if not out.get("saved"):
         raise HTTPException(status_code=400, detail=out.get("reason", "could not save"))
-    _LOG.info("data location recorded: %s", out.get("path"))
+    _LOG.info("data location recorded")
     return out
 
 
