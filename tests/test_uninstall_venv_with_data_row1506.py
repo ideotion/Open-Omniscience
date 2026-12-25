@@ -171,8 +171,36 @@ def test_an_erase_overwrites_the_data_in_the_venv_before_the_venv_goes(tmp_path,
 
 
 @posix_only
+@pytest.mark.parametrize("what", ["data", "store", "library"])
+@pytest.mark.parametrize("where", ["outside", "in the venv"])
+def test_a_place_that_cannot_be_looked_at_keeps_the_venv_only_when_it_is_named_in_there(tmp_path, monkeypatch, what, where):
+    """A drive that answers with an error is no reason to keep a .venv it is not in: the page said the .venv goes."""
+    app, _folder = _install(tmp_path, monkeypatch)
+    top = app / ".venv" if where == "in the venv" else tmp_path
+    loop = top / "loop"
+    loop.symlink_to(loop)   # looked at through it: "too many levels of links", for root too
+    plan = {"venv": str(app / ".venv"), "app_folder": None, "data_dir": None, "store_dir": None, "kept_inside": []}
+    if what == "library":
+        plan["library"] = {"path": str(loop / "library.db"), "what": "not_erased", "why": "not_found"}
+    else:
+        plan["data_dir" if what == "data" else "store_dir"] = str(loop / "folder")
+    text = _run(tmp_path, plan)
+    assert (app / ".venv" / "bin" / "tool").exists() is (where == "in the venv"), text
+    assert ("removed venv" in text) is (where == "outside") and "watcher done" in text, text
+
+
+@posix_only
+def test_a_venv_that_became_a_broken_link_does_not_stop_the_uninstall(tmp_path, monkeypatch):
+    app, _folder = _install(tmp_path, monkeypatch)
+    (app / ".venv").rename(app / "aside")
+    (app / ".venv").symlink_to(tmp_path / "nowhere")
+    text = _run(tmp_path, {"venv": str(app / ".venv"), "app_folder": None, "data_dir": None, "store_dir": None, "kept_inside": []})
+    assert "watcher done" in text and "stopped on an error" not in text and (app / "aside" / "bin" / "tool").exists(), text
+
+
+@posix_only
 @pytest.mark.parametrize("full", [True, False])
-@pytest.mark.parametrize("case", ["mine", "swapped", "clean"])
+@pytest.mark.parametrize("case", ["mine", "swapped", "renamed", "clean"])
 def test_what_the_wipe_leaves_in_the_venv_never_goes_with_it(tmp_path, monkeypatch, watcher_popen, fake_watcher_spawn, full, case):
     """MUTATION TARGET: the .venv removed after a wipe that kept something in it. A data folder with the app's own name is wiped whole,
     but what the app did not create in it stays, and so does a folder that is not the one planned."""
@@ -185,8 +213,9 @@ def test_what_the_wipe_leaves_in_the_venv_never_goes_with_it(tmp_path, monkeypat
     plan = U.plan_uninstall(app, remove_folder=full, wipe_data=True)
     assert plan["venv"] == str(app / ".venv") and plan["wipe_data_dir"] == str(folder), plan
     U._default_spawn(plan, 1)
-    if case == "swapped":
+    if case in ("swapped", "renamed"):
         folder.rename(folder.with_name("moved"))
+    if case == "swapped":
         mine.parent.mkdir(parents=True)
         mine.write_bytes(b"my own model")
     dead = subprocess.Popen(["true"])
@@ -200,9 +229,9 @@ def test_what_the_wipe_leaves_in_the_venv_never_goes_with_it(tmp_path, monkeypat
     if case == "clean":
         assert not (app / ".venv").exists() and "removed venv" in text and app.exists() is not full, text
         return
-    assert mine.read_bytes() == b"my own model" and (app / ".venv" / "bin" / "tool").exists(), text
+    assert (case == "renamed" or mine.read_bytes() == b"my own model") and (app / ".venv" / "bin" / "tool").exists(), text
     assert "venv KEPT, with everything in it, because something" in text and "removed venv" not in text, text
-    assert (app / "install.sh").exists() is (not full or case == "swapped"), text   # not the folder planned: the app folder stays whole
+    assert (app / "install.sh").exists() is (not full or case == "swapped"), text   # another folder under its name: the app folder stays whole
     assert case == "mine" or (folder.with_name("moved") / "open_omniscience.db").exists(), text
 
 

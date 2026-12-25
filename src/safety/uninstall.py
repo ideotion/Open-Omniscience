@@ -1091,6 +1091,7 @@ def roots():
     except FileNotFoundError: tops = []
     except OSError as e: unlisted(e); tops = []
     return app_keys(os.path.join(wd, "keys")) + hf_tokens() + tops + shaped_roots()   # R807 (3): in shared scope too, exact names only, never a suffix
+wd_was_there = os.path.lexists(wd or "")
 store_was_there = os.path.isdir(plan.get("wipe_store_dir") or "")   # row 1391: before a data folder it may be in goes whole
 if wd and not os.path.isdir(wd) and there(wd):
     rec("could not check the data folder %s: THE ERASE MAY BE INCOMPLETE" % tok(wd))   # there, but not a folder it can look at
@@ -1567,9 +1568,9 @@ def under(real, af_id):   # True when the folder real is the app folder or below
         up = os.path.dirname(cur)
         if up == cur: return False
         cur = up
-def kept_in_app(af_id):   # [(what, real, ident)] of the planned folders still there and inside, or "not established"
+def kept_in_app(af_id, dirs=None):   # [(what, real, ident)] of the planned folders still there and inside, or "not established"
     out = []
-    for k in plan.get("keep_dirs") or ():
+    for k in (plan.get("keep_dirs") or ()) if dirs is None else dirs:
         try: what, p, ident = k[0], k[1], (int(k[2]), int(k[3]))
         except (TypeError, ValueError, IndexError): return "not established"
         try:
@@ -1594,13 +1595,19 @@ def lib_in(folder):   # a file of the library still there, in that folder; one t
     try: return bool(LIB_P) and any(there(LIB_P + x) for x in ("", "-wal", "-shm", "-journal")) and under(os.path.dirname(LIB_P), v_id) or lib_copies_in(v_id)
     except FileNotFoundError: return False
     except OSError: return True
-def left_in(folder):   # row 1506: a data folder or store the wipe left something in, or that is not the one planned: never "gone" with the .venv
-    try: got = kept_in_app(ident_of(os.stat(folder)))
-    except OSError: return True
-    b = os.path.join(os.path.abspath(folder), "")
-    return bool(got) or any(os.path.abspath(c).startswith(b) or os.path.realpath(c).startswith(b) for c in base_changed)
-if v and (lib_in(v) or os.path.lexists(v) and left_in(v)):
-    plan.setdefault("keep_dirs", []).append(["venv", v, *ident_of(os.stat(v))])
+def left_in(folder, f_id):   # row 1506: a data folder or store the wipe left something in, or that is not the one planned: never "gone" with the .venv
+    tops = [os.path.join(os.path.normcase(f(folder)), "") for f in (os.path.abspath, os.path.realpath)]
+    def named_in(p): return any(os.path.normcase(f(p)).startswith(t) for f in (os.path.abspath, os.path.realpath) for t in tops)
+    for k in plan.get("keep_dirs") or ():   # each by itself: one that cannot be looked at counts only when its name is in there
+        got = kept_in_app(f_id, [k])
+        if got and (got != "not established" or named_in(k[1])): return True
+    # one whose name another folder has now, or that was not there when the erase ran: the folder planned may lie beside it, unwritten
+    return any(named_in(c) for c in base_changed) or any(gone_ and named_in(p) for p, gone_ in ((wd, wd and not wd_was_there), (sd, sd and not store_was_there)))
+if v:
+    try: v_id = ident_of(os.stat(v))
+    except OSError: v_id = None
+if v and v_id and (lib_in(v) or left_in(v, v_id)):
+    plan.setdefault("keep_dirs", []).append(["venv", v, *v_id])
     rec("venv KEPT, with everything in it, because %s: %s" % (
         "a file of your library is still in there" if lib_in(v) else
         "something in the data folder or store in there was not erased, or it could not be established that nothing was", tok(v)))
