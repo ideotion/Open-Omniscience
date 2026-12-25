@@ -735,6 +735,7 @@
       _prepTimer = setInterval(tick, 1000);
     }
 
+    let _answerWaits = false;  // "Start without encrypting" is sent and not answered yet
     async function go(btn, fn) {
       btn.disabled = true;
       // Show the preparing view + elapsed clock NOW, before the (possibly multi-minute)
@@ -748,8 +749,19 @@
       if ($("prep-unlocked")) $("prep-unlocked").classList.toggle("hidden", atStart);
       if (btn.id === "btn-at-start") $("prep-phase").textContent = t("encrypting the library; the app is unavailable until this ends");
       if (btn.id === "btn-at-start-skip") $("prep-phase").textContent = t("opening the database");
-      try { await fn(); _stopRecoveryPoll(); await waitReadyThenEnter(btn.id === "btn-create"); }
+      // an encryption answered in another window holds this answer back until it ends: said as what it is while it runs
+      _answerWaits = btn.id === "btn-at-start-skip";
+      const watch = async () => {
+        while (_answerWaits) {
+          const ls = await _lockState();
+          if (_answerWaits && ls) $("prep-phase").textContent = t(ls.encrypting ? "encrypting the library; the app is unavailable until this ends" : "opening the database");
+          await _sleep(1000);
+        }
+      };
+      watch();
+      try { await fn(); _answerWaits = false; _stopRecoveryPoll(); await waitReadyThenEnter(btn.id === "btn-create"); }
       catch (e) {
+        _answerWaits = false;
         _stopRecoveryPoll();
         _stopPrep();
         const box = btn.id === "btn-unlock" ? $("msg") : (btn.id === "btn-create" ? $("msg2") : $("as-msg"));
@@ -773,7 +785,9 @@
         if (_prepPriorView) $(_prepPriorView).classList.remove("hidden");
         // a library that could not be proven quiet stays so for this process (the server refuses again): disabled on this page
         if (btn.id === "btn-at-start" && /could not prove that nothing else in it had the file open/.test(String(e.message || ""))) btn.disabled = true;
-        if (atStart) await _afterAtStartFailure(box.textContent, btn.id === "btn-at-start", !!e.status, String(e.message || ""));
+        if (atStart) await _afterAtStartFailure(box.textContent, btn.id === "btn-at-start", e.status, String(e.message || ""));
+        // the start page is back: Enter tries the same answer again, never the form's
+        if (btn.id === "btn-at-start-skip" && !btn.disabled && !$("view-at-start").classList.contains("hidden")) btn.focus({ preventScroll: true });
         // The notice stands above the form: the answer is shown, not left below a small window. Not on the start page, where "Start without
         // encrypting" is right under "Encrypt now" and acts on one click: that page does not move under the pointer.
         if (!atStart && $("data-scope-notice")) box.scrollIntoView({ block: "nearest" });
@@ -804,35 +818,47 @@
       $("view-preparing").classList.add("hidden");
       return s;
     }
-    // ``answered``: this page's own request was answered by the server (not dropped on the way); ``raw``: its words as sent
-    async function _afterAtStartFailure(words, sentEncrypt, answered, raw) {
+    // ``status``: the server's answer to this page's own request (none when it was dropped on the way); ``raw``: its words as sent
+    let _encryptUnanswered = false;  // an "Encrypt now" of this page went without an answer: it may be the one that ran
+    // refused before anything ran: the passphrase typed in this page was not used
+    const _NOT_USED = ["this start was not asked to encrypt", "passphrases do not match"];
+    async function _afterAtStartFailure(words, sentEncrypt, status, raw) {
+      const answered = !!status;
+      if (sentEncrypt && !answered) _encryptUnanswered = true;
       const s = await _waitOutTheRun(await _lockState());
       if (!s || s.state === "encrypt-at-start") { $("view-at-start").classList.remove("hidden"); return; }
       for (const id of ["as-pw1", "as-pw2"]) { if ($(id)) $(id).value = ""; }  // the answer is over: the typed passphrase leaves the page
       $("view-at-start").classList.add("hidden");
       let st = null;
       try { st = await (await fetch("/api/system/startup-status")).json(); } catch (_e) { st = null; }
-      const said = words || (st && st.state === "error" && st.error ? t(String(st.error)) : "");
+      const why = st && st.state === "error" && st.error ? t(String(st.error)) : "";
+      const said = (answered && words) || why || words;
+      // a 403 or a 503 comes from the gates before the answer is read (the action token, the opening of the library)
+      const notUsed = _NOT_USED.includes(raw) || status === 403 || status === 503;
+      // Opus read B of #2744: this page's own "Encrypt now" that was refused while another window answered: never told that
+      // ITS passphrase was used
+      const elsewhere = !!sentEncrypt && notUsed && !_encryptUnanswered;
+      const nowEncrypted = () => (elsewhere
+        ? t("This start was answered in another window: the library is now encrypted with the passphrase typed there, not the one typed here. Keep that one: it is required at every start.")
+        : sentEncrypt  // its own run, or another window's right after this one was refused: true for both
+          ? t("The library is now encrypted. Keep the passphrase it was encrypted with: it is required at every start.")
+          : t("The library is now encrypted with the passphrase typed at this start: keep it, it is required at every start."));
       if (s.state === "locked") {
-        $("msg").textContent = said;
+        // the library was plaintext at this start, and is not any more: said first, unless the server's own words say it (another window's
+        // run can have followed a refusal of this one, whose "nothing was changed" is no longer true)
+        $("msg").textContent = String(raw || "").startsWith("The library is now encrypted") ? said
+          : nowEncrypted() + (String(raw || "").startsWith("a country-form migration") ? " " + said : "");
         $("view-unlock").classList.remove("hidden");
         openAt($("pw"));
         return;
       }
       const opened = !!st && st.state !== "error";
       const unknown = !st;  // the status could not be read: neither "opened" nor "failed" is said
-      // Opus read B of #2744: this page's own "Encrypt now" that met a start already answered in another window (the 409 that
-      // says so): never told that ITS passphrase was used
-      const elsewhere = !!sentEncrypt && (words === t("this start was not asked to encrypt") || words === "this start was not asked to encrypt");
-      if (s.state === "unlocked-encrypted" && opened) {
+      if (s.state === "unlocked-encrypted" && (opened || unknown)) {
         _startPrep(null);
         $("prep-phase").textContent = t("opening the database");
         // a request of this page that was dropped on the way cannot tell whose passphrase was used: said without claiming it
-        await sayBeforeEntering(elsewhere
-          ? t("This start was answered in another window: the library is now encrypted with the passphrase typed there, not the one typed here. Keep that one: it is required at every start.")
-          : (sentEncrypt && !answered)
-            ? t("The library is now encrypted. Keep the passphrase it was encrypted with: it is required at every start.")
-            : t("The library is now encrypted with the passphrase typed at this start: keep it, it is required at every start."));
+        await sayBeforeEntering(nowEncrypted());
         await waitReadyThenEnter(false);
         return;
       }
@@ -860,14 +886,30 @@
       { passphrase: $("pw1").value, confirm: $("pw2").value }));
     // Row 1021 (R1062): the two answers at a start asked to encrypt, sent from this page with the per-start token (a page of
     // another site cannot choose the passphrase, or start the app unencrypted, for the operator).
-    // What the run left to say before the app opens (stores still unencrypted, a request that could not be removed): shown on the
-    // preparing view for a few seconds, then the app opens; Settings says the same for as long as it is true.
+    // What the run left to say before the app opens (the library is encrypted now, stores still unencrypted, a request that could not
+    // be removed): it stays on the page until the person goes on (row 1604), because it can name a passphrase that must be kept.
     const sayBeforeEntering = async (words) => {
       const el = $("prep-unlocked");
       if (!el || !words) return;
+      _stopPrep();
+      _stopRecoveryPoll();
+      for (const id of ["as-pw1", "as-pw2"]) if ($(id)) $(id).value = "";  // the answer is over: no typed passphrase waits in the page
+      // nothing is running while the page waits for the person: the heading, the clock and the rest that say so go
+      for (const x of Array.from($("view-preparing").children)) if (x.id !== "prep-unlocked") x.classList.add("hidden");
       el.textContent = words;
       el.classList.remove("hidden");
-      await new Promise((r) => setTimeout(r, 8000));
+      const b = document.createElement("button");
+      b.id = "prep-continue"; b.type = "button"; b.textContent = t("Continue");
+      b.disabled = true;  // for a moment: the second click of a double click on the button before it is not an answer
+      setTimeout(() => { b.disabled = false; }, 1000);
+      el.after(b);
+      el.tabIndex = -1;
+      el.focus();  // the sentence, not the button: read out first, and a key still held down does not pass it
+      await new Promise((go) => b.addEventListener("click", (ev) => { if (ev.isTrusted === true) go(); }));
+      b.disabled = true;
+      // by "/" and not by this page's own wait: hours may have passed, and "/" leads to the app, its lock screen or the opening in progress
+      location.replace("/");
+      await new Promise(() => {});
     };
     const partialWords = "The library is now encrypted with this passphrase and stays open with it: keep the passphrase, it is required at every start. Some other stores could not be encrypted yet and are still unencrypted; they are finished at the next unlock, or press the encrypt button again now. Settings shows which.";
     const doAtStart = (btn) => {
@@ -893,6 +935,7 @@
     };
     const doAtStartSkip = (btn) => go(btn, async () => {
       const r = await post("/api/system/encrypt-at-start/skip", {}, await _actionHeaders());
+      _answerWaits = false;
       if (r && r.request_removed === false) await sayBeforeEntering(t("The request to encrypt at start could not be removed, so the next start asks again."));
     });
 
@@ -955,6 +998,13 @@
     });
     document.addEventListener("keydown", (ev) => {
       if (ev.key !== "Enter" || ev.isTrusted !== true) return;
+      if (ev.repeat) {  // a key held down is one press, for the form and for a button that got the focus meanwhile: the page may have moved on
+        if (ev.target && ev.target.closest && ev.target.closest("button")) ev.preventDefault();
+        return;
+      }
+      // Row 1604: Enter on a button is that button's own click (the wipe, "Start without encrypting", Hide) and never also the form's;
+      // nor does Enter in the box about a disconnected drive reach the form behind it
+      if (ev.target && ev.target.closest && ev.target.closest("button, select, a[href], dialog")) return;
       // a disabled button means a submission is already running: Enter does nothing, as the old .click() did
       const unlockBtn = $("btn-unlock"), createBtn = $("btn-create");
       if (!$("view-unlock").classList.contains("hidden")) { if (!unlockBtn.disabled) doUnlock(unlockBtn); }
