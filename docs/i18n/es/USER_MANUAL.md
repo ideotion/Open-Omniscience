@@ -2116,8 +2116,9 @@ Las **cifras** oficiales no están aquí en absoluto: son datos, así que viven 
     extrajo y dedujo de fuentes públicas. Los corpus existentes en texto plano siguen
     funcionando sin cambios; **Ajustes → Avanzado → Seguridad → "Cifrar este corpus…"** convierte
     uno *in situ* (consentimiento explícito, verificación completa antes del intercambio y una
-    instantánea en texto plano conservada deliberadamente como vía de escape: bórrela cuando
-    haya desbloqueado correctamente). Cifrar no borra el disco de forma segura: el archivo anterior
+    instantánea en texto plano conservada deliberadamente como vía de escape; el mismo panel
+    la muestra, junto con los demás archivos sin cifrar que encuentra la aplicación, cada uno con un botón Borrar cuando es
+    seguro; los archivos que debe conservar indican el motivo). Cifrar no borra el disco de forma segura: el archivo anterior
     en texto plano se sobrescribe una vez y luego se elimina donde el sistema de archivos lo permite (uno que
     no puede crear un segundo enlace, como FAT, solo lo deja eliminado), pero
     los SSD y los sistemas de archivos de copia en escritura pueden conservar sus bloques antiguos, y los

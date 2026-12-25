@@ -2086,8 +2086,9 @@ dijelaskan di atas ([3.2](#32-kumpulkan-di-pengaturan--lanjutan--pengumpulan),
     di-scrape dan disimpulkan dari sumber publik. Korpus teks biasa yang sudah ada tetap
     berfungsi tanpa diubah; **Pengaturan → Lanjutan → Keamanan → "Enkripsi korpus ini…"** mengonversi
     satu korpus *di tempat* (persetujuan eksplisit, verifikasi penuh sebelum pertukaran, dan
-    snapshot teks biasa yang sengaja disimpan sebagai jalan keluar Anda — hapus snapshot itu setelah
-    Anda berhasil membuka kunci). Mengenkripsi tidak menghapus disk secara aman:
+    snapshot teks biasa yang sengaja disimpan sebagai jalan keluar Anda — panel yang sama
+    menampilkannya bersama berkas tidak terenkripsi lain yang ditemukan aplikasi, masing-masing dengan tombol Hapus bila aman;
+    berkas yang perlu disimpan disertai alasannya). Mengenkripsi tidak menghapus disk secara aman:
     berkas teks biasa sebelumnya ditimpa sekali lalu dihapus bila sistem berkas
     mengizinkannya (sistem berkas yang tidak dapat membuat tautan kedua, seperti FAT,
     hanya menghapusnya), tetapi

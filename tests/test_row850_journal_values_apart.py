@@ -694,7 +694,7 @@ def test_every_said_call_names_exactly_the_fields_of_a_fixed_template():
             total += n
             found += bad
     assert found == []
-    assert total == 187  # 174 of them inside a raise (rows 1005, 1017 and 1018 added twelve, row 1031 two, row 1081 one, row 1023 two, row 1107 one, row 1073 one, row 1184 two, row 1195 three, row 1019 one, row 1021 six, row 1231 one, row 1331 one, row 1408 two); the rest build a reason, a list's item or a helper's sentence
+    assert total == 188  # 175 of them inside a raise (rows 1005, 1017 and 1018 added twelve, row 1031 two, row 1081 one, row 1023 two, row 1107 one, row 1073 one, row 1184 two, row 1195 three, row 1019 one, row 1021 six, row 1231 one, row 1331 one, row 1408 two, row 1505 one); the rest build a reason, a list's item or a helper's sentence
 
 
 @pytest.mark.parametrize(
@@ -835,7 +835,7 @@ _HANDED_ON_RAISES = {
     "src/backup/lane_merge.py": 3,  # row 1019: LaneMemberInUse / LaneMergeError(str(SharedOpenRefused)), one of its two fixed sentences
     "src/backup/merge.py": 15,  # rows 1046/1048: RestoreRefused(_ACTIVATION_UNRECORDED); row 1110: WaitStopped(STOPPED_WHILE_WAITING), constants
     "src/backup/newsletter_export.py": 2,
-    "src/backup/own_net.py": 2,  # row 1046: OSError(ELOOP, fixed words, the copy's own name), never a value
+    "src/backup/own_net.py": 3,  # row 1046: OSError(ELOOP, fixed words, the copy's own name), never a value; row 1497: NotADirectoryError the same way
     "src/backup/runlog.py": 1,
     "src/backup/staged_key.py": 13,  # row 1019: StagedKeyError(NOT_PREPARED), a module constant; row 1185 added six: raise _unknown_collation(...) x3, StagedSchemaRefused(_SCHEMA_UNREAD), and the two _DEFINITION_ sentences
     "src/backup/unbuffered_read.py": 1,  # row 1031: OSError(err, fixed words): the Windows error number, never a path or value

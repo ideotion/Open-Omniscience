@@ -397,6 +397,9 @@ def restore_legacy_path(
                 )
                 if report.get("keyword_counters", {}).get("left_to_drain") or defer_reindex():
                     hand_off_reindex(report)
+                from src.backup import own_net
+
+                own_net.note_restore_checked(report, stopped=should_stop is not None and bool(should_stop()))
                 storage_events.run_ended(
                     note, "ok", articles_merged=report.get("articles_merged"), reindexed=report.get("reindexed")
                 )
@@ -2290,3 +2293,47 @@ def leftover_copy_delete(body: SafetyCopyDeleteBody) -> dict:
     from src.database import enc_leftover
 
     return enc_leftover.remove_leftover(body.name, busy=_safety_copy_busy)
+
+
+# --------------------------------------------------------------------------------------------------------------------------
+# Row 1497: the unencrypted files "Encrypt this corpus" leaves behind, listed, and one erased by hand per click.
+# --------------------------------------------------------------------------------------------------------------------------
+
+
+@router.get("/unencrypted-files")
+def unencrypted_files() -> dict:
+    """What the passphrase does not cover among the app's own copies, the anchor book and the signing keys
+    (:mod:`src.safety.leftovers`). File names only, never a folder's path. Read only."""
+    from src.safety import leftovers
+
+    return {**leftovers.find(), "busy": _safety_copy_busy()}
+
+
+class UnencryptedEraseBody(BaseModel):
+    place: str
+    name: str
+    id: str
+    confirm: bool = False
+
+
+@router.post("/unencrypted-files/erase")
+def unencrypted_file_erase(body: UnencryptedEraseBody) -> dict:
+    """Erase ONE listed file: overwritten, then deleted. Only with ``confirm: true`` (the page's confirmation names it), only the very
+    file that was listed (``id``), and only when the list offers it: never the anchor book, a signing key, or a copy of a database
+    that does not open or does not pass its check. Never a bulk erase."""
+    if not body.confirm:
+        raise HTTPException(status_code=400, detail="confirm=true is required: this erases a copy of one of your databases.")
+    from src.safety import leftovers
+
+    return leftovers.erase(body.place, body.name, body.id, _safety_copy_busy)
+
+
+@router.post("/unencrypted-files/encrypt")
+def unencrypted_file_encrypt(body: UnencryptedEraseBody) -> dict:
+    """Encrypt ONE listed copy of a database where it is, with the passphrase the library is open with. Only with ``confirm: true``, only
+    the very file that was listed (``id``). The encrypted file is checked before the unencrypted one goes; on any failure it stays."""
+    if not body.confirm:
+        raise HTTPException(status_code=400, detail="confirm=true is required: this replaces an unencrypted copy by an encrypted one.")
+    from src.safety import leftovers
+
+    return leftovers.encrypt(body.place, body.name, body.id, _safety_copy_busy)

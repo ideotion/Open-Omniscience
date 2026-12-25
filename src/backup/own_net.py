@@ -50,6 +50,7 @@ import errno
 import hashlib
 import hmac
 import json
+import logging
 import os
 import re
 import secrets
@@ -66,11 +67,13 @@ from pathlib import Path
 from typing import Any
 
 from src.monitoring import sentence
+from src.monitoring.secret_scrub import log_failure
 from src.paths import data_dir
 
 #: The durable record of each safety copy's state: ``{"<file name>": {"state": "made" | "activated", "at": iso}}``. Names and
 #: states only; never a byte of the corpus.
 RECORD_NAME = "import-safety-copies.json"
+_LOG = logging.getLogger("backup.own_net")
 MADE = "made"
 ACTIVATED = "activated"
 #: The record's two keys that are not a copy's name. ``SEQ_KEY``: the last serial given to a copy (each copy's entry carries
@@ -85,7 +88,10 @@ UNCHECKED_KEY = "~last-done-unchecked"
 #: "plain": true | null}}`` for a copy this app overwrote whose name could not then be removed, so a later delete rewrites it
 #: again and never reads its rewritten first bytes as "encrypted".
 OVERWRITTEN_KEY = "~overwritten"
-_RESERVED = (SEQ_KEY, VERIFIED_KEY, UNCHECKED_KEY, OVERWRITTEN_KEY)
+#: Row 1497: ``["pre-encrypt-….db", ...]``: a copy an encryption made and then stopped after the database's log was removed, so
+#: the copy may hold saves the database does not. Never offered for erasing.
+COMPLETE_KEY = "~complete-copies"
+_RESERVED = (SEQ_KEY, VERIFIED_KEY, UNCHECKED_KEY, OVERWRITTEN_KEY, COMPLETE_KEY)
 #: The exact name of a safety copy: ``pre-restore-<UTC stamp>.db``. ASCII digits only; \Z: a name ending in a newline is
 #: never one.
 COPY_NAME = r"^pre-restore-[0-9]{8}T[0-9]{6}Z\.db\Z"
@@ -432,6 +438,8 @@ def _mark(key: str, covers: int | None) -> None:
         if isinstance(had, int) and not isinstance(had, bool) and had > want:
             want = had
         cur[key] = {"covers": want}
+        if key == VERIFIED_KEY:  # row 1497: when the newest copy this mark covers was made, kept after that copy is gone
+            cur[key]["made_ns"] = max([_covered_until({**cur, key: old}), *(g[1] for g in map(_recorded, cur.values()) if g and g[2] <= want)])
         atomic_replace(path, json.dumps(cur, sort_keys=True))
 
 
@@ -444,6 +452,61 @@ def note_run_verified(covers: int | None) -> None:
         return
     with suppress(Exception):
         _mark(VERIFIED_KEY, covers)
+
+
+def note_restore_checked(report: Any, *, stopped: bool = False) -> None:
+    """Row 1497 (ruling 12-24 17:23Z): a restore made OUTSIDE the import queue that completed, its whole-library check finding no
+    problem, is a later point at which the library is known good, as a queue run that ends well is. An item of a running queue is
+    not noted here: the queue decides for its whole run. Never raises: nothing noted only keeps the copies."""
+    try:
+        ver = report.get("verification") if isinstance(report, dict) else None
+        if stopped or not isinstance(ver, dict) or report.get("committed") is not True:
+            return
+        if ver.get("file_check") != "full" or ver.get("file_ok") is not True:
+            return
+        from src.backup.import_queue import get_import_queue
+        from src.backup.merge import unverified_activation
+
+        if get_import_queue().status().get("state") == "running" or unverified_activation() is not None:
+            return
+        # up to the copy THIS restore made or reused, never one made since: the check saw the library as the restore left it
+        entry = _recorded((read_record() or {}).get(Path(str(report.get("pre_restore_snapshot") or "")).name))
+        if entry is not None:
+            note_run_verified(entry[2])
+    except Exception as exc:  # noqa: BLE001 - the copies stay held
+        log_failure(_LOG, "could not note the safety-copy mark after the restore", exc, level=logging.WARNING)
+
+
+def note_complete_copy(name: str, complete: bool = True) -> bool:
+    """Row 1497: ``name`` may be the only complete copy of its database (:data:`COMPLETE_KEY`), or, with ``complete`` False, no longer
+    is. Returns whether the note is on the disk. Never raises."""
+    from src.safety.file_lock import atomic_replace, file_lock
+
+    path = _record_path()
+    try:
+        with file_lock(path):
+            cur = _record_for_write()
+            if (name in _names_in(cur)) is complete:
+                return True
+            cur[COMPLETE_KEY] = sorted({*_names_in(cur), name} - (set() if complete else {name}))
+            atomic_replace(path, json.dumps(cur, sort_keys=True))
+    except Exception as exc:  # noqa: BLE001 - the encryption's own refusal must reach the person
+        log_failure(_LOG, "could not note that an encryption's copy is the complete one", exc)
+        return False
+    return True
+
+
+def _names_in(record: dict) -> list[str]:
+    got = record.get(COMPLETE_KEY)
+    return [n for n in got if isinstance(n, str)] if isinstance(got, list) else []
+
+
+def may_be_the_complete_copy(name: str) -> bool:
+    """Whether ``name`` was noted by :func:`note_complete_copy`; True too when the record is there and cannot be read."""
+    try:
+        return name in _names_in(_record_for_write())
+    except OSError:
+        return True
 
 
 def note_run_unchecked(covers: int | None = None) -> None:
@@ -492,6 +555,92 @@ def _held_back(record: dict, name: str) -> bool:
     mark = record.get(VERIFIED_KEY)
     covers = mark.get("covers") if isinstance(mark, dict) else None
     return not (isinstance(covers, int) and not isinstance(covers, bool) and covers >= got[2])
+
+
+def _covered_until(record: dict) -> int:
+    """Row 1497: when the newest copy covered by the last import that completed and was checked was made, in nanoseconds; 0 when no
+    such import is recorded."""
+    mark = record.get(VERIFIED_KEY)
+    if not isinstance(mark, dict) or not _int(mark.get("covers")):
+        return 0
+    known = [g[1] for g in map(_recorded, record.values()) if g and g[2] <= mark["covers"]]
+    return max([mark["made_ns"] if _int(mark.get("made_ns")) else 0, *known])
+
+
+def may_be_swept(name: str) -> bool:
+    """Row 1497 (coordinator, 2026-12-24): whether the app may remove the copy ``name`` BY ITSELF: never one made since the last
+    import that completed and whose check found no problem, whatever its age. A copy the record does not name (an older version made
+    it) is placed by the time in its name, and kept when that cannot be told. An unreadable record keeps every copy."""
+    record = read_record()
+    if record is None or not re.match(COPY_NAME, name):
+        return False
+    if _recorded(record.get(name)) is not None:
+        return not _held_back(record, name)
+    try:
+        made = datetime.strptime(name[12:28], "%Y%m%dT%H%M%SZ").replace(tzinfo=UTC)
+    except ValueError:
+        return False
+    return int(made.timestamp()) * 10**9 <= _covered_until(record)
+
+
+def _proven_encrypted(path: Path) -> bool:
+    """Whether this installation's record names this very file as a copy of a database read back with the key (R823). Never raises."""
+    from src.database import at_rest_state
+
+    doc = at_rest_state.read_record()
+    return at_rest_state.entry_names(doc["stores"].get(at_rest_state.copy_key(path)), at_rest_state._mark(path), doc)
+
+
+def sweep_copy(name: str, *, overwrite: bool = True) -> str:
+    """The app's OWN removal of the copy ``name`` that :func:`may_be_swept` allows (row 1497). One not proven encrypted is
+    overwritten first: ``"removed"``, ``"partial"`` (removed, the overwrite stopped early), ``"later"`` (it needs the overwrite and
+    ``overwrite`` is False: a start does not wait for one) or ``"kept"`` (it could not be overwritten or removed: said in the log
+    and tried again at the next pass). Never raises."""
+    try:
+        with _DELETE_LOCK:
+            if not may_be_swept(name):
+                return "kept"
+            path = data_dir() / name
+            proven = _proven_encrypted(path)
+            if not proven and not overwrite:
+                return "later"
+            folder = _open_folder()
+            try:
+                fd = folder.open_ro(name)
+                try:
+                    held = os.fstat(fd)
+                    plain = header_kind(fd)
+                finally:
+                    os.close(fd)
+                if not stat.S_ISREG(held.st_mode):
+                    return "kept"
+                done = "whole"
+                if not proven:
+                    prior = overwritten_before(name, held)
+                    plain = prior.get("plain") if prior else plain
+                    if not note_overwritten(name, held, "pending", plain):
+                        return "kept"
+                    done = overwrite_before_delete(folder, name, held)
+                    if done not in ("whole", "partial"):
+                        _undo_pending(name, held, prior, plain)
+                        _LOG.warning("a safety copy past its time could not be overwritten, so it is kept: %s", name)
+                        return "kept"
+                    note_overwritten(name, held, done, plain)
+                last = folder.lstat(name)
+                if (last.st_dev, last.st_ino) != (held.st_dev, held.st_ino):
+                    return "kept"
+                folder.unlink(name)
+                drop_overwritten(name)
+            finally:
+                folder.close()
+            _set_state(name, None)
+        from src.database import at_rest_state
+
+        at_rest_state.forget_copy(path)  # R823 / R828 (4): its record entry goes with it
+        return "removed" if done == "whole" else "partial"
+    except Exception as exc:  # noqa: BLE001 - a background removal never breaks what called it
+        log_failure(_LOG, "a safety copy past its time could not be removed", exc)
+        return "kept"
 
 
 def _live_ident() -> tuple[int, int] | None:
@@ -583,6 +732,50 @@ class Folder:
             os.close(self.dfd)
             self.dfd = None
 
+    def enter(self, name: str, want: tuple[int, int]) -> Folder:
+        """The folder ``name`` inside this one, held the same way and proven to be the one ``want`` names (its device and inode):
+        never a link or a junction, and never another folder that took the name. Raises OSError otherwise."""
+        inner = Folder.__new__(Folder)
+        inner.path, inner.dfd = self.path / name, None
+        if self.dfd is not None:
+            inner.dfd = os.open(name, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0), dir_fd=self.dfd)
+        try:
+            st = os.fstat(inner.dfd) if inner.dfd is not None else os.lstat(inner.path)
+            if (st.st_dev, st.st_ino) != want or not stat.S_ISDIR(st.st_mode) or (inner.dfd is None and os.path.isjunction(inner.path)):
+                raise NotADirectoryError(errno.ENOTDIR, "not the folder that was looked at", name)
+        except BaseException:
+            inner.close()
+            raise
+        return inner
+
+    def rmdir(self, name: str) -> None:
+        if self.dfd is not None:
+            os.rmdir(name, dir_fd=self.dfd)
+        else:
+            os.rmdir(self.path / name)
+
+    def read_small(self, name: str, limit: int) -> bytes | None:
+        """The content of a small ordinary file, or None: never through a link, never waiting on a pipe, never more than ``limit``."""
+        try:
+            fd = self.open_ro(name)
+        except OSError:
+            return None
+        try:
+            st = os.fstat(fd)
+            if not stat.S_ISREG(st.st_mode) or st.st_size > limit:
+                return None
+            got = b""
+            while True:  # the guard-clause form (src/utils/interrupts.py): an interrupt at the loop's jump still closes the file
+                part = os.read(fd, limit + 1 - len(got)) if len(got) <= limit else b""
+                if not part:
+                    break
+                got += part
+            return got if len(got) <= limit else None
+        except OSError:
+            return None
+        finally:
+            os.close(fd)
+
     def listdir(self) -> list[str]:
         return os.listdir(self.dfd) if self.dfd is not None else os.listdir(self.path)
 
@@ -645,16 +838,17 @@ def list_copies() -> dict:
     """Every safety copy in the data folder, for the list with its Delete buttons: ``{"copies": [{"name", "bytes", "made_at",
     "deletable", "reason", "plaintext"}], "unrecorded": n, "count": n, "bytes": n}``. Only a copy the record identifies is
     listed; any other is counted in ``unrecorded`` and never offered (R835 (b)). ``reason`` says why one cannot be deleted now
-    (the most recent unfinished import's copy). ``plaintext``: True, False, or None when not read. Never raises."""
+    (the most recent unfinished import's copy). ``kept``: how many stay until a later import or restore has been checked, recorded or
+    not, and the room they take (row 1497). ``plaintext``: True, False, or None when not read. Never raises."""
     import re
 
     shape = re.compile(COPY_NAME)
     record = read_record() or {}
-    out: dict = {"copies": [], "unrecorded": 0, "count": 0, "bytes": 0}
+    out: dict = {"copies": [], "unrecorded": 0, "count": 0, "bytes": 0, "kept": {"n": 0, "bytes": 0}}
     try:
         folder = _open_folder()
     except OSError:
-        return {"copies": [], "unrecorded": None, "count": None, "bytes": None}
+        return {"copies": [], "unrecorded": None, "count": None, "bytes": None, "kept": None}
     try:
         for name in sorted(folder.listdir()):
             if not shape.match(name):
@@ -670,8 +864,12 @@ def list_copies() -> dict:
             got = _recorded(record.get(name))
             if got is None or not _matches_record(name, st, got[0], partial(_plaintext, folder, name, (st.st_dev, st.st_ino))):
                 out["unrecorded"] += 1
+                if not may_be_swept(name):
+                    out["kept"] = {"n": out["kept"]["n"] + 1, "bytes": out["kept"]["bytes"] + st.st_size}
                 continue
             held = _held(record, name)
+            if held:
+                out["kept"] = {"n": out["kept"]["n"] + 1, "bytes": out["kept"]["bytes"] + st.st_size}
             out["copies"].append({
                 "name": name,
                 "bytes": st.st_size,
@@ -684,7 +882,7 @@ def list_copies() -> dict:
                 "plaintext": (mark.get("plain") if (mark := overwritten_before(name, st)) else _plaintext(folder, name, (st.st_dev, st.st_ino))),
             })
     except OSError:
-        return {"copies": [], "unrecorded": None, "count": None, "bytes": None}
+        return {"copies": [], "unrecorded": None, "count": None, "bytes": None, "kept": None}
     finally:
         folder.close()
     return out
@@ -820,6 +1018,37 @@ def remove_copy(name: str, busy: list[str] | Callable[[], list[str]] | None = No
     return {**out, "removed": True, "freed": freed, "message": DELETED_FREED if freed else DELETED}
 
 
+def encrypt_copy(name: str, ident: tuple[int, int], key: str) -> str:
+    """Row 1497, second part: encrypt the safety copy ``name`` in place (:func:`src.database.encrypt_tool.encrypt_copy`), and let the
+    record follow the file, so the rules for its removal stay as they were. A stop between the two, or a record that
+    cannot be written, leaves an encrypted copy the record does not name: it is kept. A failed try that put the original back is followed
+    too (its second name moved its change time). Only a copy the record identifies; ``OSError`` for any other. Returns its answer."""
+    from src.database.encrypt_tool import encrypt_copy as encrypt
+
+    with _DELETE_LOCK:
+        record = read_record() or {}
+        got = _recorded(record.get(name))
+        folder = _open_folder()
+        try:
+            st = folder.lstat(name)
+            if got is None or got[0] != _file_id(st) or (st.st_dev, st.st_ino) != ident:
+                raise OSError("not the copy the record names")
+            done = ""
+            try:
+                done = encrypt(data_dir() / name, key, ident)
+            finally:
+                try:
+                    now = folder.lstat(name)
+                    same = (now.st_dev, now.st_ino, now.st_size, now.st_mtime_ns) == (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns)
+                    if done or (same and _file_id(now) != got[0]):
+                        _set_state(name, str(record[name].get("state") or MADE), {"file": list(_file_id(now))})
+                except Exception as exc:  # noqa: BLE001 - what became of the file is the answer; the copy is kept, not named
+                    log_failure(_LOG, "the record of a safety copy could not follow its encryption", exc, level=logging.WARNING)
+        finally:
+            folder.close()
+        return done
+
+
 def _marks() -> dict:
     got = (read_record() or {}).get(OVERWRITTEN_KEY)
     return got if isinstance(got, dict) else {}
@@ -873,6 +1102,13 @@ def _undo_pending(name: str, st: os.stat_result, prior: dict | None, plain: bool
         drop_overwritten(name)
 
 
+def _marks_kept(got: Any, name: str, folder: Path) -> dict:
+    """The marks without those of safety copies whose file is gone; a leftover beside a store elsewhere keeps its own until its delete.
+    Its own function so no loop runs under the lock's ``with`` on the main thread (tests/test_loop_heads_reach.py)."""
+    marks: dict = got if isinstance(got, dict) else {}
+    return {k: v for k, v in marks.items() if k == name or not re.match(COPY_NAME, k) or (folder / k).exists()}
+
+
 def note_overwritten(name: str, st: os.stat_result, outcome: str, plain: bool | None) -> bool:
     """Record that a delete is rewriting (``pending``, written just before the rewrite starts) or has rewritten (``whole`` or
     ``partial``, written as soon as the rewrite returns) the file ``name`` (``st``), so a stop at any point after the first
@@ -887,10 +1123,7 @@ def note_overwritten(name: str, st: os.stat_result, outcome: str, plain: bool | 
         path = _record_path()
         with file_lock(path):
             cur = _record_for_write()
-            got = cur.get(OVERWRITTEN_KEY)
-            marks: dict = got if isinstance(got, dict) else {}
-            # a safety copy's mark goes once its file is gone; a leftover beside a store elsewhere keeps its own until its delete
-            marks = {k: v for k, v in marks.items() if k == name or not re.match(COPY_NAME, k) or (path.parent / k).exists()}
+            marks = _marks_kept(cur.get(OVERWRITTEN_KEY), name, path.parent)
             prev = marks.get(name) if isinstance(marks.get(name), dict) else {}
             # what a mark of an EARLIER file under this name said is not inherited (delta read A on e73f5b675)
             if prev and not (isinstance(prev.get("file"), list) and prev["file"][:3] == [st.st_dev, st.st_ino, st.st_size]):

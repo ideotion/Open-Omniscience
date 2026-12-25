@@ -397,22 +397,49 @@ Open Omniscience targets a **single local user** on a **Qubes OS Debian AppVM**:
 - **Encrypted by default (SQLCipher 4).** A new corpus is created encrypted, opened with
   a passphrase the user chooses at first launch and re-enters at every start. Running a
   **plaintext** store is an explicit opt-out that requires typed confirmation of the risk.
-- **What the passphrase does not cover (row 1390).** The passphrase encrypts the library, its custody log and its source
-  stores. Ordinary files beside them in the app's folders are **plain text on the disk**: the reader's annotations, bulletins
+- **What the passphrase does not cover (row 1390).** The passphrase encrypts the library, its custody log, the log's local anchor
+  book, its source stores and the app's signing keys (row 1497: the last two are done by the encryption, or at the next unlock of a library already
+  encrypted). Ordinary files beside them in the app's folders are **plain text on the disk**: the reader's annotations, bulletins
   and drafts, the Home briefing (article titles and links), word lists and calendars, some settings files, what Diagnostics
-  saved, and logs, reports and working files, which can name sources and articles; downloads are not encrypted either. "Encrypt
-  this corpus" also does not touch **older copies made while the library was unencrypted**: the `pre-encrypt-*.db` files it keeps
-  on purpose, a restore's safety copy (`pre-restore-*.db`: the three newest are kept, and from 0.3.0 one older than a week is
-  normally removed), and copies a repair or a rebuild left. A backup or restore cut short can leave one too, there or in the
-  backup's folder; a restore works in a folder `.restore-*`, where the backup's content was written unencrypted up to 0.5.0, and still is
-  for a moment, until it is sealed, when the backup was made from an unencrypted library or is
-  a single file or in an older format; so a crash there could leave one beside a
-  library that was always encrypted (a later start normally removes it). A pre-encrypt file may be the only readable copy of a store that does not open with the passphrase, and
-  a pre-restore file made since the last import that completed and was checked the state to return to, so the panel
-  says when each may be deleted. The local anchor book (`anchors.db`) and a signing key in `keys/` made before the encryption are in use and can be unencrypted too: neither is to be
-  deleted. The panel says all this for every encrypted library; except for the pre-encrypt copies and the unfinished `.enc-*`
-  ones, it does **not look for them** or name the ones it has. Only full-disk encryption protects these files. **Version 0.6.0
-  showed "Every store is encrypted" without saying this.**
+  saved, and logs, reports and working files, which can name sources and articles; downloads are not encrypted either. Only full-disk
+  encryption protects these files. **Version 0.6.0 showed "Every store is encrypted" without saying this.**
+- **Unencrypted files an encryption leaves behind (row 1497).** "Encrypt this corpus" does not touch older copies made while the
+  library was unencrypted. The panel now looks for them and lists each one (`src/safety/leftovers.py`): the `pre-encrypt-*` copy the
+  encryption keeps on purpose, a restore's `pre-restore-*.db`, what a repair, a rebuild or an unfinished encryption left, an earlier
+  copy of a library part, a working folder a cut-short backup, restore or snapshot left, the anchor book (`anchors.db`) and a signing
+  key stored in plain form. What a file is comes from its bytes and from the held passphrase, never from its name; one that cannot be
+  read is listed as "could not be read". **Nothing is erased by itself and there is no "erase all"**: each file has its own button and
+  its own question. A copy of a database is erased only after that database opens with the passphrase and passes SQLite's quick check;
+  a `pre-restore` copy made since the last import that completed with a clean check is kept; the anchor book and the keys are never
+  offered, because the app uses them. An erase overwrites the file, then deletes it, and says so when it could not or did it only in
+  part. A working folder is walked through handles it holds, never by path, so a link or a folder put there meanwhile is not followed,
+  and the files the app itself uses are refused by identity whatever name led to them. A copy that an encryption left when it stopped
+  after removing the database's log may be the only complete one, so it is never offered. A file or folder that could not be looked at
+  (a link in the place of one of the app's files, a folder that cannot be read) is counted beside the list. **Limits:** an SSD
+  or a copy-on-write file system may keep old blocks; a copy moved or made elsewhere by the person is not found, nor is a backup folder
+  the app no longer remembers or one that is not connected; a repair, rebuild or restore stopped after its last write is offered only
+  ten minutes later; a file or folder of the app's that someone who can write in the data folder renamed to one of these names can be taken
+  for what its name says; on Windows a folder is checked by identity but not held, so a program that can write in the data folder could still swap one between two
+  steps, and a folder in a backup location, where others may be able to write, is therefore not offered for erasing there; elsewhere one is
+  offered only when it holds the app's own note.
+- **Encrypting a copy where it is (row 1497).** A whole copy of a database in that list can be encrypted under its own name, with the
+  passphrase the library is open with, instead of being erased (`encrypt_tool.encrypt_copy`). The encrypted file is made beside it, passes
+  SQLite's quick check and has the same tables and row counts, is flushed to the disk, takes the name and is read back; only then is the
+  unencrypted one overwritten and deleted, and no other unencrypted copy is made. A failure before that puts the copy back as it was; if
+  it could not be put back or deleted, the app says so. A file that does not pass SQLite's quick check, one a repair set aside as damaged, and a file on a
+  drive without hard links (FAT, exFAT) are not encrypted this way: the first two can hold rows a new copy would lose. **Limits:** where a
+  folder cannot be flushed (Windows), the unencrypted file is deleted and not overwritten, and the app says so; an SSD may keep old blocks; a
+  stop between the two steps can leave the unencrypted file under a second name (`….replaced-<time>`), which the list shows.
+- **The weekly removal of pre-restore copies (row 1497).** One older than a week is removed by itself only if it is older than the last
+  import that completed with a clean check; one not proven encrypted is overwritten first, and one that cannot be overwritten stays and
+  is counted. The removal by number (the three newest are kept) follows the same rule; one not proven encrypted is left to the idle pass, which overwrites it first. A restore
+  made outside the import queue counts like such an import when it completed and its whole-library check found no problem. Until one of
+  the two exists the copies stay, and the lists show how many there are and the room they take.
+- **A database reached through a link (row 1505).** When a database's name in the data folder is a symbolic link, the real file is
+  encrypted in place and the link stays; the file is pinned by device and inode for the whole step, so a link changed meanwhile stops
+  it; a link that leads nowhere, or not to an ordinary file, is refused before anything is made. **Limits:** the app cannot name the old
+  file an earlier version left, and the panel says where to look; a second name of the same file (a hard link) keeps the unencrypted
+  content, which is said before the person confirms and again after.
 - **The browser's own cache is outside the encrypted store (row 1025, R1020; row 1027, R1021).** The app is read in a
   browser, and a browser keeps what it caches on disk, in plaintext, beyond this app's reach and beyond the panic wipe.
   From 0.7 every response outside `/static/` (every `/api/*` answer, the reader and article pages, the app's own pages) is

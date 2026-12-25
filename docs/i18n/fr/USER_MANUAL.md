@@ -2198,8 +2198,9 @@ Les **chiffres** officiels ne sont pas du tout ici — ce sont des données, ils
     collecté et déduit de sources publiques. Les corpus existants en clair continuent de
     fonctionner sans changement ; **Paramètres → Avancé → Sécurité → « Chiffrer ce corpus… »** en convertit
     un *sur place* (consentement explicite, vérification complète avant l'échange, et un
-    instantané en clair conservé délibérément comme porte de sortie — supprimez-le une fois que
-    vous avez réussi à déverrouiller). Chiffrer n'efface pas le disque de façon sûre :
+    instantané en clair conservé délibérément comme porte de sortie — le même panneau
+    le montre, avec les autres fichiers non chiffrés que l'application trouve, chacun avec un bouton Effacer lorsque c'est sans
+    danger ; les fichiers à conserver en donnent la raison). Chiffrer n'efface pas le disque de façon sûre :
     l'ancien fichier en clair est écrasé une fois puis supprimé là où le système de fichiers
     le permet (un système qui ne peut pas créer un second lien, comme FAT, se contente de le
     supprimer), mais les SSD et les systèmes de fichiers en copie sur écriture peuvent en garder

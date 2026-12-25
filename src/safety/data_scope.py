@@ -318,8 +318,8 @@ def owned_spec(lanes: tuple[str, ...] | None = None, *, shared: bool = False) ->
     for db in dbs:
         stem = db.rsplit(".", 1)[0]
         # a repair's salvage and damaged copies (src/database/repair.py), a rebuild's copy and kept file (rebuild.py, R702) and an
-        # encryption's in-progress copy (encrypt_tool.py)
-        prefixes += [stem + i for i in _INFIXES] + [db + ".enc-"]
+        # encryption's in-progress copy, and the unencrypted file it replaced when it was stopped (encrypt_tool.py)
+        prefixes += [stem + i for i in _INFIXES] + [db + ".enc-", db + ".replaced-20"]  # with the century of its time stamp, so a person's "wiki.db.replaced-notes" stays theirs
     return {"names": sorted(names), "prefixes": prefixes, "suffixes": list(_SUFFIXES), "strip": STRIP_RE}
 
 

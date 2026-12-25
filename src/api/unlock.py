@@ -307,14 +307,16 @@ def doctor() -> dict:
             "looks_encrypted": at_rest["looks_encrypted"],  # R821: header only, never counted as encrypted
             "plaintext_snapshots": at_rest["plaintext_snapshots"],
             "export_leftovers": at_rest.get("export_leftovers", []),  # row 1048: names only
+            "other_names": at_rest.get("other_names", []),  # row 1505: unencrypted stores with a second name (a hard link)
         },
         "corpus": _corpus_line(),
         "custody_log": _line("custody", data_dir() / "custody_log.db"),
+        "anchor_book": _line("anchors", data_dir() / "anchors.db"),
         "lanes": lanes,
         "signing_keys": {
             "files": key_files,
             "note": "wrapped with scrypt+AES-GCM when a passphrase is held (a key written before is "
-            "wrapped in place, the same key, the first time it loads under one); "
+            "wrapped in place, the same key, by the encryption, at the next unlock, or the first time it loads under one); "
             "plaintext 0600 otherwise",
         },
         "threat_model": "At-rest encryption protects a seized or copied file. "
@@ -503,6 +505,7 @@ def _at_start_offer() -> dict:
     from src.database import at_rest_state, encrypt_at_start
     from src.database.connect import is_encrypted_file
     from src.database.encrypt_tool import _disk_free, _library_has_parts, _store_label
+    from src.database.file_identity import places
 
     out: dict = {"offered": False, "requested": encrypt_at_start.requested_on_disk()}
     main = main_db_path()
@@ -513,7 +516,7 @@ def _at_start_offer() -> dict:
         return {**out, "why": "parts"}
     short = None
     for name, path in at_rest_state.stores(main):
-        p = Path(path)
+        p = places(Path(path))[-1]  # row 1505: the copies are made beside the real file
         try:
             if not p.is_file() or p.stat().st_size == 0 or is_encrypted_file(p) is not False:
                 continue
@@ -950,6 +953,8 @@ def lock_state() -> dict:
         "encrypt_at_start": state == "encrypt-at-start",
         # Row 1021: and whether that encryption is running now (the page waits for it to end, never offers the answers again)
         "encrypting": encrypting and state == "encrypt-at-start",
+        # Row 1505 (3): one of the stores to encrypt has a second name on the disk, which keeps the unencrypted file (yes or no only)
+        "other_names": state == "encrypt-at-start" and not encrypting and bool(at_rest_state.other_names()),
         "plaintext_mode": plaintext_mode(),
         "driver": have_driver(),
         # Threat model, stated wherever the lock surfaces (CLAUDE.md ruling):

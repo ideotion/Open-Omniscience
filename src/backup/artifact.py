@@ -936,6 +936,9 @@ def write_backup_v2(
     )
     tmp_dir = dest.parent / f".bak-build-{secrets.token_hex(6)}"
     tmp_dir.mkdir(parents=True, exist_ok=True)
+    from src.backup.stream_backup import write_owner_marker
+
+    write_owner_marker(tmp_dir)  # row 1497: a crash's leftover is offered for erasing only when it is known to be the app's
     try:
         zip_path, envelope = _build_backup_zip(
             tmp_dir, include_keys=include_keys, include_newsletters=include_newsletters
