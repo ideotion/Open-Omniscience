@@ -148,6 +148,7 @@ def test_an_unencrypted_version_that_stays_is_said(home, monkeypatch):  # noqa: 
     f = _listed(home)[PRE]
     with monkeypatch.context() as m:
         m.setattr(encrypt_tool, "_shred_retired", lambda *a: False)
+        m.setattr(encrypt_tool, "_drop_name", lambda *a: None)  # what Windows does in its place
         got = _encrypt(f)
     assert got["encrypted"] is False and got["message"] == leftovers.UNENCRYPTED_LEFT and _rows(p, KEY)
     assert [n for n in _listed(home) if ".replaced-" in n], "and the list shows it"

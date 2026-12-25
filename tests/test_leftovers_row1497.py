@@ -67,6 +67,9 @@ def _listed(home: Path) -> dict[str, dict]:
     return {f["name"]: f for f in got["files"]}
 
 
+POSIX = os.name == "posix"
+
+
 def _erase(f: dict) -> dict:
     return leftovers.erase(f["place"], f["name"], f["id"], lambda: [])
 
@@ -163,16 +166,17 @@ def test_a_copy_goes_overwritten_when_its_database_opens_and_is_whole(home, name
     p = _db(home / name)
     side = home / (name + "-wal")
     side.write_bytes(WORD * 100)
-    fd = os.open(p, os.O_RDONLY)  # what the disk holds once the name is gone
+    fd = os.open(p, os.O_RDONLY) if POSIX else None  # what the disk holds once the name is gone (Windows deletes no open file)
     try:
         library = (home / "open_omniscience.db").read_bytes()
         f = _listed(home)[name]
         assert f["erase"] is True and f["bytes"] == p.stat().st_size + side.stat().st_size
         got = _erase(f)
         assert got["removed"] is True and got["overwritten"] == "whole" and got["note"] == leftovers.LIMIT, got
-        assert WORD not in os.pread(fd, 1 << 20, 0)
+        assert fd is None or WORD not in os.pread(fd, 1 << 20, 0)
     finally:
-        os.close(fd)
+        if fd is not None:
+            os.close(fd)
     assert not p.exists() and not side.exists() and (home / "open_omniscience.db").read_bytes() == library
     assert _listed(home) == {}
 
@@ -232,14 +236,15 @@ def test_a_link_a_pipe_or_a_second_name_is_never_written(home, tmp_path):
     mine = tmp_path / "mine.txt"
     mine.write_bytes(WORD)
     (home / f"pre-encrypt-{STAMP}-open_omniscience.db").symlink_to(mine)
-    os.mkfifo(home / f"open_omniscience.damaged-{STAMP}.db")
+    if POSIX:
+        os.mkfifo(home / f"open_omniscience.damaged-{STAMP}.db")
     (home / ".restore-x").symlink_to(tmp_path)
     kept = _db(home / f"open_omniscience.pre-rebuild-{STAMP}.db")
     os.link(kept, tmp_path / "second")
     os.symlink(tmp_path, home / "corpus")
     os.symlink(mine, home / "anchors.db")
     got = leftovers.find()  # a link or a pipe under one of the app's names is counted, never silently left out
-    assert [f["name"] for f in got["files"]] == [kept.name] and got["unread"] == 5
+    assert [f["name"] for f in got["files"]] == [kept.name] and got["unread"] == (5 if POSIX else 4)
     (f,) = got["files"]
     assert f["erase"] is False and f["why"] == leftovers.OTHER_NAME  # no button that could never work
     assert _erase(f)["message"] == leftovers.OTHER_NAME
@@ -267,7 +272,8 @@ def test_a_working_folder_goes_with_everything_in_it_and_nothing_a_link_leads_to
     _db(work / "deep" / "inner" / "corpus.db")
     (work / "deep" / "link").symlink_to(mine)
     for p in [*work.rglob("*"), work]:
-        os.utime(p, (OLD, OLD), follow_symlinks=False)
+        if POSIX or not p.is_symlink():
+            os.utime(p, (OLD, OLD), **({"follow_symlinks": False} if POSIX else {}))
     with active_staging(work):
         assert _listed(home)[work.name]["why"] == leftovers.IN_USE
     f = _listed(home)[work.name]
@@ -355,11 +361,12 @@ def test_an_old_copy_is_overwritten_first_and_a_start_leaves_it_for_later(home, 
     report.clear()
     assert prune_pre_restore_snapshots_by_age(report=report) == [] and report == {"kept": [p.name]} and WORD in p.read_bytes()
     monkeypatch.setattr(own_net, "overwrite_before_delete", keep)
-    fd = os.open(p, os.O_RDONLY)
+    fd = os.open(p, os.O_RDONLY) if POSIX else None
     try:
-        assert prune_pre_restore_snapshots_by_age() == [p.name] and WORD not in os.pread(fd, 1 << 20, 0)
+        assert prune_pre_restore_snapshots_by_age() == [p.name] and (fd is None or WORD not in os.pread(fd, 1 << 20, 0))
     finally:
-        os.close(fd)
+        if fd is not None:
+            os.close(fd)
 
 
 def test_an_old_copy_proven_encrypted_is_removed_without_an_overwrite(home, monkeypatch):
@@ -572,10 +579,11 @@ def test_a_folder_in_a_backup_place_is_offered_only_with_the_app_s_own_note(home
     work = _work(place, ".bak-build-abc")  # the person's own folder, renamed by someone who can write there
     (home / _DESTS_FILE).write_text(json.dumps([str(place)]), encoding="utf-8")
     f = _listed(home)[work.name]
-    assert f["why"] == leftovers.NOT_RECORDED and _erase(f)["message"] == leftovers.NOT_RECORDED and list(work.rglob("*.db"))
+    refused = leftovers.NOT_RECORDED if POSIX else leftovers.BY_HAND  # Windows holds no handle on a folder: never offered there
+    assert f["why"] == refused and _erase(f)["message"] == refused and list(work.rglob("*.db"))
     (work / _OWNER_MARKER).write_text(json.dumps({"pid": 1, "started": 1}), encoding="utf-8")
     os.utime(work, (OLD, OLD))
-    assert _listed(home)[work.name]["why"] in (None, leftovers.RECENT, leftovers.IN_USE)
+    assert _listed(home)[work.name]["why"] in ((None, leftovers.RECENT, leftovers.IN_USE) if POSIX else (leftovers.BY_HAND,))
     monkeypatch.setattr(own_net.Folder, "read_small", lambda *_a: None)
     (home / _DESTS_FILE).write_text("not json", encoding="utf-8")
     assert leftovers.find()["unread"] == 1  # which backup folders there are is not known
@@ -583,7 +591,7 @@ def test_a_folder_in_a_backup_place_is_offered_only_with_the_app_s_own_note(home
 
 def test_a_folder_that_only_begins_like_the_app_s_is_counted_and_never_offered(home, tmp_path):
     # another account's name could break the answer, or write part of the question
-    for name in (".restore-x\n\nDELETE? it is safe", ".restore-my photos"):
+    for name in (*((".restore-x\n\nDELETE? it is safe",) if POSIX else ()), ".restore-my photos"):
         (home / name).mkdir()
     if os.name == "posix":
         os.mkdir(os.fsencode(home) + b"/.restore-\xff")

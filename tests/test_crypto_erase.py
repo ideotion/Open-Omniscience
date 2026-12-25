@@ -1044,14 +1044,14 @@ def test_the_lane_pools_close_after_the_salt_pages_and_before_the_passphrase(tmp
     folder.mkdir()
     (folder / "wiki.db").write_bytes(b"S" * 8192)
     order = []
-    real = crypto_erase._shred
+    real = crypto_erase._overwrite  # each write of its first page; Windows keeps the store's last pass for after the keys (row 1610)
 
-    def shred(path, *, head_bytes=None, zeros=False, **kw):
-        if path.name == "wiki.db":
+    def overwrite(path, **kw):
+        if path.name == "wiki.db" and "salt" not in order:
             order.append("salt")
-        return real(path, head_bytes=head_bytes, zeros=zeros, **kw)
+        return real(path, **kw)
 
-    monkeypatch.setattr(crypto_erase, "_shred", shred)
+    monkeypatch.setattr(crypto_erase, "_overwrite", overwrite)
     monkeypatch.setattr(store, "dispose_all", lambda: order.append("dispose"))
     real_keys = crypto_erase._destroy_keys_folder
     monkeypatch.setattr(crypto_erase, "_destroy_keys_folder", lambda *a, **k: (order.append("keys"), real_keys(*a, **k))[1])
