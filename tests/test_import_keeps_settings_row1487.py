@@ -347,7 +347,7 @@ def test_the_notice_is_wired_and_every_area_has_its_words():
     fn = function_source(js, "adoptedSettingsCheck")
     for area in A.AREAS:
         assert f"{area}: () => t(" in fn
-    assert "_adoptedSettingsFiles = d.files;" in fn and "JSON.stringify({files: _adoptedSettingsFiles})" in js
+    assert "_adoptedSettingsFiles = d.files;" in fn and "JSON.stringify({files: _adoptedSettingsFiles, prompts: _adoptedPrompts})" in js
     assert '<dialog id="adopted-settings"' in html and 'data-on-click="adoptedSettingsDismiss()"' in html
     assert "adoptedSettingsCheck" in (_STATIC / "app-boot.js").read_text(encoding="utf-8")
     assert (_STATIC / "oo-on.js").read_text(encoding="utf-8").count('"adoptedSettingsDismiss"') == 2

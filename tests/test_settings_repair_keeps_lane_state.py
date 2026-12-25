@@ -22,6 +22,7 @@ from src.wiki import lane_state_record as R
 def damaged(monkeypatch):
     store: dict = {}
     monkeypatch.setattr(kv_store, "kv_get_json", lambda key: store.get(key))
+    monkeypatch.setattr(kv_store, "kv_get_json_checked", lambda key: store.get(key))
     monkeypatch.setattr(kv_store, "kv_set_json", lambda key, value: store.__setitem__(key, value))
     monkeypatch.setattr(kv_store, "kv_invalidate", lambda key=None: None)
     monkeypatch.setattr(S, "_use_kv", lambda: True)

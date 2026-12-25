@@ -17,9 +17,9 @@ Copyright (C) 2026 Ideotion. GPL-3.0-or-later.
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
-from sqlalchemy import select
+from sqlalchemy import LargeBinary, cast, select
 from sqlalchemy.orm import Session
 
 from src.ai_layer.jobs import ArticleWork, extract_for_articles
@@ -48,16 +48,28 @@ def _active_model() -> str:
         return DEFAULT_MODEL
 
 
-def due_auto_prompts(session: Session) -> list[AiCustomPrompt]:
-    """The custom extractors that are BOTH enabled and flagged to run on new articles."""
-    return list(
-        session.execute(
-            select(AiCustomPrompt).where(
-                AiCustomPrompt.enabled.is_(True),
-                AiCustomPrompt.run_on_ingest.is_(True),
-            )
-        ).scalars()
-    )
+class DuePrompt(NamedTuple):
+    id: int
+    label: str
+    output_kind: str
+    prompt_text: str
+
+
+def due_auto_prompts(session: Session) -> list[DuePrompt]:
+    """The custom extractors that are BOTH enabled and flagged to run on new articles. The text columns are read as bytes, so a row
+    that holds no text is passed over and the others run (row 1512)."""
+    p = AiCustomPrompt
+    rows = session.execute(
+        select(p.id, *(cast(c, LargeBinary) for c in (p.label, p.output_kind, p.prompt_text)))
+        .where(p.enabled.is_(True), p.run_on_ingest.is_(True)).order_by(p.id)
+    ).all()
+    due = []
+    for pid, *raw in rows:
+        try:
+            due.append(DuePrompt(pid, *(bytes(v or b"").decode("utf-8") for v in raw)))
+        except UnicodeDecodeError:
+            logger.warning("auto-on-ingest: prompt %s holds no readable text and is passed over", pid)
+    return due
 
 
 def _recent_work(session: Session, limit: int) -> list[ArticleWork]:
