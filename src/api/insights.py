@@ -14,6 +14,8 @@ from __future__ import annotations
 
 import contextlib
 import copy
+import dataclasses
+import json
 import logging
 import os as _os
 import threading as _threading
@@ -24,12 +26,13 @@ from typing import Annotated, Any, cast
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from src.analytics import queries as q
 from src.analytics import readmodel as rm
 from src.analytics.convergence import find_convergences
-from src.analytics.quarantine_scope import split_not_screened, with_not_analysed
+from src.analytics.quarantine_scope import not_counted, split_not_screened, with_not_analysed
 from src.api import served_cache
 from src.api.heavy import HeavyBusy, flight_key, guarded_read, run_heavy
 from src.api.search_filters import AdvancedSearch, advanced_search_params
@@ -2974,6 +2977,73 @@ def insights_window_note(db: Session = Depends(get_db)) -> dict:
     return {"rebuilding": window_note.rebuilding(db)}
 
 
+#: Row 1475: the largest analysed set the trend is counted over on its own (a list of whole numbers held in memory).
+_TREND_SET_MAX = 100_000
+
+
+def _trend_set(
+    db: Session, *, article_ids: str | None, query: str | None, source: str | None, start_date: str | None,
+    end_date: str | None, language: str | None, expand: bool, ui_lang: str | None, sense: list[str] | None,
+    literal_cap: int | None, adv: AdvancedSearch,
+) -> tuple[str | None, list[int] | None]:
+    """Row 1475: the article set a trend is asked for: ``("set", ids)``, ``("library", None)`` when the set cannot be
+    listed (more than ``_TREND_SET_MAX`` articles, or not within the exact count's time and memory), or ``(None, None)`` when the
+    request names no set at all. EVERY match, not the best-ranked few the other lenses read: a chart over the newest or
+    most relevant articles alone would draw a rise or a fall nobody measured."""
+    if article_ids:
+        ids = {int(t) for t in article_ids.split(",") if t.strip().isdecimal() and len(t.strip()) < 20}
+        if len(ids) > _TREND_SET_MAX:
+            return "library", None
+        from src.database.models import Article
+
+        # Only the ones a chart counts, so the number the page gives is theirs.
+        named = func.json_each(json.dumps(sorted(ids))).table_valued("value")
+        return "set", sorted(i for (i,) in db.query(Article.id).filter(
+            Article.id.in_(select(named.c.value)), not_a_stand_in_article_id(Article.id), not_counted(Article.id)))
+    # How words are read is not a filter: on its own it names no set.
+    if not (any((query, source, start_date, end_date, language))
+            or set(adv.to_dict()) - {"exact", "near", "lang_basis", "include_quarantined"}):
+        return None, None
+    from src.api.main import (
+        _query_articles,
+        _query_expander,
+        _search_count_deadline_s,
+        _validate_date,
+    )
+
+    _validate_date(start_date, "start_date")
+    _validate_date(end_date, "end_date")
+    # Set-aside articles are in no trend, so they are not in the number the page gives either.
+    adv = dataclasses.replace(adv, include_quarantined=False)
+
+    def resolve():
+        expander = _query_expander(query, enabled=expand and not adv.exact, ui_lang=ui_lang, senses=sense, cap=literal_cap)
+        listed: list[int] = []
+        rows, total = _query_articles(
+            db, query=query, source=source, start_date=start_date, end_date=end_date, language=language, tags=None,
+            limit=_TREND_SET_MAX, offset=0, expand=expander, adv=adv, shared_only=True, ids_only=True,
+            count_all=True, ids_out=listed, ids_out_max=_TREND_SET_MAX,
+        )
+        got = listed or list(rows)
+        return (got, total, ()) if len(got) == total else ([], total, ())
+
+    key = ("trend-set", query, source, start_date, end_date, language, bool(expand), ui_lang,
+           tuple(sense) if sense else None, literal_cap, repr(adv))
+    try:
+        with statement_deadline(db, seconds=_search_count_deadline_s()):
+            ids_, total, _items = _memoised_resolution(db, key, resolve)
+    except StatementTimeout:
+        return "library", None
+    return ("set", ids_) if len(ids_) == total else ("library", None)
+
+
+def _day_or_none(value: str | None) -> date | None:
+    try:
+        return date.fromisoformat(value[:10]) if value else None
+    except ValueError:
+        return None
+
+
 @router.get("/trend")
 @_window_noted
 def insights_trend(
@@ -3003,21 +3073,46 @@ def insights_trend(
         ),
     ] = True,
     target_lang: str | None = Query(None, description="UI language for the resolved keyword's label"),
+    article_ids: str | None = Query(None, description="count only in these articles (an exact set)"),
+    query: str | None = Query(None, description="count only in the articles this search matches"),
+    source: str | None = None,
+    start_date: str | None = None,
+    end_date: str | None = None,
+    language: str | None = None,
+    adv: AdvancedSearch = Depends(advanced_search_params),
     db: Session = Depends(get_db),
 ) -> dict:
     """Mention volume over time for one keyword.
+
+    With an article set (``article_ids``, or a search and its filters; row 1475) only that set's mentions are counted and
+    ``scope`` says so: ``"set"`` with ``set_size``, or ``"library"`` when the set was too large to list and the figures are
+    the whole library's over all dates. ``part_counted`` names the drawn weeks or months only part of which is counted.
 
     ``target_lang`` (M7): the resolved keyword is DRAWN as a label ("Resolved to …"), so
     it walks the same translation ladder as every other keyword row and carries its tier
     fields; without it the payload is unchanged."""
     country = country_param(country)  # both forms in (S05-02 S2); never a guess
+    scope, ids = _trend_set(
+        db, article_ids=article_ids, query=query, source=source, start_date=start_date, end_date=end_date,
+        language=language, expand=expand, ui_lang=ui_lang, sense=sense, literal_cap=-1 if literal_cap else None, adv=adv,
+    )
     out = q.trend(
-        db, term, bucket=bucket, country=country,
+        db, term, bucket=bucket, country=country, article_ids=ids,
         concept=_concept_for(
             db, term, expand=expand, ui_lang=ui_lang, sense=sense, literal_cap=literal_cap
         ),
         undated=True,  # row 459 (R853): the chart says how many of its articles are drawn at their collection date
     )
+    ranged = scope == "set" and not article_ids
+    out["part_counted"] = q.part_counted_buckets(
+        out["points"], bucket=bucket, today={date.today(), datetime.now(UTC).date()},
+        starts=[d for d in map(_day_or_none, (start_date, adv.collected_from)) if d and ranged],
+        ends=[d for d in map(_day_or_none, (end_date, adv.collected_to)) if d and ranged],
+    )
+    if scope is not None:
+        out["scope"] = scope
+        if ids is not None:
+            out["set_size"] = len(ids)
     tl = _tlang(target_lang)
     resolved = out.get("resolved")
     if tl and isinstance(resolved, dict):

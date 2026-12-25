@@ -2291,9 +2291,12 @@ def _structured_filters(
     """Build the non-text SQLAlchemy filter conditions.
 
     All values are bound as parameters by SQLAlchemy -- no string interpolation
-    into SQL. Date strings are pre-validated by the caller.
+    into SQL. A date that is not one is refused here (400), for every caller (row 1517).
     """
     from sqlalchemy import false, func, or_
+
+    _validate_date(start_date, "start_date")
+    _validate_date(end_date, "end_date")
 
     filters: list = []
 
@@ -2663,6 +2666,46 @@ def _load_articles_in_order(session, ids: list[int]) -> list:
             for a in session.query(Article).options(selectinload(Article.source)).filter(Article.id.in_(chunk)).all()
         })
     return [by_id[i] for i in ids if i in by_id]
+
+
+#: How many ids an explicit set may name in one read: what the analysis page keeps of a set (its ``slice(0, 5000)``).
+_ID_SET_MAX = 5000
+
+
+def _article_id_set(
+    session, ids: str, *, include_quarantined: bool, provenance: str | None, source_type: str | None,
+    sort_by: str | None, sort_dir: str | None, keyword_id: int | None,
+) -> tuple[list[int], int]:
+    """An explicit id set as ``/api/articles`` lists it and its export writes it: ``(ids in list order, ids left out)``.
+
+    Row 1465: the list gave every page the same rows and sorted nothing. Here only ids and the sort value are read, so a
+    page decrypts its own rows and no other. A repeated id is one article; ids past ``_ID_SET_MAX`` are left out and
+    counted. Without a sort of its own the set keeps the order it was given in; ties are newest id first, as in a search
+    (row 480). Reads the shared file only (an article in a library part is not in it; the callers say so)."""
+    from src.api.fts_resolve import resolve_rows
+
+    asked = list(dict.fromkeys(int(x) for x in ids.split(",") if x.strip().isdecimal() and len(x.strip()) < 20))
+    kept = asked[:_ID_SET_MAX]
+    column = sort_by if sort_by == "source" or sort_by in _SORT_COLUMNS else None
+    filters = _structured_filters(
+        session, source=None, start_date=None, end_date=None, language=None, tags=None,
+        provenance=provenance, source_type=source_type,
+    )
+    rows, _form = resolve_rows(
+        session, _fts_id_query(session, column), kept, _quarantine_gate(include_quarantined),
+        [*filters, *_deletion_pending_gate(session)], column, plain_gate=not include_quarantined,
+    )
+    descending = (sort_dir or "desc").lower() != "asc"
+    newest = sorted(rows, key=lambda r: r[0], reverse=True)
+    if column is not None:
+        ordered = [r[0] for r in sorted(newest, key=_fts_id_sort_key(column), reverse=descending)]
+    elif sort_by == _KEYWORD_COUNT_SORT and keyword_id:
+        counts = _keyword_counts(session, keyword_id, [r[0] for r in newest], where={})
+        ordered = sorted((r[0] for r in newest), key=lambda i: counts.get(i, 0), reverse=descending)
+    else:
+        there = {r[0] for r in rows}
+        ordered = [i for i in kept if i in there]
+    return ordered, len(asked) - len(kept)
 
 
 def _not_quarantined_by_index():
@@ -3047,11 +3090,12 @@ def _query_articles(
     where_out: dict | None = None,
     undated_out: dict | None = None,
     ids_out: list | None = None,
+    ids_out_max: int = _MAX_FTS_CANDIDATES,
 ) -> tuple[list, int]:
     """Return ``(articles, total)`` applying full-text search + structured filters.
 
     ``ids_out`` (rows 1140/1141): with ``count_all`` over the main file alone, a list the caller passes in that gets every
-    counted id (no order) when they number at most ``_MAX_FTS_CANDIDATES``, so a run over a search can cover every match when
+    counted id (no order) when they number at most ``ids_out_max``, so a run over a search can cover every match when
     they fit its bound. Left empty past that, and where the count is made over corpus segment files (the caller then sees
     ``len(ids_out) != total`` and keeps the ranked list).
 
@@ -3332,7 +3376,7 @@ def _query_articles(
             # Capped (the list ranks _MAX_FTS_CANDIDATES only): the count is among those, a lower bound. Never capped when counting.
             undated_out.update(count=len(u_rows), exact=count_all or not _fts_truncated)  # type: ignore[union-attr]
         if count_all:
-            if ids_out is not None and len(id_rows) <= _MAX_FTS_CANDIDATES:
+            if ids_out is not None and len(id_rows) <= ids_out_max:
                 ids_out.extend(int(r[0]) for r in id_rows)
             _record_search_timing(_timer)
             return [], len(id_rows)
@@ -3728,55 +3772,36 @@ def search_articles(  # plain def -> Starlette threadpool (S2.5): the synchronou
     # only -> "keyword count" always means exactly that keyword, or is simply absent).
     kw_id, kw_term = _resolve_count_keyword(db, query)
 
-    # Explicit id set (e.g. a card-seeded analysis corpus): fetch exactly those
-    # articles, preserving the requested order. Bypasses FTS; bounded to 1000.
+    # Explicit id set (e.g. a card-seeded analysis corpus): exactly those articles, no text search. Quarantined ones are
+    # left out by default here too (S3.2), and the "Show" and channel choices narrow it.
     if ids:
-        id_list = [int(x) for x in ids.split(",") if x.strip().lstrip("-").isdigit()][:1000]
-        # S3.2: quarantined articles are EXCLUDED BY DEFAULT here too -- an explicit
-        # id set (e.g. a card-seeded analysis corpus) must not resurface one.
-        by_id = {
-            a.id: a
-            for a in (
-                db.query(Article)
-                .filter(Article.id.in_(id_list), *_quarantine_gate(adv.include_quarantined), *_deletion_pending_gate(db))
-                .all()
-                if id_list
-                else []
-            )
-        }
-        ordered = [by_id[i] for i in id_list if i in by_id]
-        # A provenance filter still applies to a fixed id set (bounded <=1000): derive
-        # each article's class from its source -- no extra query, the rows are loaded.
-        if provenance:
-            ordered = [
-                a
-                for a in ordered
-                if provenance_of(a.source.domain if a.source else None,
-                                 a.source.source_type if a.source else None) == provenance
-            ]
-        if source_type:
-            from src.analytics.queries import SOURCE_TYPE_UNTYPED
+        from src.analytics import corpus_files as _cf_ids
+        from src.database import segment_search as _ss_ids
 
-            ordered = [
-                a
-                for a in ordered
-                if ((a.source.source_type or "").strip().lower() or SOURCE_TYPE_UNTYPED)
-                == source_type
-            ]
-        cmap = _keyword_counts(db, kw_id, [a.id for a in ordered], where=_segment_where(ordered))
-        tmap = _top_keyword_terms(db, ordered)
-        results = [
-            _article_row(a, keyword_count=cmap.get(a.id), top_terms=tmap) for a in ordered
-        ]
+        before = _cf_ids.snapshot()
+        ordered, left_out = _article_id_set(
+            db, ids, include_quarantined=adv.include_quarantined, provenance=provenance, source_type=source_type,
+            sort_by=sort_by, sort_dir=sort_dir, keyword_id=kw_id,
+        )
+        page = _load_articles_in_order(db, ordered[offset : offset + limit])
+        cmap = _keyword_counts(db, kw_id, [a.id for a in page], where=_segment_where(page))
+        tmap = _top_keyword_terms(db, page)
+        results = [_article_row(a, keyword_count=cmap.get(a.id), top_terms=tmap) for a in page]
         _attach_title_translations(db, results, ui_lang)
-        return {
+        # The set is read in the shared file only: with library parts its articles there are missing from the total.
+        whole = _ss_ids.active() is None and not _cf_ids.read_missed_segments(before)
+        out = {
             "total": len(ordered),
+            "total_exact": whole and not left_out,
             "limit": limit,
-            "offset": 0,
+            "offset": offset,
             "results": results,
             "keyword_for_count": kw_term,
-            "ordering": result_ordering(None, sort_by, sort_dir, ids=True),
+            "ordering": result_ordering(None, sort_by, sort_dir, ids=True, keyword_resolved=kw_id is not None),
         }
+        if left_out:
+            out["ids_left_out"] = left_out
+        return out
 
     # R1 (2026-09-05): cross-language expansion, ON by default per the ruling and
     # DISCLOSED in the payload below. `expand=false` is the "narrow to the literal term"
@@ -4168,7 +4193,7 @@ def export_articles(  # plain def -> threadpool (S2.5): export uses limit=None, 
         )
     # Resolved before the ordering is stated (row 481): the keyword_count order is applied
     # only when the query names a stored keyword, so the header says the order applied.
-    kw_id, _kw_term = (None, None) if ids else _resolve_count_keyword(db, query)
+    kw_id, _kw_term = _resolve_count_keyword(db, query)
     ordering = result_ordering(
         query if has_ranked_part(query) else None, sort_by, sort_dir, ids=bool(ids),
         keyword_resolved=kw_id is not None,
@@ -4189,42 +4214,28 @@ def export_articles(  # plain def -> threadpool (S2.5): export uses limit=None, 
     ids_cut = False  # row 1137: an explicit id set longer than the export's bound
 
     if ids:
-        # An explicit id set bypasses the filter query entirely, exactly as
-        # search_articles does, and excludes quarantined articles for the same reason: an
-        # explicit set must not resurface one. Order follows the request so an export
-        # matches the list the reader was looking at. Bounded at 1000, the same bound.
+        # An explicit id set: the same ids in the same order as search_articles lists them (one helper, so the two cannot
+        # disagree), every one of them rather than a page.
         from src.analytics import corpus_files as _cf_ids
         from src.database import segment_search as _ss_ids
 
         ids_seg_before = _cf_ids.snapshot()  # row 1137: before the read, so a set opened and closed during it is seen
-        asked = [int(x) for x in ids.split(",") if x.strip().lstrip("-").isdigit()]
-        id_list = asked[:1000]  # the same parse and cut as search_articles (repeats kept), so the two lists agree
-        by_id = {
-            a.id: a
-            for a in (
-                db.query(Article)
-                .filter(Article.id.in_(id_list), *_quarantine_gate(adv.include_quarantined), *_deletion_pending_gate(db))
-                .all()
-                if id_list
-                else []
-            )
-        }
-        articles = [by_id[i] for i in id_list if i in by_id]
-        if provenance:  # row 1335: the list narrows a fixed set by the "Show" choice, so its file does too
-            articles = [a for a in articles if provenance_of(
-                a.source.domain if a.source else None, a.source.source_type if a.source else None) == provenance]
-        # Row 1137 (R1080): an id set past the bound is cut (the file holds its first 1000 entries: a cap applied, unless
-        # every entry past the bound repeats one already in); the file is the whole set only when nothing was cut and no
-        # segment file exists (this path reads the main file only, so a set's articles in a part would be missing from
-        # it). The total counts articles, so a repeated id counts once (the file keeps the repeat, as the list does).
-        ids_cut = bool(set(asked[1000:]) - set(id_list))
+        kept_ids, left_out = _article_id_set(
+            db, ids, include_quarantined=adv.include_quarantined, provenance=provenance, source_type=source_type,
+            sort_by=sort_by, sort_dir=sort_dir, keyword_id=kw_id,
+        )
+        articles = _load_articles_in_order(db, kept_ids)
+        # Row 1137 (R1080): an id set past the bound is cut (a cap applied); the file is the whole set only when nothing was
+        # cut and no segment file exists (this path reads the main file only, so a set's articles in a part would be missing
+        # from it).
+        ids_cut = bool(left_out)
         if (
             not ids_cut
             and _ss_ids.active() is None
             and not _cf_ids.segments_closed_with_files()
             and not _cf_ids.read_missed_segments(ids_seg_before)
         ):
-            export_exact_total = len({a.id for a in articles})
+            export_exact_total = len(articles)
     else:
         # limit=None -> export every matching row, faithful to the filter. The SAME call
         # /api/articles makes, with the same arguments, so the two cannot disagree.
@@ -4314,7 +4325,7 @@ def export_articles(  # plain def -> threadpool (S2.5): export uses limit=None, 
                 "Feed Entry Date (no date of its own)",
                 # Row 1137 (R1080), last for the same reason: the file alone says whether it holds every match. "Cap
                 # Applied" is true when the search reached its cap (the file holds the most relevant candidates only,
-                # though filters may have left every match among them) or a chosen id set was cut at 1000 entries with
+                # though filters may have left every match among them) or a chosen id set was cut at its bound with
                 # a new id past the bound; "Matches Total" is the exact number of matching articles when it could be
                 # counted, empty otherwise.
                 "Cap Applied",
@@ -4392,7 +4403,9 @@ def export_articles(  # plain def -> threadpool (S2.5): export uses limit=None, 
     if cap_note:
         body["candidate_cap"] = export_capped["cap"]
         body["cap_note"] = cap_note
-    return HeldFile(bytes(JSONResponse(content=body).body), media_type="application/json")
+    # Saved as a file, like the CSV, never a tab of raw text (row 1486, A13a-20); a cut file says so in its name too.
+    return HeldFile(bytes(JSONResponse(content=body).body), media_type="application/json", headers={
+        "Content-Disposition": "attachment; filename=" + ("articles-capped.json" if file_capped else "articles.json")})
 
 
 @app.get("/api/articles/{article_id}/view", response_class=HTMLResponse)

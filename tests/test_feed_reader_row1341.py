@@ -653,7 +653,8 @@ def test_the_page_names_the_case_in_every_language():
     hover = "{n} answered but not read by the app (unreadable, or past its own time, memory or size limit)"
     line = "answered but not read by the app (unreadable, or past its own time, memory or size limit)"
     static = _ROOT / "src/static"
-    assert f'tf("{hover}", {{n: v.not_parsed}})' in (static / "app-core.js").read_text(encoding="utf-8")
+    # row 1468: Coverage is drawn by the task manager's own page
+    assert f'tf("{hover}", {{ n: v.not_parsed }})' in (static / "taskmanager.js").read_text(encoding="utf-8")
     assert f'feed_not_read: "{line}"' in (static / "app-sources.js").read_text(encoding="utf-8")
     locales = [json.loads(p.read_text(encoding="utf-8")) for p in sorted((static / "locales").glob("*.json"))]
     assert len(locales) == 12

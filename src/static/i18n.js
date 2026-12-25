@@ -305,3 +305,31 @@
   if (document.readyState !== "loading") init();
   else document.addEventListener("DOMContentLoaded", init);
 })();
+
+// The language menu from the keyboard (row 1486, audit A8b-4), for the app and the task-manager page alike: opening it
+// moves the focus to the language in use, the arrows, Home and End move along it, Enter or Space picks, Escape and Tab
+// close it, and the focus goes back to the button. `open` is false when the menu is closed.
+window.ooLangMenuKeys = function (menu, button, open) {
+  if (button && button.setAttribute) button.setAttribute("aria-expanded", open ? "true" : "false");
+  if (!open) {   // closed with the focus still inside it: the focus goes back to the button, never to nowhere
+    if (button && button.focus && menu.contains(document.activeElement)) button.focus();
+    return;
+  }
+  const items = Array.from(menu.children || []);
+  const shut = () => { window.ooLangMenuKeys(menu, button, false); menu.hidden = true; };
+  menu.onkeydown = (e) => {
+    const at = items.indexOf(document.activeElement), n = items.length;
+    const to = { ArrowDown: (at + 1) % n, ArrowUp: (at + n - 1) % n, Home: 0, End: n - 1 }[e.key];
+    if (to !== undefined) items[to].focus();
+    else if (e.key === "Enter" || e.key === " ") {
+      // An entry with its own key binding has been picked by it already: oo-on.js takes the person's own key, never a script's click.
+      if (at >= 0 && !items[at].getAttribute("data-on-keydown")) { items[at].click(); shut(); }
+    }
+    else if (e.key === "Escape" || e.key === "Tab") shut();
+    else return;
+    if (e.key !== "Tab") e.preventDefault();
+    e.stopPropagation();
+  };
+  const cur = items.find((d) => d.getAttribute("aria-current") === "true") || items[0];
+  if (cur && cur.focus) cur.focus();
+};

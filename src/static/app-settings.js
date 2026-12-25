@@ -2694,6 +2694,7 @@
     // The CHECK is the one in-process fetch (api.github.com, guarded session) so it asks the ONE consent popup first; the INSTALL is a click of its
     // own that stops the app, lets a helper process fast-forward the git checkout, and starts the app again. Never automatic, never silent.
     let _updCheck = null;
+    let _updLastResult = null;   // the last update's outcome, from the status answer
     function _updT() { return (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s); }
     function _updReason(reason) {
       const t = _updT();
@@ -2704,15 +2705,18 @@
       if (reason === "git_unavailable") return t("git is not available on this computer.");
       return "";
     }
-    function _updPaintInstall(install) {
+    // ``last`` is the last update's outcome: one refused for its changed dependencies shows the steps although the install
+    // itself could be updated from here (row 1486, A10-17: the sentence used to say "git pull", which leaves the releases).
+    function _updPaintInstall(install, last) {
       const box = $("upd-manual");
       if (!box) return;
       const t = _updT();
-      if (!install || install.can_apply) { box.hidden = true; box.replaceChildren(); return; }
+      const refused = !!(install && install.can_apply && last && last.status === "dependencies_changed");
+      if (!install || (install.can_apply && !refused)) { box.hidden = true; box.replaceChildren(); return; }
       box.hidden = false;
       // The sentence is held through ooLive, so it follows a language switch (row 367); the steps are commands, never translated.
       const p = document.createElement("p"), reason = install.reason;
-      ooLive(p, () => t("This install cannot be updated from here.") + " " + _updReason(reason) + " " + t("To update it yourself:"));
+      ooLive(p, () => refused ? t("To update it yourself:") : t("This install cannot be updated from here.") + " " + _updReason(reason) + " " + t("To update it yourself:"));
       const pre = document.createElement("pre");
       pre.textContent = (install.manual_steps || []).join("\n");
       box.replaceChildren(p, pre);
@@ -2724,7 +2728,7 @@
       if (r && (r.status === "started" || r.status === "helper_failed")) return t("The last update did not finish. If the app misbehaves, re-run the installer.");
       if (r && r.status === "start_failed_rolled_back_schema") return t("The new version did not start, so the update was undone and the previous version started again. That version also changes the database, and may already have done so before failing: if the app misbehaves, restore your last backup or re-run the installer on the new version.");
       if (r && r.status === "start_failed_rolled_back") return t("The new version did not start, so the update was undone and the previous version started again.");
-      if (r && r.status === "dependencies_changed") return t("The new version changes the app's dependencies, so it was not installed here and nothing was changed. Update by running the installer again (git pull, then install.sh or install.ps1).");
+      if (r && r.status === "dependencies_changed") return t("The new version changes the app's dependencies, so it was not installed here and nothing was changed.");
       if (r && r.status === "app_started_during_update") return t("The app was started again while the update was being installed. Close it and start it once more so it runs the whole new version.");
       if (r && r.status === "start_unconfirmed") return t("The last update was installed, but the app took a long time to start. If it misbehaves, re-run the installer.");
       if (r && r.status === "rollback_incomplete") return t("The last update failed and could not fully restore the previous version. Re-run the installer.");
@@ -2736,7 +2740,8 @@
       try {
         const st = await api("/api/system/update/status", { polled: true });
         if (cur) cur.textContent = st.current || "";
-        _updPaintInstall(st.install);
+        _updLastResult = st.last_result || null;
+        _updPaintInstall(st.install, _updLastResult);
         // Held through ooLive from this answer, so it follows a language switch with no request (row 367).
         const r = st.last_result;
         ooLive(last, () => _updLastSay(r));
@@ -2764,7 +2769,7 @@
       }
       const version = _updCheck.latest || "";   // a version, never translated: held so no raw write sits beside t() here
       ooLive($("upd-latest"), () => version);
-      _updPaintInstall(_updCheck.install);
+      _updPaintInstall(_updCheck.install, _updLastResult);
       // Tags only (R760): with no published release there is nothing to update to, said as such and never "up to date" or anything offered instead.
       if (_updCheck.no_release) { ooLive(msg, () => t("No release has been published yet, so there is nothing to update to.")); return; }
       if (!_updCheck.update_available) { ooLive(msg, () => t("You are up to date.")); return; }

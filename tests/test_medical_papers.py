@@ -203,8 +203,10 @@ def test_the_analysed_set_never_outgrows_what_the_opener_takes():
     import re
 
     from src.api.medical import _PAPERS_ARTICLE_CAP
+    from tests.js_source_helper import function_body
 
     js = (ROOT / "src" / "static" / "app-analysis.js").read_text(encoding="utf-8")
-    opener = re.search(r"function openAnalysisForIds\(.*?ids\.slice\(0, (\d+)\)", js, re.S)
+    assert "all.slice(0, _AN_IDS_MAX)" in function_body(js, "openAnalysisForIds")
+    opener = re.search(r"const _AN_IDS_MAX = (\d+);", js)
     assert opener, "openAnalysisForIds no longer slices its ids -- re-check this bound"
     assert int(opener.group(1)) >= _PAPERS_ARTICLE_CAP

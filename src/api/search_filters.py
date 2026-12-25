@@ -70,10 +70,9 @@ def _iso_date(value: str | None, name: str) -> str | None:
     if not value:
         return None
     try:
-        date.fromisoformat(value[:10])
+        return date.fromisoformat(value[:10]).isoformat()  # "20250101" in the one form every reader of it takes
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=f"{name} must be YYYY-MM-DD") from exc
-    return value[:10]
 
 
 @dataclass
@@ -214,7 +213,10 @@ def published_until(bound: str):
 def _day_after(iso: str) -> datetime:
     from datetime import timedelta
 
-    return datetime.fromisoformat(iso[:10]) + timedelta(days=1)
+    try:
+        return datetime.fromisoformat(iso[:10]) + timedelta(days=1)
+    except OverflowError as exc:  # row 1517: 9999-12-31 has no day after; refused, never a 500
+        raise HTTPException(status_code=400, detail="a filter date is out of range") from exc
 
 
 def _validated(a: AdvancedSearch) -> AdvancedSearch:
@@ -246,6 +248,8 @@ def _validated(a: AdvancedSearch) -> AdvancedSearch:
                 raise HTTPException(status_code=400, detail=f"{name} must be a whole number") from exc
             if v < 0:
                 raise HTTPException(status_code=400, detail=f"{name} must not be negative")
+            if v >= 2**63:  # row 1486 (A6b-8): a number SQLite cannot hold was a 500
+                raise HTTPException(status_code=400, detail=f"{name} is out of range")
             setattr(a, name, v)
     bad = [s for s in (a.sentiments or []) if s not in SENTIMENT_LABELS]
     if bad:
@@ -401,6 +405,8 @@ def result_ordering(
     resolved to a stored keyword; otherwise the list is in the default order, and this says that
     order rather than the one asked for.
 
+    ``ids`` (row 1465): the list is an explicit id set; without a sort of its own it is in the order the ids were given.
+
     ``capped_at`` (R864, row 508): the query matched more than the ``capped_at`` candidates search
     ranks, so a sort other than relevance ordered those only; ``cap_statement`` says so. (A query with no
     ranked part never reaches the cap: field filters alone are a browse, and a negative alone searches nothing.)
@@ -411,7 +417,7 @@ def result_ordering(
     ``parts_capped`` (row 1123): a relevance list merged from more than one file passed the cap and was not proved to be the
     one-file list, so which matches were kept can differ too (each file kept its own best before the merge):
     ``parts_statement`` says that instead."""
-    if ids:
+    if ids and (sort_by in (None, "relevance") or (sort_by == "keyword_count" and not keyword_resolved)):
         return {"by": "request", "direction": None, "statement": _ORDER_STATEMENTS["request"]}
     by = sort_by or ("relevance" if query else "date")
     if by == "keyword_count" and not keyword_resolved:

@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-25,ui,row 1486 low findings (lane F3 part),shipped,PR #2808,src/static/i18n.js; src/static/app-core.js; src/static/taskmanager.js; src/static/app-analysis.js; src/static/app-settings.js; src/maintenance/self_update.py; tests/test_audit_lows_row1486.py,"Language menu by keyboard, Overview tile, whole related list, JSON export as a file, manual steps after a refused update, real place names for collecting, and the external-link question run by a test."

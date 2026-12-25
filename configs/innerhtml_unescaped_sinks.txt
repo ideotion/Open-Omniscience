@@ -121,7 +121,6 @@ app-core.js _ooLiveDraw 1
 app-core.js _paintEgressWindow 1
 app-core.js _paintHealth 1
 app-core.js _paintJobs 2
-app-core.js _renderCoverage 1
 app-core.js _renderNetLanes 1
 app-core.js _renderSchedule 1
 app-core.js _renderVitals 1
@@ -421,6 +420,7 @@ reader.js renderKeywords 1
 reader.js renderMindmap 2
 reader.js renderSentiment 2
 reader.js renderSubjectivity 2
+taskmanager.js paintCoverage 2
 taskmanager.js paintEgress 1
 taskmanager.js paintHealth 1
 taskmanager.js renderHistory 1

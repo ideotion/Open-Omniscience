@@ -1207,12 +1207,13 @@
     function toggleLangMenu(ev) {
       ev.stopPropagation();
       const menu = document.getElementById("lang-menu");
-      if (!menu.hidden) { menu.hidden = true; return; }
+      const button = document.getElementById("lang-switch");
+      if (!menu.hidden) { ooLangMenuKeys(menu, button, false); menu.hidden = true; return; }
       const cur = (window.OOI18N && OOI18N.current()) || "en";
       menu.innerHTML = LANGS_12.map(([code, flag, native]) =>
-        `<div role="menuitem" tabindex="0" data-lang="${code}"
+        `<div role="menuitem" tabindex="0" data-lang="${code}"${code === cur ? ' aria-current="true"' : ""}
               style="display:flex;align-items:center;gap:9px;padding:7px 12px;border-radius:7px;cursor:pointer${code === cur ? ";font-weight:700" : ""}"
-              data-on-click="pickLang('${code}')" data-on-key="Enter" data-on-keydown="pickLang('${code}')">
+              data-on-click="pickLang('${code}')" data-on-key="Enter Space" data-on-keydown="pickLang('${code}')">
            <span aria-hidden="true">${flag}</span><span>${esc(native)}</span>
            ${code === cur ? '<span style="margin-inline-start:auto">\u2713</span>' : ""}</div>`).join("");
       const r = ev.currentTarget.getBoundingClientRect();
@@ -1221,11 +1222,15 @@
       menu.style.left = rtl ? (r.left) + "px" : "";
       menu.style.right = rtl ? "" : (window.innerWidth - r.right) + "px";
       menu.hidden = false;
-      const closer = (e) => { if (!menu.contains(e.target)) { menu.hidden = true; document.removeEventListener("click", closer, true); } };
+      ooLangMenuKeys(menu, button, true);
+      // The button closes it itself (toggle), so a click there is not an outside one: closing here made the toggle open it again.
+      const closer = (e) => { if (menu.hidden || !(menu.contains(e.target) || button.contains(e.target))) { if (!menu.hidden) ooLangMenuKeys(menu, button, false); menu.hidden = true; document.removeEventListener("click", closer, true); } };
       document.addEventListener("click", closer, true);
     }
     async function pickLang(code) {
-      document.getElementById("lang-menu").hidden = true;
+      const menu = document.getElementById("lang-menu");
+      if (!menu.hidden) ooLangMenuKeys(menu, document.getElementById("lang-switch"), false);
+      menu.hidden = true;
       if (window.OOI18N) await OOI18N.setLang(code);
       const sel = document.getElementById("oo-lang-select");
       if (sel) sel.value = code;   // Settings stays in sync
@@ -1409,7 +1414,7 @@
       const all = Object.keys(_gwSrc.picked), on = all.filter((k) => _gwSrc.picked[k]);
       note.textContent = (on.length === 0 || on.length === all.length)
         ? _gwT("Collecting from every source (all themes).")
-        : _gwT("Focusing your first collection on the selected themes. You can widen it anytime in Settings → Collect.");
+        : _gwT("Focusing your first collection on the selected themes. You can widen it anytime in Settings → Advanced → Collection.");
     }
     // Apply the picks as scheduler config (a LOOPBACK settings write — never egress, never
     // starts a collection). All-or-none themes => NO filter (collect everything). Best-effort:
@@ -2515,7 +2520,6 @@
     // never a guessed instantaneous value). Hosts are shown as DOMAINS, never
     // full URLs (maintainer-ruled 2026-06-10).
     let _vitalsTimer = null, _vitalsOpen = false, _vitalsPrev = null, _actData = null;
-    let _covData = null, _covLoading = false, _covEq = null;
     // a11y (OO-D13-001): remember who opened a non-native dialog so focus returns.
     let _vitalsPrevFocus = null, _palPrevFocus = null;
     function _shortUrl(u) {
@@ -2644,7 +2648,10 @@
       // code's, not words for the reader, so it is left out when the rest is one of these refusals.
       const _bare = s.trim().replace(/^(?:VllmLifecycleError|LLMUnavailable|InstallerUnavailable|EncryptToolError): /, "");
       if (_OO_WHOLE_REFUSALS.includes(_bare)) return t(_bare);
-      // The same module's refusal for a part that cannot be opened: the reason is a fixed code, said as the server wrote it.
+      // Row 1571: an AI run over a set of which every article is set aside (src/api/run_selection.py nothing_left_refusal).
+      const _aside = /^(\d+) held back as quarantined$/.exec(s.trim());
+      if (_aside) return tf("{n} held back as quarantined", { n: typeof fmtNum === "function" ? fmtNum(Number(_aside[1]), 0) : _aside[1] });
+      // The refusal of encrypt_segments.py for a part that cannot be opened: the reason is a fixed code, said as the server wrote it.
       const _partUnavail = /^Part (\d+) of your library could not be opened \((.+)\), so nothing was encrypted\.$/.exec(s.trim());
       if (_partUnavail) return tf("Part {n} of your library could not be opened ({reason}), so nothing was encrypted.", { n: _partUnavail[1], reason: _partUnavail[2] });
       const U = { B: 0, KB: 1, MB: 2, GB: 3, TB: 4 };
@@ -3742,8 +3749,8 @@
     // precise countdown — its method (last run + the inter-pass gap) is stated
     // in the #oo-tip hover bubble. Honest empty state when nothing is scheduled.
     // THE TASK MANAGER'S REPAINT (row 367), from app-boot.js's ONE oo:langchange listener: the Active and Queue
-    // lists, the Schedule and the Coverage are drawn again from what they last read -- never a fetch, and nothing
-    // for a panel never drawn. A Coverage read in flight draws its own result when it lands.
+    // lists and the Schedule are drawn again from what they last read -- never a fetch, and nothing for a panel never
+    // drawn.
     function repaintTaskManager() {
       // Only panels that show a list are redrawn: a failed /api/jobs read empties both and keeps _jobsData, and a
       // switch must not bring that older list back as if it were current.
@@ -3751,8 +3758,6 @@
       if (_jobsData && ((ja && ja.childNodes.length) || (jq && jq.childNodes.length))) _paintJobs();
       const sb = $("sched-tm-body");
       if (sb && sb.childNodes.length) _renderSchedule();
-      const cb = $("cov-tm-body");
-      if (cb && cb.childNodes.length && !_covLoading) _renderCoverage();
     }
     // What an answer marked `fetch_mode_changed` says (row 1349): a change of the fetch mode stopped the work, not airplane mode.
     function ooFetchModeStopText() {
@@ -3963,114 +3968,6 @@
       }
       return rows.length ? sect(t("Background work")) + rows.join("") : "";
     }
-    // Per-tag scraping COVERAGE (the "how far has collection reached" view).
-    // Lazy: fetched only when the Coverage subtab is opened (its own read-only
-    // endpoint, NOT part of the 2 s vitals poll), cached in _covData, refreshable.
-    async function loadTagCoverage(force) {
-      const el = $("cov-tm-body");
-      if (!el) return;
-      if (_covData && !force) { _renderCoverage(); return; }
-      if (_covLoading) return;
-      _covLoading = true;
-      const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((x) => x);
-      ooLiveHtml(el, () => `<div class="muted" style="font-size:12px;padding:2px 0 6px">${esc(t("Loading coverage…"))}</div>`);
-      try { _covData = await api("/api/scheduler/coverage"); }
-      catch { _covData = null; }
-      // The per-language equilibrium lever is OPTIONAL (default off) — best-effort,
-      // its absence never blocks the coverage view.
-      try { _covEq = await api("/api/scheduler/equilibrium"); }
-      catch { _covEq = null; }
-      _covLoading = false;
-      _renderCoverage();
-    }
-    function _renderEquilibrium(t) {
-      const e = _covEq;
-      if (!e) return "";
-      const sect = (x) => `<div class="vsect">${x}</div>`;
-      if (!e.enabled) {
-        return sect(t("Language equilibrium")) +
-          `<div class="vr"><span>${esc(t("Cadence lever"))}</span><b><span class="pill">${esc(t("off"))}</span></b></div>` +
-          `<div class="vnote">${esc(t("Optional: re-check over-represented languages less often to steer the corpus mix toward a target you set in Settings. Off = the pure random rotation. Never excludes a source."))}</div>`;
-      }
-      const langs = Object.keys(e.target || {}).sort((a, b) => (e.target[b] - e.target[a]));
-      const rows = langs.map(l => {
-        const cur = Math.round(100 * ((e.corpus_shares || {})[l] || 0));
-        const tgt = Math.round(100 * (e.target[l] || 0));
-        const pace = (e.pace || {})[l];
-        const paceTxt = (pace != null && pace < 1)
-          ? `<span class="muted" title="${esc(t("Re-check cadence multiplier (1 = full speed)"))}">· ${esc(t("pace"))} ${pace.toFixed(2)}</span>` : "";
-        return `<div class="vr"><span>${esc(l.toUpperCase())}</span>` +
-          `<b>${cur}% <span class="muted">→ ${tgt}%</span> ${paceTxt}</b></div>`;
-      }).join("");
-      return sect(t("Language equilibrium")) +
-        `<div class="vr"><span>${esc(t("Cadence lever"))}</span><b><span class="pill ok">${esc(t("on"))}</span></b></div>` +
-        rows +
-        `<div class="vnote">${esc(t("Corpus share → target; over-represented languages are re-checked less often (pace < 1). A cadence nudge, never an exclusion — set in Settings."))}</div>`;
-    }
-    function _covBar(reach, fresh, total) {
-      // A single honest bar: reach fills it (fresh is the brighter leading part);
-      // the unfilled remainder is what has not been reached yet. Counts only.
-      const rp = total ? Math.round(100 * reach / total) : 0;
-      const fp = total ? Math.round(100 * fresh / total) : 0;
-      return `<div class="cap-bar" role="progressbar" aria-valuenow="${rp}" aria-valuemin="0" aria-valuemax="100">` +
-        `<div class="cap-fill" style="width:${rp}%;opacity:.55"></div>` +
-        `<div class="cap-fill" style="width:${fp}%"></div>` +
-        `<span class="cap-txt">${reach}/${total} · ${rp}%</span></div>`;
-    }
-    function _covFailedHover(r) {
-      // R848: a failed check shows its REASON CLASS (the record keeps the HTTP status it named, or none), never an address.
-      const tf = (window.OOI18N && OOI18N.tf) ? OOI18N.tf : ((x, v) => x.replace(/\{(\w+)\}/g, (m, k) => (v[k] == null ? m : v[k])));
-      const v = r || {};
-      const said = tf("{http_4xx} HTTP 4xx · {http_5xx} HTTP 5xx · {none} no HTTP status (a network error or a refusal) · {other} other",
-        {http_4xx: v.http_4xx || 0, http_5xx: v.http_5xx || 0, none: v.no_http_status || 0, other: v.other || 0});
-      // Row 1341: named only when there is one, since most installs never see it.
-      return v.not_parsed ? said + " · " + tf("{n} answered but not read by the app (unreadable, or past its own time, memory or size limit)", {n: v.not_parsed}) : said;
-    }
-    function _renderCoverage() {
-      const el = $("cov-tm-body");
-      if (!el) return;
-      const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((x) => x);
-      const d = _covData;
-      if (!d) {
-        el.innerHTML = `<div class="muted" style="font-size:12px;padding:2px 0 6px">` +
-          `${esc(t("Coverage is unavailable right now."))} ` +
-          `<button class="lnk" data-on-click="loadTagCoverage(true)">${esc(t("Retry"))}</button></div>`;
-        return;
-      }
-      const tot = d.totals || {};
-      const tags = d.tags || [];
-      const reachedTags = tags.filter(x => x.reached > 0).length;
-      const sect = (x) => `<div class="vsect">${x}</div>`;
-      const head =
-        sect(t("Collection coverage")) +
-        `<div class="vr"><span>${esc(t("Tags with any coverage"))}</span><b>${reachedTags}/${tags.length}</b></div>` +
-        `<div class="vr"><span>${esc(t("RSS sources reached"))}</span><b>${tot.reached || 0}/${tot.total || 0} · ${Math.round(100 * (tot.reach_pct || 0))}%</b></div>` +
-        `<div class="vr"><span>${esc(t("Fresh in the last N hours"))}</span><b title="${esc(ooLabelText(t("Freshness window (hours)"), d.fresh_window_hours))}">${tot.fresh || 0} · ${Math.round(100 * (tot.fresh_pct || 0))}%</b></div>` +
-        (tot.failed ? `<div class="vr"><span>${esc(t("Failed on their last check"))}</span><b title="${esc(_covFailedHover(tot.failed_by_reason))}">${tot.failed}</b></div>` : "") +
-        (tot.backed_off ? `<div class="vr"><span>${esc(t("Backed off (de-churn, not failures)"))}</span><b>${tot.backed_off}</b></div>` : "") +
-        // Row 532: read, but the newest pass deferred entries to the site's own Crawl-delay and stored nothing.
-        (tot.deferred ? `<div class="vr"><span>${esc(t("Deferred: the site asks for a longer wait than a pass allows"))}</span><b>${tot.deferred}</b></div>` : "") +
-        (d.crawl_sources ? `<div class="vr"><span>${esc(t("Crawl sources (reach not tracked)"))}</span><b>${d.crawl_sources}</b></div>` : "");
-      // Per-tag rows, least-reached first (the backend already sorts them so —
-      // the honest worklist of what still needs a pass).
-      const rows = tags.map(x => {
-        const badges = [];
-        if (x.failed) badges.push(`<span class="muted" title="${esc(_covFailedHover(x.failed_by_reason))}">${x.failed} ${esc(t("failed"))}</span>`);
-        if (x.not_read) badges.push(`<span class="muted">${x.not_read} ${esc(t("not read"))}</span>`);
-        if (x.backed_off) badges.push(`<span class="muted">${x.backed_off} ${esc(t("backed off"))}</span>`);
-        if (x.deferred) badges.push(`<span class="muted">${x.deferred} ${esc(t("deferred"))}</span>`);
-        if (x.crawl) badges.push(`<span class="muted">${x.crawl} ${esc(t("crawl"))}</span>`);
-        return `<div class="cov-row" style="padding:4px 0">` +
-          `<div style="display:flex;justify-content:space-between;gap:8px">` +
-          `<b style="font-size:12px">${esc(x.tag)}</b>` +
-          `<span class="muted" style="font-size:11px">${badges.join(" · ")}</span></div>` +
-          _covBar(x.reached, x.fresh, x.total) + `</div>`;
-      }).join("");
-      el.innerHTML = head + _renderEquilibrium(t) + sect(t("By tag")) + (rows || `<div class="muted">${esc(t("No tagged sources yet."))}</div>`) +
-        `<div class="vnote">${ooSaidHtml(d, "method")} ${ooSaidHtml(d, "caveat")} ` +
-        `<button class="lnk" data-on-click="loadTagCoverage(true)">${esc(t("Refresh"))}</button></div>`;
-    }
-
     // The arbitration ASK (ruled): a new heavy task while one runs is offered
     // a choice, never silently piled up. Dumps queue automatically (real
     // queue); collect/import ask proceed-or-wait.
@@ -4101,7 +3998,6 @@
       // Repaint the Schedule panel from the data the poll ALREADY cached, so
       // switching to it is instant (no new fetch); the 2 s poll keeps it fresh.
       if (key === "schedule") _renderSchedule();
-      if (key === "coverage") loadTagCoverage();
       // The storage footprint is a recursive disk walk — measure it lazily when the System
       // tab is opened (cached; the vitals poll never triggers it), so opening the tab is snappy.
       if (key === "system") renderStorageFootprint("vitals-storage");

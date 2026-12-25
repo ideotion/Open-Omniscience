@@ -465,9 +465,11 @@ def test_the_firing_cap_is_what_the_analysis_window_opens():
     import re
     from pathlib import Path
 
+    from tests.js_source_helper import function_body
+
     js = (Path(__file__).resolve().parents[1] / "src" / "static" / "app-analysis.js").read_text(encoding="utf-8")
-    kept = re.search(r"function openAnalysisForIds\(ids, label, prov, lens\) \{\s+_anSpawn\(\{kind: \"ids\", "
-                     r"ids: Array\.isArray\(ids\) \? ids\.slice\(0, (\d+)\)", js)
+    assert "all.slice(0, _AN_IDS_MAX)" in function_body(js, "openAnalysisForIds")
+    kept = re.search(r"const _AN_IDS_MAX = (\d+);", js)
     assert kept and int(kept.group(1)) == W._MAX_FIRING_IDS
     from src.analytics import alerts
 

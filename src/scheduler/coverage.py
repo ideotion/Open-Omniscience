@@ -223,22 +223,16 @@ def tag_coverage(
         "as_of": now.isoformat(),
         "fresh_window_hours": int(fresh_window_hours),
         "method": (
-            "Reach = RSS sources whose last check was read (HTTP 200 or 304) / total, "
-            "per tag, from the collector's own fetch records. Failed = the last check "
-            "failed, by reason class (HTTP 4xx, HTTP 5xx, no HTTP status: a network "
-            "error or a refusal, or the feed answered and the app could not read it or "
-            "stopped at its own time, memory or size limit). Not read = no check on record. Fresh = read within "
-            "the window above; a failed check is never fresh. Deferred = read, but its newest pass "
-            "deferred entries to the site's own Crawl-delay and stored nothing. A source counts under "
-            "each of its tags. Counts only, no score. "
-            "The population is ENABLED sources — not the headline 'enabled and "
-            "qualified', so these totals are larger than what collection reaches."
+            "Reached = the last check was read (HTTP 200 or 304). Failed = the last check failed: an HTTP error, "
+            "a network error, a refusal, or an answer the app could not read. Not read = no check on record. Fresh = reached within the freshness "
+            "window. Deferred = read, but the wait the site asks for put its new articles off. A source counts "
+            "under each of its tags. Counts only, no score. Every enabled source is counted, also those not "
+            "qualified yet, so the totals are larger than what collection reads."
         ),
         "caveat": (
-            "Continuous scraping never finishes — this is reach and freshness, "
-            "not completion. Backed-off feeds are a temporary de-churn, not "
-            "failures. Crawl (non-RSS) sources have no per-fetch state, so their "
-            "reach is not tracked (counted separately)."
+            "Collection never finishes: this is reach and freshness, not completion. A source that is backed off "
+            "is checked less often for a while; that is not a failure. Sources read by crawling have no check "
+            "record, so their reach is not tracked and they are counted separately."
         ),
         "totals": _finalize(totals, now),
         "crawl_sources": crawl_total,

@@ -21,6 +21,7 @@ from pathlib import Path
 import pytest
 
 from src.api import action_token, selection_cut
+from src.api.run_selection import nothing_left_refusal
 from src.database import encrypt_segments, encrypt_tool
 from src.llm import install_transport
 from tests.js_source_helper import function_source
@@ -136,6 +137,9 @@ def test_the_page_shows_each_refusal_in_french():
     unavailable = encrypt_segments.PART_UNAVAILABLE.format(n=3, reason="files_busy")
     (out,) = _run([unavailable])
     assert out == fr[encrypt_segments.PART_UNAVAILABLE].replace("{n}", "3").replace("{reason}", "files_busy"), out
+    # Row 1571: a set of which every article is set aside, with its number.
+    aside = nothing_left_refusal(3)
+    assert _run([aside, aside + "."]) == [fr["{n} held back as quarantined"].replace("{n}", "3"), aside + "."]
     # Pending parts, after the partial words (app-backup.js translates those and hands the rest here): every sentence translated.
     rest = " ".join([encrypt_segments.EARLIER_COPY_LEFT.format(n=2), TEMPLATES[2].format(n=5)])
     (out,) = _run([rest])

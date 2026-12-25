@@ -34,6 +34,13 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from src.analytics.quarantine_scope import deleting_ids_select
+from src.api.reporting import SearchReading
+from src.api.run_selection import (
+    check_run_scope,
+    nothing_left_refusal,
+    scoped_search,
+    set_aside_among,
+)
 from src.api.search_refusal import search_query_http_error
 from src.database.fts import MAX_CANDIDATES, SearchQueryError, search_ids
 from src.database.models import Article, ArticleAnalysis
@@ -2753,6 +2760,8 @@ class BulkLLMRequest(BaseModel):
     language: str | None = None
     start_date: str | None = None
     end_date: str | None = None
+    # Row 1364: how the search read the query and every filter it applied; the run then takes the articles the search lists.
+    scope: SearchReading | None = None
     target_language: str = "English"
     output_language: str | None = None  # v2 language pin for the summarize op
     ui_lang: str | None = None  # UI language CODE -> native output directive (2026-06-21)
@@ -2815,6 +2824,7 @@ def bulk_queue_add(req: BulkLLMRequest) -> dict:
     It starts at once when nothing runs ahead of it, unless a restart paused the queue (then the queue's Resume starts it)."""
     from src.jobs.llm_bulk_queue import QueueUnavailable
 
+    check_run_scope(req)
     try:
         return _bulk_queue().enqueue(req.model_dump())
     except ValueError as exc:
@@ -2944,6 +2954,7 @@ def prepare_bulk_run(
     *,
     resume_since: datetime | None = None,
     should_stop=None,
+    resolved: bool = False,
 ):
     """Resolve a bulk run's articles, register its task-manager row and return ``(token, stream, article_ids)``.
 
@@ -2955,6 +2966,9 @@ def prepare_bulk_run(
     after that moment was stored by this same run before the app stopped, so it is skipped (status ``skipped``, reason
     ``done before the restart``) whatever ``skip_existing`` says. That is what keeps a resumed run from storing an article
     twice, including the one whose result was committed just before the stop could be recorded.
+
+    ``resolved`` (row 1571): ``article_ids`` is what an earlier start of this same run resolved, not a set the reader named, so
+    a set-aside article in it is one its search showed on purpose and is kept.
 
     ``should_stop`` (the server-side queue, R689 (1)): a callable polled WHILE a generation is in flight, so a stop is honoured
     within a fraction of a second rather than after a whole generation (minutes on a CPU model, past the shutdown's 5 s deadline).
@@ -2970,8 +2984,10 @@ def prepare_bulk_run(
     # broader search takes those, and says so (row 1140, R1065: ``cut`` on the start and done lines, the queue entry, the page).
     cap = req.limit if (req.limit and req.limit > 0) else None
 
+    check_run_scope(req)
     # Resolve the article set (the analysis window's own selection logic).
     left_out_deleting = 0
+    left_out_set_aside = 0  # row 1571
     cut: dict | None = None  # row 1140: set when a search's best matches only were taken
     if req.article_ids:
         seen: set[int] = set()
@@ -2989,15 +3005,18 @@ def prepare_bulk_run(
             by_id.update({a.id: a for a in db.query(Article).filter(Article.id.in_(chunk)).filter(not_a_stand_in_article())
                           .filter(Article.id.not_in(deleting_ids_select())).all()})
             left_out_deleting += _count_deleting(db, chunk)
+            for _aside in (() if resolved else set_aside_among(db, chunk)):
+                left_out_set_aside += by_id.pop(_aside, None) is not None
         articles = [by_id[i] for i in ids if i in by_id]
-    elif any([req.query, req.source, req.language, req.start_date, req.end_date]):
+    elif any([req.query, req.source, req.language, req.start_date, req.end_date, req.scope]):
         from src.api.selection_cut import resolve_search
 
         # Row 1140 (R1065): a search past the text-search cap runs over every match when they fit, else says what it took.
-        articles, total, cut = resolve_search(
-            db, cap=cap, query=req.query, source=req.source, start_date=req.start_date, end_date=req.end_date,
-            language=req.language,
-        )
+        search = scoped_search(req) if req.scope is not None else {
+            "query": req.query, "source": req.source, "start_date": req.start_date, "end_date": req.end_date,
+            "language": req.language,
+        }
+        articles, total, cut = resolve_search(db, cap=cap, **search)
         requested = total
     else:
         raise HTTPException(status_code=400, detail="Provide article_ids or a query/filter.")
@@ -3015,7 +3034,7 @@ def prepare_bulk_run(
 
         if refuses_as_cut(cut):
             raise HTTPException(status_code=422, detail=cut_empty_refusal(cut))  # row 1140
-        raise HTTPException(status_code=404, detail="No matching articles with content.")
+        raise HTTPException(status_code=404, detail=nothing_left_refusal(left_out_set_aside))
 
     # The backend is the one the client was resolved for: asking again would probe the machine a second time (nvidia-smi and the
     # servers, seconds a stop waits through) and could answer differently (active_model's docstring).
@@ -3120,7 +3139,7 @@ def prepare_bulk_run(
         try:
           yield emit({
             "event": "start", "op": op, "total": total, "requested": requested, "left_out_deleting": left_out_deleting,
-            "to_process": to_process, "already_done": len(already | resumed),
+            "left_out_set_aside": left_out_set_aside, "to_process": to_process, "already_done": len(already | resumed),
             "same_language": len(same_lang), "capped": capped, "cut": cut, "model": model,
             "target_language": target if op == "translate" else None,
             # PREEMPTION (2026-08-01 ruling 13): this is a USER-initiated batch, so

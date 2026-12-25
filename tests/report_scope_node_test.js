@@ -136,11 +136,15 @@ assert.deepStrictEqual(build({"an-query": "x"})(new URLSearchParams("article_ids
   {article_ids: [4], case_name: "x", filters: {provenance: "cited"}});
 assert.deepStrictEqual(build({})(new URLSearchParams("query=x&provenance=wikipedia")).filters, {provenance: "wikipedia"});
 {
-  const run = (kind) => new Function("const _anProvenance = " + JSON.stringify(kind) + ";\n" +
-    "function anParams() { return new URLSearchParams('query=x&langs=fr'); }\n" + extract("anExportParams") +
+  // row 1465: and the list's order, so a file is in the order the list shows
+  const run = (kind, sort, byKeyword) => new Function("const _anProvenance = " + JSON.stringify(kind) + ", _anKwSort = " + !!byKeyword + ";\n" +
+    "function $(id) { return {value: id === 'an-adv-sort' ? " + JSON.stringify(sort || "") + " : 'asc'}; }\n" +
+    "function anParams() { return new URLSearchParams('query=x&langs=fr'); }\n" + extract("_anListSort") + "\n" + extract("anExportParams") +
     "\nreturn anExportParams().toString();")();
   assert.strictEqual(run("cited"), "query=x&langs=fr&provenance=cited");
   assert.strictEqual(run(""), "query=x&langs=fr", "All adds nothing");
+  assert.strictEqual(run("", "title"), "query=x&langs=fr&sort_by=title&sort_dir=asc");
+  assert.strictEqual(run("", "", true), "query=x&langs=fr&sort_by=keyword_count&sort_dir=desc");
   // the choice is named beside the buttons, hidden under All, and drawn through ooLive so a language switch redraws it
   const paint = (kind) => new Function("const _anProvenance = " + JSON.stringify(kind) + ", el = {}, window = {};\n" +
     "function $(id) { return id === 'an-export-show' ? el : null; }\n" +

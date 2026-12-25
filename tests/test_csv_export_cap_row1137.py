@@ -107,21 +107,19 @@ def test_the_exact_count_gives_up_quietly_on_a_deadline(client, monkeypatch):
 
 
 def test_an_id_set_past_the_bound_says_the_cap_applied_and_states_no_total(client):
-    ids = ",".join(str(i) for i in range(1, 1201))  # more than the export's bound of 1000
+    ids = ",".join(str(i) for i in range(1, 5201))  # more than the 5,000 a set may name (row 1465: it was 1,000)
     r = client.get("/api/articles/export", params={"ids": ids, "format": "csv"})
     rows = _rows(r)
     assert rows[1:] and {(row[-2], row[-1]) for row in rows[1:]} == {("true", "")}
     assert "articles-capped.csv" in r.headers["Content-Disposition"]
     assert (r.headers["X-OO-Cap-Applied"], r.headers["X-OO-Matches-Total"]) == ("true", "")  # row 1259
     rows = _rows(client.get("/api/articles/export", params={"ids": "1,2,2,3", "format": "csv"}))
-    # The same parse and cut as /api/articles: a repeated id stays, so the file holds the rows the list showed; the
-    # total counts articles, so the repeat counts once.
-    assert [(row[0], row[-2], row[-1]) for row in rows[1:]] == [("1", "false", "3"), ("2", "false", "3"), ("2", "false", "3"), ("3", "false", "3")]
-    # 1,001 entries are cut like the list cuts them; when every entry past the bound repeats one already in, nothing of
-    # the set is missing, so no cap applied.
-    r = client.get("/api/articles/export", params={"ids": ",".join(["1"] * 1001), "format": "csv"})
+    # Row 1465: a repeated id is one article, in the file as in the list.
+    assert [(row[0], row[-2], row[-1]) for row in rows[1:]] == [("1", "false", "3"), ("2", "false", "3"), ("3", "false", "3")]
+    # Repeats never fill the bound: nothing of the set is missing, so no cap applied.
+    r = client.get("/api/articles/export", params={"ids": ",".join(["1"] * 5001), "format": "csv"})
     rows = _rows(r)
-    assert len(rows) - 1 == 1000 and {(row[-2], row[-1]) for row in rows[1:]} == {("false", "1")}
+    assert len(rows) - 1 == 1 and {(row[-2], row[-1]) for row in rows[1:]} == {("false", "1")}
     assert "filename=articles.csv" in r.headers["Content-Disposition"]
 
 

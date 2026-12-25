@@ -212,6 +212,36 @@ const pts = (n, base) => Array.from({length: n}, (_, i) =>
     "the pending chart drew a stale series list");
 }
 
+// ------------------------------------------------- row 1475: a point only partly counted is drawn faint
+{
+  const plain = FakeEl.prototype.getContext;
+  const drawnOf = (n, partAt) => {
+    const segs = [], bars = [];
+    let path = [], n2 = 0;
+    FakeEl.prototype.getContext = () => new Proxy({globalAlpha: 1}, {
+      get: (t, k) => {
+        if (k === "beginPath") return () => { path = []; n2 = 0; };
+        if (k === "moveTo") return () => { n2++; };
+        if (k === "lineTo") return () => { path.push(n2); };
+        if (k === "stroke") return () => { segs.push([t.globalAlpha, path.length]); };
+        if (k === "fillRect") return (_x, _y, _w, h) => { if (h !== 2) bars.push(t.globalAlpha); };
+        return k in t ? t[k] : (k === "getLineDash" ? () => [] : () => ({width: 10}));
+      },
+      set: (t, k, v) => { t[k] = v; return true; },
+    });
+    ooChart(host(200), [{label: "x", points: pts(n, 5).map((p, i) => Object.assign(p, {part: i === partAt}))}], {height: 200});
+    FakeEl.prototype.getContext = plain;
+    return {segs, bars};
+  };
+  const whole = drawnOf(12, -1), last = drawnOf(12, 11), mid = drawnOf(12, 5);
+  const line = (d, alpha, len) => d.segs.filter(([a, l]) => a === alpha && l === len).length;
+  assert.strictEqual(line(whole, 1, 11), 1, "a whole series is one full-strength line");
+  assert.ok(!whole.segs.some(([a]) => a === 0.35), "a whole series drew something faint");
+  assert.ok(line(last, 1, 10) === 1 && line(last, 0.35, 1) >= 1, "the stretch into the running week is not faint");
+  assert.ok(line(mid, 1, 9) === 1 && line(mid, 0.35, 2) >= 1, "the stretches beside a cut week are not faint");
+  assert.deepStrictEqual(drawnOf(4, 3).bars, [0.72, 0.72, 0.72, 0.25], "the running week's bar is not faint");
+}
+
 // ------------------------------------------------- the journalist walk (2026-09-30): the hint
 // Wheel, drag and double-click all worked and nothing on the screen said so. The idle
 // readout line now does, and it comes back when the pointer leaves with nothing pinned.

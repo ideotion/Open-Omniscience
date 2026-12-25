@@ -29,8 +29,16 @@ from sqlalchemy.orm import Session
 
 from src.ai_layer import store as ai_store
 from src.ai_layer.jobs import ArticleWork, extract_for_articles
+from src.analytics.quarantine_scope import deleting_ids_select
 from src.api.detached_stream import detached
 from src.api.llm import _label_model, active_model, get_llm_client
+from src.api.reporting import SearchReading
+from src.api.run_selection import (
+    check_run_scope,
+    nothing_left_refusal,
+    scoped_search,
+    set_aside_among,
+)
 from src.database.models import AiCustomPrompt, Article
 from src.database.session import get_db
 from src.database.stand_in import (
@@ -67,11 +75,15 @@ def _resolve_work(
     start_date: str | None,
     end_date: str | None,
     cap: int | None,
+    search: dict | None = None,
     cut_out: dict | None = None,
+    aside_out: dict | None = None,
 ) -> list[ArticleWork]:
     """Shared article selection (mirrors the analysis window): an explicit ``article_ids``
-    set wins, else the search filters resolve the set. Returns ArticleWork snapshots for
+    set wins, else the search filters resolve the set (``search``, row 1364: the whole search a
+    request's ``scope`` describes, instead of the plain ones). Returns ArticleWork snapshots for
     articles WITH content; raises 400/404 like the endpoints expect."""
+    aside = 0
     if article_ids:
         seen: set[int] = set()
         ids: list[int] = []
@@ -81,14 +93,19 @@ def _resolve_work(
                 ids.append(v)
         if cap is not None:
             ids = ids[:cap]
-        by_id = {a.id: a for a in db.query(Article).filter(Article.id.in_(ids)).filter(not_a_stand_in_article()).all()}
+        by_id = {a.id: a for a in db.query(Article).filter(Article.id.in_(ids)).filter(not_a_stand_in_article())
+                 .filter(Article.id.not_in(deleting_ids_select())).all()}  # R856 (4): never of a source being deleted
+        aside = sum(by_id.pop(i, None) is not None for i in set_aside_among(db, ids))  # row 1571: the list shows none of them
+        if aside and aside_out is not None:
+            aside_out["left_out_set_aside"] = aside
         articles = [by_id[i] for i in ids if i in by_id]
-    elif any([query, source, language, start_date, end_date]):
+    elif search is not None or any([query, source, language, start_date, end_date]):
         from src.api.selection_cut import resolve_search
 
         # Row 1141 (R1065): a search past the text-search cap runs over every match when they fit, else says what it took.
         arts, _total, _cut = resolve_search(
-            db, cap=cap, query=query, source=source, start_date=start_date, end_date=end_date, language=language,
+            db, cap=cap, **(search if search is not None else {
+                "query": query, "source": source, "start_date": start_date, "end_date": end_date, "language": language}),
         )
         articles = list(arts)
         if _cut is not None and cut_out is not None:
@@ -106,7 +123,7 @@ def _resolve_work(
 
         if refuses_as_cut(cut_out):
             raise HTTPException(status_code=422, detail=cut_empty_refusal(cut_out))  # row 1141
-        raise HTTPException(status_code=404, detail="No matching articles with content.")
+        raise HTTPException(status_code=404, detail=nothing_left_refusal(aside))
     return work
 
 
@@ -117,6 +134,7 @@ class AiExtractRequest(BaseModel):
     language: str | None = None
     start_date: str | None = None
     end_date: str | None = None
+    scope: SearchReading | None = None  # row 1364: as BulkLLMRequest's
     kind: str = "keyword"
     max_terms: int = 20
     model: str | None = None
@@ -140,9 +158,12 @@ def extract_keywords(
     set. Streams NDJSON honest progress (invariant #20)."""
     cap = req.limit if (req.limit and req.limit > 0) else None  # no explicit bound by default (2026-06-20)
     cut: dict = {}  # row 1141: filled when a search's best matches only are taken (said on the start and done lines)
+    aside: dict = {}  # row 1571: filled when a named set held articles set aside (said on the same lines)
+    check_run_scope(req)
     work = _resolve_work(
         db, article_ids=req.article_ids, query=req.query, source=req.source,
-        language=req.language, start_date=req.start_date, end_date=req.end_date, cap=cap, cut_out=cut,
+        language=req.language, start_date=req.start_date, end_date=req.end_date, cap=cap, cut_out=cut, aside_out=aside,
+        search=scoped_search(req) if req.scope is not None else None,
     )
     model = req.model or active_model()
     max_terms = max(1, min(req.max_terms or 20, 100))
@@ -187,8 +208,8 @@ def extract_keywords(
                 if isinstance(event, dict) and event.get("event") == "item":
                     done += 1
                     _bgtasks.update(_tok, done=done)
-                if cut and isinstance(event, dict) and event.get("event") in ("start", "done"):
-                    event = {**event, "cut": cut}  # row 1141: the run took a search's best matches only
+                if (cut or aside) and isinstance(event, dict) and event.get("event") in ("start", "done"):
+                    event = {**event, **aside, **({"cut": cut} if cut else {})}  # row 1141: a search's best matches only
                 yield json.dumps(event, separators=(",", ":")) + "\n"
         finally:
             _bgtasks.finish(_tok)
@@ -465,6 +486,7 @@ class AiPromptRunRequest(BaseModel):
     language: str | None = None
     start_date: str | None = None
     end_date: str | None = None
+    scope: SearchReading | None = None  # row 1364: as BulkLLMRequest's
     model: str | None = None
     max_terms: int = 20
     skip_existing: bool = True
@@ -487,9 +509,12 @@ def run_custom_prompt(
         raise HTTPException(status_code=404, detail=f"Custom prompt {prompt_id} not found.")
     cap = req.limit if (req.limit and req.limit > 0) else None  # no explicit bound by default (2026-06-20)
     cut: dict = {}  # row 1141: filled when a search's best matches only are taken (said on the start and done lines)
+    aside: dict = {}  # row 1571: filled when a named set held articles set aside (said on the same lines)
+    check_run_scope(req)
     work = _resolve_work(
         db, article_ids=req.article_ids, query=req.query, source=req.source,
-        language=req.language, start_date=req.start_date, end_date=req.end_date, cap=cap, cut_out=cut,
+        language=req.language, start_date=req.start_date, end_date=req.end_date, cap=cap, cut_out=cut, aside_out=aside,
+        search=scoped_search(req) if req.scope is not None else None,
     )
     model = req.model or active_model()
     max_terms = max(1, min(req.max_terms or 20, 100))
@@ -514,8 +539,8 @@ def run_custom_prompt(
                 if isinstance(event, dict) and event.get("event") == "item":
                     done += 1
                     _bgtasks.update(_tok, done=done)
-                if cut and isinstance(event, dict) and event.get("event") in ("start", "done"):
-                    event = {**event, "cut": cut}  # row 1141: the run took a search's best matches only
+                if (cut or aside) and isinstance(event, dict) and event.get("event") in ("start", "done"):
+                    event = {**event, **aside, **({"cut": cut} if cut else {})}  # row 1141: a search's best matches only
                 yield json.dumps(event, separators=(",", ":")) + "\n"
         finally:
             _bgtasks.finish(_tok)

@@ -39,6 +39,7 @@ from __future__ import annotations
 import contextlib
 import json
 import logging
+import re
 import threading
 import time
 from collections.abc import Callable
@@ -68,7 +69,7 @@ STAND_ASIDE_POLL_S = 5.0
 _FRAME_RESTORE_WAIT = "Waiting: a restore is using the machine; the run carries on after it"
 
 _OPS = ("summarize", "translate")
-_SELECTION = ("article_ids", "query", "source", "language", "start_date", "end_date")
+_SELECTION = ("article_ids", "query", "source", "language", "start_date", "end_date", "scope")
 _BODY_KEYS = _SELECTION + ("op", "target_language", "output_language", "ui_lang", "model", "skip_existing")
 _PENDING = ("queued", "running", "paused")
 #: What a run that ended forgets: the selection, and the languages typed for it (free text too).
@@ -115,7 +116,11 @@ def _start_refusal(status: int, detail: str) -> str:
         return detail
     from src.api.selection_cut import CUT_EMPTY, CUT_EMPTY_UNCOUNTED
 
+    detail = detail.removeprefix(f"{status}: ")  # str(HTTPException) starts with its status, so no fixed phrase was recognised
     # Rows 1140/1141: a cut that left the run nothing says so in fixed words (they carry nothing of the selection).
+    # Row 1571: so does a set of which every article is set aside (a count and nothing else).
+    if re.fullmatch(r"[0-9]+ held back as quarantined", detail):
+        return detail
     return detail if detail in (_NOTHING_MATCHED, CUT_EMPTY, CUT_EMPTY_UNCOUNTED) else _SEARCH_REFUSED
 
 
@@ -591,7 +596,7 @@ class LlmBulkQueue:
                 # R689 (1): the stop is looked at after the selection and while a generation runs, so a shutdown's stop lands
                 # within its deadline.
                 tok, gen, ids = prepare_bulk_run(
-                    req, db, client_info, resume_since=since, should_stop=lambda: ctx.stopping,
+                    req, db, client_info, resume_since=since, should_stop=lambda: ctx.stopping, resolved=bool(frozen),
                 )
         except BulkRunStopped:
             # Stopped while being prepared: nothing registered, nothing stored. A Cancel pressed meanwhile cancels it; the job's
@@ -641,6 +646,8 @@ class LlmBulkQueue:
                         # Row 1140: the run took a search's best matches only; kept on the entry (a resumed run reads its frozen
                         # id list, which says nothing of it, so a later start without one keeps this).
                         entry["cut"] = o.get("cut")
+                    if ev == "start" and o.get("left_out_set_aside"):
+                        entry["left_out_set_aside"] = int(o["left_out_set_aside"])  # row 1571: kept over a resume, as the cut is
                     if ev == "item":
                         entry["done"] = int(o.get("i") or entry["done"])
                         status = o.get("status")

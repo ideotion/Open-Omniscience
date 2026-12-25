@@ -237,6 +237,7 @@ def test_the_trend_resolved_keyword_walks_the_translation_ladder() -> None:
     from sqlalchemy.orm import sessionmaker
 
     from src.api.insights import insights_trend
+    from src.api.search_filters import AdvancedSearch
     from src.database.models import Base, Source
     from tests.test_exact_term_resolution import _COLLIDING_TEXT, _mk
 
@@ -250,7 +251,7 @@ def test_the_trend_resolved_keyword_walks_the_translation_ladder() -> None:
     for i, when in enumerate(["2024-03-01", "2024-03-02"]):
         _mk(s, f"tr{i}", _COLLIDING_TEXT, when)
     kw = {"bucket": "week", "country": None, "expand": False, "ui_lang": None, "sense": None,
-          "literal_cap": True, "db": s}
+          "literal_cap": True, "db": s, "article_ids": None, "query": None, "adv": AdvancedSearch()}
     fr = insights_trend("lithium", target_lang="fr", **kw)["resolved"]
     assert fr["language"] == "en"
     assert fr["translation_tier"] == "untranslated"

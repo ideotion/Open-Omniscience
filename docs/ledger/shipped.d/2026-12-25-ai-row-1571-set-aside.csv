@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-25,ai,"row 1571 model runs over a named set",shipped,PR #2808,src/api/run_selection.py; src/api/llm.py; src/api/ai.py; src/jobs/llm_bulk_queue.py; src/static/app-analysis.js; tests/test_run_selection_row1364.py,"A model run over a named set takes what its list shows: quarantined articles are left out and counted."

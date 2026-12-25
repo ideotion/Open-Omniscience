@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-25,search,row 1517 bad search dates are refused,shipped,PR #2808,src/api/main.py; src/api/search_filters.py; tests/test_search_dates_row1517.py,"A search date that is not one, 9999-12-31, or a word count past what the database holds answers 400 on every search route; several answered 500."

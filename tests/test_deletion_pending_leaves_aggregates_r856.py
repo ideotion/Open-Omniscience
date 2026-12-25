@@ -122,7 +122,8 @@ def test_the_list_and_search_paths_apply_the_gate():
     # row form, which applies it).
     assert "resolve_rows(\n            session, id_q, fts_ids, _q_gate, [*filters, *_dgate], sort_by" in body
     assert fns["_browse_total_with_source"].count("*_deletion_pending_gate(session)") == 2
-    assert src.count("*_quarantine_gate(adv.include_quarantined), *_deletion_pending_gate(db)") == 2
+    # An explicit id set, in the list and in its file (run by test_article_id_set_row1465.py).
+    assert "*_deletion_pending_gate(session)" in fns["_article_id_set"] and src.count("= _article_id_set(") == 2
 
 
 def test_the_fts_resolve_leaves_the_source_out_in_either_form(db):

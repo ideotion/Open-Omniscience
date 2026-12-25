@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-25,analysis,row 1475 the trend counts the analysed set,shipped,PR #2808,src/api/insights.py; src/analytics/queries.py; src/static/app-analysis.js; src/static/app-markets.js; tests/test_trend_article_set_row1475.py,"The Trend lens charted the whole library whatever the search and dates. It now counts the analysed set (or says it could not), and marks weeks only partly counted."

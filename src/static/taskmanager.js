@@ -730,6 +730,89 @@
     el.innerHTML = head + rows;
   }
 
+  // ---- Coverage: how much of the source list was really read, tag by tag (row 1468) ---- //
+  // It was drawn in the app's own window, which nothing opens since the task manager became this page. Read when the tab is
+  // opened and on Refresh, never by the 2.5 s poll: a read goes over every enabled source. Counts from the collector's own
+  // fetch records, least reached first (the server's order), never a score or a completion claim.
+  var _cov = null, _covEq = null, _covState = "";   // "" never opened | "loading" | "ready" | "failed"
+  async function loadCoverage() {
+    if (_covState === "loading") return;
+    _covState = "loading";
+    if (!_cov) paintCoverage();
+    var d = null, eq = null;
+    try { d = await api("/api/scheduler/coverage"); } catch (e) { /* said below */ }
+    try { eq = await api("/api/scheduler/equilibrium"); } catch (e) { /* optional: the view stands without it */ }
+    _cov = d; _covEq = eq; _covState = d ? "ready" : "failed";
+    paintCoverage();
+  }
+  function covFailedHover(r) {
+    // R848: a failed check shows its reason class (the HTTP status the record kept, or none), never an address.
+    var v = r || {};
+    var said = tf("{http_4xx} HTTP 4xx \u00b7 {http_5xx} HTTP 5xx \u00b7 {none} no HTTP status (a network error or a refusal) \u00b7 {other} other",
+      { http_4xx: v.http_4xx || 0, http_5xx: v.http_5xx || 0, none: v.no_http_status || 0, other: v.other || 0 });
+    // Row 1341: named only when there is one, since most installs never see it.
+    return v.not_parsed ? said + " \u00b7 " + tf("{n} answered but not read by the app (unreadable, or past its own time, memory or size limit)", { n: v.not_parsed }) : said;
+  }
+  function covPct(part, total) { return total ? Math.round(100 * part / total) : 0; }
+  function covBar(x) {
+    // Reach fills the bar and the fresh part of it is brighter; what is left empty has not been read.
+    var rp = covPct(x.reached, x.total);
+    return '<div class="cap-bar" role="progressbar" aria-label="' + esc(x.tag) + '" aria-valuenow="' + rp + '" aria-valuemin="0" aria-valuemax="100">' +
+      '<div class="cap-fill" style="width:' + rp + '%;opacity:.55"></div>' +
+      '<div class="cap-fill" style="width:' + covPct(x.fresh, x.total) + '%"></div>' +
+      '<span class="cap-txt">' + fmtNum(x.reached, 0) + "/" + fmtNum(x.total, 0) + " \u00b7 " + rp + "%</span></div>";
+  }
+  function coverageEquilibriumHtml(e) {
+    if (!e) return "";
+    var pill = '<div class="vr"><span>' + esc(t("Cadence lever")) + '</span><b><span class="pill' + (e.enabled ? ' ok">' + esc(t("on")) : '">' + esc(t("off"))) + "</span></b></div>";
+    var head = '<div class="vsect">' + esc(t("Language equilibrium")) + "</div>" + pill;
+    if (!e.enabled) {
+      return head + '<div class="vnote">' + esc(t("Optional: re-check over-represented languages less often to steer the corpus mix toward a target you set in Settings. Off = the pure random rotation. Never excludes a source.")) + "</div>";
+    }
+    var target = e.target || {}, shares = e.corpus_shares || {}, paces = e.pace || {};
+    return head + Object.keys(target).sort(function (a, b) { return target[b] - target[a]; }).map(function (l) {
+      var pace = paces[l];
+      return '<div class="vr"><span>' + esc(l.toUpperCase()) + "</span><b>" + Math.round(100 * (shares[l] || 0)) + "% " +
+        '<span class="muted">\u2192 ' + Math.round(100 * (target[l] || 0)) + "%</span>" +
+        (pace != null && pace < 1 ? ' <span class="muted" title="' + esc(t("Re-check cadence multiplier (1 = full speed)")) + '">\u00b7 ' + esc(t("pace")) + " " + fmtNum(pace, 2) + "</span>" : "") +
+        "</b></div>";
+    }).join("") + '<div class="vnote">' + esc(t("Corpus share → target; over-represented languages are re-checked less often (pace < 1). A cadence nudge, never an exclusion — set in Settings.")) + "</div>";
+  }
+  function paintCoverage() {
+    var el = $("cov-body");
+    if (!el || !_covState) return;
+    if (!_cov) {
+      el.innerHTML = '<div class="muted">' + (_covState === "failed"
+        ? esc(t("Coverage is unavailable right now.")) + ' <button class="tbtn" data-cov-read>' + esc(t("Retry")) + "</button>"
+        : esc(t("Loading coverage…"))) + "</div>";
+      return;
+    }
+    var d = _cov, tot = d.totals || {}, tags = d.tags || [];
+    var row = function (label, n, title) {
+      return '<div class="vr"><span>' + esc(t(label).split(" N ").join(" " + d.fresh_window_hours + " ")) + "</span><b" + (title ? ' title="' + esc(title) + '"' : "") + ">" + n + "</b></div>";
+    };
+    var num = function (n) { return fmtNum(n || 0, 0); };
+    var windowHover = tf("{prefix}: {text}", { prefix: t("Freshness window (hours)"), text: String(d.fresh_window_hours) });
+    var head = '<div class="vsect">' + esc(t("Collection coverage")) + ' <button class="tbtn" data-cov-read>' + esc(t("Refresh")) + "</button></div>" +
+      row("Tags with any coverage", num(tags.filter(function (x) { return x.reached > 0; }).length) + "/" + num(tags.length)) +
+      row("RSS sources reached", num(tot.reached) + "/" + num(tot.total) + " \u00b7 " + Math.round(100 * (tot.reach_pct || 0)) + "%") +
+      row("Fresh in the last N hours", num(tot.fresh) + " \u00b7 " + Math.round(100 * (tot.fresh_pct || 0)) + "%", windowHover) +
+      (tot.failed ? row("Failed on their last check", num(tot.failed), covFailedHover(tot.failed_by_reason)) : "") +
+      (tot.backed_off ? row("Backed off (de-churn, not failures)", num(tot.backed_off)) : "") +
+      (tot.deferred ? row("Deferred: the site asks for a longer wait than a pass allows", num(tot.deferred)) : "") +
+      (d.crawl_sources ? row("Crawl sources (reach not tracked)", num(d.crawl_sources)) : "");
+    var rows = tags.map(function (x) {
+      var badges = [["failed", x.failed, covFailedHover(x.failed_by_reason)], ["not read", x.not_read], ["backed off", x.backed_off], ["deferred", x.deferred], ["crawl", x.crawl]]
+        .filter(function (b) { return b[1]; })
+        .map(function (b) { return "<span" + (b[2] ? ' title="' + esc(b[2]) + '"' : "") + ">" + num(b[1]) + " " + esc(t(b[0])) + "</span>"; }).join(" \u00b7 ");
+      return '<div class="cov-row"><div><b>' + esc(x.tag) + '</b><span class="muted">' + badges + "</span></div>" + covBar(x) + "</div>";
+    }).join("");
+    el.innerHTML = head + '<div class="vnote">' + esc(t(d.method || "")) + " " + esc(t(d.caveat || "")) + "</div>" +
+      coverageEquilibriumHtml(_covEq) + '<div class="vsect">' + esc(t("By tag")) + "</div>" +
+      (rows || '<div class="muted">' + esc(t("No tagged sources yet.")) + "</div>");
+  }
+  $("cov-body").addEventListener("click", function (e) { if (e.target.closest("[data-cov-read]")) loadCoverage(); });
+
   // ---- the persistent summary strip ---- //
   function renderSummary(v, act, rates) {
     var p = (v && v.process) || {};
@@ -870,7 +953,7 @@
   });
 
   // ---- tabs ---- //
-  var PANELS = ["processes", "performance", "queue", "schedule", "history", "ledger"];
+  var PANELS = ["processes", "performance", "queue", "schedule", "coverage", "history", "ledger"];
   var _panel = "processes";
   function selectPanel(name) {
     _panel = name;
@@ -881,6 +964,7 @@
     });
     if (name === "history") renderHistory();
     if (name === "ledger") renderLedger();
+    if (name === "coverage") loadCoverage();
   }
   Array.prototype.forEach.call($("tm-tabs").children, function (b) {
     b.addEventListener("click", function () { selectPanel(b.getAttribute("data-panel")); });
@@ -933,11 +1017,11 @@
   function toggleLangMenu(ev) {
     ev.stopPropagation();
     var menu = $("lang-menu"); if (!menu) return;
-    if (!menu.hidden) { menu.hidden = true; return; }
+    if (!menu.hidden) { ooLangMenuKeys(menu, $("lang-switch"), false); menu.hidden = true; return; }
     var cur = _langCur();
     menu.innerHTML = TM_LANGS.map(function (l) {
       var on = l[0] === cur;
-      return '<div role="menuitem" tabindex="0" data-lang="' + l[0] + '"' +
+      return '<div role="menuitem" tabindex="0" data-lang="' + l[0] + '"' + (on ? ' aria-current="true"' : "") +
         ' style="display:flex;align-items:center;gap:9px;padding:7px 12px;border-radius:7px;cursor:pointer' + (on ? ";font-weight:700" : "") + '"' +
         ">" +
         '<span aria-hidden="true">' + l[1] + "</span><span>" + esc(l[2]) + "</span>" +
@@ -951,11 +1035,12 @@
     menu.style.left = rtl ? r.left + "px" : "";
     menu.style.right = rtl ? "" : (window.innerWidth - r.right) + "px";
     menu.hidden = false;
-    var closer = function (e) { if (!menu.contains(e.target)) { menu.hidden = true; document.removeEventListener("click", closer, true); } };
+    ooLangMenuKeys(menu, $("lang-switch"), true);
+    var closer = function (e) { if (menu.hidden || !(menu.contains(e.target) || $("lang-switch").contains(e.target))) { if (!menu.hidden) ooLangMenuKeys(menu, $("lang-switch"), false); menu.hidden = true; document.removeEventListener("click", closer, true); } };
     document.addEventListener("click", closer, true);
   }
   async function pickLang(code) {
-    var menu = $("lang-menu"); if (menu) menu.hidden = true;
+    var menu = $("lang-menu"); if (menu) { if (!menu.hidden) ooLangMenuKeys(menu, $("lang-switch"), false); menu.hidden = true; }
     try { if (window.OOI18N && OOI18N.setLang) await OOI18N.setLang(code); } catch (e) {}
     _paintLangButton();
   }
@@ -1052,6 +1137,7 @@
       var c = $("tm-conn"); if (c && !/err/.test(c.className)) c.textContent = t("Live");
     }
     if (_panel === "ledger") renderLedger();
+    paintCoverage();
     paintHealth();
   }
   // Same direction-aware flash + toast as the app (maintainer 2026-06-21: the

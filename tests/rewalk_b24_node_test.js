@@ -69,7 +69,9 @@ const NAMES = [
   "ooLabelHtml", "ooLabelText", "ooListJoin", "_tfn",
   "ooUndatedCounts", "ooUndatedText", "ooUndatedMethod",  // row 459: the trend's undated line
   // app-analysis
-  "commodityOverlaySvg", "_anPriceHtml", "_anLensSuffix", "commoditiesForTerm",
+  "commodityOverlaySvg", "_anPriceHtml", "_anLensSuffix", "_anSetSuffix", "_anTrendScopeText",
+  "_trendBucketMs", "_trendBucketIso", "ooPartCountedLine", "ooTrendPoints",  // app-insights (row 1475)
+  "commoditiesForTerm",
   "renderAnTrend", "_anCtlLabel", "drawAnTrend", "_anTrendUndated", "renderAnMindmap",
   "_anLinksHtml", "_anFurnitureHtml", "_anSentimentHtml", "_anSourcesHtml", "_anSourceCatalogHtml", "_anSourcesCutHtml",
   "_anRepaintOnLangChange", "_anFormCountsHtml", "_anFormCountsFailedHtml",
@@ -149,7 +151,7 @@ function reset(lang) {
 // children of its own from the innerHTML it is given).
 function trendHosts(extra) {
   H.el["an-trend"] = el(extra);
-  H.el["an-trend-chart"] = el();
+  H.el["an-trend-chart"] = el({ after: [], insertAdjacentHTML(_where, html) { this.after.push(html); } });
   H.el["an-trend-dual"] = el();
 }
 // A host whose checkboxes and folds are REBUILT, unticked and closed, from every innerHTML
@@ -243,6 +245,51 @@ GROUPS.n3 = async () => {
     assert.ok(host.innerHTML.includes(M.ooLabelHtml(esc(T(lang, "Mentions")), "26")),
       `[${lang}] the panel's total is not labelled as mentions`);
   }
+};
+
+// Row 1475: the chart asks for the analysed set (its search, filters and lens, not its order), for the term and for each
+// related word; the weeks counted in part are marked and named; the figures say what they were counted over.
+GROUPS.trendset = async () => {
+  for (const lang of ["en", "ar"]) {
+    reset(lang);
+    trendHosts();
+    H.respond = (u) => Promise.resolve(u.startsWith("/api/insights/trend")
+      ? { resolved: true, points: [{ date: "2026-W51", count: 9 }, { date: "2026-W52", count: 2 }], articles: 7,
+          part_counted: ["2026-W52"], scope: "set", set_size: 7 }
+      : { nodes: [{ id: "ice" }] });
+    M.state()._anTrend.key = null;
+    await M.renderAnTrend(new URLSearchParams("query=climate&start_date=2026-12-01&langs=fr&expand=false&sort_by=title&sort_dir=asc"));
+    const asked = H.api.filter((u) => u.startsWith("/api/insights/trend")).map((u) => new URLSearchParams(u.split("?")[1]));
+    assert.deepStrictEqual(asked.map((q) => q.get("term")), ["climate", "ice"]);
+    for (const q of asked) {
+      assert.deepStrictEqual([q.get("query"), q.get("start_date"), q.get("langs"), q.get("expand"), q.get("sort_by"), q.get("sort_dir")],
+        ["climate", "2026-12-01", "fr", "false", null, null], "the chart did not ask for the analysed set");
+    }
+    assert.deepStrictEqual(H.charts[0].list[0].points.map((p) => [p.t, p.part]), [["2026-W51", false], ["2026-W52", true]]);
+    const after = H.el["an-trend-chart"].after.join("");
+    assert.ok(after.includes("2026-12-21") && !after.includes("2026-12-14"), "the running week is not named: " + after);
+    assert.ok(after.includes(esc(ENGINE(lang === "en" ? {} : table(lang), () => lang)
+      .tf("Counted only in the articles analysed here ({n}).", { n: "7" }))), "the set is not named: " + after);
+    // another range over the same words is another chart
+    const before = H.api.length;
+    await M.renderAnTrend(new URLSearchParams("query=climate"));
+    assert.ok(H.api.length > before, "a chart of other dates was served from the last one");
+  }
+  reset("en");
+  assert.ok(/whole library/.test(M._anTrendScopeText({ scope: "library" })));
+  assert.strictEqual(M._anTrendScopeText({}), "");
+  // the coverage bars beside a price: a week key ("2026-W51") has its place on the axis
+  const bars = (vol) => (M.commodityOverlaySvg(PRICES, vol, "USD/kg").match(/fill="var\(--muted\)" fill-opacity="[^"]*"/g) || []).map((m) => m.slice(-5, -1));
+  assert.deepStrictEqual(bars([{ date: "2025-W02", count: 3 }, { date: "2025-W03", count: 1, part: true }]), ["0.30", "0.12"]);
+  // a set the server could not list for the term is not asked for again for each related word
+  trendHosts();
+  H.respond = (u) => Promise.resolve(u.startsWith("/api/insights/trend")
+    ? { resolved: true, points: [{ date: "2026-W51", count: 9 }], articles: 7, scope: "library" } : { nodes: [{ id: "ice" }] });
+  M.state()._anTrend.key = null; H.api = [];
+  await M.renderAnTrend(new URLSearchParams("query=climate&langs=fr&expand=false"));
+  assert.strictEqual(H.charts.pop().list.length, 1, "a related line counted over another set was drawn");
+  const last = new URLSearchParams(H.api.filter((u) => u.startsWith("/api/insights/trend")).pop().split("?")[1]);
+  assert.deepStrictEqual([last.get("term"), last.get("query"), last.get("langs"), last.get("expand")], ["ice", null, null, "false"]);
 };
 
 // U-6. Under rtl an svg inherits the page direction, and every text-anchor flips: the

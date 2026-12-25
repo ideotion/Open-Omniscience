@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-25,articles,"row 1572 failed narrowing of a set says so",shipped,PR #2808,src/static/app-analysis.js; tests/article_id_set_node_test.js,"A narrowing of a set that cannot be read keeps the whole set and says so."

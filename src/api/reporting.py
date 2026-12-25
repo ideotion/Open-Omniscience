@@ -418,6 +418,37 @@ def _keep_shown_kind(db, ids: list[int], kind: str) -> list[int]:
     return sorted(out)
 
 
+def _text(v: str | None) -> str | None:
+    v = (v or "").strip()
+    return v or None
+
+
+def filter_dates_and_text(f: ScopeFilters) -> dict:
+    """The filters ``/api/articles`` takes beside the advanced set, blank ones as None and the dates checked (400)."""
+    from src.api.main import _validate_date
+
+    _validate_date(_text(f.start_date), "start_date")
+    _validate_date(_text(f.end_date), "end_date")
+    return {"source": _text(f.source), "language": _text(f.language), "start_date": _text(f.start_date),
+            "end_date": _text(f.end_date)}
+
+
+def advanced_from_filters(f: ScopeFilters, *, exact: bool, near: int | None, include_quarantined: bool = False):
+    """The ``AdvancedSearch`` the list built from the same parameters (its own dependency, called with them)."""
+    from src.api.search_filters import advanced_search_params
+
+    if any(not re.fullmatch(r"-?[0-9]+", v.strip()) for v in (_text(f.sources) or "").split(",") if v.strip()):
+        # Search skips a source id that is no number; a file or a run would then hold more than its caller asked, unsaid
+        raise HTTPException(status_code=400, detail="sources must be article-source ids")
+    return advanced_search_params(
+        langs=_text(f.langs), lang_basis=_text(f.lang_basis) or "any", sources=_text(f.sources),
+        countries=_text(f.countries), regions=_text(f.regions), collected_from=_text(f.collected_from),
+        collected_to=_text(f.collected_to), words_min=f.words_min, words_max=f.words_max, sentiment=_text(f.sentiment),
+        mentions_from=_text(f.mentions_from), mentions_to=_text(f.mentions_to), include_quarantined=include_quarantined,
+        exact=bool(exact), near=near,
+    )
+
+
 def _scope_filters(req, db) -> tuple[list, dict | None]:
     """Row 1223 (R1091): ``(conditions, record)`` for the filters a search scope carries: the SQLAlchemy conditions,
     built by the very functions ``/api/articles`` builds them with (``_structured_filters`` for source, language and the
@@ -436,36 +467,19 @@ def _scope_filters(req, db) -> tuple[list, dict | None]:
                      "(quarantined), so this view cannot be exported as shown. Turn off \"Include quarantined items\" "
                      "and try again. Nothing was written.",
         })
-    from src.api.main import _structured_filters, _validate_date
-    from src.api.search_filters import advanced_search_params
+    from src.api.main import _structured_filters
 
-    def _s(v):
-        v = (v or "").strip()
-        return v or None
-
-    if any(not re.fullmatch(r"-?[0-9]+", v.strip()) for v in (_s(f.sources) or "").split(",") if v.strip()):
-        # Search skips a source id that is no number; a file would then hold more than its caller asked, unsaid
-        raise HTTPException(status_code=400, detail="sources must be article-source ids")
-    _validate_date(_s(f.start_date), "start_date")
-    _validate_date(_s(f.end_date), "end_date")
+    adv = advanced_from_filters(f, exact=req.exact, near=req.near)
+    plain = filter_dates_and_text(f)
     try:
-        conds = _structured_filters(db, source=_s(f.source), start_date=_s(f.start_date), end_date=_s(f.end_date),
-                                    language=_s(f.language), tags=None, provenance=_shown_kind(req))
+        conds = _structured_filters(db, **plain, tags=None, provenance=_shown_kind(req))
     except OverflowError as exc:   # "up to" 9999-12-31 has no next day to stop before
         raise HTTPException(status_code=400, detail="a filter date is out of range") from exc
-    adv = advanced_search_params(
-        langs=_s(f.langs), lang_basis=_s(f.lang_basis) or "any", sources=_s(f.sources), countries=_s(f.countries),
-        regions=_s(f.regions), collected_from=_s(f.collected_from), collected_to=_s(f.collected_to),
-        words_min=f.words_min, words_max=f.words_max, sentiment=_s(f.sentiment), mentions_from=_s(f.mentions_from),
-        mentions_to=_s(f.mentions_to), include_quarantined=False, exact=bool(req.exact), near=req.near,
-    )
     try:
         conds = list(conds) + list(adv.conditions(db))
     except OverflowError as exc:
         raise HTTPException(status_code=400, detail="a filter date is out of range") from exc
-    record = {k: v for k, v in (("source", _s(f.source)), ("language", _s(f.language)),
-                                 ("start_date", _s(f.start_date)), ("end_date", _s(f.end_date)),
-                                 ("provenance", _shown_kind(req))) if v}
+    record = {k: v for k, v in (*plain.items(), ("provenance", _shown_kind(req))) if v}
     # the advanced set as it was applied (its own normalised form); exact and NEAR are the reading's, recorded there
     record.update({k: v for k, v in adv.to_dict().items() if k not in ("exact", "near")})
     if not record.get("langs"):

@@ -88,6 +88,7 @@
     // passes article_ids, and the backend's _resolve_corpus prefers them over a
     // search. null = the normal omnibar/Advanced search path.
     let _anIds = null;
+    const _AN_IDS_MAX = 5000;  // how many ids a tab keeps and the list endpoint reads (main.py's _ID_SET_MAX)
     let _anCommodity = null;   // {symbol,name,unit} when seeded by a commodity click (Price subtab)
     let _anLastParams = null;  // last analysis params — for the lazily-rendered Trend subtab
     let _anSubtabs = null;     // ooSubtabs handle for the analysis window (to fall back off Price)
@@ -156,7 +157,9 @@
         // Persist only the lightweight SEEDS (never the rendered data).
         const slim = _anTabs.map(tb => ({
           id: tb.id, key: tb.key, label: tb.label, kind: tb.kind, query: tb.query || "",
-          ids: tb.kind === "ids" ? (tb.ids || []).slice(0, 5000) : null,
+          ids: tb.kind === "ids" ? (tb.ids || []).slice(0, _AN_IDS_MAX) : null,
+          idsOf: tb.idsOf || 0,   // how many the set named, when that is more than a tab keeps
+          idsKept: tb.idsKept || 0,   // how many of them the tab kept, once a filter has narrowed those
           commodity: tb.commodity || null, src: tb.src || "", lang: tb.lang || "",
           from: tb.from || "", to: tb.to || "",
           // The advanced search's filters (S05-01): the whole builder state, as the API
@@ -207,7 +210,7 @@
     }
     function _anApplySeed(tb) {
       const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
-      _anIds = (tb.kind === "ids" && Array.isArray(tb.ids)) ? tb.ids.slice(0, 5000) : null;
+      _anIds = (tb.kind === "ids" && Array.isArray(tb.ids)) ? tb.ids.slice(0, _AN_IDS_MAX) : null;
       _anCommodity = tb.commodity || null;
       // The lens belongs to the TAB: switching between two analyses must not carry one
       // reader's narrowing onto the other's corpus.
@@ -404,7 +407,8 @@
     // Open the analysis window over an EXACT article set (echo / convergence / a card's
     // precise selection). The corpus is exactly these ids, not a re-run search.
     function openAnalysisForIds(ids, label, prov, lens) {
-      _anSpawn({kind: "ids", ids: Array.isArray(ids) ? ids.slice(0, 5000) : [], label: label || "",
+      const all = Array.isArray(ids) ? ids : [];
+      _anSpawn({kind: "ids", ids: all.slice(0, _AN_IDS_MAX), idsOf: all.length, idsKept: 0, label: label || "",
                 query: "", prov: prov || null, lens: lens || null});
     }
     // Open the analysis window seeded with a query (omnibar Enter, keyword/card click).
@@ -555,8 +559,8 @@
       const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
       const { kw, www, src, sent } = o;
       const topKw = kw && kw.terms && kw.terms.length ? kw.terms[0] : null;
-      const topPlace = www && www.where && www.where.length ? www.where[0] : null;
-      const topWho = www && www.who && www.who.length ? www.who[0] : null;
+      const topPlace = ((www && www.where && www.where.places) || [])[0];   // as _anWwwHtml reads them (row 1486, A13a-19)
+      const topWho = ((www && www.who && www.who.entities) || [])[0];
       const topSrc = src && src.sources && src.sources.length ? src.sources[0] : null;
       const tone = sent && (sent.summary || sent.mean != null) ? sent : null;
       const tile = (lens, headline, sub) =>
@@ -566,7 +570,8 @@
         + `<div class="an-ov-go muted">${esc(t("Open"))} →</div></button>`;
       const tiles = [];
       tiles.push(tile("keywords", t("Keywords"), topKw ? `${topKw.term} · ${kw.terms.length}+ ${t("Keywords").toLowerCase()}` : t("No keywords yet")));
-      tiles.push(tile("www", t("When/Where/Who"), [topPlace ? topPlace.name : null, topWho ? (topWho.name || topWho.term) : null].filter(Boolean).join(" · ") || t("Nothing extracted yet")));
+      tiles.push(tile("www", t("When/Where/Who"), [topPlace ? (topPlace.place_name || topPlace.name) : null,
+        topWho ? ((topWho.translation_tier === "verified" && topWho.translation) || topWho.name) : null].filter(Boolean).join(" · ") || t("Nothing extracted yet")));
       tiles.push(tile("sources", t("Sources"), topSrc ? `${topSrc.name || topSrc.domain}` : t("No sources yet")));
       tiles.push(tile("sentiment", t("Sentiment"), tone ? (tone.summary || "") : t("English-only (VADER) — see the tab")));
       tiles.push(tile("trend", t("Trend"), t("How coverage moved over time")));
@@ -613,14 +618,15 @@
         // volume over time). Either may be absent — degrade loudly, never fake.
         const [pd, td] = await Promise.all([
           api(`/api/commodities/${encodeURIComponent(c.symbol)}/prices`).catch(() => null),
-          api(kwP(`/api/insights/trend?bucket=week&term=${encodeURIComponent(term)}`)).catch((e) => { if (e && e.notRead) throw e; return null; })  /* row 546: not read is passed on */,
+          api(kwP(`/api/insights/trend?bucket=week&term=${encodeURIComponent(term)}${_anSetSuffix(_anLastParams)}`)).catch((e) => { if (e && e.notRead) throw e; return null; })  /* row 546: not read is passed on */,
         ]);
         if (stale()) return;
         const prices = (pd && pd.prices) || [];
-        const vol = (td && td.resolved) ? (td.points || []) : [];
+        const vol = (td && td.resolved) ? ooTrendPoints(td).map((p) => ({ date: p.t, count: p.v, part: p.part })) : [];
+        const scope = td ? { scope: td.scope, set_size: td.set_size } : null;
         const unit = c.unit || (prices[0] ? `${prices[0].currency}/${prices[0].unit}` : "");
         _anPriceLast = {symbol: c.symbol, name: c.name || c.symbol, prices, vol, unit,
-                        total: td ? td.total : null};
+                        total: td ? td.total : null, scope, part: (td && td.part_counted) || []};
         _anPriceHtml(el, _anPriceLast);
       } catch (e) {
         if (stale()) return; _anPriceLast = null;
@@ -640,6 +646,7 @@
       // the same figure the Trend tab mislabelled (the 2026-09-27 re-walk, N-3).
       const note = d.vol.length
         ? `<div class="hint muted" style="font-size:11px;margin-top:4px">${ooLabelHtml(esc(t("Mentions")), esc(fmtNum(d.total, 0)))} · ${d.vol.length}×</div>`
+          + `<div class="hint an-trend-scope">${esc(_anTrendScopeText(d.scope))}</div>` + ooPartCountedLine(d.part)
         : `<div class="muted" style="font-size:12px;margin:6px 0">${esc(t("No corpus coverage to overlay yet."))}</div>`;
       el.innerHTML = head + commodityOverlaySvg(d.prices, d.vol, d.unit) + note;
     }
@@ -660,7 +667,7 @@
       const t9 = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
       const P = (prices || []).map(p => ({t: Date.parse(p.observed_on), v: +p.price}))
         .filter(p => isFinite(p.t) && isFinite(p.v)).sort((a, b) => a.t - b.t);
-      const V = (vol || []).map(p => ({t: Date.parse(p.date), v: +p.count}))
+      const V = (vol || []).map(p => ({t: _trendBucketMs(p.date), v: +p.count, part: !!p.part}))  /* row 1475: a week key ("2026-W52") is no date to Date.parse */
         .filter(p => isFinite(p.t) && isFinite(p.v)).sort((a, b) => a.t - b.t);
       if (!P.length && !V.length) return `<div class="muted">${esc(t9("no data points yet"))}</div>`;
       const W = 660, H = 230, padL = 54, padR = 50, padT = 16, padB = 28;
@@ -680,7 +687,7 @@
       const bw = Math.max(2, Math.min(slot * 0.6, 16));
       const bars = V.map(p => {
         const cx = X(p.t), by = Yv(p.v), x0 = Math.max(padL, cx - bw / 2);
-        return `<rect x="${x0.toFixed(1)}" y="${by.toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.max(0, baseY - by).toFixed(1)}" fill="var(--muted)" fill-opacity="0.30"></rect>`;
+        return `<rect x="${x0.toFixed(1)}" y="${by.toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.max(0, baseY - by).toFixed(1)}" fill="var(--muted)" fill-opacity="${p.part ? "0.12" : "0.30"}"></rect>`;
       }).join("");
       // Price series (LEFT axis). RC08.6 / register L5 (2026-09-15) brings this
       // renderer under the SAME sparse rule the rest of the app already uses:
@@ -781,23 +788,38 @@
       const qs = out.toString();
       return qs ? "&" + qs : "";
     }
+    // Row 1475: the analysed set itself, for the trend endpoint: the search, its filters and its lens (or the exact ids),
+    // so the chart counts the articles the other tabs describe and the dates the reader chose. An order chooses nothing.
+    function _anSetSuffix(p) {
+      const out = new URLSearchParams(p || "");
+      ["sort_by", "sort_dir"].forEach((k) => out.delete(k));
+      const qs = out.toString();
+      return qs ? "&" + qs : "";
+    }
+    // What the figures were counted over, said beside the chart: the set, or the whole library when the set was too large.
+    function _anTrendScopeText(d) {
+      const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
+      const tf = (window.OOI18N && OOI18N.tf) ? OOI18N.tf : ((s2, v) => s2.replace(/\{(\w+)\}/g, (_m, k) => v[k]));
+      if (d && d.scope === "library") return t("This analysis could not be charted on its own articles (too many, or too slow to list): the chart counts the whole library, over all dates.");
+      return d && d.scope === "set" ? tf("Counted only in the articles analysed here ({n}).", {n: fmtNum(d.set_size, 0)}) : "";
+    }
     async function renderAnTrend(p, now) {
       const kwP = (p) => (now ? ooReadNowPath(p) : p);  // row 546: the not-read button's one read
       const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
       const host = $("an-trend"); if (!host) return;
       const term = (p && p.get && p.get("query")) || anQuery() || "";
-      const lens = _anLensSuffix(p);
-      // Cached on the term AND THE LENS. Keyed on the term alone, a reader who narrowed
+      const lens = _anLensSuffix(p), set = _anSetSuffix(p);
+      // Cached on the term AND THE SET (its lens included). Keyed on the term alone, a reader who narrowed
       // to the words they typed would be handed the widened chart straight from the
       // cache -- which reads as the toggle being broken rather than as a stale cache.
-      const key = term + "\u0000" + lens;
+      const key = term + "\u0000" + set;
       if (_anTrend.key === key && _anTrend.counts.length) { drawAnTrend(); return; }
       if (!term) { ooLiveHtml(host, () => `<div class="muted">${esc(t("Open the analysis from a keyword or a search to see its combined trend."))}</div>`); return; }
       ooLiveHtml(host, () => `<div class="muted">${esc(t("Loading…"))}</div>`);   // row 361: follows a language switch until the result is drawn over it
       _anTrend.key = key; _anTrend.term = term; _anTrend.counts = []; _anTrend.suggested = []; _anTrend.picked = {}; _anTrend.mode = "counts"; _anTrend.autoIndexed = false;
       try {
         const [main, assoc] = await Promise.all([
-          api(kwP("/api/insights/trend?bucket=week&term=" + encodeURIComponent(term) + lens)).catch((e) => { if (e && e.notRead) throw e; return null; }),
+          api(kwP("/api/insights/trend?bucket=week&term=" + encodeURIComponent(term) + set)).catch((e) => { if (e && e.notRead) throw e; return null; }),
           api(kwP("/api/insights/associations?term=" + encodeURIComponent(term) + "&limit=8" + lens)).catch((e) => { if (e && e.notRead) throw e; return null; }),
         ]);
         if (_anTrend.key !== key) return;   // row 394: a newer term or lens owns the chart
@@ -812,17 +834,20 @@
         // t() text here it froze in the fetch language, so after a live switch the legend,
         // the hover and the data table still said "mentions" under a Chinese caption.
         if (main && main.resolved && (main.points || []).length)
-          series.push({ label: term, labelIsData: true, unitKey: "mentions", color: "var(--accent)", undated: main.undated, points: main.points.map(pt => ({ t: pt.date, v: pt.count })) });
+          series.push({ label: term, labelIsData: true, unitKey: "mentions", color: "var(--accent)", undated: main.undated, part: main.part_counted, points: ooTrendPoints(main) });
         // Related keywords are corpora too: overlay each one's own coverage series.
         const rel = ((assoc && assoc.nodes) || []).map(n => n.label || n.id)
           .filter(x => x && x.toLowerCase() !== term.toLowerCase()).slice(0, 4);
         const palette = ["var(--ok)", "var(--warn)", "#6ea8fe", "#c084fc"];
+        // A set that could not be listed for the term is not asked for again: every line then counts the library.
+        const relSet = main && main.scope === "library" ? lens : set;
         const relTrends = await Promise.all(rel.map(rt =>
-          api(kwP("/api/insights/trend?bucket=week&term=" + encodeURIComponent(rt) + lens)).catch((e) => { if (e && e.notRead) throw e; return null; })));
+          api(kwP("/api/insights/trend?bucket=week&term=" + encodeURIComponent(rt) + relSet)).catch((e) => { if (e && e.notRead) throw e; return null; })));
         if (_anTrend.key !== key) return;
         relTrends.forEach((rd, i) => {
-          if (rd && rd.resolved && (rd.points || []).length)
-            series.push({ label: rel[i], labelIsData: true, unitKey: "mentions", color: palette[i % palette.length], undated: rd.undated, points: rd.points.map(pt => ({ t: pt.date, v: pt.count })) });
+          // A line counted over something else than the term's own (its set could not be listed this time) is not drawn.
+          if (rd && rd.resolved && (rd.points || []).length && main && rd.scope === (main.scope === "library" ? undefined : main.scope))
+            series.push({ label: rel[i], labelIsData: true, unitKey: "mentions", color: palette[i % palette.length], undated: rd.undated, part: rd.part_counted, points: ooTrendPoints(rd) });
         });
         _anTrend.counts = series;
         // Q502/Q417: the per-language halves the aggregate already publishes. Captured
@@ -830,6 +855,7 @@
         // SAME resolution as the line above them, and a second call under a different
         // lens is how two views of one term come to disagree.
         _anTrend.byLang = (main && main.by_language) || null;
+        _anTrend.scope = main ? { scope: main.scope, set_size: main.set_size } : null;
         _anTrend.concept = (main && main.concept) || null;
         _anTrend.articles = (main && main.articles != null) ? main.articles : null;
         _anTrend.suggested = commoditiesForTerm(term, rel);
@@ -856,7 +882,10 @@
         const text = ooUndatedText(s.undated);
         return text ? `<div class="hint undated-line" title="${esc(ooUndatedMethod(s.undated))}">${esc(s.label)}: ${esc(text)}</div>` : "";
       }).join("");
-      if (lines) chart.insertAdjacentHTML("afterend", lines);
+      const scope = _anTrendScopeText(_anTrend.scope);
+      const above = (scope ? `<div class="hint an-trend-scope">${esc(scope)}</div>` : "")
+        + ooPartCountedLine((counts || []).flatMap((s) => s.part || []));
+      if (above + lines) chart.insertAdjacentHTML("afterend", above + lines);
     }
     function anTrendSetMode(m) { _anTrend.mode = m; _anTrend.autoIndexed = false; drawAnTrend(); }
     async function anTrendPick(sym) {
@@ -945,6 +974,9 @@
       const caveat = indexed
         ? t("Indexed to 100 at the window start — relative movement, not absolute levels. Hover shows the real value.")
         : t("Mention counts on a shared time axis.");
+      // Row 1475: such a line does not start at 100 (ooChart's _indexBase), which the caption above would otherwise say.
+      const baseNote = indexed && (counts || []).some((s) => (s.points || []).length && s.points[0].part && s.points.some((p) => p.v && !p.part))
+        ? `<p class="hint muted" style="margin:4px 0 0">${esc(t("A partly counted first week is not taken as 100: the first whole week is."))}</p>` : "";
       if (_anTrend.mode === "bylang" && byLangOffered) return _drawAnTrendByLang(host, modeRow, langKeys);
       const hasPrices = (sym) => ((_anTrend.picked[sym] || {}).prices || []).length > 0;
       const priced = picks.filter(hasPrices);
@@ -953,7 +985,7 @@
       const autoNote = (_anTrend.autoIndexed && indexed && priced.length)
         ? `<p class="hint muted" style="margin:4px 0 0">${esc(t("Switched to Indexed so the commodity price can share the axis with the counts. Choose Counts to go back."))}</p>` : "";
       host.innerHTML = modeRow + suggRow + `<div id="an-trend-chart"></div>` + noNotes
-        + `<p class="card-caveat" style="margin-top:6px">${esc(caveat)}</p>` + autoNote
+        + `<p class="card-caveat" style="margin-top:6px">${esc(caveat)}</p>` + baseNote + autoNote
         + (_anTrend.mode === "counts" && priced.length ? `<p class="hint muted" style="margin:4px 0 0">${esc(t("Switch to Indexed to overlay commodity prices honestly (different units)."))}</p>` : "")
         + `<div id="an-trend-dual" style="margin-top:10px"></div>`;
       ooChart($("an-trend-chart"), list, { height: 240, indexed: indexed, zeroBase: !indexed });
@@ -965,7 +997,7 @@
       // none claims a comparison it cannot draw (its "no data points yet" is the note above).
       if (priced.length && counts.length) {
         const c = _anTrend.picked[priced[0]];
-        const cov = (counts[0].points || []).map(p => ({ date: p.t, count: p.v }));
+        const cov = (counts[0].points || []).map(p => ({ date: p.t, count: p.v, part: p.part }));
         dual.innerHTML = `<div class="hint"><b>${esc(t("Dual-axis"))}</b> — ${esc(priced[0])} · ${esc(t("Price × coverage"))} `
           + `<span class="muted">${esc(t("each on its own real-unit scale"))}</span></div>` + commodityOverlaySvg(c.prices, cov, c.unit);
       } else dual.innerHTML = "";
@@ -1109,16 +1141,15 @@
           const voice = c.single_source
             ? _tfn("{n} near-identical copies from one source = one voice", { n: c.size })
             : _tfn("{n} near-identical copies across {m} sources = effectively one voice", { n: c.size, m: c.distinct_sources });
-          const ex = (c.members || []).slice(0, 6).map((m) =>
+          const ex = (c.members || []).map((m) =>
             `<li><a href="/api/articles/${m.id}/view" target="_blank" rel="noopener">${esc(m.title || t("(untitled)"))}</a>`
             + ` <span class="muted">· ${esc(m.source || "")}</span></li>`).join("");
-          const more = c.size > 6 ? `<li class="muted">${ooLtrIsolate("+" + (c.size - 6))} ${esc(t("more"))}</li>` : "";
           return `<div class="card" style="padding:10px;margin-top:8px">`
             + `<div class="row" style="justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">`
             + `<span style="display:flex;align-items:center;gap:6px"><input type="checkbox" class="an-rel-pick" data-kind="c" data-idx="${i}" data-on-change="anRelUpdateSel()" aria-label="${esc(t("Select for branching"))}"><b>${esc(voice)}</b></span>`
             + `<button class="secondary tiny" data-on-click="branchFromRelated(${i})" title="${esc(t("Open these articles as a new analysis corpus"))}">${esc(t("Branch into a new corpus →"))}</button></div>`
             + `<details style="margin-top:6px"><summary class="muted" style="cursor:pointer">${esc(t("Show all"))}</summary>`
-            + `<ul style="margin:6px 0 0">${ex}${more}</ul></details></div>`;
+            + `<ul style="margin:6px 0 0">${ex}</ul></details></div>`;
         }).join("") + `<p class="card-caveat" style="margin-top:8px">${esc((cd && cd.caveat) ? t(cd.caveat) : "")}</p>`;
       }
       // --- Shared origins: articles citing the SAME outbound page (one origin,
@@ -1710,11 +1741,20 @@
       return [["", t("All")], ["wikipedia", "Wikipedia"], ["web", t("Web articles")],
         ["newsletter", t("Newsletters")], ["statistics", t("Statistics")], ["cited", t("Cited sources")]];
     }
-    // Row 1335: what the window's export buttons send: its scope and the "Show" choice, so a file holds the articles
-    // the list shows. Not in anParams(): the choice is the list's, and the other subtabs keep the whole analysis.
+    // The order the list is in, read from the controls rather than from captured params: those were taken when the corpus
+    // loaded, so they would order by whatever was chosen THEN and ignore the header just clicked.
+    function _anListSort(q) {
+      const by = $("an-adv-sort") && $("an-adv-sort").value;
+      if (by) { q.set("sort_by", by); q.set("sort_dir", ($("an-adv-dir") && $("an-adv-dir").value) || "desc"); }
+      else { q.delete("sort_by"); q.delete("sort_dir"); }
+      if (_anKwSort) { q.set("sort_by", "keyword_count"); q.set("sort_dir", "desc"); }
+    }
+    // Row 1335: what the window's export buttons send: its scope, the "Show" choice and (row 1465) the list's order, so a
+    // file holds the articles the list shows, as it shows them. Not in anParams(): the choice is the list's, and the other subtabs keep the whole analysis.
     function anExportParams() {
       const p = anParams();
       if (_anProvenance) p.set("provenance", _anProvenance);
+      _anListSort(p);
       return p;
     }
     // The choice named beside the export buttons, which every subtab shows, so no file is narrowed unseen.
@@ -1856,15 +1896,13 @@
     }
     // The drill -- ids ∩ facet -> the narrowed set, in corpus order (never a clear).
     async function _anFacetDrillIds(ids, facet, value) {
-      if (!ids.length) return ids;
-      const p = new URLSearchParams();
-      p.set("article_ids", ids.join(","));
-      p.set("facet", facet);
-      p.set("value", value);
-      try {
-        const d = await api("/api/insights/corpus-facet-articles?" + p.toString());
-        return d.article_ids || [];
-      } catch (e) { return ids; }   // a failed drill never silently empties the corpus
+      const out = [];
+      // The drill reads the first 900 ids it is given (_SQLITE_SAFE_IN_CAP), so a longer set goes in parts, all of them read.
+      for (let i = 0; i < ids.length; i += 900) {
+        const p = new URLSearchParams({article_ids: ids.slice(i, i + 900).join(","), facet, value});
+        out.push(...((await api("/api/insights/corpus-facet-articles?" + p.toString())).article_ids || []));
+      }
+      return out;
     }
     // Commit the staged facet selection. For an id-seeded corpus (a card's exact
     // article set) this INTERSECTS via the drill grammar -- ids ∩ source ∩ language --
@@ -1880,13 +1918,24 @@
       // Each field is only touched when its own facet was actually selected -- never
       // blank the other dimension's pre-existing Advanced value.
       if (_anIds && _anIds.length) {
-        let ids = _anIds.slice();
-        if (selSrc) ids = await _anFacetDrillIds(ids, "source", selSrc);
-        if (selLang) ids = await _anFacetDrillIds(ids, "language", selLang);
-        _anIds = ids;
-        const tb = _anTabs.find(x => x.id === _anActiveId);
-        if (tb) { tb.ids = ids.slice(); tb.kind = "ids"; _anRenderStrip(); _anSaveTabs(); }
+        const was = _anIds, tb = _anTabs.find(x => x.id === _anActiveId);
+        let ids = was.slice(), failed = null;
+        try {
+          if (selSrc) ids = await _anFacetDrillIds(ids, "source", selSrc);
+          if (selLang) ids = await _anFacetDrillIds(ids, "language", selLang);
+        } catch (e) { failed = e; }
+        // Another tab, or another set in this one, came up while the parts were read: this answer is not about it.
+        if (_anIds !== was || (tb && tb.id !== _anActiveId)) return;
         const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
+        // Row 1572: a read that failed narrows nothing (one filter of two would be half an answer), and says so.
+        if (failed) { toast(t("Could not apply that:") + " " + (failed.message || failed), "err"); return; }
+        if (!ids.length) { toast(t("No matches."), "err"); return; }   // the set stays: an empty one would be read as the whole library
+        _anIds = ids;
+        if (tb) {
+          // A narrowed set was still taken from the part the tab kept: the line about the cut keeps that part's size.
+          if (tb.idsOf) tb.idsKept = tb.idsKept || (tb.ids || []).length;
+          tb.ids = ids.slice(); tb.kind = "ids"; _anRenderStrip(); _anSaveTabs();
+        }
         const fs = _anFilterSummary();
         // Row 361: the note follows a language switch (ooLiveHtml); the filter values are data.
         ooLiveHtml($("an-adv-note"), () => fs.length
@@ -2069,7 +2118,7 @@
       const tb = _anTabs.find((x) => x.id === _anActiveId);
       if (!tb) return;
       const ids = (s) => String(s || "").split(",").map(Number)
-        .filter((n) => Number.isFinite(n) && n > 0).slice(0, 5000).join(",");
+        .filter((n) => Number.isFinite(n) && n > 0).slice(0, _AN_IDS_MAX).join(",");
       // S05-01 (Q616): a search's filters are part of its name, so the URL spells the
       // whole search -- the query AND every filter -- and a reload or a shared link opens
       // that search, not the bare query.
@@ -2477,13 +2526,7 @@
         q.set("limit", String(_AN_ART_PAGE));
         q.set("offset", String(_anArtPage * _AN_ART_PAGE));
         if (_anProvenance) q.set("provenance", _anProvenance);
-        // Read the sort from the controls rather than from the captured params: `p` was
-        // snapshotted when the corpus loaded, so a params-only read would order by
-        // whatever was chosen THEN and silently ignore the header just clicked.
-        const _sb = $("an-adv-sort") && $("an-adv-sort").value;
-        if (_sb) { q.set("sort_by", _sb); q.set("sort_dir", ($("an-adv-dir") && $("an-adv-dir").value) || "desc"); }
-        else { q.delete("sort_by"); q.delete("sort_dir"); }
-        if (_anKwSort) { q.set("sort_by", "keyword_count"); q.set("sort_dir", "desc"); }
+        _anListSort(q);
         const d = await api("/api/articles?" + q.toString());
         if (run != null && run !== _anRunSeq) return;   // superseded by a newer loadAnalysis
         _anKwForCount = d.keyword_for_count || "";
@@ -2542,6 +2585,13 @@
       const seg = d && d.segments;
       if (!n || !seg || typeof seg.total !== "number") return "";
       return tf("{n} of {m} corpus files could not be searched.", {n: fmtNum(n, 0), m: fmtNum(seg.total + 1, 0)});
+    }
+    // Row 1465: a chosen set longer than a tab keeps is cut, and the count line says so.
+    function _anIdsCutText(tf) {
+      const tb = _anTabs.find((x) => x.id === _anActiveId);
+      const kept = tb ? tb.idsKept || (tb.ids || []).length : 0;
+      if (!tb || tb.kind !== "ids" || !(tb.idsOf > kept)) return "";
+      return tf("Showing the first {shown} of {total}.", {shown: fmtNum(kept, 0), total: fmtNum(tb.idsOf, 0)});
     }
     // Row 1055 (audit D4-4): a date range cannot hold an article with no publication date; how many matched everything else
     // is said on the count line (`undated_left_out` = {count, exact[, reason]}), never left silent. Empty without a range.
@@ -2657,7 +2707,7 @@
         // R864 (1), row 508: past the candidate cap this is a lower bound, said as one (never a plain count).
         + `<div class="hint" id="an-art-total">${d.total_exact === false
             ? `<b>${esc(TFW("At least {n} articles", {n: fmtNum(total, 0)}))}</b>`
-            : `<b>${fmtNum(total, 0)}</b> ${esc(t("Articles"))}`}${_segUnreadText(d, TFW) ? ` <span class="card-caveat" id="an-art-unread">· ${esc(_segUnreadText(d, TFW))}</span>` : ""} <span class="muted">· ${esc(t("Open an article to read it, see its original source, and summarize or translate it."))}</span></div>`
+            : `<b>${fmtNum(total, 0)}</b> ${esc(t("Articles"))}`}${_segUnreadText(d, TFW) ? ` <span class="card-caveat" id="an-art-unread">· ${esc(_segUnreadText(d, TFW))}</span>` : ""}${_anIdsCutText(TFW) ? ` <span class="card-caveat" id="an-art-ids-cut">· ${esc(_anIdsCutText(TFW))}</span>` : ""} <span class="muted">· ${esc(t("Open an article to read it, see its original source, and summarize or translate it."))}</span></div>`
         + _anSegmentsNote(d.segments, t, TFW, d.ordering)
         // Q618: the ORDER the list is in, stated on the list itself -- a ranked list is
         // not a sample of the corpus, and the reader should not have to infer which it is.
@@ -3817,6 +3867,20 @@
       return _LANG_EN[_uiLangCode()] || "English";
     }
     function _bulkParams(ctx) { return ctx === "an" ? anParams() : searchParams(); }
+    // Row 1364: what a local-model run is asked to cover, null when nothing chooses articles. A listed set goes as its ids. A
+    // search goes with how it was read and EVERY filter beside it, in the form the exports send (_reportReading,
+    // _reportFilters), so a run takes the articles the search lists; it used to send one source, one language and the dates.
+    function _bulkSelection(ctx) {
+      const p = _bulkParams(ctx);
+      const ids = (p.get("article_ids") || "").split(",").map(Number).filter((n) => n);
+      if (ids.length) return { article_ids: ids };
+      const query = (p.get("query") || "").trim(), filters = _reportFilters(p);
+      // Three choose no article by themselves: which language fact is read, showing set-aside items too, "at least 0 words".
+      const chooses = Object.entries(filters || {}).some(([k, v]) =>
+        k !== "lang_basis" && k !== "include_quarantined" && !(k === "words_min" && v === 0));
+      if (!query && !chooses) return null;
+      return Object.assign(query ? { query } : {}, { scope: Object.assign(_reportReading(p), filters ? { filters } : {}) });
+    }
     // --- Bulk summarize / translate QUEUE (maintainer 2026-06-21) -------------- //
     // Several batch runs can be QUEUED: start a long translation, keep searching, and
     // queue more from new results — they run ONE AT A TIME (a single local CPU model
@@ -3850,10 +3914,7 @@
       const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
       const mount = $(ctx === "an" ? "bulk-llm-an" : "bulk-llm-search");
       if (!mount) return;
-      const p = _bulkParams(ctx);
-      const hasSel = p.get("article_ids") || p.get("query") || p.get("source")
-        || p.get("language") || p.get("start_date") || p.get("end_date");
-      if (!hasSel) { toast(t("Run a search first."), "err"); return; }
+      if (!_bulkSelection(ctx)) { toast(t("Run a search first."), "err"); return; }
       mount.style.display = "";
       // Row 361: drawn through ooLiveHtml, so a language switch redraws the panel from this render;
       // the reader's own entries (the target language, the skip box) are read back from the panel
@@ -3907,20 +3968,10 @@
     // Add a bulk run to the SERVER's queue (snapshot the current selection).
     async function bulkLlmRun(op, ctx) {
       const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
-      const p = _bulkParams(ctx);
       const skipEl = $("bulk-skip-" + ctx);
-      const body = { op, skip_existing: !!(skipEl && skipEl.checked) };
-      const ids = p.get("article_ids");
-      if (ids) { body.article_ids = ids.split(",").map(Number).filter((n) => n); }
-      else {
-        if (p.get("query")) body.query = p.get("query");
-        if (p.get("source")) body.source = p.get("source");
-        if (p.get("language")) body.language = p.get("language");
-        if (p.get("start_date")) body.start_date = p.get("start_date");
-        if (p.get("end_date")) body.end_date = p.get("end_date");
-      }
-      const hasSel = body.article_ids || body.query || body.source || body.language || body.start_date || body.end_date;
-      if (!hasSel) { toast(t("Run a search first."), "err"); return; }
+      const sel = _bulkSelection(ctx);
+      const body = Object.assign({ op, skip_existing: !!(skipEl && skipEl.checked) }, sel || {});
+      if (!sel) { toast(t("Run a search first."), "err"); return; }
       // `ui_lang` goes on BOTH ops now (ruling 14, 2026-07-31): it no longer only
       // pins the OUTPUT language of a summary, it also selects which language the
       // built-in prompt BODY is written in — which a translation run needs too.
@@ -3990,6 +4041,10 @@
       const text = _ooCutText(cut);
       return text ? `<div class="note" style="flex-basis:100%">${esc(text)}</div>` : "";
     }
+    // Row 1571: a run over a named set leaves out the articles set aside, as its list does, and says how many.
+    function _runLeftOutHtml(n) {
+      return Number(n) > 0 ? `<div class="hint muted" style="flex-basis:100%">${esc(_ooCutTf()("{n} held back as quarantined", {n: fmtNum(Number(n), 0)}))}</div>` : "";
+    }
     function _bulkCutText(ctx) {
       const c = ctx === "an" ? _anCut : ctx === "search" ? _searchCut : null;
       if (!c || typeof c.cap !== "number") return "";
@@ -4016,7 +4071,7 @@
       const cancel = (job.state === "queued" || job.state === "paused" || (job.state === "running" && !job.stopping))
         ? `<button class="ghost tiny" data-on-click="bulkJobCancel(${Number(job.id)})" style="margin-inline-start:auto">${esc(t("Cancel"))}</button>` : "";
       return `<div class="row" style="gap:8px;align-items:center;padding:4px 0;border-bottom:1px solid var(--line);flex-wrap:wrap">
-        <span style="font-weight:600">${esc(_bulkSelLabel(job.op, job.body || {}))}</span> ${state} ${cancel}${_ooCutHtml(job.cut)}</div>`;
+        <span style="font-weight:600">${esc(_bulkSelLabel(job.op, job.body || {}))}</span> ${state} ${cancel}${_ooCutHtml(job.cut)}${_runLeftOutHtml(job.left_out_set_aside)}</div>`;
     }
     function _bulkRenderQueue() {
       const conts = document.querySelectorAll(".bulk-queue");
@@ -4049,10 +4104,7 @@
       ctx = ctx || "an";
       const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
       const mount = $(ctx === "an" ? "bulk-llm-an" : "bulk-llm-search"); if (!mount) return;
-      const p = _bulkParams(ctx);
-      const hasSel = p.get("article_ids") || p.get("query") || p.get("source")
-        || p.get("language") || p.get("start_date") || p.get("end_date");
-      if (!hasSel) { toast(t("Run a search first."), "err"); return; }
+      if (!_bulkSelection(ctx)) { toast(t("Run a search first."), "err"); return; }
       let prompts = [];
       try { const d = await api("/api/ai/prompts"); prompts = (d && d.prompts) || []; }
       catch (e) { toast(t("Could not load your extractors."), "err"); return; }
@@ -4123,18 +4175,10 @@
       const pick = $("ai-run-pick-" + ctx), startBtn = $("ai-run-start-" + ctx);
       const id = pick && pick.value;
       if (!id) return;
-      const p = _bulkParams(ctx);
       const skipEl = $("ai-run-skip-" + ctx);
-      const body = { skip_existing: !!(skipEl && skipEl.checked) };
-      const ids = p.get("article_ids");
-      if (ids) { body.article_ids = ids.split(",").map(Number).filter((n) => n); }
-      else {
-        if (p.get("query")) body.query = p.get("query");
-        if (p.get("source")) body.source = p.get("source");
-        if (p.get("language")) body.language = p.get("language");
-        if (p.get("start_date")) body.start_date = p.get("start_date");
-        if (p.get("end_date")) body.end_date = p.get("end_date");
-      }
+      const sel = _bulkSelection(ctx);
+      if (!sel) { toast(t("Run a search first."), "err"); return; }   // the search was cleared since the panel opened
+      const body = Object.assign({ skip_existing: !!(skipEl && skipEl.checked) }, sel);
       // One run per panel: a Cancel ends a run only once the server has finished the article in flight, and a reopened
       // panel's fresh Start must not launch a second model run beside it.
       if (_aiRuns[ctx]) { const busy = _aiRuns[ctx].stopping; _aiProgSet(ctx, () => esc(t(busy ? "Stopping…" : "Running"))); return; }
@@ -4177,11 +4221,12 @@
               total = o.total;
               const n = total;
               run.cut = o.cut || null;  // rows 1141: the run took a search's best matches only
-              _aiProgSet(ctx, () => esc(t("Processing") + " 0/" + n + "…") + _ooCutHtml(run.cut));
+              run.aside = o.left_out_set_aside;
+              _aiProgSet(ctx, () => esc(t("Processing") + " 0/" + n + "…") + _ooCutHtml(run.cut) + _runLeftOutHtml(run.aside));
             } else if (o.event === "item") {
               done++;
               const d = done, n = total;
-              _aiProgSet(ctx, () => esc(t("Processing") + " " + d + "/" + n + "…") + _ooCutHtml(run.cut));
+              _aiProgSet(ctx, () => esc(t("Processing") + " " + d + "/" + n + "…") + _ooCutHtml(run.cut) + _runLeftOutHtml(run.aside));
             } else if (o.event === "done") {
               if (o.aborted && run.stopping && o.reason === _STOPPED_REASON) {
                 _aiProgSet(ctx, () => esc(t("Cancelled.")));
@@ -4193,7 +4238,7 @@
                     + `${o.skipped || 0} ${t("skipped")} · ${o.failed || 0} ${t("failed")}`;
                   return `<b>${esc(t("Done."))}</b> ${esc(tally)} `
                     + `<span class="muted">${esc(t("Open an article to see its AI-derived metadata."))}</span>`
-                    + _ooCutHtml(o.cut || run.cut);
+                    + _ooCutHtml(o.cut || run.cut) + _runLeftOutHtml(run.aside);
                 });
               }
             }
