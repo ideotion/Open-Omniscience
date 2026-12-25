@@ -610,6 +610,7 @@
   "An evidence bundle or a methods appendix never holds items set aside as not articles (quarantined), so this view cannot be exported as shown. Turn off \"Include quarantined items\" and try again. Nothing was written.": "証拠バンドルや方法の付録には、記事ではないとして保留された項目（隔離）は決して含まれないため、この画面は表示されているとおりにはエクスポートできません。「隔離された項目を含める」をオフにしてもう一度お試しください。何も書き込まれていません。",
   "An exclusion of exclusions (NOT (NOT …)) cannot be searched. Write the words to find instead.": "除外の除外（NOT (NOT …)）は検索できません。代わりに探す語を書いてください。",
   "An exclusive operation (an import, a restore, a release run) paused collection while a pass was running. Collection starts again the moment that pass finishes winding down, unless airplane mode is on.": "排他的な操作（インポート、復元、リリース実行）が、パスの実行中に収集を一時停止しました。そのパスが終了し次第、収集は再開します（機内モードがオンの場合を除く）。",
+  "An export is already being made. Try again when it has finished.": "別のエクスポートを作成中です。完了してからもう一度お試しください。",
   "An import is running — verify the backup once it has finished.": "インポートの実行中です — 完了してからバックアップを検証してください。",
   "An import is writing a part of your library. Encrypt it once the import has finished. Nothing was encrypted.": "インポートがライブラリの一部分を書き込んでいます。インポートが終わってから暗号化してください。何も暗号化されていません。",
   "An install that has already started keeps downloading until it finishes, even past the window's deadline, unless you close the window, press Stop or go offline.": "すでに開始したインストールは、許可枠の期限を過ぎても完了するまでダウンロードを続けます。ただし、許可枠を閉じる、停止を押す、またはオフラインにした場合は止まります。",

@@ -610,6 +610,7 @@
   "An evidence bundle or a methods appendix never holds items set aside as not articles (quarantined), so this view cannot be exported as shown. Turn off \"Include quarantined items\" and try again. Nothing was written.": "证据包或方法附录从不包含因不是文章而被搁置的项目（隔离），因此此视图无法按所示导出。请关闭“包含被隔离的项目”后重试。未写入任何内容。",
   "An exclusion of exclusions (NOT (NOT …)) cannot be searched. Write the words to find instead.": "排除项的排除（NOT (NOT …)）无法搜索。请改为写出要查找的词。",
   "An exclusive operation (an import, a restore, a release run) paused collection while a pass was running. Collection starts again the moment that pass finishes winding down, unless airplane mode is on.": "某项独占操作（导入、恢复或发布运行）在一次采集遍历进行时暂停了采集。该遍历一旦收尾结束，采集即会重新开始，除非飞行模式已开启。",
+  "An export is already being made. Try again when it has finished.": "已有一个导出正在进行。请等它完成后再试。",
   "An import is running — verify the backup once it has finished.": "正在进行导入——请在导入完成后再校验备份。",
   "An import is writing a part of your library. Encrypt it once the import has finished. Nothing was encrypted.": "有一个导入正在写入你的资料库的一部分。请在导入完成后再加密。未加密任何内容。",
   "An install that has already started keeps downloading until it finishes, even past the window's deadline, unless you close the window, press Stop or go offline.": "已经开始的安装会继续下载直到完成，即使超过窗口的截止时间，除非您关闭窗口、按“停止”或切换为离线。",

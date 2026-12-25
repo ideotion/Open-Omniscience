@@ -77,7 +77,12 @@ from src.api.search_filters import (
     published_until,
     result_ordering,
 )
-from src.api.search_refusal import refuse_query_limits, search_query_http_error
+from src.api.search_refusal import (
+    refuse_exclusions_only,
+    refuse_query_limits,
+    refuse_unsearchable,
+    search_query_http_error,
+)
 from src.catalog.provenance import (
     PROVENANCE_CLASSES,
     provenance_of,
@@ -1473,6 +1478,7 @@ metrics_app = make_asgi_app()
 app.mount("/metrics", metrics_app)
 
 # Rate limiter setup
+from src.api import export_slots
 from src.api.cross_site import refuse_cross_site_get
 from src.api.export_slots import (
     ARTICLES,
@@ -3136,12 +3142,7 @@ def _query_articles(
         source_type=source_type,
     )
     from src.api.search_filters import AdvancedSearch
-    from src.database.fts import (
-        EXCLUSIONS_ONLY_CODE,
-        EXCLUSIONS_ONLY_NOTICE,
-        field_only_where,
-        is_exclusions_only,
-    )
+    from src.database.fts import field_only_where
 
     adv = adv if isinstance(adv, AdvancedSearch) else AdvancedSearch()
     filters.extend(adv.conditions(session))
@@ -3185,14 +3186,8 @@ def _query_articles(
             # sources table reads it through each segment's mirror.
             _fo_names_sources = "sources" in _fo[0]
             query = None
-        elif is_exclusions_only(query):
-            # Row 1030 (audit D4-1): exclusions alone name nothing to look for. Refused, in the list and the export
-            # alike, with the omnibar's own words -- never answered with every article, the excluded ones included.
-            raise HTTPException(
-                # Row 1122 (G-2): marked a translation key, so every surface (simple mode, the analysis subtabs) shows it in
-                # the reader's language, not only the main list that knows the code.
-                status_code=400, detail={"error": EXCLUSIONS_ONLY_NOTICE, "code": EXCLUSIONS_ONLY_CODE, "i18n": True}
-            )
+        else:
+            refuse_exclusions_only(query)
 
     fts_ids: list | None = None
     _fts_truncated = False  # row 1055: the ranked list was cut at _MAX_FTS_CANDIDATES (the undated count is then a lower bound)
@@ -4103,6 +4098,15 @@ def _export_exact_total(db, **kw) -> int | None:
     if not seg_cov and _cf.read_missed_segments(before):
         return None  # segment files exist and were not counted: not every file
     return int(total)
+
+
+@app.get("/api/articles/export/ready", status_code=204)
+async def export_ready(query: str | None = None, _here: None = Depends(refuse_cross_site_get)) -> None:
+    """Whether an export asked for now would be made (row 1557): 204, or the refusal it would get for its query or because an export is already
+    running. The page asks before it starts the download, because a browser gives a page no way to see why a download was refused. Async: it must
+    answer while every shared thread is busy."""
+    refuse_unsearchable(query)
+    export_slots.claim(ARTICLES).release()
 
 
 @app.get("/api/articles/export")
