@@ -165,7 +165,90 @@ def test_what_the_launchers_shell_read_is_not_read_again(tmp_path):
     got = settle(_file(tmp_path, 'export OO_DATA_DIR="$HOME/x"\n'), lambda _x: tmp_path / "data", env)
     assert (got.state, got.recorded, env[READ_MARK]) == ("recorded", tmp_path / "x", "1")
     text = (REPO / "scripts" / "launch.sh").read_text(encoding="utf-8")
-    assert '. "$DIR/oo.env" || true\n    export OO_LAUNCH_ENV_READ=shell' in text
+    after = text.partition('. "$DIR/oo.env" || true\n')[2]
+    assert after.index("        else\n            export OO_LAUNCH_ENV_READ=shell") < after.index("\n    else\n")   # row 1554: but after an update
+
+
+@pytest.mark.skipif(os.name != "posix", reason="the launcher is a shell script")
+@pytest.mark.parametrize("body, mark, folder, said", [
+    ("export OO_DATA_DIR='/x y'\n", "shell", "/x y", False),
+    ("export OO_PORT=1\nfalse\nexport OO_DATA_DIR=/x\n", "shell", "/x", False),         # a command that fails is no damage
+    ("export OO_DATA_DIR='/x\n", "", "", True),                                          # a quote never closed
+    ("export OO_DATA_DIR=/x\nexport DATABASE_URL='sqlite:////lib.db\n", "", "", True),  # nothing is taken from a damaged file
+    ("OO_DATA_DIR = '/x'\n", "", "", True), ("expor OO_DATA_DIR='/x'\n", "", "", True),  # it parses, and sets nothing
+    ("OO_DATA_DIR='/x'\n", "", "", True),                                               # set, and not handed to the app
+    ("exit 0\nexport OO_DATA_DIR='/x'\n", "", "", True),
+    ("export OO_DATA_DIR=/nowhere/my drive/oo\n", "", "", True),                         # cut at the space
+    ("export OO_DATA_DIR=/nowhere/x\r\n", "", "", True),                                # a Windows line end is part of the name
+    ("export OO_DATA_DIR='/nowhere/x\nexport OO_PORT='8001\n", "", "", True),           # two missing quotes that pair up
+    ("DATABASE_URL='sqlite:////nowhere/x.db'\n", "", "", True), ("expor XDG_DATA_HOME=/x\n", "", "", True),
+    ("export OO_DATA_DIR=/x\nexport DATABASE_URL=sqlite:////nowhere/x.db\r\n", "", "", True),
+    ("export OO_DATA_DIR=/x OO_PORT=1  # a comment\n", "shell", "/x", False), ("export OO_DATA_DIR=/x ; true\n", "shell", "/x", False),
+    ("export OO_DATA_DIR=/x\\ y\nexport DATABASE_URL=\nexport OO_COLUMNAR_DIR='' # none\n", "shell", "/x y", False),
+    ('export OO_DATA_DIR="${XDG_DATA_HOME:-/x}/oo"\nunset DATABASE_URL\n', "shell", "/x/oo", False),       # it reads a name, or unsets it
+    ("export OO_DATA_DIR_OLD=/y TEST_DATABASE_URL=z\nexport OO_NOTE='see OO_DATA_DIR'\n", "shell", "", False),
+    ("export OO_DATA_DIR=/x 2>/dev/null\nexport DATABASE_URL='' OO_PORT=1\n", "shell", "/x", False),
+    ("export OO_PORT=1 OO_DATA_DIR=/nowhere/my drive\n", "", "", True), ("export OO_DATA_DIR=/x\nOO_DATA_VOLUME_ID=a\n", "", "", True),
+    ("export OO_DATA_DIR= /x\n", "", "", True), ("export OO_DATA_DIR '/x'\n", "", "", True), ("OO_DATA_DIR: /x\n", "", "", True),
+    ("OO_DATA_DIR=/nowhere/x; export OO_DATA_DIR\nexport DATABASE_URL= OO_PORT=1\n", "shell", "/nowhere/x", False),
+    ("export OO_DATA_DIR=/x\nOO_FETCH_MODE=protected\n", "", "", True), ("export OO_FETCH_MODE=protected\r\n", "", "", True),
+    ("export OO_FETCH_MODE=Protected\n", "", "", True), ("expor OO_HTTP_PROXIES=a:1\n", "", "", True),
+    ("HTTPS_PROXY=socks5h://127.0.0.1:9050\n", "", "", True), ("export https_proxy=socks5h://127.0.0.1:9050\r\n", "", "", True),
+    ("export HTTPS_PROXY=socks5h://127.0.0.1:9050 OO_PORT=1\n", "shell", "", False),
+    ("export OO_FETCH_MODE=protected\nexpor OO_HTTP_PROXY=socks5h://127.0.0.1:9050\n", "", "", True),
+    ("export OO_FETCH_MODE=protected OO_HTTP_PROXY=socks5h://127.0.0.1:9050 # Tor\n", "shell", "", False),
+    ("export OO_DATA_DIR=/x\necho hello\n", "shell", "/x", False),
+    ("export OO_PORT=1 # OO_DATA_DIR\n# export OO_DATA_DIR=/x\n", "shell", "", False),
+])
+def test_the_launcher_never_goes_on_with_part_of_a_damaged_file(tmp_path, body, mark, folder, said):
+    """The shell stopped at the damage and the app then opened the default folder in place of the recorded one. Now the launcher
+    does not start on such a file; nor does the app when it reads the file itself (the refusal of the tests above)."""
+    text = (REPO / "scripts" / "launch.sh").read_text(encoding="utf-8")
+    start = text.index('if [ -f "$DIR/oo.env" ]')
+    block = text[start:text.index("\nfi\n", start) + 4]
+    _file(tmp_path, body)
+    (tmp_path / "scripts").mkdir()
+    shutil.copy(REPO / "scripts" / "oo_env_check.sh", tmp_path / "scripts")
+    script = tmp_path / "part.sh"
+    script.write_text("set -euo pipefail\nDIR=\"$1\"\n" + block + 'printf "%s|%s" "${OO_LAUNCH_ENV_READ:-}" "${OO_DATA_DIR:-}"\n', encoding="utf-8")
+    env = {k: v for k, v in os.environ.items() if k not in (*launch_env.NAMES, READ_MARK) and not k.lower().endswith("_proxy")}
+    r = subprocess.run(["bash", str(script), str(tmp_path)], capture_output=True, text=True, timeout=60, env=env)
+    want = (1, "", True) if said else (0, f"{mark}|{folder}", False)
+    assert (r.returncode, r.stdout.removeprefix("hello\n"), "is damaged" in r.stderr) == want, r
+    if said and any(name in body for name in launch_env.NAMES) and "OO_FETCH_MODE" not in body:
+        got = settle(tmp_path / "oo.env", lambda _x: tmp_path / "data", {})
+        assert got.state == "unreadable" and "could not be read" in (refusal(got) or "")
+
+
+@pytest.mark.skipif(os.name != "posix", reason="the launcher is a shell script")
+def test_the_launcher_goes_on_with_a_folder_that_is_there_under_an_odd_name(tmp_path):
+    """A Windows line end made a folder called "lib\\r" on the first start: that library is the one in use, and stays it."""
+    (tmp_path / "lib\r").mkdir()
+    text = (REPO / "scripts" / "launch.sh").read_text(encoding="utf-8")
+    start = text.index('if [ -f "$DIR/oo.env" ]')
+    _file(tmp_path, f"export OO_DATA_DIR={shlex.quote(str(tmp_path / 'lib'))}\r\n")
+    (tmp_path / "scripts").mkdir()
+    shutil.copy(REPO / "scripts" / "oo_env_check.sh", tmp_path / "scripts")
+    script = tmp_path / "part.sh"
+    script.write_text("DIR=\"$1\"\n" + text[start:text.index("\nfi\n", start) + 4] + 'printf "%s|%q" "${OO_LAUNCH_ENV_READ:-}" "$OO_DATA_DIR"\n', encoding="utf-8")
+    env = {k: v for k, v in os.environ.items() if k not in (*launch_env.NAMES, READ_MARK)}
+    r = subprocess.run(["bash", str(script), str(tmp_path)], capture_output=True, text=True, timeout=60, env=env)
+    assert r.stdout.startswith("shell|") and "\\r" in r.stdout, r
+    # a folder the caller names wins over a file that does not speak of it
+    _file(tmp_path, "export OO_PORT=1\n")
+    r = subprocess.run(["bash", str(script), str(tmp_path)], capture_output=True, text=True, timeout=60, env={**env, "OO_DATA_DIR": "/own\r"})
+    assert r.stdout.endswith("|$'/own\\r'"), r
+
+
+@pytest.mark.skipif(os.name != "posix", reason="the launcher is a shell script")
+def test_the_launcher_never_drops_a_tor_or_proxy_setting_of_a_damaged_file(tmp_path):
+    """The whole launcher: it used to go on with the settings before the damage, and once with none of them, on a direct connection."""
+    (tmp_path / "scripts").mkdir()
+    for name in ("launch.sh", "oo_env_check.sh"):
+        shutil.copy(REPO / "scripts" / name, tmp_path / "scripts")
+    _file(tmp_path, "export OO_FETCH_MODE=protected\nexport OO_HTTP_PROXY=socks5h://127.0.0.1:9050\nexport OO_NOTE='broken\n")
+    r = subprocess.run(["bash", str(tmp_path / "scripts" / "launch.sh")], capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
+    assert r.returncode == 1 and "can't start: its settings file is damaged" in r.stderr and "not installed yet" not in r.stderr, r
 
 
 def test_a_library_where_a_plain_start_finds_it_is_kept_when_the_file_moves_the_users_data_folder(tmp_path):

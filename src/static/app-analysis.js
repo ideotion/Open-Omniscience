@@ -3536,13 +3536,26 @@
       }
     }
 
-    function exportResults(fmt, p) {
+    async function exportResults(fmt, p) {
       // Through _articleQuery, so an id-seeded corpus exports THAT corpus. Without it the
       // export dropped the selection and wrote every article the reader holds -- a
       // "download the matched articles" button that quietly handed over the whole corpus.
       const params = _articleQuery(p || searchParams());
       params.set("format", fmt);
-      window.open("/api/articles/export?" + params.toString(), "_blank");
+      // asked first, because a page cannot see why a download was refused. The file itself is the browser's to save, never read into the
+      // page: it can be larger than the memory.
+      const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
+      const q = params.get("query");
+      try {
+        await api("/api/articles/export/ready" + (q ? "?" + new URLSearchParams({query: q}) : ""));
+      } catch (e) {
+        toast(e && e.status === 429 ? t("An export is already being made. Try again when it has finished.") : _failMsg("Export: {error}", e), "err");
+        return;
+      }
+      const a = document.createElement("a");
+      a.href = "/api/articles/export?" + params.toString();
+      a.download = "";
+      document.body.appendChild(a); a.click(); a.remove();
     }
 
     // --- Synthesis window (maintainer 2026-06-21) ----------------------------- //

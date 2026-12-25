@@ -1083,8 +1083,14 @@ imply a protection we cannot deliver.
   erased at its real place). The steps that erase by the app's own file names (the databases and their logs, the key files, the caches) still do, a file mounted at such a name or in a mounted `keys` or `corpus` folder included.
   On Windows such a mount shows as a junction and is taken as the link it is: no step goes through it, what is on the mounted drive
   stays, the app's own files there too, and the result names no mount. The link is removed, except one named `keys` (its keys are not destroyed,
-  and the result says so), one inside a folder such as `models`, and one in a shared folder that the app does not know by name; when a
-  junction named `corpus` that holds only library parts is removed, the result does not say that the parts are still on that drive. A transaction already under way can still commit into the
+  and the result says so), one inside a folder such as `models`, and one in a shared folder that the app does not know by name. One
+  folder is the exception (row 1532, R1199): `corpus`, where library parts go (no release writes them yet) and which the app opens through such a link. When that name is a link
+  (a junction, or a symbolic link), the wipe lists the folder it leads to and erases in it only this library's files: a part the
+  app's record of its encrypted files names by the file's own identity, never by its name, and beside such a part its log, journal and index and
+  the files its rewrite or recovery leaves. The link stays, everything else there is untouched, the result names the folder, counts the parts erased and the
+  files that look like parts but were not, and is never a clean one. This look comes after the keys and the passphrase are gone. A drive that gives no answer within 2 seconds there, or
+  makes no progress for 10, is left, and the folder is named as not erased (row 1613). A part of a library that is not encrypted, or one the app has not recorded, is
+  not named by any record: it is left, and counted. A transaction already under way can still commit into the
   unlinked files; the wipe keeps a descriptor on each and rewrites them once the pool is closed and again 15 s later, and
   a commit later than that is the window left, each wipe's own (a second wipe within the 15 s never shortens the first
   one's late pass). **Another process holding the store (R792).** A second copy of the app or a database tool that has the

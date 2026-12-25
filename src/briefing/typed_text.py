@@ -26,9 +26,8 @@ TITLE_LEFT_OUT = f"Watch {NAME_LEFT_OUT} matched"
 SUMMARY_LEFT_OUT = "The watch's name and search text are left out of this file."
 #: What the files made to be sent still name, said beside their buttons (a locale key, the same words) and in their manifests.
 FILES_STILL_NAME = (
-    "These files name the sources, Wikipedia pages and laws you follow. They can also hold newsletter senders and subjects, "
-    "names you gave to merged keywords, other names, tags and notes you typed, and folder paths with your computer's user name. "
-    "Check them before you share them."
+    "These files name the sources, Wikipedia pages and laws you follow. They can also hold other names and notes you typed, such "
+    "as a file name, a tag or a market rule. Check them before you share them."
 )
 #: The rising-theme card. A theme the app ships keeps its name; the person's own, and a member they added, are left out.
 THEME_CARD = "supergroup_rising"
@@ -54,6 +53,26 @@ def theme_for_a_file(name: str, members: list[str]) -> dict:
     shipped = shipped_themes().get(name)
     kept = sorted(m for m in members if m in (shipped or ()))
     return {"name": name if shipped is not None else NAME_LEFT_OUT, "members": kept, "members_left_out": len(members) - len(kept)}
+
+
+def merges_for_a_file(overrides: dict[str, dict]) -> dict[str, dict]:
+    """The merges and splits the person made, as a file made to be sent carries them (row 1371): which keywords belong together and
+    how many groups there are, and not the name typed for a group, nor the key made from it. A group whose name is one of its own
+    keywords keeps it. What is stored is not changed, and two groups stay two groups."""
+    members: dict[str, set[str]] = {}
+    for term, held in overrides.items():
+        members.setdefault(str(held.get("family_key")), set()).add(term)
+    out: dict[str, dict] = {}
+    said: dict[str, str] = {}
+    for n, (key, terms) in enumerate(sorted(members.items()), 1):
+        said[key] = key if key in terms or key.startswith("__alone__:") else f"(merged keywords {n}, name left out)"
+    for term, held in overrides.items():
+        key = str(held.get("family_key"))
+        label = held.get("label")
+        own = isinstance(label, str) and " ".join(label.split()).casefold() in members[key]
+        out[term] = {**held, "family_key": said[key],
+                     "label": label if own or label is None else said[key] if said[key] != key else NAME_LEFT_OUT}
+    return out
 
 
 def _typed_in_theme(get) -> frozenset[str]:

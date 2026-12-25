@@ -50,12 +50,12 @@ from src.database.models import (
     source_group_association,
 )
 from src.database.source_lookup import (
-    FEED_HELD,
     source_for_domain,
     source_for_feed,
     source_for_import,
 )
 from src.database.stand_in import not_a_stand_in_source
+from src.utils.log_typed_text import text_said
 
 # Import logging config
 from src.utils.logging_config import setup_logging
@@ -199,7 +199,7 @@ class SourceManager:
         # is a new source of that outlet (row J), never "already there".
         existing = source_for_feed(self.session, domain, kwargs.get("rss_url"))
         if existing:
-            logger.warning(FEED_HELD.format(domain=domain))
+            logger.warning(f"Source with this domain and feed already exists (ID: {existing.id}, domain {text_said(domain)})")
             return existing
 
         source_data = {
@@ -215,7 +215,7 @@ class SourceManager:
         source = Source(**source_data)
         self.session.add(source)
         self.session.commit()
-        logger.info(f"Created new source: {name} ({domain})")
+        logger.info(f"Created new source (ID: {source.id}): name {text_said(name)}, domain {text_said(domain)}")
         return source
 
     # Fixed allowlist of fields this method may set (mass-assignment fix, audit P2).
@@ -250,7 +250,7 @@ class SourceManager:
                 setattr(source, key, value)
 
         self.session.commit()
-        logger.info(f"Updated source: {source.name} (ID: {source_id})")
+        logger.info(f"Updated source (ID: {source_id})")
         return source
 
     def delete_source(self, source_id: int) -> bool:
@@ -268,7 +268,6 @@ class SourceManager:
             logger.warning(f"Source with ID {source_id} not found")
             return False
 
-        name = source.name
         from src.database.segment_delete import delete_source_everywhere
 
         # R826 stage 4b: a corpus with segment files deletes the source in every file, or refuses with nothing changed
@@ -276,7 +275,7 @@ class SourceManager:
         # one shared-file transaction of _delete_in_shared, as before, run inside the same hold of the gate as the decision
         # that no segment is registered.
         delete_source_everywhere(self.session, source_id, adopt=True, shared_only=lambda: self._delete_in_shared(source_id))
-        logger.info(f"Deleted source: {name} (ID: {source_id})")
+        logger.info(f"Deleted source (ID: {source_id})")
         return True
 
     def _delete_in_shared(self, source_id: int) -> bool:
@@ -415,7 +414,7 @@ class SourceManager:
             source.tags = ", ".join(current_tags)
 
         self.session.commit()
-        logger.info(f"Added tags {tags} to {len(sources)} sources")
+        logger.info(f"Added tags ({text_said(tags)}) to {len(sources)} sources")
         return len(sources)
 
     def remove_tags_from_sources(self, source_ids: list[int], tags: list[str]) -> int:
@@ -445,7 +444,7 @@ class SourceManager:
             source.tags = ", ".join(current_tags)
 
         self.session.commit()
-        logger.info(f"Removed tags {tags} from {len(sources)} sources")
+        logger.info(f"Removed tags ({text_said(tags)}) from {len(sources)} sources")
         return len(sources)
 
     # ==================== GROUP OPERATIONS ====================
@@ -481,7 +480,7 @@ class SourceManager:
         # Check if group already exists
         existing = self.session.query(SourceGroup).filter_by(name=name).first()
         if existing:
-            logger.warning(f"Group with name {name} already exists")
+            logger.warning(f"Group with this name already exists (name {text_said(name)})")
             return existing
 
         group_data = {
@@ -498,7 +497,7 @@ class SourceManager:
         group = SourceGroup(**group_data)
         self.session.add(group)
         self.session.commit()
-        logger.info(f"Created new group: {name}")
+        logger.info(f"Created new group (ID: {group.id}): name {text_said(name)}")
         return group
 
     def update_group(self, group_id: int, **kwargs) -> SourceGroup | None:
@@ -522,7 +521,7 @@ class SourceManager:
                 setattr(group, key, value)
 
         self.session.commit()
-        logger.info(f"Updated group: {group.name} (ID: {group_id})")
+        logger.info(f"Updated group (ID: {group_id})")
         return group
 
     def delete_group(self, group_id: int) -> bool:
@@ -542,7 +541,7 @@ class SourceManager:
 
         self.session.delete(group)
         self.session.commit()
-        logger.info(f"Deleted group: {group.name} (ID: {group_id})")
+        logger.info(f"Deleted group (ID: {group_id})")
         return True
 
     # ==================== GROUP-SOURCE ASSOCIATION OPERATIONS ====================
@@ -577,7 +576,7 @@ class SourceManager:
                 added_count += 1
 
         self.session.commit()
-        logger.info(f"Added {added_count} sources to group {group.name}")
+        logger.info(f"Added {added_count} sources to group (ID: {group_id})")
         return added_count
 
     def remove_sources_from_group(self, group_id: int, source_ids: list[int]) -> int:
@@ -612,7 +611,7 @@ class SourceManager:
                 removed_count += 1
 
         self.session.commit()
-        logger.info(f"Removed {removed_count} sources from group {group.name}")
+        logger.info(f"Removed {removed_count} sources from group (ID: {group_id})")
         return removed_count
 
     def add_source_to_groups(self, source_id: int, group_ids: list[int]) -> int:
@@ -640,7 +639,7 @@ class SourceManager:
                 added_count += 1
 
         self.session.commit()
-        logger.info(f"Added source {source.name} to {added_count} groups")
+        logger.info(f"Added source (ID: {source_id}) to {added_count} groups")
         return added_count
 
     def remove_source_from_groups(self, source_id: int, group_ids: list[int]) -> int:
@@ -668,7 +667,7 @@ class SourceManager:
                 removed_count += 1
 
         self.session.commit()
-        logger.info(f"Removed source {source.name} from {removed_count} groups")
+        logger.info(f"Removed source (ID: {source_id}) from {removed_count} groups")
         return removed_count
 
     def get_source_groups(self, source_id: int) -> list[SourceGroup]:
@@ -702,7 +701,7 @@ class SourceManager:
             if source_ids:
                 self.add_sources_to_group(group.id, source_ids)
 
-        logger.info(f"Created tag-based group: {name} with pattern {tag_pattern}")
+        logger.info(f"Created tag-based group (ID: {group.id}): name {text_said(name)}, pattern {text_said(tag_pattern)}")
         return group
 
     def update_tag_based_group(self, group_id: int, tag_pattern: str) -> SourceGroup | None:
@@ -733,7 +732,7 @@ class SourceManager:
                 group.sources.append(source)
 
         self.session.commit()
-        logger.info(f"Updated tag-based group {group.name} with new pattern {tag_pattern}")
+        logger.info(f"Updated tag-based group (ID: {group_id}): new pattern {text_said(tag_pattern)}")
         return group
 
     def refresh_tag_based_groups(self) -> int:
@@ -1187,7 +1186,7 @@ class SourceManager:
         with open(file_path, "w", encoding="utf-8") as f:
             yaml.dump(data, f, default_flow_style=False, allow_unicode=True)
 
-        logger.info(f"Exported {len(sources_data)} sources to {file_path}")
+        logger.info(f"Exported {len(sources_data)} sources to a file")
         return len(sources_data)
 
     # ==================== STATISTICS AND ANALYTICS ====================

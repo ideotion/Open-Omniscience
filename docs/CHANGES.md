@@ -857,6 +857,12 @@ the per-item PR numbers; the per-item lines this section is drawn from are in
 - **Search text in a local log** (row 1237; added after the release commit): searches and exports write the search
   text into the local log file `audit/api.log` (fixed in 0.7.0, which also removes past lines). This is in 0.2.0 to
   0.6.0.
+- **Typed text in the other local logs** (row 1241; added after the release commit): the app's other logs write what
+  you type or choose: source searches, discovery topics, group and source names, tag patterns, tags and metadata
+  (`audit/source_management_api.log`, `audit/source_manager.log`), the discovery topic and the addresses it found
+  (`audit/duckduckgo.log`), the words of errors over text sent to the keyword tools (`audit/api.keyword.log`,
+  `audit/api.log`), and a tracked Wikipedia page's title and the data folder's path (`audit/api.log`). They stay in the
+  old logs until the update that fixes it (0.7.1), which rewrites past lines without them. This is in 0.2.0 to 0.6.0.
 - **Offline checkers misled on screen** (rows 1227, 1228; added after the release commit): the offline checkers can be
   misled on screen by a crafted bundle. In 0.2.0 to 0.6.0 (`scripts/verify_custody.py`, `scripts/verify_evidence.py`)
   and in 0.5.0 and 0.6.0 (`scripts/verify_claim_trail.py`), a crafted bundle can make the output show a line that
