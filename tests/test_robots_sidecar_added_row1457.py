@@ -84,6 +84,26 @@ def test_ended_between_the_two_files_nothing_is_lost(large):
     assert len(loaded) == 101 and not loaded["https://a.example"][0].can_fetch("x", "https://a.example/later")
 
 
+@pytest.mark.parametrize("where", ["in the whole file", "in an added line"])
+def test_an_answer_from_before_the_clock_was_set_back_loses_to_a_newer_one(large, where):
+    ahead = {"https://a.example": _entry("User-agent: *\nAllow: /\n", fetched_at=time.time() + 30 * 86400)}
+    if where == "in the whole file":
+        large.write_text(json.dumps({**json.loads(large.read_text(encoding="utf-8")), **ahead}), encoding="utf-8")
+    else:
+        ingest._robots_added(large).write_text(json.dumps(ahead) + "\n", encoding="utf-8")
+    assert "https://a.example" not in _loaded(large), "its age is not known, so the host is asked again"
+    _add(large, "https://a.example")
+    assert not _loaded(large)["https://a.example"][0].can_fetch("x", "https://a.example/new")
+
+
+def test_the_rules_kept_are_bounded_in_all_the_oldest_out_first(tmp_path, monkeypatch):
+    monkeypatch.setattr(ingest, "_ROBOTS_KEPT_MAX_CHARS", 1000)
+    path = tmp_path / "robots_cache.json"
+    for n in range(5):
+        _add(path, f"https://h{n}.example", "#" * 400)
+    assert sorted(json.loads(path.read_text(encoding="utf-8"))) == ["https://h3.example", "https://h4.example"]
+
+
 def test_a_new_fetcher_reads_the_file_once_and_knows_what_was_added(large, monkeypatch):
     ingest._persist_robots_entry(large, "https://down.example", kind="disallow_all", body=None, cause="refused", fails=3, ttl=3600.0)
     real, reads = ingest._robots_sidecar, []

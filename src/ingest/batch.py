@@ -370,7 +370,7 @@ class ArticleBatch:
                 # front so a near-future re-check of the same content (the
                 # field-measured re-served-feed-item case) skips the DB entirely.
                 mark_stored(canonical_url=e.canonical_url, content_hash=e.content_hash)
-                note_answered(canonicalize_url(e.requested_url))
+                note_answered(canonicalize_url(e.requested_url), e.canonical_url)
         if to_store:
             phases["after_commit"] = clock() - end
             flush_stats.record(phases, articles=len(to_store), hold_s=hold_s)
@@ -582,7 +582,7 @@ class ArticleBatch:
         _maybe_record_custody(article)
         # C12: populate the dedup front now the redo commit is CONFIRMED.
         mark_stored(canonical_url=staged.canonical_url, content_hash=staged.content_hash)
-        note_answered(canonicalize_url(staged.requested_url))
+        note_answered(canonicalize_url(staged.requested_url), staged.canonical_url)
         _maybe_index_keywords(self._session, article, self._source)
         self._store_links_committed(article.id, staged.links)
 

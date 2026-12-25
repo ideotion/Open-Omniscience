@@ -351,7 +351,7 @@ def store_fetched(
     canonical_final = canonicalize_url(canonical_naming_page(doc.canonical_url, fetched.final_url))
     if _exists(session, hash=content_hash):
         if _exists(session, canonical_url=canonical_final):  # equal text alone may be a notice many addresses show for an hour
-            note_answered(canonicalize_url(fetched.requested_url))
+            note_answered(canonicalize_url(fetched.requested_url), canonical_final)
         return IngestOutcome(
             fetched.requested_url, IngestResult.DUPLICATE, detail="content hash already stored"
         )
@@ -403,7 +403,7 @@ def store_fetched(
     # near-future re-check of the same URL/hash (the field-measured
     # re-served-feed-item case) becomes an instant front hit.
     mark_stored(canonical_url=canonical_final, content_hash=content_hash)
-    note_answered(canonicalize_url(fetched.requested_url))
+    note_answered(canonicalize_url(fetched.requested_url), canonical_final)
     _maybe_record_custody(article)
     _maybe_index_keywords(session, article, source)
     _maybe_index_links(session, article, fetched.content, fetched.final_url)

@@ -94,6 +94,21 @@ def test_an_answer_kept_from_another_host_does_not_pass_for_the_site_s_own(web, 
     assert caught.value.cause == "off_site" and session.asked == []
 
 
+def test_an_answer_an_older_build_kept_is_asked_for_again_where_the_fetch_is_kept_to_the_site(web, tmp_path):
+    session, fetcher = web(_off_site_pages())
+    fetcher.fetch(_SITE + "/page")
+    path = tmp_path / "robots.json"
+    kept = json.loads(path.read_text(encoding="utf-8"))
+    for entry in kept.values():
+        del entry["led"]
+    path.write_text(json.dumps(kept), encoding="utf-8")
+    session, fetcher = web(_off_site_pages())
+    with pytest.raises(RobotsUnavailable) as caught:
+        fetcher.fetch(_SITE + "/page", redirect_scope=_KEPT)
+    assert caught.value.cause == "off_site" and session.asked == [_SITE + "/robots.txt"]
+    assert fetcher.fetch(_SITE + "/page").content == "hello" and session.asked == [_SITE + "/robots.txt", _SITE + "/page"]
+
+
 def test_what_is_kept_on_disk_names_the_site_and_not_the_address(web, tmp_path):
     away = "https://cdn.other.example/a/secret?token=1"
     _session, fetcher = web({_SITE + "/robots.txt": f"-> {away}", away: _RULES})
@@ -239,6 +254,19 @@ def test_what_is_remembered_of_refused_sites_is_bounded(web, monkeypatch):
             fetcher.fetch(f"https://s{n}.example/page", redirect_scope=_kept_on_site(f"s{n}.example"))
     fetcher._bound_host_caches()
     assert sorted(fetcher._robots_led) == sorted(f"https://s{n}.example" for n in range(7, 12))
+
+
+def test_where_a_kept_answer_was_read_is_remembered_as_long_as_the_answer(web, monkeypatch):
+    monkeypatch.setattr(ingest, "_ROBOTS_CACHE_MAX", 3)
+    session, fetcher = web(_off_site_pages())
+    fetcher.fetch(_SITE + "/page")
+    for n in range(6):
+        fetcher._robots_led[f"https://s{n}.example"] = ((_ELSEWHERE,), fetcher._now() + 1e6)
+    fetcher._bound_host_caches()
+    session.asked.clear()
+    with pytest.raises(RobotsUnavailable):
+        fetcher.fetch(_SITE + "/page", redirect_scope=_KEPT)
+    assert session.asked == []
 
 
 def test_a_host_name_no_host_can_have_is_not_followed(web, tmp_path):

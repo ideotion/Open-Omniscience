@@ -498,6 +498,8 @@ def _read_within(fetcher, resp, *, max_bytes: int, seconds: float) -> bytes:
         raise _BodyOverLimit
     until = time.monotonic() + seconds
     epoch = kill_switch_epoch()  # a Stop pressed and cleared again during the read is still a Stop (R614)
+    if kill_switch_active():  # one pressed before the count was taken, which clearing it would hide
+        raise FetchFailed(KILL_SWITCH_REFUSAL)
     body = bytearray()
     failed = False
     with _held_to_time(fetcher, resp, until):
@@ -763,6 +765,14 @@ def _scrub_sidecar(path: Path, lock: threading.Lock, is_normal, scrub) -> None:
 #: wins) instead of rewriting everything kept: at 4,096 hosts that was some 10 MB, under one lock, for each host read.
 _ROBOTS_REWRITE_MAX_BYTES = 256 * 1024
 
+#: The most the kept files' rules may hold together, in characters, the oldest answers out first: 4,096 hosts of 1 MiB would be 4 GiB,
+#: read whole by each new fetcher.
+_ROBOTS_KEPT_MAX_CHARS = 64 * 1024 * 1024
+
+#: An answer dated further ahead than this was written before the clock was set back: how old it is cannot be known, and it would
+#: outlive its time and win over every newer one, so its host is asked again.
+_ROBOTS_AHEAD_MAX_S = 300.0
+
 
 def _robots_added(path: Path) -> Path:
     """The file of the verdicts added since the sidecar was last written whole."""
@@ -776,29 +786,43 @@ def _size_of(path: Path) -> int:
         return 0
 
 
+def _dated_after(entry: Any, latest: float) -> bool:
+    at = entry.get("fetched_at") if isinstance(entry, dict) else None
+    return isinstance(at, (int, float)) and at > latest
+
+
 def _robots_sidecar(path: Path) -> dict:
-    """What the sidecar and the verdicts added to it hold, as written. A part that cannot be read is left out: its hosts are asked
-    again. Read under the persist lock by a caller that writes."""
+    """What the sidecar and the verdicts added to it hold, as written. A part that cannot be read is left out, and so is an answer
+    from after now (``_ROBOTS_AHEAD_MAX_S``): their hosts are asked again. Read under the persist lock by a caller that writes."""
     raw: dict = {}
+    latest = time.time() + _ROBOTS_AHEAD_MAX_S
     with contextlib.suppress(Exception):
         kept = json.loads(path.read_text("utf-8"))
-        raw = kept if isinstance(kept, dict) else {}
+        raw = {key: entry for key, entry in kept.items() if not _dated_after(entry, latest)} if isinstance(kept, dict) else {}
     with contextlib.suppress(Exception), _robots_added(path).open(encoding="utf-8", errors="replace") as added:
         for line in added:
             with contextlib.suppress(Exception):  # the last line may have been cut short
                 for host_key, entry in json.loads(line).items():
-                    if host_key not in raw or entry["fetched_at"] >= raw[host_key]["fetched_at"]:  # a line may be older than the whole file
+                    # a line may be older than the whole file
+                    if not _dated_after(entry, latest) and (host_key not in raw or entry["fetched_at"] >= raw[host_key]["fetched_at"]):
                         raw[host_key] = entry
     return raw
 
 
 def _write_robots_sidecar(path: Path, raw: dict) -> None:
-    """Write ``raw`` whole (atomic temp+replace), bounded the SAME way the in-memory cache is (_ROBOTS_CACHE_MAX), oldest-fetched
-    out first. The added verdicts are in it, so their file goes AFTER: ended in between, the newer answer for a host wins."""
+    """Write ``raw`` whole (atomic temp+replace), bounded the SAME way the in-memory cache is (_ROBOTS_CACHE_MAX) and to
+    ``_ROBOTS_KEPT_MAX_CHARS`` of rules, oldest-fetched out first. The added verdicts are in it, so their file goes AFTER: ended in between, the newer answer for a host wins."""
     raw = _drop_unkeyed_robots(raw)  # an older build's credentialed or differently spelled key is never carried forward (R621)
     if len(raw) > _ROBOTS_CACHE_MAX:
         ordered = sorted(raw.items(), key=lambda kv: kv[1].get("fetched_at", 0))
         raw = dict(ordered[-_ROBOTS_CACHE_MAX:])
+    size = sum(len(entry.get("body") or "") for entry in raw.values())
+    if size > _ROBOTS_KEPT_MAX_CHARS:
+        for key, entry in sorted(raw.items(), key=lambda kv: kv[1].get("fetched_at", 0)):
+            if size <= _ROBOTS_KEPT_MAX_CHARS:
+                break
+            size -= len(entry.get("body") or "")
+            del raw[key]
     tmp = path.with_suffix(".json.tmp")
     tmp.write_text(json.dumps(raw), "utf-8")
     tmp.replace(path)
@@ -895,8 +919,7 @@ def _persisted_robots_causes(path: Path, raw: dict | None = None) -> dict[str, s
 
 
 def _persisted_robots_led(path: Path, raw: dict | None = None) -> dict[str, tuple[str, ...]]:
-    """``{host_key: sites}`` from the sidecar, for the entries whose robots.txt was reached through redirects (row 1522). An
-    entry written before they were noted has none."""
+    """``{host_key: sites}`` from the sidecar, for the entries whose robots.txt was reached through redirects (row 1522)."""
     out: dict[str, tuple[str, ...]] = {}
     for host_key, entry in _drop_unkeyed_robots(_robots_sidecar(path) if raw is None else raw).items():
         led = entry.get("led") if isinstance(entry, dict) else None
@@ -922,9 +945,8 @@ def _persist_robots_entry(
                 # host that has refused fifty times a fresh one-hour clock -- which is
                 # how a politeness measure quietly becomes no measure at all.
                 "fails": fails, "ttl": ttl,
+                "led": list(led),  # the sites its redirects led to (row 1522), for a caller that keeps to one
             }
-            if led:
-                entry["led"] = list(led)  # the sites its redirects led to (row 1522), for a caller that keeps to one
             whole, added = _size_of(path), _size_of(_robots_added(path))
             if whole + added > _ROBOTS_REWRITE_MAX_BYTES and added < whole:
                 with _robots_added(path).open("a", encoding="utf-8") as out:
@@ -1829,6 +1851,8 @@ class EthicalFetcher:
         self._robots_cause: dict[str, str] = {}
         #: the sites a host's robots.txt redirects led to, and until when that is known (row 1522, ``_RobotsWalk``)
         self._robots_led: dict[str, tuple[tuple[str, ...], float]] = {}
+        #: hosts whose kept answer an older build wrote, without saying where it was read: a caller that keeps to a site asks again
+        self._robots_led_unsaid: set[str] = set()
         #: the site EVERY fetch of this fetcher keeps to, where its owner holds it to one (``require_robots_allow``)
         self._kept_to: Callable[[str], bool] | None = None
         #: host_key -> consecutive robots FAILURES, which set that host's next TTL
@@ -1880,6 +1904,7 @@ class EthicalFetcher:
                     (key, (led, self._robots[key][1]))
                     for key, led in _persisted_robots_led(self._robots_cache_path, raw).items() if key in self._robots
                 )
+                self._robots_led_unsaid = {key for key in self._robots if "led" not in raw.get(key, {})}
             except Exception:  # noqa: BLE001 - a bad cache load must never break construction
                 pass
 
@@ -2049,7 +2074,8 @@ class EthicalFetcher:
                     excess -= 1
             if len(self._robots_led) > _ROBOTS_CACHE_MAX:
                 for key, _led in sorted(self._robots_led.items(), key=lambda kv: kv[1][1])[:-_ROBOTS_CACHE_MAX]:
-                    self._robots_led.pop(key, None)  # one lost is asked again
+                    if key not in self._robots:  # one lost is asked again; beside a kept answer it says whose that is
+                        self._robots_led.pop(key, None)
             if len(self._last_request) > _LAST_REQUEST_MAX:
                 with self._host_state_guard:
                     now = self._now()
@@ -2893,6 +2919,9 @@ class EthicalFetcher:
             if sum(c.strip() in urllib3.HTTPResponse.CONTENT_DECODERS for c in codings) > 1:  # one compression inside another grows by its square: a small answer could keep a worker busy for hours
                 response.close()
                 raise FetchFailed(f"compressed more than once, not read: {failure_url(url)}")
+            if streamed and kill_switch_active():  # a Stop pressed before the count was taken, which clearing it would hide
+                response.close()
+                raise FetchFailed(KILL_SWITCH_REFUSAL)
             until = time.monotonic() + self.body_deadline_s
             slow = FetchFailed(
                 f"body read exceeded {self.body_deadline_s:.0f}s for {failure_url(url)} "
@@ -3026,7 +3055,7 @@ class EthicalFetcher:
             if led is not None and self._now() < led[1] and not all(_in_scope(scope, site) for site in led[0]):
                 raise RobotsOffSite
         cached = self._robots.get(host_key)
-        if cached is not None and self._now() < cached[1]:
+        if cached is not None and self._now() < cached[1] and (scope is None or host_key not in self._robots_led_unsaid):
             return cached[0]
 
         robots_url = f"{host_key}/robots.txt"
@@ -3116,6 +3145,7 @@ class EthicalFetcher:
             self._robots_cause.pop(host_key, None)
         ttl = _robots_ttl_for(fails)
         self._robots[host_key] = (decision, self._now() + ttl)
+        self._robots_led_unsaid.discard(host_key)
         if walk.sites:
             self._robots_led[host_key] = (tuple(walk.sites), self._now() + ttl)
         else:

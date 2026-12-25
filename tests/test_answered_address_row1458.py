@@ -97,6 +97,18 @@ def test_a_notice_shown_at_many_addresses_hides_none_of_their_articles(db, batch
     assert {a.title for a in db[0].query(Article)} == {"Back soon", "Story 1", "Story 2", "Story 3"}
 
 
+@pytest.mark.parametrize("batched", [False, True])
+def test_one_notice_page_that_many_links_lead_to_hides_none_of_their_articles(db, batched):
+    links = [f"https://paper.example/news/{n}" for n in range(6)]
+    fetcher = _Fetcher({url: ("https://paper.example/maintenance", _html("Back soon")) for url in links})
+    _pass(db, fetcher, links, batched)
+    _pass(db, fetcher, links, batched)
+    fetcher.asked.clear()
+    fetcher.pages = {url: (url, _html(f"Story {n}")) for n, url in enumerate(links)}
+    assert _pass(db, fetcher, links, batched) == [IngestResult.STAGED if batched else IngestResult.STORED] * 6
+    assert fetcher.asked == links and db[0].query(Article).count() == 7
+
+
 def test_an_article_stored_one_at_a_time_after_a_failed_batch_is_remembered_too(db, monkeypatch):
     def fail(self, entries):
         raise RuntimeError("the batch could not be written")
