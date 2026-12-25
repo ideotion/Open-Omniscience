@@ -39,7 +39,7 @@ const OUT = "https://example.org/x", IN = "http://127.0.0.1:8000/api/x";
     assert.ok(!e.prevented && !e.stopped, type + ": accepted, so the browser follows it");
   }
   assert.strictEqual(asked.length, 4);
-  assert.ok(asked.every((m) => m.includes(OUT)), "the question names the address");
+  assert.ok(asked.every((m) => m.split(/\s+/).some((w) => w === OUT)), "the question names the address");
   guard(event("click", IN)); guard(event("auxclick", OUT, 2));
   assert.strictEqual(asked.length, 4, "a page of the app and a right-click are not asked about");
 }

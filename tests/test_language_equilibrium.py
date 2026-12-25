@@ -22,7 +22,6 @@ from src.database.models import Article, Base, Source
 from src.scheduler import equilibrium as EQ
 from src.scheduler import settings as S
 from tests._app_engine import app_sqlite_engine
-from tests.js_source_helper import app_js
 
 # --- pure: normalize_target / language_pace --------------------------------- #
 
@@ -183,8 +182,8 @@ def test_lever_is_opt_in_non_exclusionary_and_wired():
     assert '"/equilibrium"' in api or "'/equilibrium'" in api, (
         "the read-only /api/scheduler/equilibrium endpoint must exist"
     )
-    app = app_js()
-    assert "/api/scheduler/equilibrium" in app and "_renderEquilibrium(" in app, (
+    tasks = (root / "src/static/taskmanager.js").read_text(encoding="utf-8")  # the Coverage tab's page (row 1468)
+    assert "/api/scheduler/equilibrium" in tasks and "coverageEquilibriumHtml(_covEq)" in tasks, (
         "the Coverage subtab must surface the equilibrium state (read-only)"
     )
 

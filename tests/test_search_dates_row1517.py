@@ -15,7 +15,6 @@ from src.database.models import Base
 from src.database.session import get_db
 from tests._app_engine import app_sqlite_engine
 
-
 _NEEDED = {"term": "harbour", "facet": "entity", "value": "x", "kind": "x"}
 
 

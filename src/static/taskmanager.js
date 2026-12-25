@@ -789,7 +789,7 @@
     }
     var d = _cov, tot = d.totals || {}, tags = d.tags || [];
     var row = function (label, n, title) {
-      return '<div class="vr"><span>' + esc(t(label).replace(" N ", " " + d.fresh_window_hours + " ")) + "</span><b" + (title ? ' title="' + esc(title) + '"' : "") + ">" + n + "</b></div>";
+      return '<div class="vr"><span>' + esc(t(label).split(" N ").join(" " + d.fresh_window_hours + " ")) + "</span><b" + (title ? ' title="' + esc(title) + '"' : "") + ">" + n + "</b></div>";
     };
     var num = function (n) { return fmtNum(n || 0, 0); };
     var windowHover = tf("{prefix}: {text}", { prefix: t("Freshness window (hours)"), text: String(d.fresh_window_hours) });
