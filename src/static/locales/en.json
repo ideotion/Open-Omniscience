@@ -720,7 +720,7 @@
   "Articles / day (avg since first)": "Articles / day (avg since first)",
   "Articles / hour (last 24h)": "Articles / hour (last 24h)",
   "Articles already extracted": "Articles already extracted",
-  "Articles already here with such a hash, now stored apart too (their text was not changed): {n}": "Articles already here with such a hash, now stored apart too (their text was not changed): {n}",
+  "Articles already here whose recorded hash did not match their own text, now stored apart (their text was not changed): {n}": "Articles already here whose recorded hash did not match their own text, now stored apart (their text was not changed): {n}",
   "Articles are joined into one path when they come from the same source, share near-identical text, cite the same outbound page, or attribute the same news wire. Echoes of one origin are one path, however many outlets carry them.": "Articles are joined into one path when they come from the same source, share near-identical text, cite the same outbound page, or attribute the same news wire. Echoes of one origin are one path, however many outlets carry them.",
   "Articles attempted": "Articles attempted",
   "Articles awaiting indexing": "Articles awaiting indexing",

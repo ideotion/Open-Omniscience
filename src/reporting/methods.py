@@ -14,14 +14,13 @@ corpus or in the request.
 
 from __future__ import annotations
 
-import hashlib
 import re
 import unicodedata
 import urllib.parse
 from datetime import UTC, datetime
 from importlib.metadata import PackageNotFoundError, version
 
-from src.verification.fixity import HASH_KINDS
+from src.utils.article_hash import matching_kind, row_body, text_hash
 
 METHODS_SCHEMA = "oo-methods-1"
 
@@ -252,22 +251,23 @@ _STORED_HASH_IS = (("normalised", "the body with its spacing collapsed"), ("url+
 def _hash_cells(article) -> tuple[str, str]:
     """Row 1313 (R1149): the last two cells of a row. The first is the SHA-256 computed now from the stored body, as an
     evidence bundle's ``content_sha256``; the second says what the hash KEPT with the article is. The app keeps that one
-    to find duplicates: some writers hash the body with its spacing collapsed or the address with it, and a backup brings
-    whatever it holds, so it is never printed as the body's hash."""
-    body, kept = article.content, article.hash
-    if not body:
-        return "no stored body", (_code_cell(kept) + " (no body to compare it with)") if kept else "none"
-    raw = body if isinstance(body, bytes) else body.encode("utf-8")
-    own = hashlib.sha256(raw).hexdigest()
+    to find duplicates: some writers hash the body with its spacing collapsed or the address with it, and an older
+    version kept whatever a backup held, so it is never printed as the body's hash."""
+    # The text the app shows, as the bundle hashes it: the compressed copy when there is one.
+    held, kept = row_body(article.content, getattr(article, "compressed_content", None)), article.hash
+    if not held.text:
+        why = "no body to compare it with" if held.readable else "not checked: the stored body cannot be read here"
+        return "no stored body" if held.readable else "not readable here", (_code_cell(kept) + f" ({why})") if kept else "none"
+    own = text_hash(held.text)
     if not kept:
         return f"`{own}`", "none"
-    if kept == own:
+    if not held.whole:
+        return f"`{own}`", _code_cell(kept) + " (**not vouched for**: the article holds two different texts, or a second copy too large to check)"
+    kind = matching_kind(kept, held.text, article.url)
+    if kind == "raw" or kept == own:
         return f"`{own}`", "the same"
-    if not isinstance(body, bytes):
-        for kind, meaning in _STORED_HASH_IS:
-            if HASH_KINDS[kind](article.url, body) == kept:
-                return f"`{own}`", f"`{kept}` (of {meaning})"
-    return f"`{own}`", _code_cell(kept) + " (**does not match** the stored body)"
+    meaning = dict(_STORED_HASH_IS).get(kind or "")
+    return f"`{own}`", f"`{kept}` (of {meaning})" if meaning else _code_cell(kept) + " (**does not match** the stored body)"
 
 
 def _fenced(text: str) -> list[str]:
@@ -375,7 +375,8 @@ def build_methods_markdown(
         "Content SHA-256 was computed from the stored article body, exactly as stored, when this appendix was made; it "
         "is the `content_sha256` of the article in a signed evidence bundle. The hash kept with the article is the one "
         "the app uses to find duplicates: for some kinds of article it covers the body with its spacing collapsed, or "
-        "the address and the body, and an article from a backup keeps the hash the backup gave it. To verify integrity and provenance independently of this tool, "
+        "the address and the body. An article whose recorded hash was found not to match its own text is kept under a key that starts with "
+        "`unmatched:`, which is not a hash of the body. To verify integrity and provenance independently of this tool, "
         "request a signed evidence bundle for the same selection "
         "(`POST /api/reports/evidence`) and check it with "
         "`scripts/verify_evidence.py <bundle.json> [signer_public_key]` — verification "

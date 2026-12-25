@@ -4817,7 +4817,7 @@
       }
       for (const line of [
         hashApart ? tf("Articles whose recorded hash did not match their own text, stored apart so they cannot hide another article: {n}", { n: num(hashApart) }) : "",
-        hashRekeyed ? tf("Articles already here with such a hash, now stored apart too (their text was not changed): {n}", { n: num(hashRekeyed) }) : "",
+        hashRekeyed ? tf("Articles already here whose recorded hash did not match their own text, now stored apart (their text was not changed): {n}", { n: num(hashRekeyed) }) : "",
         hashLeft ? tf("Articles left out because they hold no text or repeat another article of the backup: {n}", { n: num(hashLeft) }) : "",
       ]) if (line) metaBlock += `<div class="card-caveat" style="font-size:13px;margin-top:6px">${esc(line)}</div>`;
 

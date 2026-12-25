@@ -720,7 +720,7 @@
   "Articles / day (avg since first)": "1日あたりの記事数（初回からの平均）",
   "Articles / hour (last 24h)": "1時間あたりの記事数（過去24時間）",
   "Articles already extracted": "抽出済みの記事",
-  "Articles already here with such a hash, now stored apart too (their text was not changed): {n}": "そのようなハッシュを持つ既存の記事（これらも別に保存しました。本文は変更していません）：{n}",
+  "Articles already here whose recorded hash did not match their own text, now stored apart (their text was not changed): {n}": "記録されたハッシュが自身の本文と一致しないため、別に保存し直した既存の記事（本文は変更していません）：{n}",
   "Articles are joined into one path when they come from the same source, share near-identical text, cite the same outbound page, or attribute the same news wire. Echoes of one origin are one path, however many outlets carry them.": "同じ情報源から来た記事、ほぼ同一の文章を共有する記事、同じ外部ページを引用する記事、同じ通信社を出典とする記事は、1つの経路にまとめられます。1つの出所の反響は、何社の媒体が載せても1つの経路です。",
   "Articles attempted": "試行した記事",
   "Articles awaiting indexing": "まだ索引付け待ちの記事",

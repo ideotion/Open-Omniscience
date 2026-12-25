@@ -720,7 +720,7 @@
   "Articles / day (avg since first)": "Artikel / hari (rata-rata sejak pertama)",
   "Articles / hour (last 24h)": "Artikel / jam (24 jam terakhir)",
   "Articles already extracted": "Artikel sudah diekstrak",
-  "Articles already here with such a hash, now stored apart too (their text was not changed): {n}": "Artikel yang sudah ada di sini dengan hash seperti itu, kini juga disimpan terpisah (teksnya tidak diubah): {n}",
+  "Articles already here whose recorded hash did not match their own text, now stored apart (their text was not changed): {n}": "Artikel yang sudah ada di sini yang hash tercatatnya tidak cocok dengan teksnya sendiri, kini disimpan terpisah (teksnya tidak diubah): {n}",
   "Articles are joined into one path when they come from the same source, share near-identical text, cite the same outbound page, or attribute the same news wire. Echoes of one origin are one path, however many outlets carry them.": "Artikel digabung menjadi satu jalur bila berasal dari sumber yang sama, berbagi teks nyaris identik, mengutip halaman keluar yang sama, atau menyebut kantor berita yang sama. Gema dari satu asal adalah satu jalur, berapa pun media yang memuatnya.",
   "Articles attempted": "Artikel dicoba",
   "Articles awaiting indexing": "Artikel masih menunggu pengindeksan",

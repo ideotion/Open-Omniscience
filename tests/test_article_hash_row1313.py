@@ -432,6 +432,36 @@ def test_a_copy_that_says_it_is_huge_is_not_unpacked(monkeypatch):
     assert not ah.row_body("", packed).readable
 
 
+def test_a_copy_that_packs_as_no_text_does_is_not_unpacked(monkeypatch):
+    """A backup of a few megabytes must not be able to make an import unpack gigabytes: the work is held in proportion to it."""
+    from src.utils.compression import MAX_DECOMPRESSED_BYTES, database_compressor
+
+    pack = database_compressor.compress_text_for_storage
+    small, bomb = pack("ab " * 20_000), pack("ab " * 2_000_000)
+    assert ah._MAX_RATIO * len(bomb) < 6_000_000 < MAX_DECOMPRESSED_BYTES
+    assert ah.row_body("", small).readable  # up to 64 KB, whatever the proportion
+    ordinary = " ".join(hashlib.sha256(str(i).encode()).hexdigest() for i in range(20_000))
+    assert ah.row_body(ordinary, pack(ordinary)) == ah.Body(ordinary, ordinary.encode())
+    monkeypatch.setattr(type(database_compressor), "decompress_text_from_storage", lambda *a: pytest.fail("unpacked"))
+    assert not ah.row_body("", bomb).readable
+    beside = ah.row_body("a text", bomb)
+    assert beside.readable and not beside.whole
+
+
+def test_no_text_can_stand_in_for_a_hazard_event():
+    """Two rows with one good hash are one article, so no two different texts may have the same one."""
+    u = "hazard://usgs/1"
+    event = hashlib.sha256(f"{u}\nquake".encode()).hexdigest()
+    for text in (f"{u}\nquake", f"{u.upper()}\nquake"):
+        assert ah.matching_kind(hashlib.sha256(text.encode()).hexdigest(), text, "https://x.example/") is None
+    assert ah.matching_kind(event, "quake", u) == "url+content"
+    # The address cannot take a line of the text for its own.
+    long = hashlib.sha256(f"{u}\nquake\nmore".encode()).hexdigest()
+    assert ah.matching_kind(long, "more", f"{u}\nquake") is None and ah.matching_kind(long, "quake\nmore", u) == "url+content"
+    said = f"The address {u}\nis quoted here."
+    assert ah.matching_kind(ah.text_hash(said), said) == "raw" and ah.matching_kind(ah.text_hash(u), u) == "raw"
+
+
 BIG = 65 * 1024 * 1024  # past what the check unpacks, within what the app shows
 
 
@@ -921,3 +951,27 @@ def test_the_merge_joins_articles_on_the_hash_only_in_the_identity_step_and_the_
     src = Path(merge_mod.__file__).read_text(encoding="utf-8")
     joins = [ln.strip() for ln in src.splitlines() if re.search(r"\b\w\.hash = i\.hash|i\.hash = \w\.hash", ln) and ln.strip().startswith('"')]
     assert len(joins) == 2, joins  # _plan_article_identity's one pass, and verify_merge's sample
+
+
+def test_a_list_or_an_export_unpacks_nothing(bad_store, monkeypatch, tmp_path):
+    """A crafted few kilobytes can unpack to many megabytes, so a list says the value was not checked there."""
+    from datetime import datetime
+
+    from src.api.main import _article_row
+    from src.scheduler.runlog import export_delta
+    from src.utils.compression import database_compressor
+
+    false, honest = bad_store.query(Article).order_by(Article.id).all()
+    honest.compressed_content = database_compressor.compress_text_for_storage("honest text")
+    honest.content = ""
+    bad_store.commit()
+    assert ah.article_hash_note(honest) is None
+    monkeypatch.setattr(type(database_compressor), "decompress_text_from_storage", lambda *a: pytest.fail("unpacked"))
+    assert _article_row(honest)["hash_note"] == ah.COPY_NOTE and _article_row(false)["hash_note"] == ah.MISMATCH_NOTE
+    out = json.loads(Path(export_delta(bad_store, started_at=datetime(2000, 1, 1), export_dir=str(tmp_path / "d"))).read_text())
+    assert {a["id"]: a["hash_note"] for a in out["data"]} == {
+        false.id: ah.MISMATCH_NOTE, honest.id: ah.COPY_NOTE}
+    source = (REPO / "src/api/main.py").read_text(encoding="utf-8")
+    assert source.count("article_hash_note(a)") == 1 and source.count("listed_hash_note(a)") == 3  # the one article's own page
+    honest.hash = ah.neutral_key(TRUE)
+    assert ah.listed_hash_note(honest) == ah.UNMATCHED_NOTE

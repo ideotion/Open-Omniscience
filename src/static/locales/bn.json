@@ -720,7 +720,7 @@
   "Articles / day (avg since first)": "নিবন্ধ / দিন (প্রথম থেকে গড়)",
   "Articles / hour (last 24h)": "নিবন্ধ / ঘণ্টা (গত ২৪ ঘণ্টা)",
   "Articles already extracted": "আগেই নিষ্কাশিত নিবন্ধ",
-  "Articles already here with such a hash, now stored apart too (their text was not changed): {n}": "আগে থেকেই এখানে থাকা এমন হ্যাশের নিবন্ধ, এখন সেগুলোও আলাদা রাখা হয়েছে (লেখা বদলানো হয়নি): {n}",
+  "Articles already here whose recorded hash did not match their own text, now stored apart (their text was not changed): {n}": "আগে থেকেই এখানে থাকা যেসব নিবন্ধের নথিভুক্ত হ্যাশ তাদের নিজের লেখার সাথে মেলে না, এখন আলাদা রাখা হয়েছে (লেখা বদলানো হয়নি): {n}",
   "Articles are joined into one path when they come from the same source, share near-identical text, cite the same outbound page, or attribute the same news wire. Echoes of one origin are one path, however many outlets carry them.": "নিবন্ধগুলো একটি পথে যুক্ত হয় যখন সেগুলো একই উৎস থেকে আসে, প্রায় অভিন্ন লেখা ভাগ করে, একই বাইরের পৃষ্ঠা উদ্ধৃত করে, বা একই সংবাদ সংস্থার প্রতি আরোপিত হয়। একই মূলের প্রতিধ্বনি একটিই পথ, যত মাধ্যমই সেগুলো প্রকাশ করুক।",
   "Articles attempted": "চেষ্টা করা নিবন্ধ",
   "Articles awaiting indexing": "নিবন্ধ এখনও ইনডেক্সিং-এর অপেক্ষায়",

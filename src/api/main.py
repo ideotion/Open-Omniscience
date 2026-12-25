@@ -100,7 +100,7 @@ from src.paths import ERASED_WORDS, DataFolderErased
 from src.safety.state_file import BUSY_DETAIL as STATE_BUSY_WORDS
 from src.safety.state_file import StateFileUnavailable
 from src.utils.access_log import install_access_line_filter
-from src.utils.article_hash import article_hash_note
+from src.utils.article_hash import article_hash_note, listed_hash_note
 from src.utils.log_query_scrub import query_shape
 from src.utils.logging_config import setup_logging, uvicorn_log_config
 
@@ -2561,7 +2561,7 @@ def _article_row(
         if a.content and len(a.content) > 500
         else (a.content or ""),
         "hash": a.hash,
-        **({"hash_note": note} if (note := article_hash_note(a)) else {}),
+        **({"hash_note": note} if (note := listed_hash_note(a)) else {}),
         # Q615's table column: the stored count, null when never measured.
         "word_count": a.word_count,
         # Queue item 61: where the page was fetched from, after its redirects (null when not recorded), and whether that host
@@ -4321,7 +4321,7 @@ def export_articles(  # plain def -> threadpool (S2.5): export uses limit=None, 
                 # counted, empty otherwise.
                 "Cap Applied",
                 "Matches Total",
-                # Row 1313, last for the same reason: filled only when "Hash" is not a hash of the text in "Content".
+                # Row 1313, last for the same reason: filled only when "Hash" is not known to be a hash of the text in "Content".
                 "Hash Note",
             ]
         )
@@ -4343,7 +4343,7 @@ def export_articles(  # plain def -> threadpool (S2.5): export uses limit=None, 
                     (feed_date_fields(a.published_at, a.feed_entry_published_at)["feed_entry_published_at"] or ""),
                     cap_applied,
                     matches_total,
-                    article_hash_note(a) or "",
+                    listed_hash_note(a) or "",
                 ]
             )
         from src.utils.export_envelope import envelope_headers
@@ -4387,8 +4387,8 @@ def export_articles(  # plain def -> threadpool (S2.5): export uses limit=None, 
             "language": a.language,
             "content": a.content,
             "hash": a.hash,
-            # Row 1313: only when the recorded value is not a hash of the text beside it.
-            **({"hash_note": note} if (note := article_hash_note(a)) else {}),
+            # Row 1313: only when the recorded value is not known to be a hash of the text beside it.
+            **({"hash_note": note} if (note := listed_hash_note(a)) else {}),
             # Queue item 61: where the page was fetched from, after its redirects (null when not recorded).
             "fetched_host": a.fetched_host,
         }

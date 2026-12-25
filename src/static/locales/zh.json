@@ -720,7 +720,7 @@
   "Articles / day (avg since first)": "篇 / 天（自首篇起的平均）",
   "Articles / hour (last 24h)": "篇 / 小时（最近 24 小时）",
   "Articles already extracted": "此前已提取的文章",
-  "Articles already here with such a hash, now stored apart too (their text was not changed): {n}": "此前已在本库中且带有此类哈希值、现也单独保存的文章数（正文未改动）：{n}",
+  "Articles already here whose recorded hash did not match their own text, now stored apart (their text was not changed): {n}": "此前已在本库中、记录的哈希值与自身正文不符、现已单独保存的文章数（正文未改动）：{n}",
   "Articles are joined into one path when they come from the same source, share near-identical text, cite the same outbound page, or attribute the same news wire. Echoes of one origin are one path, however many outlets carry them.": "当文章来自同一来源、共享近乎相同的文字、引用同一外部页面或注明同一通讯社时，它们会被归入同一条路径。同一源头的回声只算一条路径，无论有多少媒体转载。",
   "Articles attempted": "已尝试的文章",
   "Articles awaiting indexing": "仍在等待索引的文章",

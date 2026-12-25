@@ -50,6 +50,10 @@ TWO_TEXTS_NOTE = ("this value is not vouched for: the article holds two differen
                   "the app shows, or a second copy too large to check")
 UNREADABLE_NOTE = ("this value could not be checked: the article's compressed text cannot be read on this "
                    "computer, or is too large to check")
+#: In a list or a many-row file, for a row with a compressed copy: no released version writes one, and a crafted few kilobytes unpack to many
+#: megabytes, so a list that unpacked its rows could be made to take minutes.
+COPY_NOTE = ("this value was not checked here: the article also holds a compressed copy of its text, which this list or file does not show; "
+             "the article's own page and a signed evidence file check it")
 
 
 def _bytes(value: Any) -> bytes:
@@ -61,8 +65,12 @@ def _bytes(value: Any) -> bytes:
 #: A longer text is never collapsed for the check: it is then judged by its raw digests only, and a compressed copy that says it
 #: is longer is not unpacked (no article is near this size, and a decoded text can take four times its bytes).
 _MAX_NORMALISED = 64 * 1024 * 1024
+#: A copy that says it unpacks to more than this many times its own size (and past 64 KB) is not unpacked either: no article's text
+#: packs so well, and a backup of a few megabytes could otherwise make an import unpack gigabytes. The work stays in proportion.
+_MAX_RATIO = 100
 _SLICE = 1 << 20
 _SPACE = re.compile(r"\s")
+_HAZARD_LINE = re.compile(rb"hazard://[^\n]*\n", re.IGNORECASE)
 
 
 def _normalised_digest(text: str) -> str:
@@ -84,14 +92,15 @@ def _normalised_digest(text: str) -> str:
 
 def matching_kind(stored: Any, content: Any, url: Any = None) -> str | None:
     """The formula under which ``stored`` is the hash of ``content``, or ``None``. ``url+content`` is asked only of a hazard
-    row: for any other row an address in front of the text would be a second way to claim someone else's hash."""
+    row, and an address on one line: any other address in front of the text would be a second way to claim someone else's hash.
+    For the same reason a text that starts with a line holding a hazard address has no raw hash: it would be that event's."""
     if not isinstance(stored, str) or len(stored) != 64:
         return None
     raw = _bytes(content)
     if hashlib.sha256(raw).hexdigest() == stored:
-        return "raw"
+        return None if _HAZARD_LINE.match(raw) else "raw"
     address = _bytes(url)
-    if address[:9].lower() == b"hazard://":
+    if address[:9].lower() == b"hazard://" and b"\n" not in address:
         digest = hashlib.sha256(address + b"\n")  # in two steps: never a second copy of the text
         digest.update(raw)
         if digest.hexdigest() == stored:
@@ -136,11 +145,12 @@ def row_body(content: Any, compressed: Any) -> Body:
         from src.utils.compression import MAX_DECOMPRESSED_BYTES, database_compressor, stated_size
 
         size = stated_size(packed)
-        if raw and _MAX_NORMALISED < size <= MAX_DECOMPRESSED_BYTES:  # past this check's size, but the app would still show it
+        too_large = size > _MAX_NORMALISED or size > max(1 << 16, _MAX_RATIO * len(packed))
+        if raw and too_large and size <= MAX_DECOMPRESSED_BYTES:  # past this check's size, but the app would still show it
             if size == len(raw) and database_compressor.compressor.decompress(packed) == raw:
                 return Body(content, raw)
             return Body(content, raw + b"\0oo-second-text\n" + packed, whole=False)
-        if size > _MAX_NORMALISED:
+        if too_large:
             raise ValueError("past the size this check unpacks")
         shown = database_compressor.decompress_text_from_storage(packed)
     except Exception:  # noqa: BLE001 - an unreadable copy is a state of the row, never an error of the caller
@@ -250,8 +260,16 @@ def article_hash_note(article: Any) -> str | None:
                      getattr(article, "url", None), getattr(article, "quarantine_reason", None))
 
 
+def listed_hash_note(article: Any) -> str | None:
+    """:func:`article_hash_note` for a row of a list or of a many-row file, which show ``content``: nothing is unpacked."""
+    stored = getattr(article, "hash", None)
+    if getattr(article, "compressed_content", None) and not is_unmatched(stored):
+        return COPY_NOTE
+    return article_hash_note(article)
+
+
 __all__ = [
-    "Body", "CLAIMED_MAX", "CLAIMED_PREFIX", "HASH_KINDS", "MISMATCH_NOTE", "TWO_TEXTS_NOTE", "UNMATCHED_NOTE", "UNMATCHED_PREFIX", "UNREADABLE_NOTE",
+    "Body", "CLAIMED_MAX", "CLAIMED_PREFIX", "COPY_NOTE", "HASH_KINDS", "MISMATCH_NOTE", "TWO_TEXTS_NOTE", "UNMATCHED_NOTE", "UNMATCHED_PREFIX", "UNREADABLE_NOTE",
     "article_hash_note", "claimed_text", "claimed_value", "hash_note", "hashes_of", "is_own_neutral_key", "is_stand_in", "is_unmatched",
-    "judge", "matching_kind", "neutral_key", "neutral_keys", "normalised_hash", "row_body", "text_hash",
+    "judge", "listed_hash_note", "matching_kind", "neutral_key", "neutral_keys", "normalised_hash", "row_body", "text_hash",
 ]

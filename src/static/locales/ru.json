@@ -720,7 +720,7 @@
   "Articles / day (avg since first)": "Статей / день (в среднем с начала)",
   "Articles / hour (last 24h)": "Статей / час (за последние 24 ч)",
   "Articles already extracted": "Статей уже извлечено ранее",
-  "Articles already here with such a hash, now stored apart too (their text was not changed): {n}": "Статьи с таким хешем, которые уже были здесь, теперь тоже хранятся отдельно (их текст не изменён): {n}",
+  "Articles already here whose recorded hash did not match their own text, now stored apart (their text was not changed): {n}": "Статьи, которые уже были здесь и записанный хеш которых не соответствует их собственному тексту, теперь хранятся отдельно (их текст не изменён): {n}",
   "Articles are joined into one path when they come from the same source, share near-identical text, cite the same outbound page, or attribute the same news wire. Echoes of one origin are one path, however many outlets carry them.": "Статьи объединяются в один путь, если они из одного источника, содержат почти одинаковый текст, ссылаются на одну и ту же внешнюю страницу или приписываются одному информагентству. Отголоски одного первоисточника — один путь, сколько бы изданий их ни публиковало.",
   "Articles attempted": "Попыток по статьям",
   "Articles awaiting indexing": "Статьи, ещё ожидающие индексации",

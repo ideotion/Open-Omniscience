@@ -720,7 +720,7 @@
   "Articles / day (avg since first)": "Artículos / día (media desde el primero)",
   "Articles / hour (last 24h)": "Artículos / hora (últimas 24 h)",
   "Articles already extracted": "Artículos ya extraídos",
-  "Articles already here with such a hash, now stored apart too (their text was not changed): {n}": "Artículos que ya estaban aquí con un hash así, ahora también guardados aparte (su texto no se ha modificado): {n}",
+  "Articles already here whose recorded hash did not match their own text, now stored apart (their text was not changed): {n}": "Artículos que ya estaban aquí cuyo hash registrado no coincide con su propio texto, ahora guardados aparte (su texto no se ha modificado): {n}",
   "Articles are joined into one path when they come from the same source, share near-identical text, cite the same outbound page, or attribute the same news wire. Echoes of one origin are one path, however many outlets carry them.": "Los artículos se unen en una misma vía cuando proceden de la misma fuente, comparten un texto casi idéntico, citan la misma página externa o atribuyen la misma agencia de noticias. Los ecos de un mismo origen son una sola vía, por muchos medios que los publiquen.",
   "Articles attempted": "Artículos intentados",
   "Articles awaiting indexing": "Artículos aún pendientes de indexación",
