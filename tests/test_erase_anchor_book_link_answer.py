@@ -116,12 +116,30 @@ def test_a_kept_descriptor_of_the_book_is_not_asked_about_once_an_erase_started(
     monkeypatch.setattr(paths, "_ERASED", (os.path.normcase(str(data)),))
     assert all(connect._leads_out_of_an_erase(n) for n in names)
     assert not connect._leads_out_of_an_erase(str(inside)) and not connect._leads_out_of_an_erase(str(inside) + "-wal")
-    asked: list[str] = []
-    real = connect._group_of
-    monkeypatch.setattr(connect, "_group_of", lambda name: asked.append(name) or real(name))
-    monkeypatch.setattr(connect, "_idle_names_locked", lambda: {(1, n): name for n, name in enumerate([*names, str(inside)])})
-    connect._sweep()
-    assert asked == [str(inside)]
+    looked: list[str] = []
+    real_lstat = os.lstat
+    monkeypatch.setattr(os, "lstat", lambda p, *a, **kw: looked.append(str(p)) or real_lstat(p, *a, **kw))
+    assert connect._leads_out_of_an_erase(str(book)) and looked == [], "a name outside is judged by its text alone"
+    monkeypatch.undo()
+    monkeypatch.setattr(paths, "_ERASED", (os.path.normcase(str(data)),))
+    kept = os.open(book, os.O_RDONLY)
+    mine = os.open(inside, os.O_RDONLY)
+    asked: list[int] = []
+    real_fstat = os.fstat
+    try:
+        for held, there in (({(1, 1): [kept], (1, 2): [mine]}, True), ({(1, 2): [mine]}, False)):
+            asked.clear()
+            with monkeypatch.context() as m:
+                m.setattr(connect, "_hdr_fds", dict(held))
+                m.setattr(connect, "_hdr_names", {(1, 1): names[0], (1, 2): str(inside)})
+                m.setattr(connect, "_hdr_uses", {})
+                m.setattr(connect, "_foreign_fd_keys", lambda ours: asked.append(-1))  # None: cannot tell, all kept
+                m.setattr(os, "fstat", lambda fd: asked.append(fd) or real_fstat(fd))
+                connect._sweep()
+            assert (asked == []) is there, "with the book kept, no descriptor is asked about"
+    finally:
+        os.close(kept)
+        os.close(mine)
 
 
 def test_the_text_of_a_link_is_read_without_the_long_form_of_windows(tmp_path, monkeypatch):
@@ -130,6 +148,7 @@ def test_the_text_of_a_link_is_read_without_the_long_form_of_windows(tmp_path, m
     data, away = _data(tmp_path)
     assert crypto_erase._link_text(data / "anchors.db") == str(away / "book.db")
     assert crypto_erase._link_text(data / "keys" / "custody_ed25519.pem") is None
-    for text, plain in ((r"\\?\C:\x\book.db", r"C:\x\book.db"), (r"\\?\UNC\server\share\book.db", r"\\server\share\book.db")):
+    for text, plain in ((r"\\?\C:\x\book.db", r"C:\x\book.db"), (r"\\?\Volume{1}\x\book.db", r"\\?\Volume{1}\x\book.db"),
+                        (r"\\?\UNC\server\share\book.db", r"\\server\share\book.db")):
         scope_os(monkeypatch, crypto_erase, name="nt", readlink=lambda _p, text=text: text)
         assert crypto_erase._link_text(Path("anchors.db")).endswith(plain)

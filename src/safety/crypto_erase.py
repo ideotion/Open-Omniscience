@@ -2019,7 +2019,8 @@ def _link_text(link: Path) -> str | None:
     except OSError:
         return None
     if os.name == "nt":  # Windows gives a full path its long form, which no other path here has
-        text = "\\\\" + text[8:] if text.startswith("\\\\?\\UNC\\") else text.removeprefix("\\\\?\\")
+        text = "\\\\" + text[8:] if text.startswith("\\\\?\\UNC\\") else (
+            text[4:] if text.startswith("\\\\?\\") and text[5:6] == ":" else text)  # a volume's own name has no other form
     return os.path.join(os.path.dirname(os.path.abspath(link)), text)
 
 

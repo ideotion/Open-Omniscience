@@ -681,7 +681,8 @@ def _leads_out_of_an_erase(name: str) -> bool:
         return False
     base = _base_of(name)
     text = os.path.normcase(os.path.abspath(base))
-    return os.path.islink(base) or not any(text == e or text.startswith(e.rstrip(os.sep) + os.sep) for e in latched)
+    # The name first: one outside is never looked at, not even as a link.
+    return not any(text == e or text.startswith(e.rstrip(os.sep) + os.sep) for e in latched) or os.path.islink(base)
 
 
 def _foreign_fd_keys(ours: set[int]) -> set[tuple[int, int]] | None:
@@ -742,10 +743,10 @@ def _sweep() -> None:
                 return
             gen = _hdr_gen
             idle = _idle_names_locked()
+            names = [_hdr_names.get(k, "") for k in _hdr_fds]
             ours = _ours_locked()
-        idle = {k: name for k, name in idle.items() if not _leads_out_of_an_erase(name)}  # kept: a kept descriptor drops nothing
-        if not idle:
-            return
+        if not idle or any(_leads_out_of_an_erase(name) for name in names):
+            return  # row 1603: the steps below ask every descriptor of ours. All are kept then, and a kept descriptor drops nothing
         foreign = _foreign_fd_keys(ours)
         if foreign is None:
             return  # cannot tell: keep them all (a kept descriptor drops nothing)
