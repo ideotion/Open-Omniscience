@@ -1704,6 +1704,7 @@ Rows already in this docket: the newest owner/status Plan's working log and GitH
 | 1603 | An erase asks where the anchor book's link leads only after the keys are gone, and for two seconds at most (coordinator-class) | F1 | built with row 1497, for 0.7.1 |
 | 1545 | Map data from a backup is checked cell by cell while it is imported | O8 | built for 0.7.1 |
 | 1559 | The lock page shows the shared-folder notice in its card, above the controls | F5 | built for 0.7.1 |
+| 1604 | The lock page sends only the chosen answer, and its result stays until the person goes on | F5 | built for 0.7.1 |
 | 1586 | The technical guide says to go back to an earlier version with a backup, not with `alembic downgrade` | F4 | guide corrected in 0.7.1; the steps themselves in PR #2780 (0.8) |
 | 1602 | A UK law added by the address of its XML file can be stored as if it were a web page | W8 | Known line in 0.7.1; fixed in 0.8 (PR #2812) |
 | 1557 | The page asks whether an article export can be made before it starts the download, and says a refusal (one already running, or a search that cannot be read) on the page, in the person's language | crash lane 2 | for 0.7.1; tests/test_article_export_asks_first_row1557.py |
