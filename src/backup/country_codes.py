@@ -38,12 +38,14 @@ WHAT IS EXEMPT, and why it is not an oversight (see :data:`COUNTRY_COLUMNS_EXEMP
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import sqlite3
 from collections.abc import Callable
 from typing import Literal
 
+from src.backup.staged_key import _DEFINITION_UNKNOWN_KIND, StagedSchemaRefused
 from src.catalog.countries import to_iso2, to_iso3
 from src.monitoring import sentence
 from src.monitoring.secret_scrub import record_text
@@ -246,12 +248,24 @@ def _live_corpus_in_target_form(con: sqlite3.Connection, form: Literal["alpha2",
     return out
 
 
+#: A damaged value longer than this many bytes is spelled by its beginning and a hash: a country is a few letters, and a spelling is
+#: up to four times as long as its bytes.
+_SPELLED_BYTES = 64
+
+
+def _spelled(raw: bytes, *, every_byte: bool = False) -> str:
+    """Readable text for a value that is not text: each byte that is no text written out (``f\\xff``), or every byte."""
+    head = raw[:_SPELLED_BYTES]
+    text = "".join(f"\\x{b:02x}" for b in head) if every_byte else head.decode("utf-8", "backslashreplace")
+    return text if len(raw) <= _SPELLED_BYTES else f"{text}...{hashlib.sha256(raw).hexdigest()[:16]}"
+
+
 def _distinct_spellings(con: sqlite3.Connection, schema: str, table: str, column: str) -> list[tuple[str, str, bytes | None]]:
     """``(spelling, SQL for the stored value, its bytes)`` of every distinct value of the column but NULL and the empty one.
 
     Read as BYTES (row 1369): a value that is not UTF-8 text raises where the driver decodes it, and stopped the whole import. A value
     that is text has ``?`` and no bytes, as before. A damaged one is spelled with each byte that is not text written out (``f\\xff``), so
-    that nothing is lost and two different values stay two; a value stored as a blob is spelled the same way. ``COLLATE BINARY``: a file
+    that two damaged values stay two (:func:`_spelled`); a value stored as a blob is spelled the same way. ``COLLATE BINARY``: a file
     that declares the column NOCASE would name one of two damaged values and leave the other as it is."""
     out: list[tuple[str, str, bytes | None]] = []
     for kind, raw in con.execute(
@@ -264,7 +278,7 @@ def _distinct_spellings(con: sqlite3.Connection, schema: str, table: str, column
                 continue
         except UnicodeDecodeError:
             pass
-        out.append((raw.decode("utf-8", "backslashreplace"), "?" if kind == "blob" else "CAST(? AS TEXT)", raw))
+        out.append((_spelled(raw), "?" if kind == "blob" else "CAST(? AS TEXT)", raw))
     return out
 
 
@@ -446,7 +460,6 @@ def _convert_spellings(
     for value, stored, raw in _distinct_spellings(con, schema, table, column):
         target = canonical_country(value, form)
         if raw is not None:
-            unreadable.setdefault(key, []).append(value)
             target = target or value  # written as readable text: left as it is, no later step could read the row
         if target is None:
             # The converter refused it: an aggregate, a non-ISO jurisdiction,
@@ -478,17 +491,30 @@ def _convert_spellings(
             n_rows, row_collisions = _convert_row_by_row(con, schema, table, column, value if raw is None else raw, target, stored)
             if raw is not None:
                 # A damaged value must not stay: its rows that collide are written byte by byte, and numbered where a row has that too.
-                plain = "".join(f"\\x{b:02x}" for b in raw)
-                for spelling in (plain, *(f"{plain}~{n}" for n in range(2, 100))):
-                    n_more, left = _convert_row_by_row(con, schema, table, column, raw, spelling, stored)
-                    n_rows += n_more
+                written = [target] if n_rows else []
+                plain = _spelled(raw, every_byte=True)
+                # One number more than the table has rows: one of them is free, unless the file has a rule of its own that refuses them all.
+                rows = int(con.execute(f'SELECT count(*) FROM {schema}."{table}"').fetchone()[0])  # noqa: S608  # nosec B608 # identifiers from the fixed COUNTRY_COLUMNS map
+                left = row_collisions
+                for n in range(1, rows + 3):
                     if not left:
                         break
+                    spelling = plain if n == 1 else f"{plain}~{n}"
+                    n_more, left = _convert_row_by_row(con, schema, table, column, raw, spelling, stored)
+                    n_rows += n_more
+                    if n_more:
+                        written.append(spelling)
+                if left:
+                    raise StagedSchemaRefused(_DEFINITION_UNKNOWN_KIND) from None
+                unreadable.setdefault(key, []).extend(written)
+                target = written[-1] if written else target
             converted[key] = converted.get(key, 0) + n_rows
             for reason in row_collisions or [record_text(exc)]:
                 collisions.append({"column": key, "from": str(value), "to": target, "reason": reason})
             continue
         con.execute("RELEASE oo_country_norm")
+        if raw is not None:
+            unreadable.setdefault(key, []).append(target)
         converted[key] = converted.get(key, 0) + int(cur.rowcount or 0)
 
 
@@ -743,7 +769,7 @@ def plan_staged_country_codes(con: sqlite3.Connection, *, schema: str = "inc") -
             for value, stored, raw in _distinct_spellings(con, schema, table, column):
                 target = canonical_country(value, form)
                 if raw is not None:
-                    unreadable.setdefault(key, []).append(value)
+                    unreadable.setdefault(key, []).append(target or value)
                     changes.append((stored, raw, target or value))
                 elif target is None:
                     refused.setdefault(key, []).append(value)

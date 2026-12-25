@@ -296,12 +296,13 @@ def test_a_country_that_is_not_text_does_not_stop_the_import(monkeypatch, tmp_pa
 
     counts, _ = merge_corpus(src, tgt, _META)
     assert _digest(src) == before
-    assert counts["_country_codes"]["unreadable_written_as_text"] == {column: sorted(set(_DAMAGED.values()) - {"FRA"} | {"fr"})}
+    listed = counts["_country_codes"]["unreadable_written_as_text"]
+    assert list(listed) == [column] and set(listed[column]) - {"FRA", "\\x66\\x72"} == set(_DAMAGED.values()) - {"FRA"} and len(listed[column]) == 4
     assert counts["_country_codes"]["converted"][column] >= len(_DAMAGED)
     dumped = _dump(tgt)  # reads every row: a value that is not text would raise here
     if table not in ("keyword_mentions", "article_mentioned_places"):  # those are made again by the re-index
         got = {v for row in dumped[table] for v in row if isinstance(v, str)}
-        assert set(_DAMAGED.values()) <= got | ({"FRA"} if "\\x66\\x72" in got else set())  # beside another "fr" on one url, byte by byte
+        assert set(listed[column]) <= got  # as written: the code beside another "fr" on one url is spelled byte by byte
         con = sqlite3.connect(tgt)
         assert not con.execute(f'SELECT count(*) FROM "{table}" WHERE typeof("{col}") NOT IN (\'text\', \'null\')').fetchone()[0]
         con.close()
@@ -343,9 +344,39 @@ def test_a_file_that_ignores_case_in_the_column_hides_no_damaged_value(tmp_path,
 def test_a_damaged_jurisdiction_whose_spellings_are_taken_is_numbered(tmp_path, template):
     rows = ", ".join(f"({v}, 'Loi', 'https://law.example/a', 1)" for v in ("CAST(X'66FF' AS TEXT)", "'f\\xff'", "'\\x66\\xff'"))
     src, tgt = _damaged_backup(tmp_path, template, f"INSERT INTO law_documents (jurisdiction, title, url, watched) VALUES {rows}")
-    merge_corpus(src, tgt, _META)
+    counts, _ = merge_corpus(src, tgt, _META)
     con = sqlite3.connect(tgt)
     assert {r[0] for r in con.execute("SELECT jurisdiction FROM law_documents")} == {"f\\xff", "\\x66\\xff", "\\x66\\xff~2"}
+    con.close()
+    report = counts["_country_codes"]
+    assert report["unreadable_written_as_text"] == {"law_documents.jurisdiction": ["\\x66\\xff~2"]}
+    assert [(c["from"], c["to"]) for c in report["collisions"]] == [("f\\xff", "\\x66\\xff~2")]
+
+
+def test_a_damaged_jurisdiction_is_readable_however_many_spellings_are_taken(tmp_path, template):
+    """Two security reads: past 99 taken numbers a blob stayed and the import said it was repaired; a long value cost 400 times its size."""
+    taken = ["'f\\xff'", "'\\x66\\xff'", *(f"'\\x66\\xff~{n}'" for n in range(2, 130))]
+    long = "CAST(replace(hex(zeroblob(100000)), '0', 'a') || X'FF' AS TEXT)"
+    rows = ", ".join(f"({v}, 'Loi', 'https://law.example/a', 1)" for v in ["X'66FF'", long, *taken])
+    src, tgt = _damaged_backup(tmp_path, template, f"INSERT INTO law_documents (jurisdiction, title, url, watched) VALUES {rows}")
+    merge_corpus(src, tgt, _META)
+    con = sqlite3.connect(tgt)
+    got = {r[0] for r in con.execute("SELECT jurisdiction FROM law_documents")}
+    con.close()
+    assert "\\x66\\xff~130" in got and all(isinstance(v, str) for v in got) and len(got) == len(taken) + 2
+    assert max(map(len, got)) == 64 + 3 + 16
+
+
+def test_a_table_whose_own_rule_refuses_every_spelling_is_refused():
+    """Only the conversion in place can meet such a rule: the import's copy of a table takes the keys and no rule."""
+    from src.backup.staged_key import StagedSchemaRefused
+
+    con = sqlite3.connect(":memory:")
+    con.execute("ATTACH ':memory:' AS inc")
+    con.execute("CREATE TABLE inc.law_documents (id INTEGER PRIMARY KEY, jurisdiction, url, CHECK (typeof(jurisdiction) = 'blob'))")
+    con.execute("INSERT INTO inc.law_documents (jurisdiction, url) VALUES (X'66FF', 'u')")
+    with pytest.raises(StagedSchemaRefused):
+        normalise_staged_country_codes(con)
     con.close()
 
 

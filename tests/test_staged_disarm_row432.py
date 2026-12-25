@@ -183,6 +183,20 @@ def test_the_backups_planner_statistics_go_and_the_backup_file_is_not_written(tm
     assert backup.read_bytes() == before
 
 
+def test_statistics_under_another_spelling_than_their_own_sql_refuse_the_copy(tmp_path):
+    """SQLite takes the table under either spelling, and the DROP leaves the row behind."""
+    inc = tmp_path / "inc.db"
+    _build(inc, 3, None)
+    _plant(inc, "ANALYZE")
+    con = sqlite3.connect(inc)
+    con.execute("PRAGMA writable_schema=ON")
+    con.execute("UPDATE sqlite_master SET name = 'SQLITE_STAT1', tbl_name = 'SQLITE_STAT1' WHERE name = 'sqlite_stat1'")
+    con.commit()
+    con.close()
+    with pytest.raises(staged_key.StagedSchemaRefused, match="unknown kind"):
+        staged_key.disarm_staged(inc)
+
+
 def test_a_library_measured_small_and_grown_since_is_read_by_its_keys(tmp_path):
     """Row 1552's note: a table measured at one row and grown later had each import window read it from its start."""
     from src.backup import merge

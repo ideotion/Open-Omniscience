@@ -1680,7 +1680,7 @@ def wait_started(timeout: float | None = None) -> bool:
 
 #: How long a process that ends waits for a start still running in it.
 EXIT_WAIT_S = 10.0
-_EXIT_WAIT_ARMED = False
+_EXIT_WAIT_ARMED_IN: int | None = None  # the process, for a forked one inherits this and the handler
 
 
 def _wait_for_the_start_at_exit(armed_in: int) -> None:
@@ -1700,11 +1700,11 @@ def _open_parts_in_background(new: SegmentSet) -> None:
 
 
 def _arm_exit_wait() -> None:
-    global _EXIT_WAIT_ARMED
+    global _EXIT_WAIT_ARMED_IN
     with _STARTS_LOCK:
-        if _EXIT_WAIT_ARMED:
+        if os.getpid() == _EXIT_WAIT_ARMED_IN:
             return
-        _EXIT_WAIT_ARMED = True
+        _EXIT_WAIT_ARMED_IN = os.getpid()
     atexit.register(_wait_for_the_start_at_exit, os.getpid())
 
 

@@ -863,6 +863,7 @@ def disarm_staged(path: os.PathLike[str] | str) -> int:
             tables = conn.execute("SELECT name FROM main.sqlite_master WHERE type = 'table'").fetchall()
             for name in _planner_statistics(tables):
                 conn.execute(f'DROP TABLE main."{name}"')
+            tables = conn.execute("SELECT name FROM main.sqlite_master WHERE type = 'table'").fetchall()
         except db_errors():
             with suppress(Exception):
                 conn.rollback()
@@ -874,6 +875,10 @@ def disarm_staged(path: os.PathLike[str] | str) -> int:
             with suppress(Exception):
                 conn.rollback()
             raise StagedSchemaRefused("the backup's corpus holds a trigger or view that could not be removed; it was not read")
+        if _planner_statistics(tables):  # a row under another spelling of the name than its own SQL: no DROP matches it
+            with suppress(Exception):
+                conn.rollback()
+            raise StagedSchemaRefused(_DEFINITION_UNKNOWN_KIND)
         try:
             conn.commit()
         except db_errors():

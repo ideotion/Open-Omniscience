@@ -55,9 +55,10 @@ def test_the_wait_is_bounded(tmp_path):
 _WITH_A_PART = """
 import sys, threading, time
 from src.database import segment_open
+opened = threading.Event()
 class Parts:
     def __init__(self, *a, **k): self.segments = ()
-    def open_all(self): print("the parts are opened", flush=True)
+    def open_all(self): print("the parts are opened", flush=True); opened.set()
     def close(self): pass
 segment_open.SegmentSet = type("SegmentSet", (Parts,), {"wanted": staticmethod(lambda rows: ["a part"])})
 real = segment_open.sweep_abandoned_loads
@@ -71,7 +72,7 @@ init_db()
 how = sys.argv[1]
 if how == "stays":
     segment_open.wait_started()
-    time.sleep(0.5)
+    opened.wait(30)
 elif how == "another thread":
     threading.Thread(target=time.sleep, args=(3,)).start()
 print("the script ended", flush=True)
