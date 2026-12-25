@@ -34,8 +34,8 @@ SIDES = ("-wal", "-shm", "-journal")
 NOTE_LIBRARY = {
     "erase": "Your library file {path} is outside the data folder: it and its log files will be overwritten and deleted too.",
     "keep": "Your library file {path} is outside the data folder and is kept.",
-    "not_ticked": ("Your library file {path} is outside the data folder and will NOT be erased. To erase it too, tick the box for it "
-                   "under “Uninstall the app” in Settings, or delete the file by hand."),
+    "not_ticked": ("Your library file {path} is outside the data folder and will NOT be erased, because this was not "
+                   "asked for. You can delete the file by hand."),
     "not_opened": ("Your library file {path} is outside the data folder and will NOT be erased: the app has not opened it since it "
                    "started, so it cannot confirm that this is your library. Unlock the app and try again, or delete the file by "
                    "hand."),

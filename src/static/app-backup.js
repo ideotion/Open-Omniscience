@@ -5960,7 +5960,7 @@
     const _LIBRARY_LINES = {
       erase: "Your library file {path} is outside the data folder: it and its log files will be overwritten and deleted too.",
       keep: "Your library file {path} is outside the data folder and is kept.",
-      not_ticked: "Your library file {path} is outside the data folder and will NOT be erased. To erase it too, tick the box for it under “Uninstall the app” in Settings, or delete the file by hand.",
+      not_ticked: "Your library file {path} is outside the data folder and will NOT be erased, because this was not asked for. You can delete the file by hand.",
       not_opened: "Your library file {path} is outside the data folder and will NOT be erased: the app has not opened it since it started, so it cannot confirm that this is your library. Unlock the app and try again, or delete the file by hand.",
       not_found: "The library file {path} was not found or could not be looked at, so it will NOT be erased. If it is on a drive that is not connected, connect the drive, start the app again and come back here, or delete the file by hand.",
       venv_kept: "Your library file {path} is inside the app's .venv folder: that folder is kept, with everything in it.",
@@ -6058,8 +6058,13 @@
       let plan = null;
       try { plan = await api(_uninstallPlanUrl(sel)); }
       catch (_e) { plan = null; }
-      // R1208: a library outside the data folder is erased only when it is named right here, at the path its box was ticked for
-      if (!plan || !plan.library || plan.library.path !== sel.wipe_library) sel.wipe_library = "";
+      // R1208: a wipe is asked for only with what it takes and leaves said here, and a library outside the data folder only at the path
+      // its box was ticked for: with no plan, or another path since, nothing is asked and the preview is drawn again.
+      if (sel.wipe_data && (!plan || (sel.wipe_library && !(plan.library && plan.library.what === "erase" && plan.library.path === sel.wipe_library)))) {
+        ooLive($("uninstall-result"), () => ((window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s))("What would be removed could not be read, or has changed since it was shown. Nothing was removed: check the preview and try again."));
+        onUninstallMode();
+        return;
+      }
       const tfr = (window.OOI18N && OOI18N.tf) ? OOI18N.tf : ((tpl, v) => tpl.replace(/\{(\w+)\}/g, (_m, k) => v[k]));
       const wipes = _uninstallLibraryLeft(plan) && plan.wipe_data_dir ? tfr(_DATA_BUT_LIBRARY, { path: plan.wipe_data_dir }) : null;
       // Only the data-wiping modes risk losing the corpus — offer a backup there first.

@@ -1718,7 +1718,7 @@ if af and os.path.isdir(af):
         else:
             rec("removed app folder %s%s (%d item(s) removed)" % (
                 tok(af), " around the folder(s) kept inside it" if keeps or cnt["seen"] or cnt["lib"] or held_by_crossing(af) else "", cnt["gone"]))
-    elif not keeps and not lib_copies_in(af_id):
+    elif not keeps and not lib_in(af):
         rmtree_bounded(af, "app", own_top=True)   # row 1289: never across a device boundary
         rec(("removed app folder " if not os.path.lexists(af) else
              "removed the app folder except what is kept untouched in it (named below) " if held_by_crossing(af) else
@@ -1929,7 +1929,7 @@ def plan_uninstall(src_dir: Path | None = None, *, remove_folder: bool = False,
                 kept_inside.append({"what": "data", "path": other, "wiped": False, **({"library_erased": True} if erased_in else {})})
         # the folder of the library in use, when it is neither in the data folder nor wiped: "your data is kept" is said of it too, and
         # what lies beside the library stays with it (a .venv that holds it is kept whole below, row 1506)
-        used = None if wipe_data or library_venv else _open_database_folder()
+        used = None if wipe_data or library and library["why"] == "venv_kept" else _open_database_folder()
         if used and _inside(used, app_folder) and not any(_inside(used, k["path"]) for k in kept_inside):
             kept_inside.append({"what": "data", "path": used, "wiped": False})
     copies_inside = bool(app_folder and library and any(_inside(os.path.dirname(c), app_folder) for c in library["copies"]))   # row 1499

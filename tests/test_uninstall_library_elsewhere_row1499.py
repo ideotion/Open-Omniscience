@@ -131,6 +131,25 @@ def test_without_its_box_ticked_for_it_the_library_is_kept_and_named(place, tick
 
 
 @posix_only
+def test_a_copy_beside_a_link_in_the_venv_keeps_the_venv_and_the_library_folder(tmp_path, monkeypatch):
+    """Row 1506: the library's own folder stays whole in the modes that keep data, whatever else is kept."""
+    app = mark_app_install(Path(os.path.realpath(tmp_path)) / "app")
+    lib, venv = app / "var" / "real.db", app / ".venv"
+    (venv / "bin").mkdir(parents=True)
+    (venv / "pyvenv.cfg").write_text("home = /usr", encoding="utf-8")
+    lib.parent.mkdir()
+    lib.write_bytes(WORDS)
+    (venv / "library.db").symlink_to(lib)
+    (venv / "library.db.replaced-20261224T101010Z").write_bytes(WORDS)
+    monkeypatch.setenv("OO_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setattr("src.api.unlock.main_db_path", lambda **_k: venv / "library.db")
+    monkeypatch.setattr(U, "_open_database_folder", lambda: str(lib.parent))
+    plan = U.plan_uninstall(app, remove_folder=True)
+    assert plan["venv"] is None and plan["library"]["venv"] == str(venv)
+    assert {"what": "data", "path": str(lib.parent), "wiped": False} in plan["kept_inside"]
+
+
+@posix_only
 def test_a_ticked_library_in_the_venv_is_overwritten_before_the_venv_goes(place):
     """R1208 (3). MUTATION TARGET: the ``.venv`` removed before the wipes."""
     top, app, _data = place
@@ -251,21 +270,30 @@ def test_a_library_with_another_name_is_never_called_erased(tmp_path, lib):
 
 
 @pytest.mark.parametrize("fails", ["library.db", "library.db-wal"])
-@pytest.mark.parametrize("venv", [False, True])
+@pytest.mark.parametrize("venv", [False, True, "app"])
 def test_a_file_that_could_not_be_overwritten_is_kept_and_named(tmp_path, lib, fails, venv):
     """R1208 (5). MUTATION TARGET: the name removed whatever the overwrite did."""
     prelude = "import os, errno\n_fsync = os.fsync\n"
-    if venv:
+    more: dict = {}
+    if venv == "app":   # with no folder handles, as on Windows, the app folder goes whole or not at all
+        app = Path(os.path.realpath(mark_app_install(tmp_path / "app")))
+        lib.parent.rename(app / "var")
+        lib = app / "var" / lib.name
+        prelude += "os.supports_dir_fd = set()\n"
+        more = {"app_folder": str(app), "keep_dirs": [["library", str(lib), *_entry(lib)["ident"]]]}
+    elif venv:
         lib.parent.rename(lib.parent.with_name(".venv"))
         lib = lib.parent.with_name(".venv") / lib.name
+        more = {"venv": str(lib.parent)}
     ino = (lib.parent / fails).stat().st_ino
     prelude += (f"def _f(fd):\n    if os.fstat(fd).st_ino == {ino}: raise OSError(errno.EIO, 'no')\n    return _fsync(fd)\nos.fsync = _f\n")
-    text = _watch(tmp_path, {"library": _entry(lib), "venv": str(lib.parent) if venv else None}, prelude)
+    text = _watch(tmp_path, {"library": _entry(lib), **more}, prelude)
     kept = {"library.db", "library.db-wal"} if fails == "library.db" else {"library.db-wal"}
     assert {p.name for p in lib.parent.iterdir()} == kept | {"library.db.txt"}, text
     assert text.count("not erased, still at ") == len(kept) and "only in part" in text and "INCOMPLETE" in text, text
     assert (" erased: " in text) is (fails != "library.db"), text
-    assert not venv or "venv KEPT, with everything in it" in text, text
+    assert venv != "app" or "app folder KEPT" in text, text
+    assert venv is not True or "venv KEPT, with everything in it" in text, text
 
 
 COPIES = sorted(["pre-encrypt-20261224T101010Z-library.db", "library.db.enc-20261224T101010Z", "library.salvage-20261224T101010Z.db",
@@ -553,7 +581,7 @@ def test_the_box_is_off_and_goes_with_the_path_the_page_showed():
     offer = function_source(js, "_offerUninstallLibrary")
     assert "lib.can_erase" in offer and "tick.checked = false" in offer
     ask = function_source(js, "uninstallApp")
-    guard = 'if (!plan || !plan.library || plan.library.path !== sel.wipe_library) sel.wipe_library = "";'
+    guard = "if (sel.wipe_data && (!plan || (sel.wipe_library && !(plan.library && plan.library.what === \"erase\" && plan.library.path === sel.wipe_library))))"
     assert ask.index(guard) < ask.index("confirm(") < ask.index("wipe_library: sel.wipe_library")
     from src.api.safety import UninstallBody
 
