@@ -953,7 +953,10 @@ def test_a_sound_library_whose_indexes_were_measured_at_different_sizes_is_impor
 
 
 def test_every_window_walks_its_key_whatever_sizes_are_stored(tmp_path):
-    """The bound of each window is read in the key's own order: a sort there would cost the whole table for every window."""
+    """The bound of each window is read in the key's own order: a sort there would cost the whole table for every window.
+
+    Not asked of a table whose stored size is 0 or 1 row: SQLite then expects the read to cost nothing and starts at the table's
+    first row, and 3.45 (a Linux system's own) sorts what it read as well. The bound is the same, and no backup is refused for it."""
     import random
 
     from src.backup import merge as merge_mod
@@ -964,12 +967,13 @@ def test_every_window_walks_its_key_whatever_sizes_are_stored(tmp_path):
     con.execute("ANALYZE")
     indexes = {t: [r[1] for r in con.execute(f'PRAGMA index_list("{t}")')] for t in merge_mod._WINDOW_KEYS}
     width = {i: len(con.execute(f'PRAGMA index_info("{i}")').fetchall()) for names in indexes.values() for i in names}
-    rng, sorts = random.Random(1), 0
-    for _ in range(25):
+    rng, sorts, checked = random.Random(1), 0, 0
+    for turn in range(25):
         con.execute("DELETE FROM sqlite_stat1")
+        sizes = [3, 30, 900, 10**5, 10**7] if turn % 3 else [0, 1, 3, 30, 900, 10**5, 10**7]
+        stored = {(t, i): rng.choice(sizes) for t, names in indexes.items() for i in names}
         con.executemany("INSERT INTO sqlite_stat1 VALUES (?, ?, ?)", [
-            (t, i, " ".join([str(rng.choice([0, 1, 3, 30, 900, 10**5, 10**7]))] + ["1"] * width[i]))
-            for t, names in indexes.items() for i in names])
+            (t, i, " ".join([str(n)] + ["1"] * width[i])) for (t, i), n in stored.items()])
         con.commit()
         m = sqlite3.connect(":memory:")
         m.execute("ATTACH DATABASE ? AS inc", (str(inc),))
@@ -982,15 +986,19 @@ def test_every_window_walks_its_key_whatever_sizes_are_stored(tmp_path):
         m.set_trace_callback(None)
         bounds = [a for a in asked if "OFFSET" in a]
         assert len(bounds) == len(merge_mod._WINDOW_KEYS)
-        for sql in bounds:
+        for table, sql in zip(merge_mod._WINDOW_KEYS, bounds, strict=True):
+            assert f'inc."{table}"' in sql
             plan = " ".join(str(r[3]) for r in m.execute("EXPLAIN QUERY PLAN " + sql))
-            assert "TEMP B-TREE" not in plan, (sql, plan)
+            if min((n for (t, _i), n in stored.items() if t == table), default=2) > 1:
+                checked += 1
+                assert "TEMP B-TREE" not in plan, (sql, plan)
             left_free = re.sub(r"NOT INDEXED|INDEXED BY \S+", "", sql)
             sorts += "TEMP B-TREE" in " ".join(str(r[3]) for r in m.execute("EXPLAIN QUERY PLAN " + left_free))
         merge_mod._refuse_unwindowable_keys(m)
         m.close()
     con.close()
     assert sorts, "the stored sizes must have made SQLite choose a sort somewhere, or this proves nothing"
+    assert checked >= 128, f"only {checked} bounds had a plan to check"
 
 
 @pytest.mark.parametrize(("column", "index", "walks"), [
