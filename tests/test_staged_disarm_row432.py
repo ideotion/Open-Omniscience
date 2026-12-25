@@ -183,6 +183,27 @@ def test_the_backups_planner_statistics_go_and_the_backup_file_is_not_written(tm
     assert backup.read_bytes() == before
 
 
+def test_a_library_measured_small_and_grown_since_is_read_by_its_keys(tmp_path):
+    """Row 1552's note: a table measured at one row and grown later had each import window read it from its start."""
+    from src.backup import merge
+
+    inc = tmp_path / "inc.db"
+    _build(inc, 1, None)
+    _plant(inc, "INSERT INTO keywords (id, term, normalized_term) VALUES (1, 'w', 'w')",
+           "INSERT INTO article_keywords (article_id, keyword_id) VALUES (1, 1)", "ANALYZE",
+           "WITH RECURSIVE n(i) AS (SELECT 2 UNION ALL SELECT i + 1 FROM n WHERE i < 3000)"
+           " INSERT INTO article_keywords (article_id, keyword_id) SELECT i, 1 FROM n")
+    staged_key.disarm_staged(inc)
+    con = staged_key.open_staged(inc)
+    try:
+        for table, key in merge._WINDOW_KEYS.items():
+            plan = " ".join(str(r[3]) for r in con.execute(
+                f'EXPLAIN QUERY PLAN SELECT * FROM "{table}" i WHERE i."{key}" > 10 AND i."{key}" <= 20'))
+            assert "SEARCH" in plan and "SCAN" not in plan, (table, plan)
+    finally:
+        con.close()
+
+
 def test_an_unknown_name_is_still_refused_and_nothing_is_dropped(tmp_path):
     inc = tmp_path / "inc.db"
     _build(inc, 1, None)

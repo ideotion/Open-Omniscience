@@ -1,2 +1,2 @@
 date,area,item,status,refs,key_paths,summary
-2026-12-24,backup,row 1501 the library-part reader looks up each chunk,shipped,PR pending,src/backup/part_import.py;tests/test_part_import_row1084.py,"Each chunk of an import into a library part starts at its own article ids instead of reading the backup's whole tables of places, names, dates and links. Same rows. The path is still switched off."
+2026-12-24,backup,row 1501 the library-part reader looks up each chunk,shipped,PR #2811,src/backup/part_import.py;tests/test_part_import_row1084.py,"Each chunk of an import into a library part starts at its own article ids instead of reading the backup's whole tables of places, names, dates and links. Same rows. The path is still switched off."

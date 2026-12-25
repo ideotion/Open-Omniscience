@@ -1,4 +1,4 @@
-"""A process that opens the library and ends at once waits for the start still running in it (follow-up of row 1084).
+"""A process that opens the library and ends at once waits for the start still running in it (rows 1562 and 1563).
 
 Without the wait Python shuts down under a thread that is inside SQLite, and the process can crash after its own work was done."""
 
