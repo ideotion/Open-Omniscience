@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import hashlib
+import itertools
+import random
 import sqlite3
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -405,6 +407,7 @@ def test_a_return_another_library_told_of_first_is_not_recorded_again(tmp_path, 
 
 @pytest.mark.parametrize("read_here,theirs", [
     ({1: "04-01"}, [("03-05", 1)]),  # a new install that read the law once, after all of it
+    ({1: "03-04"}, [("03-05", 1)]),  # after the law went back, and before the other library noticed
     ({1: "01-02", 2: "03-10"}, [("03-05", 1), ("03-07", 2), ("03-09", 1)]),
 ])
 def test_a_library_that_read_a_text_later_keeps_the_returns_it_is_given(tmp_path, read_here, theirs):
@@ -421,6 +424,77 @@ def test_a_library_that_read_a_text_later_keeps_the_returns_it_is_given(tmp_path
     held = _q(working, "SELECT substr(t.observed_at, 6, 5), r.content_hash = (SELECT content_hash FROM law_revisions WHERE id = 1)"
                        " FROM law_text_returns t JOIN law_revisions r ON r.id = t.revision_id ORDER BY t.observed_at")
     assert held == [(day, int(to == 1)) for day, to in theirs]
+
+
+def _sightings(rng, truth, end):
+    """What a library that checks at some moments writes down: the day it first read each text, and the returns it saw."""
+    first, returns, now = {}, [], None
+    for hour in sorted(rng.sample(range(rng.randint(0, end // 2), end), rng.randint(1, min(12, end // 2)))):
+        text = [t for since, t in truth if since <= hour][-1]
+        if text != now:
+            returns.extend([(hour, text)] if text in first else [])
+            first.setdefault(text, hour)
+            now = text
+    return first, returns
+
+
+def _joined(ours, theirs):
+    """The plain model: walk every sighting in time; each time the law comes back to a text it has left, one change tells it."""
+    capture = [min(first.values()) for first, _r in (ours, theirs)]
+    stored = {t: (h, h != capture[0]) for t, h in ours[0].items()}
+    for t, h in theirs[0].items():
+        stored.setdefault(t, (h, h != capture[1]))
+    seen = [(h, 0, t, "change" if told else "read") for t, (h, told) in stored.items()]
+    seen += [(h, 0, t, "read") for t, h in theirs[0].items()] + [(h, 0, t, "change") for h, t in ours[1]]
+    seen += [(h, 1, t, "incoming") for h, t in theirs[1] if h not in {x for x, _t in ours[1]}]
+    keep, left = list(ours[1]), set()
+    for text, stay in itertools.groupby(sorted(seen), key=lambda e: e[2]):
+        stay = list(stay)
+        new = [h for h, _n, _t, what in stay if what == "incoming"]
+        if text in left and new and not any(what == "change" for *_x, what in stay):
+            keep.append((new[0], text))
+        left.add(text)
+    return sorted(keep)
+
+
+def test_joining_two_libraries_drops_no_return_and_tells_none_twice(tmp_path):
+    rng, laws = random.Random(1531), 400
+
+    def day(hour):
+        return (datetime(2026, 1, 1) + timedelta(hours=hour)).strftime("%Y-%m-%d %H:%M:%S.000000")
+
+    staged, working, expected = tmp_path / "inc.db", tmp_path / "live.db", {}
+    for path in (staged, working):
+        with _store(path)() as s:
+            s.commit()
+    cons = [sqlite3.connect(working), sqlite3.connect(staged)]
+    for law in range(1, laws + 1):
+        hour, truth = 0, [(0, 1)]
+        for _ in range(rng.randint(1, 7)):
+            hour += rng.randint(2, 12)
+            truth.append((hour, rng.choice([t for t in (1, 2, 3) if t != truth[-1][1]])))
+        sides = [_sightings(rng, truth, hour + 12) for _ in cons]
+        expected[f"https://laws.example/{law}"] = [(day(h), f"{law}-{t}") for h, t in _joined(*sides)]
+        for con, (first, returns), base in zip(cons, sides, (0, 9000), strict=True):
+            doc = law + base
+            con.execute("INSERT INTO law_documents (id, jurisdiction, title, url, watched) VALUES (?, 'gb', 'An Act', ?, 1)",
+                        (doc, f"https://laws.example/{law}"))
+            for t, h in first.items():
+                con.execute("INSERT INTO law_revisions (id, document_id, observed_at, content_hash, delta_bytes) VALUES (?, ?, ?, ?, ?)",
+                            (doc * 10 + t, doc, day(h), f"{law}-{t}", int(h != min(first.values()))))
+            con.executemany("INSERT INTO law_text_returns (document_id, observed_at, revision_id) VALUES (?, ?, ?)",
+                            [(doc, day(h), doc * 10 + t) for h, t in returns])
+    for con in cons:
+        con.commit()
+        con.close()
+    _merge(staged, working)
+    got = {url: [] for url in expected}
+    for url, at, text in _q(working, "SELECT d.url, t.observed_at, r.content_hash FROM law_text_returns t"
+                                     " JOIN law_documents d ON d.id = t.document_id JOIN law_revisions r ON r.id = t.revision_id"
+                                     " ORDER BY t.observed_at"):
+        got[url].append((at, text))
+    assert sum(map(len, expected.values())) > 200
+    assert {u: (got[u], expected[u]) for u in expected if got[u] != expected[u]} == {}
 
 
 def test_a_made_up_backup_cannot_tie_a_return_to_another_law_or_an_unreadable_day(tmp_path):
@@ -442,6 +516,7 @@ def test_a_made_up_backup_cannot_tie_a_return_to_another_law_or_an_unreadable_da
     for row in bad:
         _exec(staged, "INSERT INTO law_text_returns (document_id, observed_at, revision_id, from_revision_id, delta_bytes, flag_reasons)"
                       " VALUES (?, ?, ?, ?, ?, ?)", *row)
+    _exec(staged, "UPDATE law_revisions SET observed_at = '2026-01-0' || (3 - id) || ' 00:00:00.000000' WHERE document_id = 1")
     # Kept, without what cannot be used: the text it left belongs to another law, and its size is not a number.
     _exec(staged, "INSERT INTO law_text_returns (document_id, observed_at, revision_id, from_revision_id, delta_bytes, flag_reasons)"
                   " VALUES (1, '2026-02-02 00:00:00.000000', 2, 60, 'many', 'large_removal')")

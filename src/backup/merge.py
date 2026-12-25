@@ -8382,12 +8382,13 @@ _LAW_RETURNS_IN = (
 )
 
 # A law reads as one text until the next change, so a second return to the text it already reads as is the same return, seen by
-# the other library at another moment. A return held here stands; of several new ones, the earliest does; and one that no other text
-# comes before is no return. Each library's own reading days count: the first day THIS one read a text says nothing about when the
-# other library saw the law go back.
+# the other library at another moment. A change held here stands, a return or a text first stored as a change; of several new ones,
+# the earliest does. A library's very first capture of the law is no change, so it takes no return away. And a return with no
+# other text of the law before it is no return.
 _LAW_RETURNS_TOLD_TWICE = (
     "DELETE FROM temp.law_returns_in WHERE rowid IN (WITH told AS ("
-    " SELECT document_id AS law, observed_at AS seen, id AS text_id, 0 AS incoming, 0 AS k, 0 AS held FROM main.law_revisions"
+    " SELECT document_id AS law, observed_at AS seen, id AS text_id, 0 AS incoming, 0 AS k,"
+    " (COALESCE(delta_bytes, 0) <> 0 OR diff IS NOT NULL) AS held FROM main.law_revisions"  # law_change_clause()
     "  WHERE observed_at IS NOT NULL AND document_id IN (SELECT document_id FROM temp.law_returns_in)"
     " UNION ALL SELECT ml.new, i.observed_at, mr.new, 0, 0, 0 FROM inc.law_revisions i"
     "  JOIN temp.map_law_rev mr ON mr.old = i.id JOIN temp.map_law ml ON ml.old = i.document_id WHERE i.observed_at IS NOT NULL"
@@ -8399,8 +8400,9 @@ _LAW_RETURNS_TOLD_TWICE = (
     "), runs AS ("
     " SELECT *, SUM(moved) OVER (PARTITION BY law ORDER BY seen, incoming, k ROWS UNBOUNDED PRECEDING) AS run FROM steps"
     "), places AS ("
-    " SELECT k, incoming, ROW_NUMBER() OVER (PARTITION BY law, run ORDER BY held DESC, seen, incoming, k) AS place FROM runs"
-    ") SELECT k FROM places WHERE incoming = 1 AND place > 1)"
+    " SELECT k, incoming, run, MIN(run) OVER (PARTITION BY law, text_id) AS first_run,"
+    "  ROW_NUMBER() OVER (PARTITION BY law, run ORDER BY held DESC, incoming DESC, seen, k) AS place FROM runs"
+    ") SELECT k FROM places WHERE incoming = 1 AND (place > 1 OR run = first_run))"
 )
 
 
