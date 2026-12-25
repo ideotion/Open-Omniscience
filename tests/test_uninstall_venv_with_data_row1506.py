@@ -117,8 +117,9 @@ def test_a_copy_of_the_library_in_the_venv_keeps_it_too(tmp_path, monkeypatch):
     app, folder = _install(tmp_path, monkeypatch)
     copy = folder / "pre-encrypt-20261224T101010Z-open_omniscience.db"
     copy.write_bytes(b"d" * 100)
-    real = L.plan_library
-    monkeypatch.setattr(L, "plan_library", lambda *a, **k: {**real(*a, **k), "what": "erase", "why": None, "form": "plain"})
+    real = L._plan
+    monkeypatch.setattr(L, "_plan", lambda *a, **k: {
+        **{f: v for f, v in real(*a, **k).items() if f != "venv"}, "what": "erase", "why": None, "form": "plain"})
     plan = U.plan_uninstall(app, remove_folder=True, wipe_data=True)
     assert plan["library"]["copies"] == [os.path.realpath(copy)] and plan["venv"] is None and plan["venv_data"] == str(app / ".venv"), plan
     copy.unlink()
@@ -192,9 +193,10 @@ def test_a_venv_without_data_still_goes(tmp_path, monkeypatch):
 
 
 def test_the_page_says_it_in_every_language():
-    for name in ("_uninstallPreviewHtml", "uninstallApp"):
-        body = function_source(read_static("app-backup.js"), name)
-        assert "venv_data" in body and f'"{U.NOTE_VENV_DATA}"' in body, name
+    js = read_static("app-backup.js")
+    assert js.count(f'"{U.NOTE_VENV_DATA}"') == 1, "one sentence for the page and for the question before it"
+    assert "p.venv_data ? withPath(_VENV_DATA, p.venv_data)" in function_source(js, "_uninstallPreviewHtml")
+    assert "_uninstallVenvData(p) ? [tf2(_VENV_DATA, { path: p.venv_data })]" in function_source(js, "_uninstallLibraryParts")
     files = sorted((ROOT / "src" / "static" / "locales").glob("*.json"))
     assert len(files) == 12
     for p in files:

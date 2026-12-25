@@ -335,7 +335,7 @@
         : tfl(key, { error: (e && e.message) || "" });
     }
     // Row 1499: locked, the app has not opened the library, so it cannot confirm one kept elsewhere; said before the question (and in unlock.html, at Decline)
-    const _LIBRARY_ELSEWHERE = "If your library file is kept outside the data folder (by a DATABASE_URL set by hand, or a link), it is NOT erased while the app is locked: unlock first.";
+    const _LIBRARY_ELSEWHERE = "If your library file is kept outside the data folder (by a DATABASE_URL set by hand, or a link), it is NOT erased here. To erase it too, unlock the app and use its own uninstall, which has a box for it.";
     const _BROWSER_LINE = "Your browser's own history and cache are outside the app's reach: its history keeps the addresses of the pages you opened here, searches included, and versions up to 0.6.0 also let its cache keep the articles you read. Clear them in your browser (Clear browsing data: browsing history and cached files).";
     // The SAME predicate as the app's own result panel (app-backup.js panicWipe, `clean`): every field it reads is read here
     // (tests/test_wipe_while_locked_row1034.py keeps the two lists equal), so this screen never calls a result clean that the

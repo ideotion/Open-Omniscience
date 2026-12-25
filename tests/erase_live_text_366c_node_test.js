@@ -81,6 +81,11 @@ function libraryMap(src) {   // row 1499
   assert.ok(at >= 0, "_LIBRARY_LINES not found -- was it renamed?");
   return src.slice(at, src.indexOf("};", at) + 2);
 }
+function oneLine(src, name) {   // R1208: a one-line const, as the page declares it
+  const m = src.match(new RegExp("const " + name + " = [^\\n]+"));
+  assert.ok(m, name + " not found -- was it renamed?");
+  return m[0];
+}
 
 function harness(byId) {
   const map = Object.assign({}, locale("en"));
@@ -94,7 +99,8 @@ function harness(byId) {
   const names = ["_ooLiveWatch", "_ooLiveMark", "_ooLiveForeign", "_ooLiveDrop", "_ooLiveDraw", "_ooLiveTake", "ooLive", "ooLiveHtml",
     "ooLiveRepaint", "_uninstallSel", "_panicScrubHtml", "_wipePageStorage", "_wipeHeaders", "_uninstallLibraryParts", "panicWipe", "secureErase", "uninstallApp", "encryptCorpus"];
   const src = ["const _ooLiveNodes = new Set();", "let _ooLiveObs = null;", "let _panicPaint = null;", "let _panicScrubs = [];",
-    "const _atRestDoc = {};", refusedMap(APP), libraryMap(APP), ...names.map((n) => extractFrom(APP, n)),
+    "const _atRestDoc = {};", refusedMap(APP), libraryMap(APP), 'let _uninstallLibPath = "";',
+    ...["_DATA_BUT_LIBRARY", "_LIBRARY_VENV", "_uninstallLibraryLeft", "_uninstallPlanUrl"].map((n) => oneLine(APP, n)), ...names.map((n) => extractFrom(APP, n)),
     "return { ooLiveRepaint, panicWipe, secureErase, uninstallApp, encryptCorpus };"].join("\n");
   const api = async (url) => { asked.requests.push(url); const a = answers[url.split("?")[0]]; if (a instanceof Error) throw a; return a; };
   const fns = new Function("window", "document", "console", "OOI18N", "$", "api", "ooServerText", "esc", "MutationObserver", "confirm",

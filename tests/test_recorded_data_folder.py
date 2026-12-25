@@ -165,7 +165,8 @@ def test_what_the_launchers_shell_read_is_not_read_again(tmp_path):
     got = settle(_file(tmp_path, 'export OO_DATA_DIR="$HOME/x"\n'), lambda _x: tmp_path / "data", env)
     assert (got.state, got.recorded, env[READ_MARK]) == ("recorded", tmp_path / "x", "1")
     text = (REPO / "scripts" / "launch.sh").read_text(encoding="utf-8")
-    assert '. "$DIR/oo.env" || true\n        export OO_LAUNCH_ENV_READ=shell' in text
+    after = text.partition('. "$DIR/oo.env" || true\n')[2]
+    assert after.index("        else\n            export OO_LAUNCH_ENV_READ=shell") < after.index("\n    else\n")   # row 1554: but after an update
 
 
 @pytest.mark.skipif(os.name != "posix", reason="the launcher is a shell script")
