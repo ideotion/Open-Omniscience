@@ -46,7 +46,7 @@ def use_the_apps_folder() -> str:
         raise HandRunRefused(record_text(exc)) from None
 
 
-def refuse_a_wrong_passphrase() -> str | None:
+def open_the_library_first() -> str | None:
     """Raise unless the passphrase of this run opens the library. Answers a line to print when there is no library to check it against."""
     from src.api.unlock import main_db_path
     from src.database.connect import (

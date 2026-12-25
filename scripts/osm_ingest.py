@@ -38,11 +38,11 @@ def _main() -> int:
     args = ap.parse_args()
 
     from src.monitoring.secret_scrub import exception_text
-    from src.osm.hand_run import HandRunRefused, refuse_a_wrong_passphrase, use_the_apps_folder
+    from src.osm.hand_run import HandRunRefused, open_the_library_first, use_the_apps_folder
 
     try:
         print(f"data folder: {use_the_apps_folder()}", file=sys.stderr)  # stderr: stdout is the recorded row alone
-        note = refuse_a_wrong_passphrase()
+        note = open_the_library_first()
     except HandRunRefused as exc:
         print(f"refused: {exception_text(exc, typed=False)}")
         return 2

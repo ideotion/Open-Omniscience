@@ -206,4 +206,4 @@ def test_a_library_that_cannot_be_read_is_refused(library, monkeypatch):
     monkeypatch.setenv("OO_DB_PASSPHRASE", RIGHT)
     monkeypatch.delenv("OO_DB_PLAINTEXT", raising=False)
     with pytest.raises(H.HandRunRefused, match="could not be read"):
-        H.refuse_a_wrong_passphrase()
+        H.open_the_library_first()
