@@ -206,7 +206,9 @@ class Reader:
         self.kill()
         with suppress(subprocess.TimeoutExpired):
             self._proc.wait(timeout=10)
-        self._child_job.close(self._job)
+        job, self._job = self._job, None  # closed once: Windows may have given the number to another handle by a second time
+        if job is not None:
+            self._child_job.close(job)
         for pipe in (self._proc.stdin, self._proc.stdout):
             if pipe is not None:
                 with suppress(OSError):
@@ -1074,6 +1076,7 @@ def read_country(
         if useless:
             if pool is not None:
                 pool.close()  # the readers have the work files open, and Windows deletes no open file
+                pool = None
             work.remove()
         raise
     finally:

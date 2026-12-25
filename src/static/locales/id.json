@@ -5022,7 +5022,7 @@
   "Reading the offline map…": "Membaca peta luring…",
   "Reading the report…": "Membaca laporan…",
   "Reading time: {time} (estimate).": "Lama pembacaan (perkiraan): {time}.",
-  "Reading time: {time}; disk needed: {size} (estimate).": "Perkiraan: lama pembacaan {time}; ruang disk {size}.",
+  "Reading time: {time}; disk needed: {size} (estimate).": "Perkiraan: lama pembacaan {time}; ruang disk yang diperlukan {size}.",
   "Reading what the mirror holds…": "Membaca isi server cermin…",
   "Reading {country} into the map data": "Membaca {country} ke data peta",
   "Reading {percent}": "Membaca: {percent}",

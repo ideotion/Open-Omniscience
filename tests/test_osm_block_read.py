@@ -761,6 +761,19 @@ def test_a_damaged_block_is_a_damaged_file_and_nothing_else(osm_lane_dir, small_
     assert list((osm_lane_dir / "osm_work").iterdir()) == []
 
 
+def test_a_reader_closed_twice_gives_its_job_back_once(tmp_path, monkeypatch):
+    """Windows may have given the number to another handle of the app by the second time."""
+    from src.ingest import child_job
+
+    given = []
+    monkeypatch.setattr(child_job, "close", given.append)
+    r = B.Reader(tmp_path)
+    r._job = 1234
+    r.close()
+    r.close()
+    assert given == [1234]
+
+
 @pytest.mark.parametrize("header", [G._uint(1, 1 << 40), G._len(1, b"OSMHeader") + G._uint(3, 5), G._len(5, b"xx"), b"\xff" * 12])
 def test_a_damaged_header_is_a_damaged_file(tmp_path, header):
     p = tmp_path / "h.osm.pbf"
