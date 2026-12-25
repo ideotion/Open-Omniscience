@@ -64,12 +64,20 @@ def _none(text: str) -> None:
 
 def test_a_source_read_on_the_web_below_a_sender_s_domain_stays_named(library):
     """A newsletter from ``x@site`` is filed under ``site`` while the app reads ``www.site``: the source report must still name that one."""
+    now = datetime.now(UTC)
     with library() as s:
-        s.add(Source(id=7, name="Zq site", domain=f"www.{HOST}"))
+        s.add_all([Source(id=7, name="Zq site", domain=f"www.{HOST}", last_crawled_at=now), Source(id=8, name="Zq two", domain=f"two.{HOST}"),
+                   # listed only because an article (the newsletter itself, perhaps) links there, or holding letters alone: never read
+                   Source(id=9, name="cited", domain=f"archive.{HOST}", source_type="cited", enabled=False),
+                   Source(id=10, name="letters", domain=f"letters.{HOST}")])
+        s.flush()
+        s.add_all([_letter(9, 10), Article(id=8, url="https://two.x/a", canonical_url="https://two.x/a", source_id=8, title="Of two", content="w",
+                                           hash="a8", language="en", published_at=now, created_at=now)])
         s.commit()
         mask = sfm.SharedFileMask.of(s)
+    assert mask.text(f"two.{HOST}") == f"two.{HOST}", "read, though the source does not say when"
     assert mask.text(f"www.{HOST}") == f"www.{HOST}" and mask.text(f"https://WWW.{HOST}/feed.xml") == f"https://WWW.{HOST}/feed.xml"
-    for host in (HOST, f"news.{HOST}", f"xwww.{HOST}"):
+    for host in (HOST, f"news.{HOST}", f"xwww.{HOST}", f"archive.{HOST}", f"letters.{HOST}"):
         _none(mask.text(f"read {host} and {SENDER}"))
 
 

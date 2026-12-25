@@ -250,16 +250,27 @@ class SharedFileMask:
 
     def _load_web_hosts(self) -> None:
         """A newsletter is filed under the registrable domain of its sender, and the app may read a host below it on the web: that
-        source's own name says nothing of the newsletter, and a source report without it is of no use."""
+        source's own name says nothing of the newsletter, and a source report without it is of no use. Only a source the app really read: one it lists because an article links to it
+        (``cited``, a newsletter's own links included) or that is only in the catalogue would tell where the newsletter leads."""
         from sqlalchemy import or_, select
 
-        from src.database.models import Source
-        from src.ingest.email import _NEWSLETTER_SOURCE_TYPE
+        from src.database.models import Article, Source
+        from src.ingest.email import _NEWSLETTER_SOURCE_TYPE, EMAIL_CANONICAL_HI, EMAIL_CANONICAL_LO
 
-        for (domain,) in self._rows(select(Source.domain).where(or_(Source.source_type.is_(None), Source.source_type != _NEWSLETTER_SOURCE_TYPE))):
+        below: dict[int, str] = {}   # not crawled as far as the source says (a restored library may not say): is there an article?
+        for sid, domain, crawled in self._rows(select(Source.id, Source.domain, Source.last_crawled_at).where(
+                or_(Source.source_type.is_(None), Source.source_type != _NEWSLETTER_SOURCE_TYPE))):
             parts = str(domain or "").strip().lower().split(".")
             if any(".".join(parts[i:]) in self._hosts for i in range(1, len(parts) - 1)):
-                self._web.update(_host_forms(".".join(parts)))
+                if crawled is None:
+                    below[int(sid)] = ".".join(parts)
+                else:
+                    self._web.update(_host_forms(".".join(parts)))
+        by_mail = Article.canonical_url.between(EMAIL_CANONICAL_LO, EMAIL_CANONICAL_HI)
+        for start in range(0, len(ids := sorted(below)), _CHUNK):
+            for (sid,) in self._rows(select(Source.id).where(Source.id.in_(ids[start:start + _CHUNK]), select(Article.id).where(
+                    Article.source_id == Source.id, or_(Article.canonical_url.is_(None), ~by_mail)).exists())):
+                self._web.update(_host_forms(below[int(sid)]))
         self._web -= self._hosts.keys()
         self._labels = max([self._labels, *(h.count(".") + 1 for h in self._web)])
 
