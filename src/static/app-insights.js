@@ -647,7 +647,7 @@
         _conceptSupergroups = sgs.supergroups || [];
         _conceptRings = rings.rings || [];
         renderConceptBrowse();
-        ooLiveHtml(box, () => (sgs.supergroups.length ? sgs.supergroups.map(sgCard).join("")
+        ooLiveHtml(box, () => (sgs.supergroups.length ? ooLawsLeftOutLine(sgs.law_texts_left_out) + sgs.supergroups.map(sgCard).join("")
           : `<div class="muted">${esc(t("No super-groups yet. Create one above, then add families or groups to it."))}</div>`));
         const bc = $("sg-basis"); if (bc) ooLiveHtml(bc, () => basisChip(sgs.counts));
       } catch (e) {

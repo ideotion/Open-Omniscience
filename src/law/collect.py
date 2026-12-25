@@ -62,6 +62,12 @@ PASS_SECONDS = 120.0
 FAILURES_IN_A_ROW = 3
 
 
+#: What an entry says from the moment its law is asked for until the reading ends.
+_STARTED = "this reading was started and has not ended"
+#: A reading this young is still going on, so no screen calls it a failure; an older one was ended by a crash.
+_STILL_READING = timedelta(minutes=10)
+
+
 class CollectError(ValueError):
     """The request cannot be carried out as asked; the message is shown to the operator."""
 
@@ -71,8 +77,8 @@ def _now() -> datetime:
 
 
 def _has_lists() -> bool:
-    """Was a list ever read here? A law.db written by an earlier version exists without these two tables, and only
-    :func:`read_list` adds them: until then there is no collection, and nothing is written to find that out."""
+    """Are the two tables there? A law.db written by an earlier version has none until its next write (a law check, an import or a list
+    reading) adds them, empty: until then there is no collection, and nothing is written to find that out."""
     if not lane_exists("law"):
         return False
     with lane_session("law") as lane:
@@ -110,6 +116,14 @@ def _row(lane: Session, key: str) -> LawCollection:
     return row
 
 
+def _robots_pause(said: str) -> timedelta:
+    """How long to leave the publisher alone after its robots.txt stopped a request: a day, but an hour where nothing answered at all.
+    Through a proxy that is down for a moment, robots.txt is the first thing that cannot be read."""
+    from src.law.track import _no_answer_text
+
+    return PAUSE_NO_ANSWER if _no_answer_text(said) else PAUSE_ROBOTS
+
+
 # --------------------------------------------------------------------------- #
 #  1. The publisher's list
 # --------------------------------------------------------------------------- #
@@ -123,7 +137,10 @@ def read_list(fetcher, key: str, *, now: datetime | None = None) -> dict:
         CrawlDelayDeferred,
         RobotsDisallowed,
         RobotsUnavailable,
+        TransportChanged,
         kill_switch_active,
+        kill_switch_engaged_since,
+        kill_switch_epoch,
     )
 
     coll = _definition(key)
@@ -141,16 +158,24 @@ def read_list(fetcher, key: str, *, now: datetime | None = None) -> dict:
                 row.paused_until, row.pause_reason = stamp + pause, detail[:255]
         return {"status": "error", "detail": detail}
 
+    def ended_here() -> dict | None:
+        """Airplane mode, turned on since the request began: the reader's own act, never the publisher's failure."""
+        if kill_switch_active() or kill_switch_engaged_since(epoch):
+            return {"status": "error", "offline": True, "detail": "airplane mode was turned on while the list was asked for"}
+        return None
+
+    epoch = kill_switch_epoch()
     try:
         result = fetcher.fetch(coll.list_url, require_html=False, keep_bytes=True, redirect_scope=_on_host(coll))
     except CrawlDelayDeferred as exc:
         return {"status": "deferred", "detail": record_text(exc)}  # the host asked us to wait: not a failure, nothing recorded
+    except TransportChanged as exc:
+        return {"status": "error", "offline": True, "detail": record_text(exc, limit=250)}  # the reader changed the fetch mode meanwhile
     except (RobotsDisallowed, RobotsUnavailable) as exc:
-        return failed(record_text(exc, limit=250), pause=PAUSE_ROBOTS)
+        said = record_text(exc, limit=250)
+        return ended_here() or failed(said, pause=_robots_pause(said))
     except Exception as exc:  # noqa: BLE001 - FetchError, a connection cut in the middle of the list, or anything else: recorded and paused
-        if kill_switch_active():
-            return {"status": "error", "offline": True, "detail": "airplane mode is on"}
-        return failed(record_text(exc, limit=250), pause=PAUSE_NO_ANSWER)
+        return ended_here() or failed(record_text(exc, limit=250), pause=PAUSE_NO_ANSWER)
     raw = getattr(result, "raw_content", None)
     data = bytes(raw) if raw is not None else str(result.content or "").encode()
     with lane_session("law") as lane:
@@ -247,6 +272,7 @@ def held_documents(session: Session, coll: Collection) -> dict[str, dict]:
     Held means the law itself: the publisher's data file, or its page carrying the whole law while that page is tracked. A page of one
     section or a table of contents, tracked by hand, is not the law it belongs to."""
     out: dict[str, dict] = {}
+    by_file: set[str] = set()
     rows = session.query(
         LawDocument.id, LawDocument.url, LawDocument.watched, LawDocument.last_checked_at, LawDocument.last_size,
     ).filter(LawDocument.url.startswith(f"https://{coll.host}/", autoescape=True), LawDocument.baseline_text.isnot(None))
@@ -254,8 +280,12 @@ def held_documents(session: Session, coll: Collection) -> dict[str, dict]:
         name = _key_of(coll, url)
         if name and url != coll.law_url(name) and not (watched and coll.whole_page.fullmatch(urlsplit(url).path)):
             continue
+        if name and url == coll.law_url(name):
+            by_file.add(name)
         if name and (name not in out or watched):
             out[name] = {"id": doc_id, "url": url, "watched": bool(watched), "checked_at": _aware(checked), "size": size}
+    for name, have in out.items():
+        have["by_file"] = name in by_file  # read from the publisher's data file here, by the reader a collection uses
     return out
 
 
@@ -319,7 +349,7 @@ def _collect_one(session: Session, fetcher, coll: Collection, item: tuple[str, s
     finally:
         session.rollback()  # whatever a failure left half done; a good read has committed already
         left = session.get(LawDocument, doc_id)
-        if ours and left is not None and left.baseline_text is None:
+        if ours and left is not None and left.baseline_text is None and not left.watched:  # watched: a person followed it meanwhile
             session.delete(left)
             session.commit()
 
@@ -339,7 +369,7 @@ def _open_attempt(key: str, entry_key: str, now: datetime) -> tuple:
     with lane_session("law") as lane:
         entry = lane.execute(select(LawListEntry).where(LawListEntry.collection_key == key, LawListEntry.entry_key == entry_key)).scalar_one()
         before = (entry.asked_at, entry.outcome, entry.detail, entry.failed_in_a_row or 0)
-        entry.asked_at, entry.outcome, entry.detail = now, "failed", "this reading was started and has not ended"
+        entry.asked_at, entry.outcome, entry.detail = now, "failed", _STARTED
         entry.failed_in_a_row = before[3] + 1
         return before
 
@@ -348,6 +378,13 @@ def _close_attempt(key: str, entry_key: str, before: tuple) -> None:
     with lane_session("law") as lane:
         entry = lane.execute(select(LawListEntry).where(LawListEntry.collection_key == key, LawListEntry.entry_key == entry_key)).scalar_one()
         entry.asked_at, entry.outcome, entry.detail, entry.failed_in_a_row = before
+
+
+def _has_failed(outcome: str | None, detail: str | None, asked_at: datetime | None, now: datetime) -> bool:
+    if outcome in (None, "held"):
+        return False
+    asked = _aware(asked_at)
+    return not (detail == _STARTED and asked is not None and now - asked < _STILL_READING)
 
 
 def _still_on(key: str) -> bool:
@@ -392,7 +429,7 @@ def _collect(session: Session, fetcher, coll: Collection, *, limit: int, seconds
         try:
             res = _collect_one(session, fetcher, coll, item, extractor)
         except Exception as exc:  # noqa: BLE001 - one bad law must not end the pass, and it waits its day like any other failure
-            log_failure(_LOG, f"law collection {coll.key}: {item[0]} failed", exc, level=logging.WARNING)
+            log_failure(_LOG, f"law collection {coll.key}: the reading of one law failed", exc, level=logging.WARNING)
             session.rollback()
             res = {"status": "error", "detail": record_text(exc, typed=True)}
         if res.get("offline") or res.get("status") == "deferred" or (res.get("status") == "error" and kill_switch_engaged_since(epoch)):
@@ -409,7 +446,8 @@ def _collect(session: Session, fetcher, coll: Collection, *, limit: int, seconds
         tally["failed"] += 1
         in_a_row += 1
         if outcome == "no-answer":
-            _pause(coll.key, PAUSE_ROBOTS if res.get("robots") else PAUSE_NO_ANSWER, str(res.get("detail") or outcome), now or _now())
+            said = str(res.get("detail") or outcome)
+            _pause(coll.key, _robots_pause(said) if res.get("robots") else PAUSE_NO_ANSWER, said, now or _now())
             break
         if in_a_row >= FAILURES_IN_A_ROW:
             wait = PAUSE_ROBOTS if outcome == "robots" else PAUSE_NO_ANSWER
@@ -482,7 +520,8 @@ def report(session: Session) -> dict:
             if row.list_read_at is None:
                 continue
             entries = lane.execute(
-                select(LawListEntry.entry_key, LawListEntry.kind, LawListEntry.picked, LawListEntry.unlisted_at, LawListEntry.outcome)
+                select(LawListEntry.entry_key, LawListEntry.kind, LawListEntry.picked, LawListEntry.unlisted_at, LawListEntry.outcome,
+                       LawListEntry.detail, LawListEntry.asked_at)
                 .where(LawListEntry.collection_key == coll.key)
             ).all()
             scope = row.scope
@@ -490,7 +529,7 @@ def report(session: Session) -> dict:
         kinds: dict[str, dict[str, int]] = {}
         listed = listed_held = waiting = unlisted_held = picked_n = 0
         failures: dict[str, int] = {}
-        for name, kind, picked, gone, outcome in entries:
+        for name, kind, picked, gone, outcome, detail, asked_at in entries:
             have = name in held
             if gone is not None:
                 unlisted_held += int(have)
@@ -504,12 +543,12 @@ def report(session: Session) -> dict:
             if not _in_scope(kind, bool(picked), scope):
                 continue
             waiting += int(not have)
-            if outcome and outcome != "held":
+            if outcome and _has_failed(outcome, detail, asked_at, _now()):
                 failures[outcome] = failures.get(outcome, 0) + 1
         sizes = [d["size"] for d in held.values() if d["size"]]
         block.update(
             listed=listed, held=listed_held, waiting=waiting, picked=picked_n, kinds=kinds, failures=failures,
-            no_longer_listed_held=unlisted_held, average_text_bytes=round(sum(sizes) / len(sizes)) if sizes else None, per_pass=PER_PASS,
+            read_from_file=any(d["by_file"] for d in held.values()), no_longer_listed_held=unlisted_held, average_text_bytes=round(sum(sizes) / len(sizes)) if sizes else None, per_pass=PER_PASS,
         )
     return {"collections": out}
 
@@ -529,7 +568,7 @@ def entries(session: Session, key: str, *, q: str = "", state: str = "all", limi
         for e in rows:
             have = held.get(e.entry_key)
             gone = e.unlisted_at is not None
-            failed = e.outcome is not None and e.outcome != "held"
+            failed = _has_failed(e.outcome, e.detail, e.asked_at, _now())
             if gone != (state == "unlisted") or (state == "held" and not have) or (state == "missing" and have) or (state == "failed" and not failed):
                 continue
             hay = f"{e.title} {e.entry_key}".casefold()

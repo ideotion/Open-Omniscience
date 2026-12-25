@@ -86,6 +86,8 @@ _DE_KIND_RE = re.compile(
 #: One act's archive on gesetze-im-internet.de: ``/<folder>/xml.zip``.
 _GII_PATH_RE = re.compile(r"/([A-Za-z0-9_][A-Za-z0-9_.\-]{0,150})/xml\.zip")
 _GII_HOST = "www.gesetze-im-internet.de"
+#: More tags than any list of laws has (the German one names 6,155 laws with about 37,000): each is an object in memory.
+MAX_LIST_TAGS = 500_000
 
 
 def german_kind(title: str) -> str:
@@ -103,10 +105,13 @@ def parse_gii_toc(data: bytes) -> ParsedList:
     from xml.etree.ElementTree import ParseError  # noqa: S405 - the exception only; parsing goes through defusedxml
 
     from defusedxml.common import DefusedXmlException
-    from defusedxml.ElementTree import fromstring
 
+    from src.law.xml_read import safe_xml_root
+
+    if data.count(b"<") > MAX_LIST_TAGS:
+        raise ListRefusal("the publisher's list has too many tags to be a list of laws")
     try:
-        root = fromstring(data)
+        root = safe_xml_root(data)
     except (ParseError, DefusedXmlException, ValueError, LookupError):  # LookupError: an encoding nobody knows
         raise ListRefusal("the publisher's list could not be read as XML") from None
     if root.tag != "items":

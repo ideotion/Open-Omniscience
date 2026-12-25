@@ -1982,11 +1982,12 @@ def _without_laws(session, rows: list[dict], laws: dict[int, tuple[int, int]], l
     """The ranked rows less the law texts' share, re-ranked and cut to ``limit``; a word only laws use leaves the list."""
     from src.database.models import Keyword
 
-    ids = list(laws)
+    words = sorted({r["normalized"] for r in rows})  # the ranked rows' own words, not every word the laws use
     share: dict[tuple, tuple[int, int]] = {}
-    for i in range(0, len(ids), 900):
-        for kid, norm, lang in session.query(Keyword.id, Keyword.normalized_term, Keyword.language).filter(Keyword.id.in_(ids[i : i + 900])):
-            share[(norm, lang)] = laws[int(kid)]
+    for i in range(0, len(words), 900):
+        for kid, norm, lang in session.query(Keyword.id, Keyword.normalized_term, Keyword.language).filter(Keyword.normalized_term.in_(words[i : i + 900])):
+            if int(kid) in laws:
+                share[(norm, lang)] = laws[int(kid)]
     out = []
     for r in rows:
         m, a = share.get((r["normalized"], r["language"]), (0, 0))
@@ -2030,15 +2031,25 @@ def windowed_rows(
         with _LOCK:
             holds = _held_mention_id(_STATE["con"])
         laws = _law_share(_session, lo=start, hi=date.max, max_mention_id=holds)  # outside the lock: it reads the library
-        with _LOCK:
-            con = _STATE["con"]
-            if con is None or _held_mention_id(con) != holds:
-                return None  # refreshed in between: the share read is not this build's, so the live scan answers
-            # At most ``len(laws)`` of the rows asked for can fall or leave, so asking for that many more keeps the top exact.
-            rows = columnar.windowed_top_terms_raw(con, start_day=start, kind=kind, limit=limit + len(laws))
-        if _drop_if_unusable(con):
-            return None
-        return _without_laws(_session, rows, laws, limit) if laws and rows else rows
+        # At most ``len(laws)`` of the rows asked for can fall or leave, so asking for that many more keeps the top exact. A country's
+        # laws use some 200,000 words, so a few hundred rows are asked for first: they are enough once the last row kept still counts
+        # more than any row that was not read can.
+        most = limit + len(laws)
+        ask = min(most, limit * 4)
+        while True:
+            with _LOCK:
+                con = _STATE["con"]
+                if con is None or _held_mention_id(con) != holds:
+                    return None  # refreshed in between: the share read is not this build's, so the live scan answers
+                rows = columnar.windowed_top_terms_raw(con, start_day=start, kind=kind, limit=ask)
+            if _drop_if_unusable(con):
+                return None
+            if not laws or not rows:
+                return rows
+            kept = _without_laws(_session, rows, laws, limit)
+            if ask >= most or len(rows) < ask or (len(kept) == limit and kept[-1]["mentions"] > rows[-1]["mentions"]):
+                return kept
+            ask = min(most, ask * 8)
     except Exception as exc:  # noqa: BLE001 - any serve failure -> live fallback
         log_failure(_LOG, "rollup serve: windowed serve failed; falling back to live", exc, level=logging.WARNING)
         return None

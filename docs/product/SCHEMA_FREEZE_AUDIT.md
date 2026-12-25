@@ -100,7 +100,7 @@ and a raw-DDL table are held to F2 exactly like a revision. Two consequences:
 | Q416 keyword re-normalisation (lemmatisation), R96 segmented index | `OPEN_QUEUE.md`; held | **Never rewrites a user-made row** (watches, saved terms, family overrides, supergroups, tags: anything the user typed or chose). Derived rows may be rebuilt under F3. If a user-made row would need to change, it is mapped at read time and the case comes back for its own ruling. |
 | UCDP conflict store and the dossier tables (S08-01) | `S08-01` brief | Additive (new tables). |
 | `law_identifiers` (conditional) | `OPEN_QUEUE.md` | Additive (new lane table). |
-| `law_collections`, `law_list_entries` (row 1367) | R1179 (3) | Additive (two new lane tables, made the first time a publisher's list is read; nothing runs on update). |
+| `law_collections`, `law_list_entries` (row 1367) | R1179 (3) | Additive (two new lane tables, made empty at the next law check, import of a law store or list reading; nothing runs on update). |
 | Functional index on `lower(sources.domain)` | `OPEN_QUEUE.md` | Additive (index), with the expression-index drift note it carries. |
 | R702 rebuild at new settings | `src/database/rebuild.py` | Not a schema change (a physical copy of an identical schema). |
 

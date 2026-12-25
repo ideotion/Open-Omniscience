@@ -290,7 +290,7 @@ def _diff(baseline: str, new: str) -> str:
     return "\n".join(notes + changed)
 
 
-def _document_text(result, *, retrieved_on: str | None = None) -> tuple[str | None, str, object | None]:
+def _document_text(result, *, retrieved_on: str | None = None, only_format: str | None = None) -> tuple[str | None, str, object | None]:
     """The document's normalised visible text, an honest status, and the parse behind it.
 
     THE THIRD ELEMENT IS THE L0 DATE FIX (Q917). Until 2026-09-18 this function
@@ -333,12 +333,15 @@ def _document_text(result, *, retrieved_on: str | None = None) -> tuple[str | No
     ``reason == "ok"`` to decide whether it holds HTML worth re-checking for an
     extractor change; XML has no chrome to strip, so claiming "ok" here would
     put a structured document through a comparison written for web pages.
+
+    ``only_format`` (a collection asks for one kind of file): anything else is refused before the slower readers are tried, so a
+    long error page in place of the file costs nothing.
     """
     raw = getattr(result, "raw_content", None)
     content_type = getattr(result, "content_type", "") or ""
     from src.ingest.pdf import looks_like_pdf
 
-    if looks_like_pdf(raw, content_type=content_type):
+    if only_format is None and looks_like_pdf(raw, content_type=content_type):
         from src.ingest.pdf import extract_pdf_text
 
         pdf_text, pdf_reason = extract_pdf_text(raw)
@@ -373,6 +376,8 @@ def _document_text(result, *, retrieved_on: str | None = None) -> tuple[str | No
                 return None, "zip archive could not be read by the gesetze-im-internet adapter", None
         else:
             return parsed.text, "gii", parsed
+    if only_format is not None:
+        return None, f"no usable text extracted: the site did not answer with this law's {only_format} file", None
 
     body = result.content
     if _looks_like_xml(body, content_type=content_type):
@@ -681,7 +686,7 @@ def track_document(
     # a crash that left this attempt's outcome committed from one that did not
     session.info[_FETCHED_KEY] = (doc.id, now)
     _note_feed_read()  # row 1375: the network was up a moment ago, so a site that gives no answer next is that site's failure
-    text, reason, parsed = _document_text(result, retrieved_on=now.date().isoformat())
+    text, reason, parsed = _document_text(result, retrieved_on=now.date().isoformat(), only_format=only_format)
     if not text and reader_ended(reason) and kill_switch_engaged_since(epoch):
         # Row 1337: going offline ends the reader of a fetched PDF. That is not the document's failure: as above, the check is not stamped as made.
         doc.last_checked_at = prior_checked_at
@@ -692,11 +697,8 @@ def track_document(
     # PDF body leaves this None and the check is simply skipped -- never a re-baseline
     # decided on a comparison we could not make.
     raw_html = result.content if reason == "ok" else None
-    if text and only_format is not None and reason != only_format:
-        doc.last_status = f"no usable text extracted: the site did not answer with this law's {only_format} file"
-        session.commit()
-        return {"document_id": doc.id, "status": "empty", "detail": doc.last_status}
-    if not text or len(text) < _MIN_TEXT:
+    # An act of one short paragraph is a whole law: the German reader has its own floor, against what the file holds.
+    if not text or (len(text) < _MIN_TEXT and reason != "gii"):
         # Degrade loudly: a scanned/encrypted/mis-decoded PDF (or too-short HTML)
         # records WHY and stores NO body — never a fabricated one.
         doc.last_status = reason if reason != "ok" else "no usable text extracted"
@@ -1412,8 +1414,8 @@ def auto_track_due(
             asked += 1
             continue
         status = res.get("status")
-        if status == "deferred" or res.get("no_answer"):
-            deferred_hosts.add(host)
+        if status == "deferred" or res.get("no_answer") or (status == "error" and not res.get("offline") and _no_answer_text(res.get("detail"))):
+            deferred_hosts.add(host)  # a site that gave no answer is asked once in a pass, whatever the rest of the network does
         if status != "deferred":
             tally["documents"] += 1  # "documents" = documents attempted (<= batch); a deferral has its own key
             asked += 1

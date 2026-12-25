@@ -261,7 +261,12 @@ def law_documents(
         # read the code off the screen, paste it here, and must not get an empty list.
         q = q.filter(LawDocument.jurisdiction.in_(country_query_forms(jurisdiction)))
     with_text = {i for (i,) in db.query(LawDocument.id).filter(LawDocument.baseline_text.isnot(None))}
-    collected = collected_ids(db)
+    collected_unread = False
+    try:
+        collected = collected_ids(db)
+    except Exception as exc:  # noqa: BLE001 - law.db cannot be opened: the laws themselves are in the library, and are still listed
+        log_failure(_LOG, "law documents: the publishers' lists could not be read", exc, level=logging.WARNING)
+        collected, collected_unread = set(), True
     kept = [d for d in q.all() if d.id not in collected or d.watched]
     total = len(kept)
     if total > DOCUMENTS_SHOWN:  # said in the answer (total > shown), never a silent cut
@@ -290,6 +295,7 @@ def law_documents(
         "caveat": _CAVEAT,
         "total": total,
         "collected": len(collected),
+        "collected_unread": collected_unread,
         "documents": [
             {
                 **_doc_dict(d, revisions=rev_counts.get(d.id, 0), flagged=flag_counts.get(d.id, 0), held=d.id in with_text),
@@ -327,7 +333,7 @@ def law_changes(
     total = db.query(func.count(LawRevision.id)).filter(law_change_clause())
     return {
         "caveat": _CAVEAT,
-        "total": (total.filter(LawRevision.flagged.is_(True)) if flagged_only else total).scalar() or 0,
+        "total": (total.filter(law_flagged_clause()) if flagged_only else total).scalar() or 0,
         "changes": [
             {
                 "id": rev.id,

@@ -4585,6 +4585,10 @@ def list_supergroups(
             entry["series_window"] = series_window(window_days, today=today)
             # Row 466 (R853): how many of the articles behind this sparkline are drawn at their collection date.
             entry["undated"] = undated_mark
+        # R1179: those rates and sparklines leave the tracked law texts out, so the page says how many.
+        laws_out = law_texts_left_out(db, since=today - timedelta(days=window_days + baseline_days))
+    else:
+        laws_out = None
 
     # Honesty envelope over the maintained counters the super-group totals read (Slice
     # 2). ADDITIVE: a new `counts` key only. Disclosed `exact` when the counters were
@@ -4594,6 +4598,7 @@ def list_supergroups(
     return {
         "count": len(out),
         "supergroups": out,
+        "law_texts_left_out": laws_out,
         "counts": counter_envelope(db).to_dict(),
         "method": (
             "Each group's mentions total is the DEDUPED union of every member's "

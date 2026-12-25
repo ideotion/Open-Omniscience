@@ -154,7 +154,7 @@ function harness(answers) {
     localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
     $: (id) => nodes[id] || null, api, toast() {}, confirm: () => true, ensureOnline: async () => true,
     ooSaidText: (o, f) => String(o[f] || ""), ooSaidHtml: (o, f) => esc(o[f] || ""),
-    ooCountryCell: (c) => esc(c), ooCountryTitle: () => "", ooIsoDate: (d) => d, ooArticleDateHtml: (a) => esc((a && a.published_at) || ""), ooUndatedMark: () => "", ooUndatedText: () => "", ooLawsLeftOutText: () => "", ooIsoDateTime: (d) => d, fmtAgo: (d) => d,
+    ooCountryCell: (c) => esc(c), ooCountryTitle: () => "", ooIsoDate: (d) => d, ooArticleDateHtml: (a) => esc((a && a.published_at) || ""), ooUndatedMark: () => "", ooUndatedText: () => "", ooLawsLeftOutText: (n) => (n ? `laws left out: ${n}` : ""), ooLawsLeftOutLine: (n) => (n ? `<div>laws left out: ${n}</div>` : ""), ooIsoDateTime: (d) => d, fmtAgo: (d) => d,
     ooFetchedOffSiteNote: () => "", safeUrl: (u) => u, uiLangCode: () => lang, tgtLangParam: () => "",
     kwLabelHtml: (x) => esc(x.term), kwQidHtml: () => "", growthIsRatio: () => true, growthFallback: () => "",
     trendRateText: () => "", dashChartSvg: () => "", ooSubtabs() {}, ooCardDismissedUndo() {},
@@ -307,12 +307,20 @@ const has = (el, s) => el.innerHTML.includes(s) || el.textContent.includes(s);
       terms: [{ term: "storm", growth: 3, series: [{ date: "2026-11-01", count: 2 }] }] }] } });
     await h2.fns.loadHomeTrends();
     const box = h2.$("home-trends");
+    assert.ok(!has(box, "laws left out"), "no law, no line");
     assert.ok(has(box, esc("Enlarge the chart")), box.innerHTML);
     h2.switchTo("fr");
     assert.ok(has(box, esc("Enlarge the chart")) && !has(box, esc(FR["Enlarge the chart"])),
       "rows read for English are not redrawn under French tags (M8)");
     h2.switchTo("en");
     assert.ok(has(box, esc("Enlarge the chart")), "back under the language they were read for, they redraw");
+    // R1179: the caveat keeps its translation when the line about the law texts left out follows it.
+    const h3 = harness({ "GET /api/insights/trending-windows": { caveat: "Loading…", law_texts_left_out: 3, windows: [{ label: "7d",
+      terms: [{ term: "storm", growth: 3, series: [{ date: "2026-11-01", count: 2 }] }] }] } });
+    h3.switchTo("fr");
+    await h3.fns.loadHomeTrends();
+    assert.ok(has(h3.$("ov-trending"), esc(FR["Loading…"] + " laws left out: 3")), h3.$("ov-trending").innerHTML);
+    assert.ok(has(h3.$("home-trends"), "laws left out: 3"), "and Home's own panel says it");
   }
 
   // 8. A subtab that arrives late: its label follows a switch.

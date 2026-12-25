@@ -3570,7 +3570,7 @@ tidak pernah dihitung sebagai terverifikasi. Bagian ini belum memiliki layar sen
 negaranya, atau Uni Eropa atau Internasional untuk hukum yang bukan milik satu negara saja (yang
 demikian tidak dihitung untuk negara mana pun). Pilihan itulah yang dipakai angka cakupan di
 **Sumber hidup → Hukum**: hukum yang tidak menyebutkan negara tidak dihitung untuk negara mana pun.
-Dalam daftar itu, negara yang belum memiliki apa pun yang dilacak punya tautan **tambah hukum** yang
+Dalam daftar itu, negara yang belum memiliki apa pun yang dilacak punya tautan **tambah undang-undang** yang
 membuka formulir dengan negara sudah terpilih.
 
 Hukum yang ditambahkan sebelum versi 0.8 dapat menampilkan **negara tidak disebutkan**, karena

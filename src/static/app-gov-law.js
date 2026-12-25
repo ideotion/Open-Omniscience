@@ -1256,6 +1256,7 @@
         const note = $("law-docs-note");
         if (note) ooLiveHtml(note, () => {
           return [d.total > d.documents.length ? _govTf("{shown} of {n} shown, the ones being tracked first.", { shown: fmtNum(d.documents.length, 0), n: fmtNum(d.total, 0) }) : "",
+            d.collected_unread ? tr("The publishers' lists could not be read on this computer, so the laws collected from them may be shown in this table too.") : "",
             d.collected ? _govTf("{n} more laws were collected from a publisher's list: find them with the list search above.", { n: fmtNum(d.collected, 0) }) : ""]
             .filter(Boolean).map((s) => `<div>${esc(s)}</div>`).join("");
         });
@@ -1337,7 +1338,7 @@
       const text = (v) => `<span lang="en" dir="ltr">${esc(String(v))}</span>`;   // the server's own English sentence, as data
       const parts = [`<h3 style="margin-bottom:4px">${ooCountryCell(b.country)} · ${esc(b.publisher)} <span class="muted" dir="ltr">${esc(b.host)}</span></h3>`];
       // Said until a law was really read here (R1179, the samples' ruling): a copy proves the readers, not the live site.
-      if (!b.held) parts.push(`<p class="card-caveat">${esc(t("This app's readers were tested on copies of this publisher's files, never on its live site: your first reading is also the first real test."))}</p>`);
+      if (!b.read_from_file) parts.push(`<p class="card-caveat">${esc(t("This app's readers were tested on copies of this publisher's files, never on its live site: your first reading is also the first real test."))}</p>`);
       parts.push(`<p class="hint">${b.licence ? ooLabelHtml(esc(t("Licence")), `<span dir="ltr">${esc(b.licence)}</span>`) : esc(t("Licence not recorded"))}</p>`);
       const read = b.list_read_at != null;
       if (!read) parts.push(`<p>${esc(t("The publisher's list has not been read here yet, so the number of laws is not known."))}</p>`);

@@ -53,7 +53,8 @@ const CAVEAT = "never on its live site";
     assert.ok(html.includes("acts and codes: 0 held of 1891") && html.includes("Licence not recorded"));
     assert.ok(html.includes(CAVEAT) && html.includes("card-caveat"), "the untested live read is said, in the open");
     assert.ok(html.includes(`<option value="acts" selected>Acts and codes, by their titles (1891)`) && html.includes(`Only the laws I pick below (2)`));
-    assert.ok(!h.lawCollectHtml({ ...BLOCK, held: 1 }, t, tf).includes(CAVEAT), "gone once a law was read");
+    assert.ok(h.lawCollectHtml({ ...BLOCK, held: 1 }, t, tf).includes(CAVEAT), "a page of the law, tracked by hand, is no reading of the file");
+    assert.ok(!h.lawCollectHtml({ ...BLOCK, held: 1, read_from_file: true }, t, tf).includes(CAVEAT), "gone once a law was read");
     const unread = h.lawCollectHtml({ ...BLOCK, list_read_at: null, listed: null, kinds: undefined }, t, tf);
     assert.ok(unread.includes("has not been read here yet") && !unread.includes("Start collecting"), "nobody agrees to an unknown number");
     const failing = h.lawCollectHtml({ ...BLOCK, collecting: true, waiting: 7, failures: { robots: 3 }, paused_until: "2999-01-01T00:00:00Z",

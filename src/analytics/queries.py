@@ -4078,7 +4078,7 @@ def keyword_stats(
 
 
 def context(
-    session, term: str, *, limit: int = 10, window: int = 180, concept: Any = None
+    session, term: str, *, limit: int = 10, window: int = 180, concept: Any = None, laws: bool = True
 ) -> dict:
     """Recent mention snippets for a keyword — or for its whole RING (Q417).
 
@@ -4086,6 +4086,8 @@ def context(
     (Q501/Q417). When it names a ring the corpus carries, the aggregate is computed over
     every form of the concept; otherwise this is byte-identical to the single-keyword
     behaviour that preceded it.
+
+    ``laws=False`` leaves the tracked law texts out, for a caller whose term was picked by a figure about days (R1179).
     """
     # EXACT ONLY (audit §4.1, P0): the snippet list is headed by ``resolved.term`` and
     # rendered as "this keyword's mentions" -- the same display-label surface as
@@ -4094,11 +4096,15 @@ def context(
     kw = resolve_keyword(session, term, exact=True)
     if kw is None:
         return {"term": term, "resolved": None, "mentions": []}
-    rows = (
+    found = (
         session.query(KeywordMentionRead, Article)
         .join(Article, Article.id == KeywordMentionRead.article_id)
         .filter(KeywordMentionRead.keyword_id.in_(_concept_seed_ids(concept, kw)), not_a_stand_in_article_id(KeywordMentionRead.article_id))
-        .order_by(KeywordMentionRead.observed_on.desc(), KeywordMentionRead.id.desc())
+    )
+    if not laws:
+        found = found.filter(not_a_law_text(KeywordMentionRead.article_id))
+    rows = (
+        found.order_by(KeywordMentionRead.observed_on.desc(), KeywordMentionRead.id.desc())
         .limit(limit)
         .all()
     )

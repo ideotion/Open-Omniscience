@@ -620,7 +620,7 @@
         const vol = (td && td.resolved) ? (td.points || []) : [];
         const unit = c.unit || (prices[0] ? `${prices[0].currency}/${prices[0].unit}` : "");
         _anPriceLast = {symbol: c.symbol, name: c.name || c.symbol, prices, vol, unit,
-                        total: td ? td.total : null};
+                        total: vol.reduce((n, p) => n + (+p.count || 0), 0), laws: td ? td.law_texts_left_out : null};  // R1179: the bars' own sum
         _anPriceHtml(el, _anPriceLast);
       } catch (e) {
         if (stale()) return; _anPriceLast = null;
@@ -636,12 +636,12 @@
     function _anPriceHtml(el, d) {
       const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
       const head = `<div class="hint"><b>${esc(t("Price × coverage"))}</b> — ${esc(d.name)}</div>`;
-      // MENTIONS, not articles: `total` is the trend endpoint's sum of mention counts,
+      // MENTIONS, not articles: `total` is the sum of the bars drawn,
       // the same figure the Trend tab mislabelled (the 2026-09-27 re-walk, N-3).
       const note = d.vol.length
         ? `<div class="hint muted" style="font-size:11px;margin-top:4px">${ooLabelHtml(esc(t("Mentions")), esc(fmtNum(d.total, 0)))} · ${d.vol.length}×</div>`
         : `<div class="muted" style="font-size:12px;margin:6px 0">${esc(t("No corpus coverage to overlay yet."))}</div>`;
-      el.innerHTML = head + commodityOverlaySvg(d.prices, d.vol, d.unit) + note;
+      el.innerHTML = head + commodityOverlaySvg(d.prices, d.vol, d.unit) + note + ooLawsLeftOutLine(d.laws);
     }
     // Registered in app-boot's ONE `oo:langchange` listener. Only while the panel still
     // shows the commodity it was drawn for; never fetches.

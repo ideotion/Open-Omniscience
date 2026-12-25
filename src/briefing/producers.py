@@ -286,6 +286,7 @@ def _articles_for_term(
         .filter(KeywordMentionRead.observed_on >= cutoff)
         .filter(Article.quarantined.isnot(True))
         .filter(Article.source_id.not_in(deleting_sources_select()))  # R856 (4)
+        .filter(not_a_law_text(KeywordMentionRead.article_id))  # R1179: a window by day, so what a figure left out is no evidence for it
     )
     if end is not None:
         q = q.filter(KeywordMentionRead.observed_on < end)
@@ -1592,7 +1593,7 @@ def emotion_profile_card(session) -> list[Card]:
     if not trending:
         return []
     term = trending[0]
-    ctx = q.context(session, term["term"], limit=20)
+    ctx = q.context(session, term["term"], limit=20, laws=False)  # R1179: the trending pick left them out
     snippets = [m.get("snippet", "") for m in ctx.get("mentions", []) if m.get("snippet")]
     if not snippets:
         return []
@@ -2021,7 +2022,12 @@ def law_new_text(session) -> list[Card]:
         .order_by(LawRevision.observed_at.desc(), LawRevision.id.desc())
         .all()
     )
-    collected = collected_ids(session) if any(not r.watched for r in rows) else set()
+    collected: set[int] = set()
+    if any(not r.watched for r in rows):
+        try:
+            collected = collected_ids(session)
+        except Exception as exc:  # noqa: BLE001 - law.db cannot be opened: the laws the reader follows are still news
+            log_failure(_LOG, "law_new_text: the publishers' lists could not be read", exc, level=logging.WARNING)
     rows = [r for r in rows if r.watched or r.doc_id in collected]  # a law neither followed nor collected any more is not news
     if not rows:
         return []
