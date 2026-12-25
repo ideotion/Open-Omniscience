@@ -34,8 +34,9 @@ _GAPS: tuple[tuple[ModuleType, str, int, tuple[tuple[str, str], ...]], ...] = (
 def bound_date_patterns() -> bool:
     """Put the bounds on; True when every pattern is bounded afterwards (also when it already was)."""
     done = True
+    installed = {"TEXT_PATTERNS": getattr(_extractors, "TEXT_PATTERNS", None), "COPYRIGHT_PATTERN": getattr(_core, "COPYRIGHT_PATTERN", None)}
     for module, name, expected, gaps in _GAPS:
-        pattern = getattr(module, name, None)
+        pattern = installed[name]
         if not isinstance(pattern, re.Pattern):
             done = False
             continue
