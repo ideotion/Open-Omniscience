@@ -2850,7 +2850,7 @@
   "If this copy is not encrypted, its data may remain recoverable on the disk after it is deleted.": "Se esta cópia não estiver criptografada, seus dados podem continuar recuperáveis no disco depois que ela for excluída.",
   "If this database was erased, no passphrase will open it.": "Se este banco de dados foi apagado, nenhuma frase-senha o abrirá.",
   "If you deleted this folder on purpose, remove the OO_DATA_DIR and OO_DATA_VOLUME_ID lines from {env} to start with a new, empty corpus.": "Se apagou esta pasta de propósito, remova as linhas OO_DATA_DIR e OO_DATA_VOLUME_ID de {env} para começar com um corpus novo e vazio.",
-  "If your library file is kept outside the data folder (by a DATABASE_URL set by hand, or a link), it is NOT erased while the app is locked: unlock first.": "Se o seu arquivo de biblioteca estiver fora da pasta de dados (por uma DATABASE_URL definida manualmente ou uma ligação simbólica), ele NÃO é apagado enquanto o aplicativo está bloqueado: desbloqueie-o primeiro.",
+  "If your library file is kept outside the data folder (by a DATABASE_URL set by hand, or a link), it is NOT erased while the app is locked: unlock first.": "Se o seu arquivo de biblioteca estiver fora da pasta de dados (por uma DATABASE_URL definida manualmente ou um link), ele NÃO é apagado enquanto o aplicativo está bloqueado: desbloqueie-o primeiro.",
   "Implausible capacity": "Capacidade implausível",
   "Import": "Importar",
   "Import .eml files": "Importar arquivos .eml",
