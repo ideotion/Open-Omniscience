@@ -112,8 +112,13 @@ dependencies = [
     # trafilatura: robust article extraction (title/body/date/lang). The floor is 2.1.0, the first release with a body Element per Document
     # (trafilatura issue #840 / PR #856: a mutable Element("body") default shared by every Document across threads; 2.0.x aborted or crashed with
     # 50-100+ threads). It does NOT explain the 2026-10-14 abort, which ran a newer release (docs/ledger/OPEN_QUEUE.md, "THE lxml SIGABRT").
-    # Registry entry trafilatura-floor (configs/external_artifacts.yml) carries the same floor; src/ingest/extract.py runs it under one lock.
-    "trafilatura>=2.1.0",
+    # The limit holds every install on the release line requirements.lock pins and CI runs. Registry entry trafilatura-floor
+    # (configs/external_artifacts.yml) carries the same floor and ceiling; src/ingest/extract.py runs it under one lock.
+    "trafilatura>=2.1.0,<2.2",
+    # htmldate reads the publication date inside trafilatura, so its release decides what date an article is stored with. The limit is the
+    # first release whose reading of dates has not been taken over yet: tests/test_stated_publication_time.py passes on 1.10.0.
+    # trafilatura 2.3.0 and later ask for htmldate 1.11.0. Registry entry htmldate-dates (configs/external_artifacts.yml).
+    "htmldate>=1.10.0,<1.11",
     # Config / validation
     "pydantic>=2.7",
     # pydantic-settings REMOVED 2026-09-08 (audit 10, P2-14): ZERO call sites --

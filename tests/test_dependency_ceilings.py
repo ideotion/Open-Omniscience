@@ -134,3 +134,20 @@ def test_the_installed_pqcrypto_satisfies_the_declared_ceiling() -> None:
     assert spec.contains(installed), (
         f"installed pqcrypto {installed} violates the declared ceiling 'pqcrypto{spec}'. {_WHY}"
     )
+
+
+def test_the_article_readers_stay_inside_their_declared_ranges():
+    """Two limits, for htmldate and trafilatura. htmldate decides the date an article is stored with (registry entry ``htmldate-dates``). The limit is written in pyproject and in the
+    registry; moving it means running the date tests on the new release first, not widening a bound."""
+    from src.maintenance import registry
+
+    pins = {a["id"]: a["pin"] for a in registry.load_registry() if a["id"] in ("htmldate-dates", "trafilatura-floor")}
+    core = tomllib.loads((_ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["dependencies"]
+    for name, pin, inside, outside in (
+        ("htmldate", pins["htmldate-dates"], "1.10.0", "1.11.0"), ("trafilatura", pins["trafilatura-floor"], "2.1.0", "2.2.0"),
+    ):
+        found = [r.specifier for r in map(Requirement, core) if r.name == name]
+        assert len(found) == 1, f"pyproject.toml must name {name} once among the core dependencies"
+        assert found[0] == SpecifierSet(f">={pin['floor']},<{pin['ceiling']}")
+        assert found[0].contains(inside) and not found[0].contains(outside)
+        assert importlib_metadata.version(name) in found[0], f"the installed {name} is outside the range: re-run the installer"
