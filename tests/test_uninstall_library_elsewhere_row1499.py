@@ -146,7 +146,25 @@ def test_a_copy_beside_a_link_in_the_venv_keeps_the_venv_and_the_library_folder(
     monkeypatch.setattr(U, "_open_database_folder", lambda: str(lib.parent))
     plan = U.plan_uninstall(app, remove_folder=True)
     assert plan["venv"] is None and plan["library"]["venv"] == str(venv)
+    assert plan["folder_holds_data"], "never: delete the app folder manually"
     assert {"what": "data", "path": str(lib.parent), "wiped": False} in plan["kept_inside"]
+
+
+@posix_only
+def test_an_unticked_library_with_a_second_name_in_the_data_folder_is_not_written(place):
+    """R1208 (1). MUTATION TARGET: the data folder's wipe takes ``open_omniscience.db`` for the app's own by its name, and overwrites
+    the first page of the same file outside."""
+    pytest.importorskip("sqlcipher3")
+    top, app, data = place
+    lib = top / "elsewhere" / "library.db"
+    lib.touch()
+    os.link(lib, data / "open_omniscience.db")
+    res, text = _uninstall(top, app, lib, key="correct horse battery")
+    assert res["library"]["why"] == "not_ticked" and lib.exists() and not (data / "open_omniscience.db").exists(), text
+    got = subprocess.run([sys.executable, "-c", "import sys, sqlcipher3 as s; c = s.connect(sys.argv[1]); c.execute(\"PRAGMA key = 'correct horse battery'\");"
+                          " c.execute('PRAGMA cipher_page_size = 16384');"
+                          " print(c.execute('SELECT count(*) FROM t').fetchone()[0])", str(lib)], capture_output=True, text=True, timeout=60)
+    assert got.stdout.strip() == "300", (got.stderr, text)
 
 
 @posix_only

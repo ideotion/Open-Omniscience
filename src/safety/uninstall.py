@@ -181,6 +181,8 @@ DUCK_KDF = next(n for n in _ENC if n.endswith(".kdf"))   # the columnar cache's 
 LIB = plan.get("library") if isinstance(plan.get("library"), dict) else {}
 LIB_P = LIB.get("path"); LIB_NAMES = tuple(os.path.basename(LIB_P) + x for x in ("", "-wal", "-shm", "-journal")) if LIB_P else ()
 def is_lib(p): return bool(LIB_P and LIB.get("erase")) and os.path.abspath(p) == LIB_P
+def kept_lib(st_):   # R1208: the library that is not to be erased, reached by another name of the file (a hard link in the data folder)
+    return bool(LIB_P) and not LIB.get("erase") and [st_.st_dev, st_.st_ino] == LIB.get("now")
 def header_only(name):
     return name in _ENC or any(name == b + "-shm" for b in _ENC)
 # R839 / R840 (row 438): files with another name elsewhere, each once by (device, inode). "keyed": the app's key material, a store's
@@ -733,6 +735,7 @@ def overwrite(p, head_only, keyed=False, own_dir=None):   # True once every byte
         except OSError: os.close(fd); return False
         if not stat.S_ISREG(fs.st_mode): os.close(fd); return "other"
         if (fs.st_dev, fs.st_ino) != (st.st_dev, st.st_ino): os.close(fd); return False   # another file swapped in after the look: never written, not counted
+        if kept_lib(fs): os.close(fd); linked["left"].add((fs.st_dev, fs.st_ino)); return "left"   # never written: only this name goes
         plain = False
         if head_only and (is_lib(p) or sqlite_kind(os.path.basename(p)) == "head"):   # R815 (row 515): a plaintext store has no salt page to destroy
             try:
@@ -847,7 +850,7 @@ def keep(p, kind):
         regular = False
     if not regular:
         os.close(fd); held_stat["missed"] += 1; return
-    if st.st_nlink != 1 and not keyed_path(p):   # R839 (security read of row 438): another name holds it; the late rewrite never reaches it
+    if kept_lib(st) or st.st_nlink != 1 and not keyed_path(p):   # R839 (security read of row 438): another name holds it; the late rewrite never reaches it
         os.close(fd); return
     if st.st_nlink != 1 and main_db(p):   # row 518: the main database with another name is kept only when the evidence names it
         try: hd = os.read(fd, 16) if os.lseek(fd, 0, os.SEEK_SET) == 0 else b""
@@ -1992,7 +1995,8 @@ def plan_uninstall(src_dir: Path | None = None, *, remove_folder: bool = False,
         "data_erased_earlier": bool(erased_earlier and not data_exists),
         "wipe_store_dir": wipe_store_dir,       # OO_COLUMNAR_DIR override, wiped in secure
         # row 1506: the app folder holds data that stays: "delete the app folder manually" is never said of it
-        "folder_holds_data": bool(data and data_exists and _inside(data, str(root)) or library and library["in_app"]),
+        "folder_holds_data": bool(data and data_exists and _inside(data, str(root)) or library and (
+            library["in_app"] or library_venv or any(_inside(os.path.dirname(c), str(root)) for c in library["copies"]))),
         "library": library,                     # row 1499: the library when it is outside the data folder: what happens to it, and why
         "data_scope": data_scope,               # R711: a broad folder keeps everything but the app's own files
         "store_dir": store,                     # the columnar store when it is outside the data folder (wiped or not)

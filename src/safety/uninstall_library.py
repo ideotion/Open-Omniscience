@@ -215,4 +215,5 @@ def watcher_library(lib: dict | None) -> dict | None:
     except OSError:
         fid = None
     return {"path": lib["path"], "folder": folder, "folder_ident": fid, "ident": lib["ident"], "form": lib["form"],
+            "now": _ident(lib["path"]),   # a library that is kept is known by this under any other name it has
             "erase": lib["what"] == "erase", "why": lib["why"], "copies": copies}
