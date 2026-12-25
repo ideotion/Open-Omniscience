@@ -1,2 +1,0 @@
-date,area,item,status,refs,key_paths,summary
-2026-12-24,maintenance,row 1384 an install with the release's own number is not called up to date,shipped,PR pending; row 1384,src/maintenance/self_update.py;src/static/app-settings.js;tests/test_self_update.py,"With equal version numbers the commits decide: an install made before the release is offered it, one nothing can place says so. When git cannot show it, one more GET on api.github.com reads the release commit's date (coordinator, 2026-12-24)."

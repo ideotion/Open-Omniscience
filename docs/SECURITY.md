@@ -418,7 +418,8 @@ Open Omniscience targets a **single local user** on a **Qubes OS Debian AppVM**:
   (a link in the place of one of the app's files, a folder that cannot be read) is counted beside the list. **Limits:** an SSD
   or a copy-on-write file system may keep old blocks; a copy moved or made elsewhere by the person is not found, nor is a backup folder
   the app no longer remembers or one that is not connected; a repair, rebuild or restore stopped after its last write is offered only
-  ten minutes later; a file or folder of the app's that someone who can write in the data folder renamed to one of these names can be taken
+  ten minutes later; a working folder whose note names another computer or container cannot be told from one that was stopped, so it is offered
+  too once it has been quiet for ten minutes: do not erase one while the app on that other computer exports or restores there; a file or folder of the app's that someone who can write in the data folder renamed to one of these names can be taken
   for what its name says; on Windows a folder is checked by identity but not held, so a program that can write in the data folder could still swap one between two
   steps, and a folder in a backup location, where others may be able to write, is therefore not offered for erasing there; elsewhere one is
   offered only when it holds the app's own note.

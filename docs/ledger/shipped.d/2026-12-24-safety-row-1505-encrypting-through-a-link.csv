@@ -1,2 +1,0 @@
-date,area,item,status,refs,key_paths,summary
-2026-12-24,safety,row 1505 a database whose name is a link is encrypted where its file is,shipped,PR pending; row 1505; R1190; R1191,src/database/file_identity.py;src/database/encrypt_tool.py;src/database/at_rest_state.py;src/database/repair.py;src/api/unlock.py;src/static/unlock.js;tests/test_store_behind_a_link_row1505.py,"The real file is pinned and encrypted, the link stays; a link that cannot be followed is refused first; a second name (hard link) is said before and after."
