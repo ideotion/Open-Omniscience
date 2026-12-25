@@ -150,8 +150,9 @@ def test_the_next_session_erases_what_an_earlier_one_left_and_nothing_else(place
     left = [_session(disk, "a", dead), _session(memory, "b", dead, servers=dead)]
     runs = _record_of(os.getppid())
     cannot_tell = _session(disk, "elsewhere", dead | {"host": "another-computer"})
-    kept = [_session(disk, "running", runs), _session(disk, "no-mark", None), cannot_tell,
-            _session(disk, "its server runs", dead, servers=owner_record())]
+    its_server = _session(disk, "a renamed computer", dead, servers=dead | {"host": "its-name-before"})
+    kept = [_session(disk, "running", runs), _session(disk, "no-mark", None), cannot_tell, its_server,
+            _session(disk, "its server runs", dead, servers=runs)]
     if os.name != "nt":
         kept.append(_session(disk, "open to others", dead))
         kept[-1].chmod(0o755)
@@ -159,7 +160,7 @@ def test_the_next_session_erases_what_an_earlier_one_left_and_nothing_else(place
     mine = mine.rename(disk / "my-folder")
     done = ephemeral.sweep()
     said = dict(done)
-    assert "cannot be told" in said[cannot_tell][0] and str(cannot_tell) in said.pop(cannot_tell)[0]
+    assert all("cannot be told" in said[r][0] and str(r) in said.pop(r)[0] for r in (cannot_tell, its_server))
     assert sorted(said) == sorted(left) and all(short == [] for short in said.values())
     assert not any(r.exists() for r in left)
     assert all((r / "data" / "open_omniscience.db").exists() for r in [*kept, mine])

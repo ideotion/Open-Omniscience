@@ -1433,10 +1433,11 @@ def _no_wipe_left_unfinished():
     from src.paths import data_dir_path
     from src.safety import wipe_marker
 
-    wipe_marker.remove(data_dir_path())
+    with contextlib.suppress(OSError, RuntimeError):  # a test can leave an oo.env the app refuses to read a folder from
+        wipe_marker.remove(data_dir_path())
     wipe_marker._ASKED = None
     wipe_marker._HERE = wipe_marker._OVERWRITES = 0
-    wipe_marker._MADE = wipe_marker._SEEN_RUNNING = wipe_marker._ENDED_HERE = False
+    wipe_marker._MADE = wipe_marker._OWN_MOUNT = wipe_marker._SEEN_RUNNING = wipe_marker._ENDED_HERE = False
 
 
 @pytest.fixture(autouse=True)

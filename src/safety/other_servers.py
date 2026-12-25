@@ -204,6 +204,12 @@ def any_left(base: Path) -> bool:
     return any(record_state(r, machine=machine) != "dead" and not _of_another_folder(r, base) for _p, r in _records(base / FOLDER))
 
 
+def any_running(base: Path) -> bool:
+    """Whether one certainly does."""
+    machine = machine_tag()
+    return any(record_state(r, machine=machine) == "alive" for _p, r in _records(base / FOLDER))
+
+
 def end_others(base: Path) -> dict[str, Any]:
     """End every other server of this app on ``base``, at once: ``{"ended": count, "left": [names]}``. Never raises, and never waits more than :data:`_GONE_WAIT_S`."""
     left: list[str] = []

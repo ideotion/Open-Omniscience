@@ -309,7 +309,7 @@ def test_a_wipe_under_way_in_another_process_is_neither_ended_nor_repeated(tmp_p
 
     p.kill()
     p.wait(30)
-    assert wipe_marker.elsewhere(base) is None and not wipe_marker.ended(), "cut: it is asked about"
+    assert wipe_marker.elsewhere(base) is None and wipe_marker.phase() == "asked", "cut: it is asked about"
     assert country_migration.main(["--estimate"]) == 2 and wipe_marker.NOT_FINISHED in capsys.readouterr().err
     assert diagnostics.run_doctor() == 1 and wipe_marker.NOT_FINISHED in capsys.readouterr().out
     assert _files(base) == was, "neither opens or makes anything there"

@@ -680,7 +680,7 @@ def keep_what_the_wipe_left() -> dict:
     from src.safety import wipe_marker
 
     with _AT_START_ONE_AT_A_TIME:
-        if app_lock_state() != "wipe-unfinished" or (phase := _wipe_phase()[0]) == "ended":
+        if app_lock_state() != "wipe-unfinished" or (phase := _wipe_phase()[0]) in ("ended", "gone"):
             raise HTTPException(status_code=409, detail="No unfinished wipe is waiting for an answer.")
         if phase == "running":  # its file is what makes the next start ask, should it be cut
             raise HTTPException(status_code=409, detail=wipe_marker.STILL_RUNNING)
@@ -981,7 +981,7 @@ def lock_state() -> dict:
     phase, pid = _wipe_phase() if state == "wipe-unfinished" else (None, None)
     return {
         "state": state,
-        # Row 1358: "asked" (the page asks), "running" (process ``wipe_pid`` still erases, nothing to answer), "ended" (since this start; restart)
+        # Row 1358: "asked" (the page asks), "running" (process ``wipe_pid`` still erases, nothing to answer), "ended" (since this start; restart), "gone" (the folder is out of reach)
         "wipe": phase,
         "wipe_pid": pid,
         # R821: what may be SAID about the store at rest ("encrypted" only with evidence, else "looks_encrypted"); ``state`` is the
@@ -1004,7 +1004,7 @@ def _wipe_phase() -> tuple[str, int | None]:
     from src.safety import wipe_marker
 
     pid = os.getpid() if control_lane.wiping() else wipe_marker.elsewhere()
-    return ("running", pid) if pid is not None else ("ended" if wipe_marker.ended() else "asked", None)
+    return ("running", pid) if pid is not None else (wipe_marker.phase(), None)
 
 
 def encrypt_at_start_running() -> bool:
@@ -1350,7 +1350,7 @@ def _refuse_before_the_answer() -> None:
     if state == "encrypt-at-start":  # row 1021
         raise HTTPException(status_code=409, detail="the library is being encrypted at this start, or waits for the answer on this page")
     if state == "wipe-unfinished":  # row 1358
-        raise HTTPException(status_code=409, detail={"running": "An emergency wipe is still running.", "ended": "The emergency wipe has ended."}.get(
+        raise HTTPException(status_code=409, detail={"running": "An emergency wipe is still running.", "ended": "The emergency wipe has ended.", "gone": "The data folder is not there any more."}.get(
             _wipe_phase()[0], "An emergency wipe did not finish. Finish it?"))
 
 

@@ -495,14 +495,15 @@
     async function wipePhase(known) {
       const s = known || await (await fetch("/api/system/lock-state")).json();
       if (s.state !== "wipe-unfinished") { location.reload(); return; }
-      const told = s.wipe === "running" || s.wipe === "ended";
+      const told = s.wipe === "running" || s.wipe === "ended" || s.wipe === "gone";
       $("wu-ask").classList.toggle("hidden", told); $("wu-told").classList.toggle("hidden", !told);
       if (!told) { clearInterval(_wipePoll); _wipePoll = null; return; }
       const say = (id, text) => { if ($(id).textContent !== text) $(id).textContent = text; };  // written again, it would be read out again
-      say("wu-told-head", t(s.wipe === "running" ? "An emergency wipe is still running." : "The emergency wipe has ended."));
+      say("wu-told-head", t(s.wipe === "running" ? "An emergency wipe is still running." : s.wipe === "ended" ? "The emergency wipe has ended." : "The data folder is not there any more."));
       say("wu-told-line", s.wipe === "running"
-        ? tfl("Process {pid} of the app is still erasing. Nothing has been opened here. This page changes when the wipe has ended.", { pid: String(s.wipe_pid) })
-        : t("Close this app and start it again to use it."));
+        ? tfl("Process {pid} of the app is still erasing. Nothing has been opened here. This page changes when the wipe has ended, or when that copy of the app is closed.", { pid: String(s.wipe_pid) })
+        : t(s.wipe === "ended" ? "Close this app and start it again to use it."
+          : "Either the wipe has ended and removed it, or its drive is disconnected. Check the drive, then close this app and start it again."));
       if (!_wipePoll) _wipePoll = setInterval(() => { wipePhase().catch(() => {}); }, 2000);
     }
     async function wipeKeep(btn) {

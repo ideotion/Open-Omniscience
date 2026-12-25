@@ -430,6 +430,8 @@ Alembic は**リポジトリのルート**（`alembic.ini`、`migrations/`）で
 - **JSON**（`/api/articles/export?format=json`、`/api/links/export.json`）：エンベロープ —
   `{export_schema, kind, app_version, generated_at, query, count, articles|data}`。
   `query` オブジェクトは、生成に使われた選択条件そのままです。来歴はデータとともに伝わります。
+  記事のエクスポートでは `count` は `articles` の後に来ます。ファイルは読み取りながら書き出されるため、
+  実際に書き出された件数を示します。途中で止まったファイルには終わりがなく、有効な JSON ではありません。
 - **CSV**（`/api/articles/export?format=csv`）：コメント行はありません（素朴な読み取り処理を壊してしまうため）。
   同じエンベロープは HTTP ヘッダー（`X-OO-Export-Schema`、`X-OO-App-Version`、
   `X-OO-Generated-At`、`X-OO-Query`）として伝わります。列は順序を保ち、新しい列は常に末尾にのみ

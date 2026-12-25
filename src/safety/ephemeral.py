@@ -197,7 +197,7 @@ def sweep() -> list[tuple[Path, list[str]]]:
                 continue
             if state == "dead" and not other_servers.any_left(root / "data"):
                 done.append((root, erase(root)))
-            elif state == "unknown" and not other_servers.is_this_process(launcher):  # this session's own
+            elif not other_servers.is_this_process(launcher) and not other_servers.any_running(root / "data"):  # this session's own; one that is ending
                 done.append((root, [f"it cannot be told whether it still runs, so {root} was left as it is"]))
     return done
 

@@ -430,6 +430,8 @@ Alembic 配置在**仓库根目录**（`alembic.ini`、`migrations/`）。Alembi
 - **JSON**（`/api/articles/export?format=json`、`/api/links/export.json`）：一个封套——
   `{export_schema, kind, app_version, generated_at, query, count, articles|data}`。
   `query` 对象是原样保留的生成选择条件；出处随数据一起传递。
+  在文章导出中，`count` 位于 `articles` 之后：文件边读边写，因此它表示
+  实际写入的数量。中途停止的文件没有结尾，不是有效的 JSON。
 - **CSV**（`/api/articles/export?format=csv`）：没有注释行（注释行会破坏简单的读取程序）；
   同样的封套以 HTTP 头的形式传递（`X-OO-Export-Schema`、`X-OO-App-Version`、
   `X-OO-Generated-At`、`X-OO-Query`）。各列保持原有顺序，新列只会

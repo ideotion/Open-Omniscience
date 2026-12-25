@@ -39,8 +39,9 @@ _ASKED: bool | None = None  # read once per process, at the first look (the boot
 _HERE = 0  # wipes under way in this process: a second press runs beside a first one that still overwrites
 _OVERWRITES = 0  # deleted libraries this process still overwrites
 _MADE = False  # one of them had to make the folder again for the file
+_OWN_MOUNT = False  # the folder was the top of a drive of its own: once that is gone, its place looks like that of a removed folder
 _SEEN_RUNNING = False  # this start found the wipe of another process under way
-_ENDED_HERE = False  # a wipe of this process took the file away
+_ENDED_HERE = False  # a wipe of this process ended, with the folder in reach
 
 
 class WipeRunning(RuntimeError):
@@ -106,8 +107,9 @@ def says_deleted(base: Path) -> str | None:
 
 
 def elsewhere(base: Path | None = None) -> int | None:
-    """The number of ANOTHER process of this app that is erasing ``base`` now, from the file it left there; else ``None``. The file alone is no proof (anyone who can write
-    into the folder can write one, and no such file may hold up a wipe): that very process must be running, started as this app."""
+    """The number of ANOTHER process of this app that is erasing ``base`` now, from the file it left there; else ``None``. The file alone is no proof: that
+    very process must be running, started as this app, so a stale one or one from another computer holds up nothing. One that names a running copy of the app holds up a wipe
+    until that copy is closed: whoever can write it here could as well delete the library."""
     global _SEEN_RUNNING
     if base is None:
         from src.paths import data_dir_path
@@ -129,16 +131,44 @@ def under_way() -> int | None:
     return os.getpid() if _HERE else elsewhere()
 
 
-def ended() -> bool:
-    """Whether the wipe this start found, or waited for, has ended since: there is nothing left to ask."""
-    return (_SEEN_RUNNING or _ENDED_HERE) and not on_disk()
+def _taken_away(base: Path) -> bool:
+    """Whether the file is not there although the folder's place is in reach. An unplugged drive takes the file out of sight too, and proves nothing."""
+    from src.safety.crypto_erase import _drive_state
+
+    try:
+        os.lstat(base / MARKER_NAME)
+        return False
+    except (FileNotFoundError, NotADirectoryError):
+        pass
+    except OSError:
+        return False
+    return base.parent.is_dir() and _drive_state(base) in ("unwatched", "ok") and (not _OWN_MOUNT or os.path.ismount(base))
+
+
+def phase() -> str:
+    """For a start that found the file and whose wipe is not running: ``asked`` (the page's question stands), ``ended`` (it has ended since, nothing is left to ask) or
+    ``gone`` (the folder is out of reach: the wipe removed it, or its drive is disconnected, and which cannot be told)."""
+    from src.paths import data_dir_path
+
+    base = data_dir_path()
+    if on_disk(base):
+        return "asked"
+    if _ENDED_HERE or _SEEN_RUNNING and _taken_away(base):
+        return "ended"
+    return "asked" if base.is_dir() and _taken_away(base) else "gone"  # taken away with the folder still there: another copy of the app was answered
+
+
+def ended_here() -> None:
+    """A wipe of this process has ended and found its folder there."""
+    global _ENDED_HERE
+    _ENDED_HERE = not on_disk()
 
 
 @contextlib.contextmanager
 def wiping_here(base: Path) -> Iterator[None]:
     """A wipe of ``base`` runs in this process. When the last one ends and the file is still there (it failed, or the file could not be removed), it stops naming this
     process, so the next start asks instead of waiting."""
-    global _HERE, _ENDED_HERE, _MADE, _OVERWRITES
+    global _HERE, _MADE, _OVERWRITES
     with _LOCK:
         _HERE += 1
     try:
@@ -156,7 +186,6 @@ def wiping_here(base: Path) -> Iterator[None]:
             if is_this_process(got.get("by")):
                 with erase_owned():  # the latch refuses every other write into the wiped folder
                     _in_place(base, None, _content(deleted=got.get("deleted") is True, unknown=got.get("form") == "unknown", mine=False))
-            _ENDED_HERE = _ENDED_HERE or not on_disk(base)
 
 
 def library_deleted(folder: str | Path, dfd: int | None = None, *, unknown: bool = False) -> None:
@@ -252,11 +281,14 @@ def on_disk(base: Path | None = None) -> bool:
 
 def asked() -> bool:
     """Whether THIS start found an unfinished wipe and its page still waits for the answer. A wipe begun later in this process never turns it on."""
-    global _ASKED
+    global _ASKED, _OWN_MOUNT
     if _ASKED is None:
         with _LOCK:
             if _ASKED is None:
                 if found := on_disk():
+                    from src.paths import data_dir_path
+
+                    _OWN_MOUNT = os.path.ismount(data_dir_path())
                     elsewhere()  # whether it still runs is seen now: it can end before the page asks
                 _ASKED = found
     return _ASKED

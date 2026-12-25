@@ -585,17 +585,19 @@ const shown = () => [$("wu-ask").hidden, $("wu-told").hidden, $("wu-told-head").
   await wipePhase(S("asked", null)); out.push(shown());
   await wipePhase(S("running", 41)); out.push(shown());
   answer = S("ended", null); tick(); await new Promise((r) => setImmediate(r)); await new Promise((r) => setImmediate(r)); out.push(shown());
+  answer = S("gone", null); await wipePhase(); out.push(shown());
   answer = S("asked", null); await wipePhase(); out.push(shown());  // it was cut after all
   answer = { state: "locked" }; await wipePhase(); out.push(reloaded);
   process.stdout.write(JSON.stringify(out));
 })();
 """
     run = subprocess.run(["node", node_file(prog)], capture_output=True, text=True, timeout=60, check=True, encoding="utf-8")
-    asked, running, ended, cut, reloaded = json.loads(run.stdout)
+    asked, running, ended, gone, cut, reloaded = json.loads(run.stdout)
     assert asked[:2] == [False, True] and asked[4] is False
     assert running == [True, False, "An emergency wipe is still running.",
-                       "Process 41 of the app is still erasing. Nothing has been opened here. This page changes when the wipe has ended.", True, 1]
+                       "Process 41 of the app is still erasing. Nothing has been opened here. This page changes when the wipe has ended, or when that copy of the app is closed.", True, 1]
     assert ended == [True, False, "The emergency wipe has ended.", "Close this app and start it again to use it.", True, 1]
+    assert gone[:3] == [True, False, "The data folder is not there any more."] and "or its drive is disconnected" in gone[3]
     assert cut[:2] == [False, True] and cut[4] is False and reloaded == 1
 
 
@@ -607,6 +609,7 @@ def test_the_terminal_panel_says_which_of_the_three_it_is():
 
     assert said("running") == "An emergency wipe is still running."
     assert said("ended") == "The emergency wipe has ended. Close this app and start it again to use it."
+    assert said("gone") == "The data folder is not there any more."
     assert said("asked") == said("") == "Waiting for an answer in the UI: an emergency wipe did not finish. Nothing is open until then."
 
 
@@ -622,3 +625,33 @@ def test_a_drive_that_comes_back_during_a_wipe_restarts_the_app_after_it(monkeyp
     monkeypatch.setattr(data_volume, "_restart_process", lambda: (done.append("restart"), ended.set()))
     data_volume._restart_after_reconnect()
     assert ended.wait(20) and done == ["the wipe", "jobs", "restart"]
+
+
+def test_a_folder_out_of_reach_is_never_said_to_be_wiped(tmp_path, monkeypatch):
+    """An unplugged drive takes the file out of sight as a finished wipe does."""
+    base = tmp_path / "drive" / "data"
+    base.mkdir(parents=True)
+    monkeypatch.setenv("OO_DATA_DIR", str(base))
+    wipe_marker.write(base)
+    assert wipe_marker.asked() and wipe_marker.phase() == "asked"
+    for seen in (False, True):  # another process's wipe was under way, or not
+        monkeypatch.setattr(wipe_marker, "_SEEN_RUNNING", seen)
+        (tmp_path / "drive").rename(tmp_path / "unplugged")
+        assert wipe_marker.phase() == "gone"
+        (tmp_path / "unplugged").rename(tmp_path / "drive")
+        assert wipe_marker.phase() == "asked"
+    monkeypatch.setattr(wipe_marker, "_OWN_MOUNT", True)  # the folder was the top of its own drive: an empty mount point stays behind
+    (base / NAME).unlink()
+    assert wipe_marker.phase() == "gone"
+    monkeypatch.setattr(wipe_marker, "_OWN_MOUNT", False)
+    assert wipe_marker.phase() == "ended"
+    monkeypatch.setattr(crypto_erase, "_drive_state", lambda b: "absent")
+    assert wipe_marker.phase() == "gone"
+
+
+@pytest.mark.parametrize(("report", "phase"), [({}, "ended"), ({"drive_absent": True}, "gone"), ({"drive_lost": True}, "gone")])
+def test_a_wipe_that_did_not_reach_its_drive_has_not_ended_anything(tmp_path, monkeypatch, report, phase):
+    monkeypatch.setenv("OO_DATA_DIR", str(tmp_path / "drive" / "data"))
+    monkeypatch.setattr(panic, "_panic_wipe", lambda *a: dict(report))
+    panic.panic_wipe(confirm=True)
+    assert wipe_marker.phase() == phase
