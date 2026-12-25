@@ -6680,7 +6680,7 @@
   "The published budget table could not be read.": "প্রকাশিত বাজেট সারণি পড়া যায়নি।",
   "The published budgets are sized for a reference machine with {cores} CPU cores and {ram} of RAM. Raise them if this machine has more room.": "প্রকাশিত বাজেটগুলি {cores}টি CPU কোর ও {ram} RAM-যুক্ত একটি রেফারেন্স যন্ত্রের মাপে তৈরি। এই যন্ত্রে বেশি জায়গা থাকলে এগুলি বাড়ান।",
   "The publisher's list has not been read here yet, so the number of laws is not known.": "প্রকাশকের তালিকা এখানে এখনো পড়া হয়নি, তাই আইনের সংখ্যা জানা নেই।",
-  "The publishers' lists could not be read on this computer, so the laws collected from them may be shown in this table too.": "এই কম্পিউটারে প্রকাশকদের তালিকা পড়া যায়নি, তাই সেখান থেকে সংগ্রহ করা আইনগুলোও এই ছকে দেখানো হতে পারে।",
+  "The publishers' lists could not be read on this computer, so the laws collected from them may be shown in this table too.": "এই কম্পিউটারে প্রকাশকদের তালিকা পড়া যায়নি, তাই সেখান থেকে সংগ্রহ করা আইনগুলোও এই সারণিতে দেখানো হতে পারে।",
   "The query could not be parsed — try plain words or AND/OR/NOT.": "অনুসন্ধানটি বিশ্লেষণ করা যায়নি — সাধারণ শব্দ বা AND/OR/NOT চেষ্টা করুন।",
   "The queue is empty — downloads waiting their turn appear here, in order; use the arrows to reorder them.": "সারি খালি — অপেক্ষমাণ ডাউনলোডগুলি এখানে ক্রমানুসারে দেখা যাবে; ক্রম বদলাতে তীর ব্যবহার করুন।",
   "The queue of owed entries could not be read ({reason}), so the count of queued entries may be low.": "বকেয়া এন্ট্রির সারি পড়া যায়নি ({reason}), তাই সারিতে থাকা এন্ট্রির সংখ্যা কম দেখাতে পারে।",

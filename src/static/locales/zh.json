@@ -6680,7 +6680,7 @@
   "The published budget table could not be read.": "无法读取已发布的预算表。",
   "The published budgets are sized for a reference machine with {cores} CPU cores and {ram} of RAM. Raise them if this machine has more room.": "已发布的预算是按一台拥有 {cores} 个 CPU 核心和 {ram} 内存的参考机器设定的。如果本机空间更充裕，可以调高。",
   "The publisher's list has not been read here yet, so the number of laws is not known.": "此处尚未读取发布机构的目录，因此法律数量未知。",
-  "The publishers' lists could not be read on this computer, so the laws collected from them may be shown in this table too.": "无法在这台电脑上读取发布者的列表，因此从中收集的法律也可能显示在此表中。",
+  "The publishers' lists could not be read on this computer, so the laws collected from them may be shown in this table too.": "无法在这台电脑上读取发布机构的目录，因此从中收集的法律也可能显示在此表中。",
   "The query could not be parsed — try plain words or AND/OR/NOT.": "无法解析查询——请尝试普通词语或 AND/OR/NOT。",
   "The queue is empty — downloads waiting their turn appear here, in order; use the arrows to reorder them.": "队列为空——等待中的下载会按顺序显示在这里；用箭头可以重新排序。",
   "The queue of owed entries could not be read ({reason}), so the count of queued entries may be low.": "无法读取待补记条目队列（{reason}），因此排队条目的数量可能偏低。",

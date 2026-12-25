@@ -5115,7 +5115,7 @@
   "Refused: Quit is accepted only from this page (its own address, Origin and page value). Reload the page and try again; if it keeps failing, stop the app from its terminal.": "अस्वीकृत: «बंद करें» केवल इसी पेज से स्वीकार किया जाता है (इसका अपना पता, Origin और पेज मान)। पेज फिर से लोड करें और दोबारा कोशिश करें; अगर यह विफल होता रहे, तो ऐप को उसके टर्मिनल से बंद करें।",
   "Refused: airplane mode is on. Turn the network on to fetch Wikidata items.": "अस्वीकृत: एयरप्लेन मोड चालू है। Wikidata आइटम लाने के लिए नेटवर्क चालू करें।",
   "Refused: airplane mode or protected mode stopped the fetch. Nothing was changed.": "अस्वीकृत: हवाई जहाज़ मोड या संरक्षित मोड ने लाना रोक दिया। कुछ नहीं बदला।",
-  "Refused: airplane mode was on.": "अस्वीकृत: एयरप्लेन मोड चालू था।",
+  "Refused: airplane mode was on.": "अस्वीकृत: हवाई जहाज़ मोड चालू था।",
   "Refused: the request's length was missing, invalid or too long for a Quit.": "अस्वीकृत: «बंद करें» के अनुरोध की लंबाई नहीं दी गई थी, अमान्य थी या बहुत बड़ी थी।",
   "Refused: this server answers only at the address and port it was started on (shown in its terminal; by default http://127.0.0.1:8000), over plain http.": "अस्वीकृत: यह सर्वर केवल उसी पते और पोर्ट पर जवाब देता है जिन पर इसे शुरू किया गया था (इसके टर्मिनल में दिखाया गया; डिफ़ॉल्ट रूप से http://127.0.0.1:8000), सादे http पर।",
   "Refused: ucdp.uu.se's robots.txt could not be read, so nothing was downloaded.": "अस्वीकृत: ucdp.uu.se की robots.txt पढ़ी नहीं जा सकी, इसलिए कुछ भी डाउनलोड नहीं हुआ।",
