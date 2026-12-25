@@ -16,6 +16,7 @@ import pytest
 
 pytest.importorskip("sqlcipher3")
 
+from src import sqlite_opens  # noqa: E402
 from src.database import (  # noqa: E402
     at_rest_state,
     damage,
@@ -33,6 +34,13 @@ MAKE = (
     "import sqlite3,sys;c=sqlite3.connect(sys.argv[1]);c.execute('pragma journal_mode='+sys.argv[2]);"
     "c.execute('create table a(t text)');c.execute(\"insert into a values('READABLEWORD')\");c.commit();c.close()"
 )
+
+
+@pytest.fixture(autouse=True)
+def _fresh_ledger(monkeypatch):
+    """A file made here can be given the inode of one another test had open, which the at-start proof then takes for a file this
+    process may still hold: it refuses, as it should, and the test fails now and then."""
+    monkeypatch.setattr(sqlite_opens, "_MAYBE_OPEN", set())
 
 
 def _linked(tmp_path: Path, name: str = "store.db", mode: str = "wal") -> tuple[Path, Path]:
