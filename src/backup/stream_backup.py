@@ -83,7 +83,7 @@ import time
 import unicodedata
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import ExitStack, contextmanager, suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any
@@ -139,6 +139,12 @@ _LOG = logging.getLogger("backup.stream")
 STREAM_KIND = "oo-volumes-2"
 BUILDING_NAME = "volumes.building.json"
 _BUILDING_KIND = "oo-volumes-2-building"
+#: A run's mark in the names of the volumes it writes (``secrets.token_hex(3)``, :func:`_vol_name`).
+_RUN_TOKEN = re.compile(r"[0-9a-f]{6}")
+_VOLUME_FILE = re.compile(r"vol-[0-9a-f]{12}-[0-9]{5,}-([0-9a-f]{6})\.ooenc(?:\.oopart)?")
+#: More than any build records: a log with more was not written by one, and is not followed.
+_MOST_TOKENS, _MOST_PARITY_FILES = 10_000, 1_000
+_PARITY_FILE = re.compile(r"par-[0-9]{5}\.oopar(?:\.oopart)?")
 _CHUNK = 4 * 1024 * 1024
 _KEY_CHECK_PLAINTEXT = b"oo-volumes-2 key check"
 #: How long the in-window drain waits for a reader to leave before the corpus is copied
@@ -1735,6 +1741,12 @@ class _EmitState:
     should_stop: Callable[[], bool] | None
     progress_cb: Callable[[dict[str, Any]], None] | None
     run_token: str = ""
+    #: The marks in the names of the volumes this build wrote, over all its runs (a paused build is resumed under a new
+    #: mark): the build's own record of what is its to remove, kept in the resume log.
+    written_tokens: list[str] = field(default_factory=list)
+    #: The parity files this build creates where there was none (their names are the same in every set, so a file that was
+    #: there before is never this build's to remove).
+    written_parity: list[str] = field(default_factory=list)
     phase: str = "members"
     reused: int = 0
     emitted: int = 0
@@ -1764,12 +1776,121 @@ class _EmitState:
             "volume_size": self.volume_size,
             "chunk_size": self.chunk_size,
             "volumes": self.volumes,
+            "written_tokens": self.written_tokens,
+            "written_parity": self.written_parity,
         }
         if finalizing:
             # R1043: written just before the finished manifest, so a log left beside a finished set (a stop between the
             # manifest and the log's removal) is never read as an unfinished build by the volume start route
             log["finalizing"] = True
         _write_json_atomic(self.building_path, log)
+
+    def before_a_write(self) -> None:
+        """Record this run's mark in the resume log BEFORE the first volume named with it exists, so a cancel after any stop
+        knows the file. A run that has listed no volume yet keeps the previous run's list (an empty one would cost the next
+        run every volume that run had written)."""
+        if self.run_token in self.written_tokens:
+            return
+        self.written_tokens.append(self.run_token)
+        previous = None if self.volumes else _building_log(self.building_path)
+        if previous is None:
+            self.save_building()
+            return
+        key_check = previous.get("key_check")
+        log: dict[str, Any] = {
+            "kind": _BUILDING_KIND,
+            "key_check": key_check if isinstance(key_check, str) and re.fullmatch(r"[0-9a-f]*", key_check) else "",
+            "volume_size": _whole_number(previous.get("volume_size")),
+            "chunk_size": _whole_number(previous.get("chunk_size")),
+            "volumes": _kept_entries(previous),
+            "written_tokens": self.written_tokens,
+            "written_parity": self.written_parity,
+        }
+        if previous.get("finalizing"):
+            log["finalizing"] = True
+        _write_json_atomic(self.building_path, log)
+
+    def before_parity(self, names: Iterable[str]) -> None:
+        """The same for the parity files: those of ``names`` that are not in the folder yet are this build's."""
+        there = {*os.listdir(self.dest), *self.written_parity}
+        self.written_parity.extend(n for n in names if n not in there)
+        self.save_building()
+
+    @contextmanager
+    def unfinished_if_not_placed(self) -> Iterator[None]:
+        """Around the write of the finished manifest: when it is not in place at the end, the log says again that the build
+        is an unfinished one, so a cancel can clean it."""
+        placed = False
+        try:
+            yield
+            placed = True
+        finally:
+            if not placed:
+                listed = _listed_names(self.dest)
+                if listed is not None and not {v["name"] for v in self.volumes} <= listed:
+                    with suppress(Exception):
+                        self.save_building()
+
+
+def _building_log(path: Path) -> dict[str, Any] | None:
+    """A build's resume log, or ``None`` when there is none that can be read."""
+    log = read_manifest_json(path, max_bytes=VOLUMES_MANIFEST_MAX_BYTES)
+    return log if isinstance(log, dict) and log.get("kind") == _BUILDING_KIND else None
+
+
+def _kept_entries(log: dict[str, Any]) -> list[dict[str, Any]]:
+    """The volumes a resume log lists, each with the fields a build writes and nothing else: the log is on a drive anything
+    may write to, and it is written again here."""
+    kept: list[dict[str, Any]] = []
+    entries = log.get("volumes")
+    for v in entries if isinstance(entries, list) else []:
+        if not _reusable_entry(v) or not isinstance(v["member"], str):
+            continue
+        texts = {k: v[k] for k in ("name", "member", "sha256", "plaintext_sha256")}
+        try:
+            "".join(texts.values()).encode("utf-8")
+        except UnicodeEncodeError:
+            continue
+        kept.append({**texts, **{k: _whole_number(v.get(k, -1)) for k in ("slice", "bytes", "plaintext_bytes")}})
+    return kept
+
+
+def _written_tokens(log: dict[str, Any], dest: Path) -> list[str] | None:
+    """The marks a resume log records, only those of the shape a run makes (the log is on a drive anything may write to).
+    A log of a version that recorded none gives those of the volumes it names, ``None`` when whose they are cannot be told
+    (:func:`_unrecorded_tokens`)."""
+    if "written_tokens" not in log:
+        return _unrecorded_tokens(log, dest)
+    tokens = log["written_tokens"]
+    own = {t for t in tokens if isinstance(t, str) and _RUN_TOKEN.fullmatch(t)} if isinstance(tokens, list) else set()
+    return sorted(own) if len(own) <= _MOST_TOKENS else []
+
+
+def _unrecorded_tokens(log: dict[str, Any], dest: Path) -> list[str] | None:
+    """The marks of the volumes an earlier version's log names. It names the reused ones too, so only those the finished
+    manifest does not list. ``None`` when that list cannot be told, and with no manifest there unless everything says that
+    one run wrote it all and did not finish: one mark, no volume of the inner manifest (the last one written), no parity
+    file, and no volume that the log does not name."""
+    listed = _listed_names(dest)
+    if listed is None:
+        return None
+    entries = _kept_entries(log)
+    named = {str(v["name"]) for v in entries}
+    tokens = sorted({m[1] for n in named - listed if (m := _VOLUME_FILE.fullmatch(n))})
+    if not listed:
+        there = os.listdir(dest)
+        unnamed = any(n.endswith(".ooenc") and n not in named for n in there)
+        finished = any(v["member"] == "manifest.json" for v in entries) or any(n.endswith(".oopar") for n in there)
+        if finished or unnamed or len(tokens) > 1:
+            return None
+    return tokens
+
+
+def _written_parity(log: dict[str, Any]) -> list[str]:
+    """The parity files a resume log records as created by its build, only those of the names a build gives them."""
+    names = log.get("written_parity")
+    own = {n for n in names if isinstance(n, str) and _PARITY_FILE.fullmatch(n)} if isinstance(names, list) else set()
+    return sorted(own) if len(own) <= _MOST_PARITY_FILES else []
 
 
 def _emit_member(st: _EmitState, mf: MemberFile) -> dict[str, Any]:
@@ -1829,6 +1950,7 @@ def _emit_member(st: _EmitState, mf: MemberFile) -> dict[str, Any]:
             else:
                 # A run-unique name: never overwrite a volume the previous
                 # complete manifest still references (crash-safe refresh).
+                st.before_a_write()
                 vname = _vol_name(mf.name, i, st.run_token)
                 vpath = st.dest / vname
                 tmp = st.dest / (vname + ".oopart")
@@ -1963,37 +2085,82 @@ def _gc_orphan_volumes(dest: Path, manifest: dict[str, Any]) -> int:
     return removed
 
 
-def cleanup_cancelled_build(dest: Path | str) -> int:
-    """An explicitly CANCELLED build's cleanup: remove the resume log and every
-    volume/parity/temp file NOT referenced by the last COMPLETE, SIGNED manifest —
-    so a first backup's partials vanish entirely (a partial set must never be
-    mistaken for a good one), while cancelling an incremental REFRESH leaves the
-    previous complete backup fully intact and restorable."""
-    destp = Path(dest)
-    referenced: set[str] = set()
+def _carried_record(dest: Path) -> tuple[list[str], list[str]]:
+    """The marks and the parity files that the unfinished build this run goes on from recorded as its own. From a log written
+    as its set was being finished, only when it has marks and the verified manifest there lists no volume with one of them, so
+    it is an earlier backup's: otherwise the files may be a complete backup's by now."""
+    log = _building_log(dest / BUILDING_NAME)
+    if log is None:
+        return [], []
+    tokens = _written_tokens(log, dest) or []
+    if log.get("finalizing"):
+        listed = _listed_names(dest)
+        if not tokens or not listed or any((m := _VOLUME_FILE.fullmatch(n)) and m[1] in tokens for n in listed):
+            return [], []
+    return tokens, _written_parity(log)
+
+
+def _listed_names(dest: Path) -> set[str] | None:
+    """Every volume and parity name the finished manifest at ``dest`` lists: empty when there is no manifest, ``None`` when
+    there is one whose list cannot be told (unreadable for now, refused, not verified, or of another shape)."""
     try:
-        m = load_manifest(destp)
-        if m.get("kind") != STREAM_KIND or _manifest_signature_state(m) == "verified":
-            # a legacy (v1) or verified v2 set survives a cancelled refresh
-            referenced = {v["name"] for v in m.get("volumes") or []}
-            referenced |= {
-                pv["name"] for pv in (m.get("parity") or {}).get("volumes") or []
-            }
-        else:
-            (destp / MANIFEST_NAME).unlink(missing_ok=True)  # unsigned index: not a set
-    except RepeatedFieldManifest:
-        # Row 1489: which volumes it means cannot be told, so nothing of it is removed, only this build's own log.
-        (destp / BUILDING_NAME).unlink(missing_ok=True)
+        os.lstat(dest / MANIFEST_NAME)
+    except FileNotFoundError:
+        return set()
+    except (OSError, ValueError):
+        return None
+    try:
+        m = load_manifest(dest)
+        if m.get("kind") != STREAM_KIND or _manifest_signature_state(m) != "verified":
+            return None
+        entries = [*m["volumes"], *((m.get("parity") or {}).get("volumes") or [])]
+        return {str(e["name"]) for e in entries} or None
+    except Exception:  # noqa: BLE001 - whatever it is, the list is not known
+        return None
+
+
+def cleanup_cancelled_build(dest: Path | str) -> int:
+    """An explicitly CANCELLED build's cleanup: remove the volumes and parity files this build itself wrote, by its own record of
+    them, and its resume log. Nothing else in the folder is touched: never a manifest, never a volume the manifest there lists, never a file
+    the record does not name. A first backup's partials vanish; a cancelled refresh leaves the earlier backup as it was,
+    whether or not that backup can be read or verified at this moment. Returns how many files were removed.
+
+    The record is the resume log: the marks of the build's runs and the parity files it creates, each written before the
+    first file it names (:meth:`_EmitState.before_a_write`, :meth:`_EmitState.before_parity`); :func:`_written_tokens` says what an earlier version's log gives. A log written
+    while the set was being finished says nothing about whose the volumes are now, so without a verified manifest beside it
+    nothing is removed, and the same goes for an earlier version's log that cannot tell whose they are."""
+    destp = Path(dest)
+    log = _building_log(destp / BUILDING_NAME)
+    if log is None:
         return 0
-    except (VolumeError, OSError, ValueError):
-        (destp / MANIFEST_NAME).unlink(missing_ok=True)
+    listed = _listed_names(destp)
+    try:
+        tokens, there = _written_tokens(log, destp), os.listdir(destp)
+    except OSError as exc:  # the drive went away: nothing can be told, and the log stays
+        _LOG.warning("backup: a cancelled backup's folder could not be listed (%s)", type(exc).__name__)
+        return 0
+    if (log.get("finalizing") and not listed) or tokens is None:
+        # Whose the volumes are cannot be told now: the log stays, so a later cancel can still tell.
+        _LOG.warning("backup: a cancelled backup's files were left in place, a finished backup may need them")
+        return 0
+    own = set(tokens)
+    names = {n for n in there if (m := _VOLUME_FILE.fullmatch(n)) and m[1] in own}
+    names |= set(_written_parity(log)) & set(there)
     removed = 0
-    for pattern in ("*.ooenc", "*.oopar", "*.oopart"):
-        for p in destp.glob(pattern):
-            if p.name not in referenced:
-                p.unlink(missing_ok=True)
-                removed += 1
-    (destp / BUILDING_NAME).unlink(missing_ok=True)
+    refused = False
+    for name in names - (listed or set()):
+        try:
+            if stat.S_ISDIR(os.lstat(destp / name).st_mode):
+                continue  # no build writes a folder
+            os.unlink(destp / name)
+            removed += 1
+        except FileNotFoundError:
+            continue
+        except OSError as exc:  # the drive refuses this one: the rest is still removed, and the log stays for another cancel
+            refused = True
+            _LOG.warning("backup: a cancelled backup's volume could not be removed (%s)", type(exc).__name__)
+    if not refused:
+        (destp / BUILDING_NAME).unlink(missing_ok=True)
     return removed
 
 
@@ -2115,6 +2282,7 @@ def write_stream_backup(
     pool, pool_notes = _load_reuse_pool(dest, passphrase)
     notes.extend(pool_notes)
     resumed = bool(pool) and (dest / BUILDING_NAME).exists()
+    own_tokens, own_parity = _carried_record(dest)
 
     leftovers = sweep_neighbour_exports(dest, should_stop=should_stop)
     gate_held_s = 0.0
@@ -2127,6 +2295,8 @@ def write_stream_backup(
                 chunk_size=_CHUNK,
                 pool=pool,
                 building_path=dest / BUILDING_NAME,
+                written_tokens=own_tokens,
+                written_parity=own_parity,
                 key_check=_key_check(passphrase),
                 should_stop=should_stop,
                 progress_cb=progress_cb,
@@ -2416,8 +2586,7 @@ def write_stream_backup(
             # a kill, OR a parity failure (e.g. the GF(2^8) N+M ceiling at very
             # large corpora) leaves the previous backup fully verifiable and
             # restorable, and no UNSIGNED manifest is ever written to the
-            # canonical path (which cleanup_cancelled_build would treat as a
-            # disposable partial and delete). Volumes carry per-run names, so
+            # canonical path. Volumes carry per-run names, so
             # superseded ones are garbage-collected only AFTER the swap.
             parity: dict[str, Any] | None = None
             from src.backup.parity import parity_available
@@ -2426,8 +2595,9 @@ def write_stream_backup(
                 _ms("stage_begin", "export:parity")
                 st.phase = "parity"
                 st.progress()
-                from src.backup.parity import write_parity
+                from src.backup.parity import names_to_write, write_parity
 
+                st.before_parity(names_to_write(len(st.volumes), parity_fraction))
                 # Records parity into vman in memory + writes the .oopar files;
                 # never touches dest/volumes.json (write_manifest=False).
                 parity = write_parity(
@@ -2448,7 +2618,8 @@ def write_stream_backup(
             vman.pop("signature", None)
             vman["signature"] = _sign_manifest(vman)
             st.save_building(finalizing=True)
-            _write_json_atomic(dest / MANIFEST_NAME, vman)
+            with st.unfinished_if_not_placed():
+                _write_json_atomic(dest / MANIFEST_NAME, vman)
             final = vman
             _ms("stage_end", "export:finalizing")
             (dest / BUILDING_NAME).unlink(missing_ok=True)

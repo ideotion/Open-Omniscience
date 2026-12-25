@@ -1486,9 +1486,9 @@ class VolumeBackupManager:
                 self._pause_requested = False
 
     def _cleanup_partial(self, destp: Path) -> None:
-        # A cancelled FIRST build vanishes entirely (never mistakable for a good
-        # backup); a cancelled incremental REFRESH keeps the previous complete,
-        # signed set fully restorable (crash-safe refresh semantics).
+        # The files this build recorded as its own go, and its log with them; whatever else
+        # is in the folder stays, an earlier backup above all. When the record cannot tell
+        # whose the files are, they stay too (never mistakable for a good backup: no manifest).
         from src.backup.stream_backup import cleanup_cancelled_build
 
         cleanup_cancelled_build(destp)

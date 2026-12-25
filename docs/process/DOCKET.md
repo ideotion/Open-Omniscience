@@ -1715,8 +1715,9 @@ Rows already in this docket: the newest owner/status Plan's working log and GitH
 | 1562 | A PROCESS THAT ENDS RIGHT AFTER OPENING THE LIBRARY (0.7.1, low; found on #2807, 12-25; with row 1563): the start's own thread (row 1084: sweeps, then the registry of library parts) could still be inside SQLite while Python shut down, the likely, unproven cause of one macOS test crash after its work was done. One wait at exit, at most 10 s, covers every such process; a start that finishes after the main thread has ended opens no parts. Limits: a start that takes longer than 10 s is left as before; the thread that opens the parts is not waited for, and a start that finishes while Python still waits for a busy thread pool can print an error. Both need a library with parts, which no library has yet: settle them before segment writes are switched on | import-speed thread | tests/test_exit_waits_for_the_library_start.py |
 | 1563 | THREE PROGRAMS OPEN THE LIBRARY AND END WITHOUT CLOSING IT (0.7.1, low; lane R, 12-25): install.sh's database step, scripts/seed_sources.py and the release run's fresh-restore check. On macOS a crash at the end could make the installer say that the database setup is put off to the first launch. Covered by the wait of row 1562, without a change in the three | import-speed thread | see row 1562 |
 
-## 2026-12-25 (web lane N1): row 1489, for 0.7.1
+## 2026-12-25 (web lane N1): rows 1489 and 1576, for 0.7.1
 
 | # | Item | Owner | Size |
 |---|---|---|---|
 | 1489 | SIGNED FILES: STRICTER READING OF THE MANIFEST, coordinator-class (R1189). One reader (`src/utils/unique_json.py`) is used wherever a signature is checked over JSON, and says why when it refuses a file. Test: `tests/test_signed_files_repeated_field_row1489.py`, which also holds every `scripts/verify_*.py` to that reader | N1 | in 0.7.1 |
+| 1576 | CANCELLING A BACKUP: WHAT IS CLEANED UP, coordinator-class (R1216). A backup records in its own log which files it writes, before it writes them, and a cancel removes those files and that log. Test: `tests/test_cancelled_backup_cleanup.py` | N1 | in 0.7.1 |
