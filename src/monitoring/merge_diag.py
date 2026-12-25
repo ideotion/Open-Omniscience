@@ -548,6 +548,7 @@ def _probe_arm(work: Path, rows: int, body: bytes, temp_store: str) -> dict[str,
     base = _rss()
     t0 = time.monotonic()
     d.execute("BEGIN IMMEDIATE")
+    # A timing simulation of the shape of that INSERT over a scratch copy, never a merge: it checks no hash (row 1313 does).
     d.execute("INSERT INTO articles (title, content, hash) SELECT i.title, i.content, i.hash"
               " FROM inc.articles i WHERE NOT EXISTS"
               " (SELECT 1 FROM articles m WHERE m.hash = i.hash)")

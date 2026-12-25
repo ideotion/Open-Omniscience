@@ -46,6 +46,7 @@ from sqlalchemy.orm import Session
 from src.database.models import Article, LawDocument, Source
 from src.database.source_lookup import source_for_domain
 from src.database.write import is_integrity_error
+from src.ingest.held_text import release_hash
 from src.monitoring.secret_scrub import log_failure
 
 _LOG = logging.getLogger(__name__)
@@ -133,6 +134,7 @@ def upsert_law_corpus_article(
     if not text:
         return {"document_id": doc.id, "status": "skipped-no-text"}
     content_hash = hashlib.sha256(text.encode()).hexdigest()
+    release_hash(session, content_hash)  # row 1313: a row holding another text under this hash gives it up
     url = law_canonical_url(doc)
 
     art = session.query(Article).filter(Article.canonical_url == url).first()

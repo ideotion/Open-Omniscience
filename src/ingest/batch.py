@@ -49,6 +49,7 @@ from sqlalchemy.orm import Session
 
 from src.ingest import flush_stats
 from src.ingest.fetch_verdict import address_secrets, failure_url
+from src.ingest.held_text import release_hash
 from src.monitoring.secret_scrub import log_failure
 from src.utils.url_utils import fetched_host as _fetched_host_of
 
@@ -324,6 +325,8 @@ class ArticleBatch:
             # computed changes; only where. See _precompute.
             t = clock()
             derivs = self._precompute(to_store)
+            for e, _ in to_store:
+                release_hash(self._session, e.content_hash)
             for _, a in to_store:
                 self._session.add(a)
             gate = clock()
@@ -557,6 +560,7 @@ class ArticleBatch:
         def _work() -> None:
             # Rebuilt each attempt: a rollback expunges pending objects.
             a = self._article_row(staged)
+            release_hash(self._session, staged.content_hash)
             self._session.add(a)
             self._session.commit()
             holder["article"] = a

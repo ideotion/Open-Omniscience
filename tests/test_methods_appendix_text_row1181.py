@@ -238,4 +238,22 @@ def test_the_content_hash_is_computed_from_the_stored_body_and_the_kept_hash_is_
     item = _article_item(SimpleNamespace(**vars(arts[3]), canonical_url=None, source_id=1))
     assert cells[3][5] == f"`{item['content_sha256']}`"
     assert "is the `content_sha256` of the article in a signed evidence bundle" in md
-    assert "an article from a backup keeps the hash the backup gave it" in md
+    assert "kept under a key that starts with `unmatched:`, which is not a hash of the body" in md
+
+
+def test_the_appendix_and_the_bundle_hash_the_same_text_when_a_row_holds_two():
+    """Row 1313: a crafted or damaged row can hold a compressed copy; the app and a signed bundle then show that one."""
+    from src.reporting.evidence import _article_item
+    from src.utils.compression import database_compressor
+
+    pack = database_compressor.compress_text_for_storage
+    arts = [_art(1, "two texts"), _art(2, "only a copy"), _art(3, "one unreadable copy")]
+    arts[0].compressed_content, arts[1].compressed_content = pack("another text"), pack(BODY)
+    arts[1].content = arts[2].content = ""
+    arts[2].compressed_content = b"not a copy"
+    cells = [_cells(x) for x in _md(arts).splitlines() if re.match(r"\| \d+ \|", x)]
+    for a, c in list(zip(arts, cells, strict=True))[:2]:
+        item = _article_item(SimpleNamespace(**vars(a), canonical_url=None, source_id=1))
+        assert c[5] == f"`{item['content_sha256']}`"
+    assert cells[0][5] == f"`{hashlib.sha256(b'another text').hexdigest()}`" and "(**not vouched for**" in cells[0][6]
+    assert cells[1][6] == "the same" and cells[2][5] == "not readable here" and "not checked" in cells[2][6]

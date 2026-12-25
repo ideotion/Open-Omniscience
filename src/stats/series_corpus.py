@@ -71,6 +71,7 @@ from src.catalog.aggregates import aggregate_name
 from src.catalog.countries import classify_ref_area, country_display_name, to_iso2
 from src.database.models import Article, Source, StatFigure
 from src.database.source_lookup import source_for_domain
+from src.ingest.held_text import release_hash
 from src.stats import indicators as ind
 
 __all__ = [
@@ -286,6 +287,7 @@ def upsert_series_article(
         agency=agency, series_id=series_id, ref_area=ref_area, points=points
     )
     content_hash = hashlib.sha256(body.encode()).hexdigest()
+    release_hash(session, content_hash)  # row 1313: a row holding another text under this hash gives it up
     url = series_canonical_url(agency, series_id, ref_area)
 
     art = session.query(Article).filter(Article.canonical_url == url).first()

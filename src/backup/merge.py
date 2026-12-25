@@ -4279,6 +4279,9 @@ def _merge_steps() -> tuple[tuple[str, Callable[..., None]], ...]:
         # carried article's top keyword, and must run BEFORE the article INSERT so that
         # value rides the insert instead of a second write of every carried article row.
         ("keywords", _merge_keywords),
+        # Row 1313 (R1149, R1151): which incoming article IS which local one, decided on hashes checked against their own
+        # text. Before the carry plan, the part plan and ``articles``, which all read its two temp tables.
+        ("article identity", _plan_article_identity),
         ("derived-row carry plan", _plan_derived_carry),
         # Row 1084 (R1051): with the opt-in on, which new articles go into a new library part instead (each placed before
         # any article row is written). After the carry plan, whose verdicts it reads; before ``articles``, which leaves
@@ -4444,6 +4447,12 @@ def _merge_metadata_alternates(con, batch_id, results) -> None:
             # counted and left behind, never allowed to fail the whole restore.
             r.deferred += 1
             continue
+        if spec["scope"] == "article":
+            # Row 1313: the backup names its article by the hash it came with; here it is named by the one it has here.
+            here_hash = _incoming_article_hash(con, identity.get("article_hash"))
+            if here_hash != identity.get("article_hash"):
+                identity = {**identity, "article_hash": here_hash}
+                identity_json = json.dumps(identity, ensure_ascii=False, separators=(",", ":"))
         if _count(
             con,
             "SELECT COUNT(*) FROM metadata_alternates WHERE table_name = ? AND identity = ?"
@@ -5605,6 +5614,8 @@ _ADOPTABLE_ARTICLE_COLUMNS: tuple[tuple[str, tuple[str, ...]], ...] = (
 #: another column. Read with ``m`` = the local row and ``i`` = the incoming one, as the UPDATE below names them.
 _ADOPTION_EXTRA_GUARD: dict[str, str] = {
     "feed_entry_published_at": 'm."published_at" IS NULL AND i."published_at" IS NULL',
+    # Row 1313: it names the row's HASH, so it moves only between two rows with one hash, and an unchecked claim never moves.
+    "content_multihash": "m.\"hash\" = i.\"hash\" AND substr(i.\"content_multihash\", 1, 8) <> 'claimed:'",
 }
 
 #: Every other Article column, and why it is NOT adoptable. This exists because the
@@ -5715,7 +5726,7 @@ def _adopt_article_metadata(con) -> dict:
     (Reproduced with EXPLAIN QUERY PLAN on SQLite 3.46 and SQLCipher's 3.54; that the field run took this plan is inferred,
     its statistics are not in the diagnostics.) Even on the good plan every pair was read twice.
     Now each window is ONE pass with the order fixed by ``CROSS JOIN`` (the incoming rowid range outer, the local twin found
-    through ``idx_article_hash``, whatever the statistics say), which keeps only the rows that will change in a small temp
+    by its rowid through the checked pairs of row 1313, whatever the statistics say), which keeps only the rows that will change in a small temp
     table (window-bounded; ``temp_store`` is left as the merge set it, RAM on a keyed copy). The tally is read from that
     table and each row is updated by its rowid, a plan that cannot become a scan. Same rows, same values, same counts:
     ``tests/test_merge_article_metadata_row826.py`` compares it with the old two statements and pins the plan.
@@ -5724,7 +5735,7 @@ def _adopt_article_metadata(con) -> dict:
     for g, (anchor, cols) in enumerate(_ADOPTABLE_ARTICLE_COLUMNS):
         extra = _ADOPTION_EXTRA_GUARD.get(anchor)
         local_open = f'm."{anchor}" IS NULL' + (f" AND {extra}" if extra else "")
-        # Read ONCE, before the row is written: each local row has exactly one twin (``hash`` is unique on both sides), so
+        # Read ONCE, before the row is written: each local row has at most one twin (``_plan_article_identity``), so
         # nothing else changes it between this read and its UPDATE, and the CASE below sees what the old UPDATE saw.
         opens.append(f"({local_open})")
         flags.append(f'({local_open} AND i."{anchor}" IS NOT NULL)')  # the group adopts: the tally, and the row's guard
@@ -5748,7 +5759,8 @@ def _adopt_article_metadata(con) -> dict:
         "INSERT OR IGNORE INTO temp.oo_adopt_window SELECT m.id, "  # nosec B608 # every fragment is built from _ADOPTABLE_ARTICLE_COLUMNS, a module constant; the only inputs are bound window bounds
         + ", ".join(opens + flags + values)
         # CROSS JOIN is the ORDER, not a product: SQLite never moves a table across it, so the incoming range stays the outer loop.
-        + " FROM inc.articles i CROSS JOIN main.articles m ON m.hash = i.hash"
+        # The checked pairs (row 1313), each side found by its rowid: a local row is the twin of the text it holds, never of a hash.
+        + " FROM inc.articles i CROSS JOIN temp.article_twin tw ON tw.old = i.id CROSS JOIN main.articles m ON m.id = tw.new"
         " WHERE i.id > ? AND i.id <= ? AND (" + " OR ".join(flags) + ") ORDER BY i.id"
     )
     count_sql = "SELECT " + ", ".join(f"SUM(f{g})" for g in range(n_groups)) + " FROM temp.oo_adopt_window"  # nosec B608 # generated column names, no input
@@ -5824,73 +5836,313 @@ def _adopt_article_metadata(con) -> dict:
 
 #: What the article conflict breakdown counts (field 2026-11-15: many "conflicting" articles between backups
 #: made by the operator's own instances). ``Article.hash`` is SHA-256 of the body with its whitespace collapsed
-#: (``generate_content_hash``), so two rows sharing a hash with different bytes can differ in three ways only,
-#: and each points somewhere different:
+#: (``generate_content_hash``), so two rows sharing a hash with different bytes can differ in three ways only:
 #:   * ``whitespace_only``: the bodies are the same text laid out differently (an extractor version that joins
 #:     lines another way). Harmless; the local copy is kept as always.
 #:   * ``local_changed`` / ``incoming_changed`` / ``both_changed``: that side's body no longer hashes to the
-#:     stored hash, so it was rewritten after it was stored (an in-place cleanup or re-extraction).
-#: ``unclassified`` is a pair the breakdown could not place (it is still a conflict). The labels assume one hash
-#: recipe across versions; a pair from a version that hashed differently would read as ``*_changed``.
+#:     stored hash. Since row 1313 such a pair is two articles and no conflict, so these three stay at 0; they are kept
+#:     because the reports of earlier restores carry them.
+#: ``unclassified`` is a pair the breakdown could not place (it is still a conflict).
 ARTICLE_CONFLICT_KINDS = ("whitespace_only", "local_changed", "incoming_changed", "both_changed", "unclassified")
 
 
-def _tally_article_overlap(con, samples: list) -> tuple[int, int, dict]:
-    """``(duplicates, conflicts, breakdown)`` for the incoming articles whose hash this corpus already holds.
+def _hash_as_bytes(v: Any) -> str:
+    return v.decode("utf-8", "replace") if isinstance(v, (bytes, bytearray)) else ("" if v is None else str(v))
 
-    ONE pass over the hash join, as before (import-speed fix 2026-07-30: each pass drags every matched pair's
-    full text through the SQLCipher codec). The equality test stays in SQL, so a duplicate pair hands Python
-    one small integer; only a conflicting pair's two bodies come back, to be classified. The sample of
-    conflicting hashes is taken in the same pass: it used to be a second join with ``LIMIT``, which on a backup
-    with fewer conflicts than the limit read every matched pair's text a second time to find out."""
-    from src.utils.url_utils import generate_content_hash
 
+#: How many re-keyed local articles the restore report names one by one; the count is always exact.
+_REKEYED_LISTED = 50
+
+
+def _ensure_identity_tables(con) -> None:
+    """``temp.article_twin``: incoming id -> the local article that holds the same text. ``temp.article_key``: the incoming
+    articles whose hash is not their own text's, with the neutral key and the kept claim each is stored under.
+    ``temp.article_left``: the incoming articles that are left out (no text at all, or one more copy of another of them).
+    Never clears one: the library-part step calls this between the plan and the insert. :func:`_clear_identity_tables` does."""
+    con.execute("CREATE TEMP TABLE IF NOT EXISTS article_twin (old INTEGER PRIMARY KEY, new INTEGER NOT NULL)")
+    con.execute("CREATE TEMP TABLE IF NOT EXISTS article_key (old INTEGER PRIMARY KEY, key TEXT NOT NULL UNIQUE, claimed TEXT NOT NULL)")
+    con.execute("CREATE TEMP TABLE IF NOT EXISTS article_left (old INTEGER PRIMARY KEY)")
+
+
+def _clear_identity_tables(con) -> None:
+    """The identity tables, empty: before a plan is made on this connection."""
+    _ensure_identity_tables(con)
+    con.execute("DROP INDEX IF EXISTS temp.article_twin_new")  # built only when needed, after the bulk of the pairs
+    for table in ("article_twin", "article_key", "article_left"):
+        con.execute(f"DELETE FROM temp.{table}")  # noqa: S608  # nosec B608 # three literal names
+
+
+def _local_article_row(con, column: str, value: Any) -> tuple | None:
+    """``(id, body, kept claim, state of the hash)`` of the local article found by its ``id`` or ``hash``. Every column crosses
+    as BYTES: a local row restored long ago may hold text that is not valid UTF-8."""
+    from src.utils import article_hash as ah
+
+    rows = _q(
+        con,
+        "SELECT id, CAST(hash AS BLOB), CAST(url AS BLOB), CAST(content AS BLOB), CAST(compressed_content AS BLOB),"  # nosec B608 # column is the literal "id" or "hash"
+        f" CAST(content_multihash AS BLOB), CAST(quarantine_reason AS BLOB) FROM main.articles WHERE {column} = ?", (value,))
+    if not rows:
+        return None
+    aid, hash_, url, content, packed, mh, reason = rows[0]
+    body = ah.row_body(content, packed)
+    state = ah.judge(_hash_as_bytes(hash_), body, url, None if reason is None else _hash_as_bytes(reason))
+    return int(aid), body, None if mh is None else _hash_as_bytes(mh), state
+
+
+def _free_neutral_key(con, identity: bytes, claim: str) -> str | None:
+    """The first neutral key of a row that neither a stored nor a planned article holds. ``None`` when all are held, which only
+    a crafted store reaches."""
+    from src.utils import article_hash as ah
+
+    for k in ah.neutral_keys(identity, claim):
+        if not (_q(con, "SELECT 1 FROM temp.article_key WHERE key = ?", (k,)) or _q(con, "SELECT 1 FROM main.articles WHERE hash = ?", (k,))):
+            return k
+    return None
+
+
+def _plan_article_identity(con, batch_id, results) -> None:
+    """Row 1313 (R1149, R1151): decide, before anything is written, which incoming articles this corpus already holds.
+
+    ``articles.hash`` is UNIQUE, and equality of that column alone used to mean "the same article". A backup's value was never
+    checked, so a row holding one text under another text's hash kept the other text out, and gave it that row's children. A
+    hash now decides only when it is its OWN row's text's hash, under any formula this app has used:
+
+    * same hash, same bytes: the same article, whatever the hash is worth;
+    * the incoming hash is good and the local one is too: the same article (a layout difference is the conflict it always was);
+    * the incoming hash is good and the local row's is not: the local row is re-keyed and the incoming article is added;
+    * the incoming hash is not good: the article is the local one that holds the same bytes, else it is added under a neutral key.
+
+    One pass over the incoming articles settles every good hash. A pair with equal bytes is settled in SQL and hands Python no
+    text, so a re-imported backup costs what the old duplicate count did; only a new or a differing article's text is read here
+    and hashed. The articles whose hash is not good are placed after it (:func:`_place_unmatched`), when every local row has the
+    key it will keep, so the result does not depend on the order of the rows.
+    A value of the wrong shape is one more hash that is not good: it is kept, counted and never refuses a backup."""
+    from src.utils import article_hash as ah
+
+    _clear_identity_tables(con)
+    con.execute("DROP TABLE IF EXISTS temp.article_bad")
+    con.execute("CREATE TEMP TABLE article_bad (old INTEGER PRIMARY KEY)")
+    con.execute("DROP TABLE IF EXISTS temp.article_rekeyed")
+    con.execute("CREATE TEMP TABLE article_rekeyed (was TEXT PRIMARY KEY, article_id INTEGER NOT NULL, key TEXT NOT NULL)")
+    con.execute("DROP TABLE IF EXISTS temp.article_first")
+    con.execute("CREATE TEMP TABLE article_first (hash TEXT PRIMARY KEY)")
     kinds = dict.fromkeys(ARTICLE_CONFLICT_KINDS, 0)
-    dup = conflict = 0
-    # The comparison is made ONCE per pair (``LIMIT -1 OFFSET 0`` keeps SQLite from flattening the subquery, which would
-    # copy the CASE into every output column -- checked with EXPLAIN), and a conflicting pair's values come back as BYTES: a body
-    # stored as a BLOB, or text that is not valid UTF-8, must be counted, never abort the merge on a decode.
+    tally: dict[str, Any] = {"duplicate": 0, "conflict": 0, "conflicts": [], "kinds": kinds}
+    out: dict[str, Any] = {"unmatched_added": 0, "unmatched_already_held": 0, "local_rekeyed": 0, "rekeyed": [], "left_out": 0}
+    results["_article_overlap"] = tally
+    results["_article_hashes"] = out
+    if not _inc_has_table(con, "articles"):
+        return
+    # The staged-schema check does not ask for the UNIQUE on ``hash``, and a declared index can be a forged one. A backup that
+    # really holds one hash twice would fail the whole merge on this corpus's own index: only then is each good hash remembered.
+    repeats = bool(_q(con, "SELECT 1 FROM inc.articles GROUP BY hash HAVING COUNT(*) > 1 LIMIT 1"))
+    twins: list[tuple[int, int]] = []
+    unread = 0
+
+    def _flush() -> None:
+        con.executemany("INSERT OR IGNORE INTO temp.article_twin (old, new) VALUES (?, ?)", twins)
+        twins.clear()
+
+    def _repeated(old: int, claimed: str) -> bool:
+        """Whether an earlier row of the backup held this hash too: then this one is left out."""
+        if not repeats:
+            return False
+        if con.execute("INSERT OR IGNORE INTO temp.article_first (hash) VALUES (?)", (claimed,)).rowcount and not (
+                claimed.startswith("same:") and _q(con, "SELECT 1 FROM temp.article_first f WHERE f.hash = ?"
+                                                   " AND NOT EXISTS (SELECT 1 FROM temp.article_rekeyed r WHERE r.was = f.hash)", (claimed[5:],))):
+            return False
+        con.execute("INSERT INTO temp.article_left (old) VALUES (?)", (old,))
+        return True
+
+    # Values cross as BYTES: a value stored as a BLOB, or text that is not valid UTF-8, must be judged, never abort the merge on a
+    # decode. The comparison is made ONCE per pair (``LIMIT -1 OFFSET 0`` keeps SQLite from flattening the subquery, which would
+    # copy the CASE into every output column -- checked with EXPLAIN). "Same" is both text columns: a row can hold a second one.
+    # A row under a neutral key is never settled here: two rows with one text can hold it with different claims (_place_unmatched).
     cur = con.execute(
-        "SELECT same,"
-        "       CASE WHEN same = 0 THEN CAST(ahash AS BLOB) END, CASE WHEN same = 0 THEN CAST(title AS BLOB) END,"
-        "       CASE WHEN same = 0 THEN CAST(local AS BLOB) END, CASE WHEN same = 0 THEN CAST(incoming AS BLOB) END"
-        " FROM (SELECT CASE WHEN m.content = i.content THEN 1 WHEN m.content <> i.content THEN 0 END AS same,"
-        "              i.hash AS ahash, i.title AS title, m.content AS local, i.content AS incoming"
-        "       FROM inc.articles i JOIN articles m ON m.hash = i.hash LIMIT -1 OFFSET 0)"
+        "SELECT old, new, same, CAST(ahash AS BLOB), typeof(ahash), CASE WHEN same = 1 THEN NULL ELSE CAST(url AS BLOB) END,"
+        "  CASE WHEN same = 1 THEN NULL ELSE CAST(body AS BLOB) END, CASE WHEN same = 1 THEN NULL ELSE CAST(packed AS BLOB) END,"
+        "  CASE WHEN same = 1 THEN NULL ELSE CAST(reason AS BLOB) END"
+        " FROM (SELECT i.id AS old, m.id AS new, CASE WHEN m.content = i.content AND m.compressed_content IS i.compressed_content"
+        "   AND substr(i.hash, 1, 10) <> 'unmatched:' THEN 1 ELSE 0 END AS same,"
+        "   i.hash AS ahash, i.url AS url, i.content AS body, i.compressed_content AS packed, i.quarantine_reason AS reason"
+        "  FROM inc.articles i LEFT JOIN main.articles m ON m.hash = i.hash ORDER BY i.id LIMIT -1 OFFSET 0)"
     )
-
-    def _text(v) -> str:
-        return v.decode("utf-8", "replace") if isinstance(v, (bytes, bytearray)) else ("" if v is None else str(v))
-
     try:
-        for same, ahash, title, local, incoming in cur:
+        for old, new, same, raw_hash, hash_type, url, content, packed, reason in cur:
+            if len(twins) >= 1000:
+                _flush()
             if same == 1:
-                dup += 1
+                # Remembered apart: whether this hash is good is not known here, and a good one after it is still judged.
+                if not _repeated(old, "same:" + _hash_as_bytes(raw_hash)):
+                    tally["duplicate"] += 1
+                    twins.append((old, new))
                 continue
-            if same is None:
-                continue  # a NULL body (``content`` is NOT NULL in the schema): neither, as before
-            conflict += 1
+            if content is None and not packed:  # NOT NULL in the app's own schema: no text to judge, compare or store
+                con.execute("INSERT INTO temp.article_left (old) VALUES (?)", (old,))
+                continue
+            claimed = _hash_as_bytes(raw_hash)
+            body = ah.row_body(content, packed)
+            if hash_type != "text" or ah.judge(claimed, body, url, None if reason is None else _hash_as_bytes(reason)) != "good":
+                con.execute("INSERT INTO temp.article_bad (old) VALUES (?)", (old,))
+                continue
+            if _repeated(old, claimed) or new is None:
+                continue  # new: the article step inserts it under its own hash
+            local = _local_article_row(con, "id", new)
+            assert local is not None  # noqa: S101  # nosec B101 # the row this pass just joined
+            if local[3] == "good" and repeats and _q(con, "SELECT 1 FROM temp.article_first WHERE hash = ?", ("same:" + claimed,)):
+                con.execute("INSERT INTO temp.article_left (old) VALUES (?)", (old,))  # the local article is an earlier row's twin already
+                continue
+            if local[1].identity == body.identity:
+                tally["duplicate"] += 1  # one text, stored compressed on one side
+                twins.append((old, new))
+                continue
+            # One good hash is one text up to its spacing, but for a hazard event and a text that begins with its address: the event keeps it.
+            begins = [local[3] == "good" and ah.reads_as_hazard(b) for b in (body, local[1])]
+            if any(begins):
+                spaced = ah.normalised_hash(body.text)
+                if spaced is not None and spaced == ah.normalised_hash(local[1].text):
+                    begins = [False, False]
+            if begins[0]:
+                con.execute("INSERT INTO temp.article_bad (old) VALUES (?)", (old,))
+                continue
+            if local[3] == "bad" or begins[1]:
+                claim = ah.claimed_text(claimed)
+                key = _free_neutral_key(con, local[1].identity, claim) or ah.spare_key()
+                # Only the key and the kept claim change, never the text.
+                con.execute("UPDATE main.articles SET hash = ?, content_multihash = ? WHERE id = ?", (key, claim, new))
+                con.execute("INSERT INTO temp.article_rekeyed (was, article_id, key) VALUES (?, ?, ?)", (claimed, new, key))
+                continue
+            tally["conflict"] += 1
+            if local[3] == "good":
+                twins.append((old, new))
+            else:  # its text cannot be read here, so nothing shows that the two are one article: no child row is attached to it
+                con.execute("INSERT INTO temp.article_left (old) VALUES (?)", (old,))
+                unread += 1
             try:
-                h = _text(ahash)
-                if len(samples) < _SAMPLE_LIMIT:
-                    samples.append({"hash": h, "incoming_title": None if title is None else _text(title), "kept": "local"})
-                loc, inc = _text(local), _text(incoming)
-                if " ".join(loc.split()) == " ".join(inc.split()):
-                    kinds["whitespace_only"] += 1
-                    continue
-                loc_ok = generate_content_hash(loc) == h
-                inc_ok = generate_content_hash(inc) == h
-                if loc_ok and inc_ok:
-                    kinds["unclassified"] += 1  # both hash right yet differ beyond whitespace: cannot happen short of a collision
-                elif not (loc_ok or inc_ok):
-                    kinds["both_changed"] += 1
-                else:
-                    kinds["local_changed" if not loc_ok else "incoming_changed"] += 1
+                if len(tally["conflicts"]) < _SAMPLE_LIMIT:
+                    title = _q(con, "SELECT CAST(title AS BLOB) FROM inc.articles WHERE id = ?", (old,))[0][0]
+                    tally["conflicts"].append({"hash": claimed, "incoming_title": None if title is None else _hash_as_bytes(title),
+                                               "kept": "local"})
+                layout = local[3] == "good" and ah.normalised_hash(local[1].text) == ah.normalised_hash(body.text) is not None
+                kinds["whitespace_only" if layout else "unclassified"] += 1
             except Exception:  # noqa: BLE001 - a diagnostic never aborts a merge; the conflict is still counted
                 kinds["unclassified"] += 1
+        _flush()
     finally:
         cur.close()
-    return dup, conflict, kinds
+    con.execute("DROP TABLE temp.article_first")
+    _place_unmatched(con, tally, out)
+    con.execute("DROP TABLE temp.article_bad")
+    _report_rekeyed(con, out)
+    con.execute("DROP TABLE temp.article_rekeyed")
+    out["left_out"] = _count(con, "SELECT COUNT(*) FROM temp.article_left") - unread  # those are counted as conflicts
+
+
+def _place_unmatched(con, tally: dict, out: dict) -> None:
+    """The incoming articles whose hash is not their own text's (``temp.article_bad``): each is the local article that holds the
+    same text, or is added under a neutral key. One local article is the twin of at most ONE of them, as it always was, so no
+    article receives another's children beside its own.
+
+    Two passes, so that a backup restored again finds the rows it made: first the rows that hold this text AND this claim, then,
+    for the articles left, any row with this text that no other incoming article took."""
+    from src.utils import article_hash as ah
+
+    if not _count(con, "SELECT COUNT(*) FROM (SELECT 1 FROM temp.article_bad LIMIT 1)"):
+        return
+    con.execute("CREATE INDEX temp.article_twin_new ON article_twin (new)")
+
+    def _twin(old: int, body: Any, key: str, claim: str | None) -> bool | None:
+        """Whether the local row under ``key`` is this article (and recorded as such). ``None`` when nothing is under it."""
+        local = _local_article_row(con, "hash", key)
+        if local is None:
+            return None
+        if local[1].identity != body.identity or (claim is not None and local[2] != claim):
+            return False
+        if _q(con, "SELECT 1 FROM temp.article_twin WHERE new = ?", (local[0],)):
+            return False
+        con.execute("INSERT INTO temp.article_twin (old, new) VALUES (?, ?)", (old, local[0]))
+        out["unmatched_already_held"] += 1
+        tally["duplicate"] += 1
+        return True
+
+    for own_claim in (True, False):
+        at = -(2**63)
+        while at < 2**63:
+            # One row at a time by its id: the tables read here are written in the loop, and only one text is ever held.
+            row = _q(
+                con,
+                "SELECT i.id, CAST(i.hash AS BLOB), CAST(i.content AS BLOB), CAST(i.compressed_content AS BLOB),"
+                " CAST(i.content_multihash AS BLOB) FROM temp.article_bad b CROSS JOIN inc.articles i ON i.id = b.old"
+                " WHERE b.old >= ? AND NOT EXISTS (SELECT 1 FROM temp.article_twin tw WHERE tw.old = b.old)"
+                " ORDER BY b.old LIMIT 1", (at,))
+            if not row:
+                break
+            old, hash_, content, packed, mh = row[0]
+            at = old + 1
+            body = ah.row_body(content, packed)
+            claim = ah.claimed_text(_hash_as_bytes(hash_), None if mh is None else _hash_as_bytes(mh))
+            keys = ah.neutral_keys(body.identity, claim)
+            if own_claim:
+                for k in keys:
+                    found = _twin(old, body, k, claim)
+                    if found or (found is None and k != keys[0]):  # the keys made with a claim are filled in order
+                        break
+                continue
+            if any(_twin(old, body, k, None) for k in [keys[0], *ah.hashes_of(body)]):
+                continue
+            key = _free_neutral_key(con, body.identity, claim)
+            if key is None:  # the same text and claim over and over: one more copy
+                con.execute("INSERT INTO temp.article_left (old) VALUES (?)", (old,))
+                continue
+            con.execute("INSERT INTO temp.article_key (old, key, claimed) VALUES (?, ?, ?)", (old, key, claim))
+            out["unmatched_added"] += 1
+
+
+def _report_rekeyed(con, out: dict) -> None:
+    """The local rows this restore re-keyed: the kept alternates follow them (each is identified by its article's hash), in the
+    same transaction and in one statement, and the report gets their number, the first of them and a digest of them all."""
+    from src.custody.rekeys import rekey_digest
+    from src.utils import article_hash as ah
+
+    n = _count(con, "SELECT COUNT(*) FROM temp.article_rekeyed")
+    if not n:
+        return
+    if _local_has_table(con, "metadata_alternates"):
+        named = "CASE WHEN json_valid(identity) THEN json_extract(identity, '$.article_hash') END"
+        con.execute(
+            "UPDATE main.metadata_alternates SET identity = json_set(identity, '$.article_hash',"  # nosec B608 # named is the literal above
+            f" (SELECT r.key FROM temp.article_rekeyed r WHERE r.was = {named}))"
+            f" WHERE {named} IN (SELECT was FROM temp.article_rekeyed)")
+
+    def _rows(limit: int) -> Iterator[tuple[int, str, str]]:
+        for i, was, key in con.execute("SELECT article_id, was, key FROM temp.article_rekeyed ORDER BY article_id LIMIT ?", (limit,)):
+            yield int(i), ah.claimed_text(was)[len(ah.CLAIMED_PREFIX):], key
+
+    out["local_rekeyed"], out["rekeyed_digest"] = n, rekey_digest(_rows(-1))
+    out["rekeyed"] = [{"article_id": i, "was": was, "key": k} for i, was, k in _rows(_REKEYED_LISTED)]
+
+
+def _incoming_article_hash(con, arrived: Any) -> Any:
+    """The hash the incoming article that came as ``arrived`` has in THIS corpus: its neutral key, or its local twin's hash.
+    ``arrived`` itself when the backup holds no such article, ``None`` for a text no database can hold (a lone surrogate) and for
+    an article that was left out. For the identities that name an article by its hash."""
+    if not isinstance(arrived, str):
+        return arrived
+    try:
+        as_bytes = arrived.encode("utf-8")
+    except UnicodeEncodeError:
+        return None
+    row = _q(
+        con,
+        "SELECT (SELECT 1 FROM temp.article_left al WHERE al.old = i.id),"
+        " COALESCE((SELECT m.hash FROM temp.article_twin tw JOIN main.articles m ON m.id = tw.new WHERE tw.old = i.id),"
+        " (SELECT k.key FROM temp.article_key k WHERE k.old = i.id), i.hash) FROM inc.articles i"
+        " WHERE i.hash IN (?, CAST(? AS BLOB)) ORDER BY i.id LIMIT 1",
+        (arrived, as_bytes),
+    )
+    if not row:
+        return arrived
+    return None if row[0][0] else row[0][1]
 
 
 def _plan_library_part(con, batch_id, results) -> None:
@@ -5905,21 +6157,13 @@ def _merge_articles(con, batch_id, results) -> None:
     from src.backup.part_import import ensure_plan_table
 
     ensure_plan_table(con)  # an empty plan when the part step did not run: every article lands here
-    # Bit-level duplicate test: same hash AND same content bytes = duplicate; same hash,
-    # different bytes = a collision or normalisation drift, i.e. a conflict (local kept,
-    # surfaced with both ids).
-    #
-    # ONE PASS for both tallies (import-speed fix 2026-07-30). These were two separate
-    # COUNT queries over the SAME hash join, and the predicate is the article CONTENT --
-    # so on an encrypted corpus each one dragged every hash-matching pair's full article
-    # text through the SQLCipher codec, and the pair was read TWICE. Duplicate rates on
-    # re-imported backups are high by nature (that is what makes the restore additive),
-    # so this is most of the incoming corpus, twice. Conditional aggregation reads each
-    # pair once and is arithmetically identical, NULL content included: a NULL comparison
-    # is neither TRUE nor FALSE, so it counted in neither COUNT before and takes the ELSE
-    # in both CASEs now.
-    r.duplicate, r.conflict, kinds = _tally_article_overlap(con, r.conflicts)
-    results["_article_conflicts"] = kinds
+    if "_article_overlap" not in results:  # a caller that runs this step alone: the pairs are decided here
+        _plan_article_identity(con, batch_id, results)
+    # Which incoming article is which local one was decided by the identity step (row 1313), with both tallies: same bytes =
+    # duplicate, same hash and another layout = a conflict (the local copy is kept).
+    overlap = results.pop("_article_overlap")
+    r.duplicate, r.conflict, r.conflicts = overlap["duplicate"], overlap["conflict"], overlap["conflicts"]
+    results["_article_conflicts"] = overlap["kinds"]
     r.new = _insert_tracked(
         con, batch_id, "articles",
         "INSERT INTO main.articles (url, canonical_url, source_id, title, content,"  # nosec B608 # every fragment is a literal; _WINDOW_MARK is a module constant replaced by a bound-parameter clause, never input
@@ -5971,12 +6215,12 @@ def _merge_articles(con, batch_id, results) -> None:
         # Queue item 61: where the page was fetched from, after its redirects. A socket-time fact like server_ip: no re-index
         # rebuilds it and a re-fetch may end elsewhere, so a merge that dropped it would lose it for good.
         " fetched_host)"
-        " SELECT i.url, i.canonical_url, ms.new, i.title, i.content,"
-        " i.compressed_content, i.published_at, i.language, i.hash, i.created_at,"
+        " SELECT i.url, i.canonical_url, ms.new, i.title, COALESCE(i.content, ''),"
+        " i.compressed_content, i.published_at, i.language, COALESCE(ak.key, i.hash), i.created_at,"
         f" i.updated_at, i.region, {_cc(con, 'articles', 'country')}, i.author, i.word_count, i.reading_time,"
         " i.sentiment_score, i.sentiment_label,"
         " i.detected_language, i.server_ip, i.ip_observed_at, i.server_ip_reason,"
-        " i.content_multihash, i.canon_version,"
+        " CASE WHEN ak.key IS NULL THEN i.content_multihash ELSE ak.claimed END, i.canon_version,"
         " i.quarantined, i.quarantine_reason, i.quarantine_criteria_version, i.quarantined_at,"
         " i.source_revision, i.newsletter_list_id, i.newsletter_attached_via,"
         " i.feed_entry_published_at,"
@@ -5984,7 +6228,11 @@ def _merge_articles(con, batch_id, results) -> None:
         " i.fetched_host"
         " FROM inc.articles i JOIN temp.map_sources ms ON ms.old = i.source_id"
         " LEFT JOIN temp.carry_plan cp ON cp.old = i.id"
-        " WHERE NOT EXISTS (SELECT 1 FROM articles m WHERE m.hash = i.hash)"
+        # Row 1313: an article whose hash is not its text's is stored under its neutral key, its claim kept beside it.
+        " LEFT JOIN temp.article_key ak ON ak.old = i.id"
+        " WHERE NOT EXISTS (SELECT 1 FROM temp.article_twin tw WHERE tw.old = i.id)"
+        " AND NOT EXISTS (SELECT 1 FROM temp.article_left al WHERE al.old = i.id)"
+        " AND NOT EXISTS (SELECT 1 FROM main.articles m WHERE m.hash = COALESCE(ak.key, i.hash))"
         # Row 1084 (R1051): an article bound for a new library part is written there after the swap, never here.
         " AND NOT EXISTS (SELECT 1 FROM temp.part_bound pb WHERE pb.old = i.id)"
         # ... and one a part already holds is a duplicate, written nowhere.
@@ -5992,6 +6240,15 @@ def _merge_articles(con, batch_id, results) -> None:
         + _WINDOW_MARK,
         src="articles",
     )
+    hashes = results["_article_hashes"]
+    if hashes["unmatched_added"]:
+        # What was planned, less what the insert could not place (an article whose source the backup does not hold).
+        hashes["unmatched_added"] = _count(
+            con,
+            "SELECT COUNT(*) FROM temp.article_key k CROSS JOIN main.articles m ON m.hash = k.key"
+            " CROSS JOIN main.merged_rows r ON r.batch_id = ? AND r.table_name = 'articles' AND r.row_id = m.id", (batch_id,))
+    if hashes["left_out"]:
+        r.deferred, r.note = hashes["left_out"], "left out: they hold no text, or repeat another article of the backup"
     # No article this merge INSERTED may start life with a stamp. A stamp outlives its
     # article only if the article was deleted with foreign keys OFF (this connection runs
     # that way; the app's own engine never does), and SQLite hands the highest rowid out
@@ -6024,7 +6281,12 @@ def _merge_articles(con, batch_id, results) -> None:
     )
     _build_map(
         con, "map_articles",
-        "SELECT i.id, m.id FROM inc.articles i JOIN articles m ON m.hash = i.hash",
+        # Row 1313: a held article by its checked pair, an added one by the hash or key it was just stored under.
+        "SELECT tw.old, tw.new FROM temp.article_twin tw UNION ALL"
+        " SELECT i.id, m.id FROM inc.articles i LEFT JOIN temp.article_key ak ON ak.old = i.id"
+        " JOIN main.articles m ON m.hash = COALESCE(ak.key, i.hash)"
+        " WHERE NOT EXISTS (SELECT 1 FROM temp.article_twin tw WHERE tw.old = i.id)"
+        " AND NOT EXISTS (SELECT 1 FROM temp.article_left al WHERE al.old = i.id)",
     )
     # A duplicate article keeps its local row -- but a column this machine never filled
     # is not a local value to defend, it is an absence. See _adopt_article_metadata.
@@ -6384,15 +6646,17 @@ def _inc_has_leading_index(con: sqlite3.Connection, table: str, column: str) -> 
     return False
 
 
-def _stored_text(content, compressed) -> str:
-    """What `Article.get_content()` returns for a raw row: the decompressed body when one
-    is stored compressed, else the content column. The SAME rule, so the digest agrees
-    with the one index_article computed from the ORM object."""
-    if compressed:
-        from src.utils.compression import database_compressor
+def _stored_text(content, compressed) -> str | None:
+    """What `Article.get_content()` returns for a raw row: the decompressed body when one is stored compressed, else the content
+    column, so the digest agrees with the one index_article computed from the ORM object. ``None``, and no stamp is then believed,
+    for a row that holds two texts or a copy that cannot be read or is not unpacked here (row 1313): one row never stops the merge
+    nor makes it unpack gigabytes."""
+    if not compressed:
+        return content or ""
+    from src.utils.article_hash import row_body
 
-        return database_compressor.decompress_text_from_storage(compressed)
-    return content or ""
+    body = row_body(content, compressed)
+    return (body.text or "") if body.whole else None
 
 
 def _carried_country(code: str | None, form: str, canonical) -> str | None:
@@ -7023,7 +7287,7 @@ def _plan_derived_carry(con, batch_id, results) -> None:
             for r in _q(
                 con,
                 "SELECT i.id, i.source_id, i.title, i.content, i.compressed_content, i.language, i.detected_language,"  # noqa: S608  # nosec B608 # only placeholders and country_sql (fixed names) are interpolated
-                f" i.published_at, i.created_at, {country_sql}, i.hash FROM inc.articles i"
+                f" i.published_at, i.created_at, {country_sql} FROM inc.articles i"
                 f" WHERE i.id IN ({','.join('?' * len(ids))})",
                 ids,
             )
@@ -7037,9 +7301,11 @@ def _plan_derived_carry(con, batch_id, results) -> None:
         if not rows:
             return
         marks = ",".join("?" * len(rows))
+        # Row 1313: the articles held here, by their checked pairs and never by the bare hash.
         present = {
-            r[0] for r in _q(con, f"SELECT hash FROM articles WHERE hash IN ({marks})",  # noqa: S608  # nosec B608 # only placeholders are interpolated
-                             tuple(r[12] for r in rows))
+            int(r[0]) for r in _q(con, f"SELECT old FROM temp.article_twin WHERE old IN ({marks})"  # noqa: S608  # nosec B608 # only placeholders are interpolated
+                                       f" UNION SELECT old FROM temp.article_left WHERE old IN ({marks})",
+                                  2 * tuple(int(r[0]) for r in rows))
         }
         src_ids = tuple({int(r[3]) for r in rows if r[3] is not None})
         local_src: dict[int, tuple] = {}  # incoming source id -> (local id, name, domain, country as stored, city)
@@ -7058,8 +7324,8 @@ def _plan_derived_carry(con, batch_id, results) -> None:
                 local_src[int(old)] = (int(new), name, domain, _utf8_or_none(src_country), city_text(_utf8_or_none(city)))
         planned = []
         for (aid, kw_inputs, www_inputs, sid, title, content, compressed, lang, detected,
-             published, created, country, ahash) in rows:
-            if ahash in present:
+             published, created, country) in rows:
+            if int(aid) in present:
                 # Already in this corpus: nothing is inserted, and the local article keeps
                 # its own rows. Not a refusal of the stamp -- there is nothing to carry INTO.
                 refused["already_present"] += 1
@@ -7073,7 +7339,7 @@ def _plan_derived_carry(con, batch_id, results) -> None:
             if kw_inputs is not None:
                 text = _stored_text(content, compressed)
                 forms = _self_name_forms(SimpleNamespace(name=src[1], domain=src[2]))
-                digest = index_inputs_digest(
+                digest = None if text is None else index_inputs_digest(
                     text=text, raw_content=content, title=title, language=lang,
                     detected_language=detected, observed=date_part(published or created),
                     country=country, self_forms=forms,
@@ -7115,7 +7381,7 @@ def _plan_derived_carry(con, batch_id, results) -> None:
                     kw_ok = False
                 else:
                     www_ok = False
-            if kw_ok and _language_resolution_moves(lang, detected, text):
+            if kw_ok and text is not None and _language_resolution_moves(lang, detected, text):
                 # index_article resolves the language before it files a single mention
                 # (store._resolve_known_language): a tag its own script refutes is cleared
                 # (R699) and an untagged article is detected. Either changes which keyword
@@ -9910,10 +10176,14 @@ def verify_merge(
                 " JOIN articles m ON m.id = r.row_id"
                 " JOIN inc.articles i ON i.hash = m.hash"
                 " WHERE r.batch_id = ? AND r.table_name = 'articles'"
-                " AND i.content <> m.content"
+                " AND COALESCE(i.content, '') <> m.content AND substr(m.hash, 1, 10) <> 'unmatched:'"
+                " AND NOT EXISTS (SELECT 1 FROM inc.articles o WHERE o.hash = m.hash AND COALESCE(o.content, '') = m.content)"
                 " LIMIT 32)",
                 (batch_id,),
             )
+            # Row 1313: an article stored under a neutral key has no hash in common with the backup, and a crafted backup can
+            # carry that key on another text. Its key was made from the backup's text, so it must recompute from the stored one.
+            bad += _unmatched_keys_that_do_not_recompute(con, batch_id)
         v["sampled_content_mismatches"] = bad
         v["merge_ok"] = (
             v["fts_matches_articles"] and v["fts_trigger_present"] and bad == 0
@@ -9921,6 +10191,19 @@ def verify_merge(
         return v
     finally:
         con.close()
+
+
+def _unmatched_keys_that_do_not_recompute(con, batch_id: int) -> int:
+    from src.utils import article_hash as ah
+
+    n = 0
+    for key, body, packed, claim in con.execute(  # the range is one seek on the hash index: no merged row is read to be passed over
+        "SELECT m.hash, CAST(m.content AS BLOB), CAST(m.compressed_content AS BLOB), CAST(m.content_multihash AS BLOB)"
+        " FROM main.articles m CROSS JOIN main.merged_rows r ON r.batch_id = ? AND r.table_name = 'articles' AND r.row_id = m.id"
+        " WHERE m.hash >= 'unmatched:' AND m.hash < 'unmatched;'", (batch_id,)
+    ):
+        n += not ah.is_own_neutral_key(key, ah.row_body(body, packed), None if claim is None else _hash_as_bytes(claim))
+    return n
 
 
 def verify_copy(
@@ -13919,6 +14202,8 @@ def run_restore(
         # it. Lets the preview UI confirm a backup is genuinely encrypted.
         "encrypted": staged.encrypted,
         "plan": counts,
+        # Beside the plan too: the batch's stored report leaves the plan out, and the custody entry is written from it (row 1313).
+        "article_hashes": counts.get("_article_hashes"),
         "verification": verification,
         "committed": False,
     }
@@ -14238,6 +14523,11 @@ def run_restore(
 
         report["committed"] = True
         report["batch_id"] = batch_id
+
+        # Row 1313: written only now, for every batch this swap made live; it never raises.
+        from src.custody.rekeys import record_restore
+
+        record_restore(swap_batches or [batch_id])
 
         # Row 1084 (R1051, R1053): the articles phase 1 left out of the main file, written into new library parts now that
         # the live main file holds every shared row they name. A failure abandons the part being loaded whole and is

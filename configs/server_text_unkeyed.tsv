@@ -248,7 +248,7 @@ src/testing/scale_bench.py	7
 src/timemap/admin_geo.py	2
 src/timemap/datestore.py	1
 src/timemap/disputed_geo.py	1
-src/verification/fixity.py	3
+src/verification/fixity.py	2
 src/versioned/budget.py	1
 src/versioned/integrity.py	2
 src/weather/anomaly.py	2

@@ -73,6 +73,7 @@ def export_delta(session, *, started_at: datetime, export_dir: str) -> str | Non
     the same contract as the API exports.
     """
     from src.database.models import Article
+    from src.utils.article_hash import listed_hash_note
     from src.utils.export_envelope import envelope
 
     cutoff = started_at.replace(tzinfo=None) if started_at.tzinfo else started_at
@@ -94,6 +95,7 @@ def export_delta(session, *, started_at: datetime, export_dir: str) -> str | Non
             "published_at": a.published_at.isoformat() if a.published_at else None,
             "language": a.language,
             "hash": a.hash,
+            **({"hash_note": note} if (note := listed_hash_note(a)) else {}),
             # Queue item 61: the host the page was fetched from, after its redirects (null when not recorded), as the
             # article export carries it.
             "fetched_host": a.fetched_host,

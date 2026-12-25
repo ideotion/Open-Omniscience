@@ -106,6 +106,7 @@ from src.ingest.furniture import (
     strip_furniture,
     trim_closing_tail_enabled,
 )
+from src.ingest.held_text import held_article_id, release_hash
 from src.ingest.host_mismatch import check_host
 from src.ingest.non_article import (
     _ARTICLE_MIN_WORDS,
@@ -382,6 +383,7 @@ def store_fetched(
         # Where the page came from, after its redirects (queue item 61): a feed item's link may have led to another site.
         fetched_host=fetched_host(fetched.final_url),
     )
+    release_hash(session, content_hash)
     session.add(article)
     try:
         session.commit()
@@ -1436,7 +1438,11 @@ def _exists(session: Session, **filters) -> bool:
         content_hash = filters.get("hash")
         if content_hash and content_hash in seen_content_hash():
             return True
-    found = session.query(Article.id).filter_by(**filters).first() is not None
+    if set(filters) == {"hash"}:
+        # Row 1313: a hash held by a row whose text it is not (an old restore) says nothing about this text.
+        found = held_article_id(session, filters["hash"]) is not None
+    else:
+        found = session.query(Article.id).filter_by(**filters).first() is not None
     if found and len(filters) == 1:
         mark_stored(canonical_url=filters.get("canonical_url"), content_hash=filters.get("hash"))
     return found

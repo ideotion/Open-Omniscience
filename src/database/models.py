@@ -1221,9 +1221,14 @@ class Article(Base):
         return self.content or ""
 
     def get_content(self) -> str:
-        """Get the content, decompressing if necessary."""
+        """Get the content, decompressing if necessary. A compressed copy that cannot be read (damaged, or a missing codec) gives
+        way to ``content`` when there is one."""
         if self.compressed_content:
-            return self.decompress_content()
+            try:
+                return self.decompress_content()
+            except Exception:
+                if not self.content:
+                    raise
         return self.content or ""
 
     def set_content(self, content: str) -> None:
@@ -1235,6 +1240,16 @@ class Article(Base):
     def __repr__(self):
         title = (self.title or "")[:50]
         return f"<Article(id={self.id}, title='{title}...', source_id={self.source_id})>"
+
+
+@event.listens_for(Article.hash, "set")
+def _a_new_hash_ends_the_kept_claim(target: "Article", value, oldvalue, initiator) -> None:
+    """Row 1313: ``content_multihash`` keeps, as ``claimed:``, the unchecked value of a row stored under a neutral key. A writer
+    that then gives the row a hash of its own text ends that claim."""
+    if isinstance(value, str) and len(value) == 64 and (target.content_multihash or "").startswith("claimed:"):
+        from src.utils.url_utils import CONTENT_HASH_ALGO
+
+        target.content_multihash = f"{CONTENT_HASH_ALGO}:{value}"
 
 
 @event.listens_for(Article, "before_insert")

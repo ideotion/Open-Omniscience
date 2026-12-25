@@ -54,6 +54,7 @@ from src.bulletin.period import Period
 from src.catalog.countries import country_payload
 from src.database.models import Article, Source
 from src.monitoring.secret_scrub import log_failure, record_text
+from src.utils.article_hash import article_hash_note
 from src.utils.publish_day import shown_moment
 
 _LOG = logging.getLogger(__name__)
@@ -434,6 +435,7 @@ def build_evidence_archive(
                                 "author": art.author,
                                 "word_count": art.word_count,
                                 "hash": art.hash,
+                                **({"hash_note": note} if (note := article_hash_note(art)) else {}),
                                 "content": art.get_content(),
                             },
                             indent=2,

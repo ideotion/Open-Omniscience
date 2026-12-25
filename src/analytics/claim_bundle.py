@@ -337,6 +337,7 @@ def _readme(ws: dict, *, generated_at: str, full_text: bool, n_articles: int,
 
 
 def _article_record(art, source_domain: str | None, *, full_text: bool) -> dict:
+    from src.utils.article_hash import article_hash_note
     from src.utils.publish_day import shown_moment  # not at load time: see the module docstring
 
     content = art.get_content() or ""
@@ -354,6 +355,8 @@ def _article_record(art, source_domain: str | None, *, full_text: bool) -> dict:
         "author": art.author,
         "word_count": art.word_count,
         "stored_hash": art.hash,
+        # Row 1313: only when the recorded value is not a hash of this text; ``content_sha256`` always is.
+        **({"stored_hash_note": note} if (note := article_hash_note(art)) else {}),
         "content_sha256": _sha(content.encode("utf-8")),
         "content_included": bool(full_text),
     }

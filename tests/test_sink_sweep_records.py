@@ -621,6 +621,8 @@ _DATABASE_CLASSIFIED: dict[str, dict[tuple[str, str], int]] = {
     },
     'src/database/writer.py': {
         ('release_if_held', 'if session.info.pop(_SESSION_FLAG, False):'): 1,
+        # row 1313: the same flag of the session's own info dict (a bool), read and returned; nothing is logged
+        ('holds_write_window', 'return bool(session.info.get(_SESSION_FLAG))'): 1,
         ('_take_for_session', 'if session.info.get(_SESSION_FLAG):'): 1,
         ('_take_for_session', 'session.info[_SESSION_FLAG] = True'): 1,
         ('_take_for_session', 'session.info.pop(_SESSION_FLAG, None)'): 1,

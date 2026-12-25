@@ -38,6 +38,7 @@ from sqlalchemy.orm import Session
 
 from src.database.models import Article, Source
 from src.database.source_lookup import source_for_domain
+from src.ingest.held_text import release_hash
 from src.monitoring.secret_scrub import log_failure, record_text
 
 _LOG = logging.getLogger(__name__)
@@ -99,6 +100,7 @@ def ingest_pdf_bytes(
 
     content_hash = hashlib.sha256(text.encode()).hexdigest()
     # Dedup by content hash (Article.hash is unique) — re-importing is idempotent.
+    release_hash(session, content_hash)  # row 1313: a row holding another text under this hash gives it up
     existing = session.query(Article).filter_by(hash=content_hash).first()
     if existing is not None:
         return {"status": "duplicate", "filename": filename, "article_id": existing.id}

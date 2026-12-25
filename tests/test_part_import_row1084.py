@@ -349,3 +349,53 @@ def test_a_copied_row_with_a_null_required_column_sends_its_article_to_the_main_
 def test_every_incoming_copy_of_a_hash_a_part_holds_is_skipped():
     by_hash = part_import._ids_by_hash([(1, "h"), (2, "h"), (3, "g")])
     assert by_hash == {"h": [1, 2], "g": [3]}
+
+
+def test_an_article_fetched_between_the_swap_and_the_load_is_not_stored_twice(data, backup):
+    """Row 1313: the load pairs its articles with the live main file again, so one stored there since is a duplicate."""
+    main = data / "open_omniscience.db"
+    _target(main)
+    working = main.with_name("pw.db")
+    shutil.copyfile(main, working)
+    sink: dict = {}
+    _, batch = merge_corpus(backup, working, _BATCH_META, library_part=sink)
+    os.replace(working, main)
+    con = sqlite3.connect(main)
+    from src.database.fts_norm import register
+
+    register(con)
+    con.execute("ATTACH ? AS b", (str(backup),))
+    names = "title, content, hash, language, created_at, updated_at"
+    con.execute(f"INSERT INTO articles (url, canonical_url, source_id, {names}) SELECT url, canonical_url, 1, {names}"
+                " FROM b.articles WHERE id = ?", (sink["ids"][0],))
+    con.commit()
+    held = con.execute("SELECT hash FROM b.articles WHERE id = ?", (sink["ids"][0],)).fetchone()[0]
+    con.close()
+    report = part_import.load_library_parts(backup, sink, batch_id=batch, main_path=main)
+    assert report["already_in_main"] == 1 and report["loaded"] == len(sink["ids"]) - 1
+    part = sqlite3.connect(_part_files(data)[0])
+    assert part.execute("SELECT COUNT(*) FROM articles WHERE hash = ?", (held,)).fetchone()[0] == 0
+    part.close()
+
+
+def test_an_article_with_another_texts_hash_never_goes_to_a_part(data, backup, tmp_path):
+    """Row 1313: the plan of the part runs after the identity step and must not lose what it decided."""
+    from src.database.fts_norm import register
+
+    main = data / "open_omniscience.db"
+    _target(main)
+    forged = tmp_path / "forged.db"
+    shutil.copyfile(backup, forged)
+    con = sqlite3.connect(forged)
+    register(con)
+    con.execute("UPDATE articles SET hash = 'h-forged' WHERE id = 1")
+    con.commit()
+    con.close()
+    working = main.with_name("pw.db")
+    shutil.copyfile(main, working)
+    sink: dict = {}
+    counts, _ = merge_corpus(forged, working, _BATCH_META, library_part=sink)
+    assert sink["ids"] and 1 not in sink["ids"] and counts["_article_hashes"]["unmatched_added"] == 1
+    con = sqlite3.connect(working)
+    assert con.execute("SELECT content_multihash FROM articles WHERE hash LIKE 'unmatched:%'").fetchall() == [("claimed:h-forged",)]
+    con.close()

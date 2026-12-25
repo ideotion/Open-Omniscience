@@ -195,6 +195,8 @@ def _run(src: Path, work: Path, fn, *, stats: tuple | None = None) -> tuple[dict
 def _open(work: Path) -> sqlite3.Connection:
     con = sqlite3.connect(work / "live.db", isolation_level=None)
     con.execute("ATTACH DATABASE ? AS inc", (str(work / "inc.db"),))
+    M._ensure_identity_tables(con)  # the merge's plan of which articles are one (row 1313); here every shared hash is a pair
+    con.execute("INSERT INTO temp.article_twin SELECT i.id, m.id FROM inc.articles i JOIN main.articles m ON m.hash = i.hash")
     return con
 
 
@@ -292,7 +294,7 @@ def test_no_statement_scans_the_local_articles(pair, tmp_path, stats):
     assert plans, "the adoption's statements were not seen"
     for p in plans:
         assert "SCAN m" not in p and "SCAN main.articles" not in p and "SCAN articles" not in p, p
-    fill = [p for p in plans if "idx_article_hash" in p]
+    fill = [p for p in plans if "SEARCH tw" in p]  # both sides by rowid, through the checked pairs (row 1313)
     assert fill and all(p.startswith("SEARCH i USING INTEGER PRIMARY KEY") for p in fill), fill
 
 

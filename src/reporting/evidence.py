@@ -517,7 +517,10 @@ ITEM_FIELDS = (
 
 def _article_item(article) -> dict:
     """One evidence item: provenance + a content hash recomputed from the stored text."""
-    content_sha256 = hashlib.sha256((article.content or "").encode("utf-8")).hexdigest()
+    from src.utils.article_hash import row_body, text_hash
+
+    # The text the app shows for the article: its compressed copy when it has one (row 1313), else ``content``.
+    content_sha256 = text_hash(row_body(article.content, getattr(article, "compressed_content", None)).text)
     return {
         "id": article.id,
         "url": article.url,
@@ -576,7 +579,16 @@ def build_manifest(
     ``left_out`` is recorded as ``manifest.left_out`` when any listed article was left out (quarantined, or from a
     source being deleted), so the file itself says what it does not hold and why. ``filters`` (row 1335), when the "Show"
     choice narrowed the list, is recorded as ``manifest.filters``."""
-    items = [_article_item(a) for a in articles]
+    from src.utils.article_hash import UNREADABLE_NOTE, article_hash_note, row_body
+
+    items: list[dict] = []
+    unmatched: list[int] = []  # their recorded hash is not the hash of their text
+    unread: list[int] = []  # their text cannot be read here, so nothing was checked
+    for a in articles:
+        items.append(_article_item(a))
+        if article_hash_note(a) is not None:
+            readable = row_body(a.content, getattr(a, "compressed_content", None)).readable
+            (unmatched if readable else unread).append(a.id)
     if listed is not None and not _same_count(listed.get("count"), len(items)):
         raise ScopeIncomplete("refused: an evidence bundle holds exactly the listed articles the review showed")
     if scope is not None:
@@ -602,6 +614,15 @@ def build_manifest(
         "merkle_root": merkle_root,
         "items": items,
     }
+    # Row 1313: present ONLY when an article's recorded value is not a hash of its text (``content_sha256`` always is).
+    if unmatched:
+        manifest["stored_hash_not_of_the_text"] = {
+            "ids": unmatched, "note": "for these articles stored_hash is not a hash of the stored text; content_sha256 is",
+        }
+    if unread:
+        manifest["text_not_readable_here"] = {
+            "ids": unread, "note": f"{UNREADABLE_NOTE}; content_sha256 is then the hash of an empty text",
+        }
     if dossier is not None:
         manifest["dossier"] = dossier
     if scope is not None:

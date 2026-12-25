@@ -198,6 +198,7 @@ def plan_library_part(con: Any, batch_id: int, results: dict) -> None:
         main = live_db_path()
     except Exception:  # noqa: BLE001 - no main file to read: refused, and the merge goes on the normal way
         main = None
+    m._ensure_identity_tables(con)
     # Row 1109 (R1070): asked before any article is bound for a part.
     refused = parts_refusal(main) if main is not None else NOT_ENCRYPTED
     if refused is not None:
@@ -217,7 +218,10 @@ def plan_library_part(con: Any, batch_id: int, results: dict) -> None:
     # A row the part's NOT NULL or UNIQUE constraints would refuse sends its article to the main file, where the merge
     # refuses it before the swap exactly as before; the part path never meets it after the commit.
     clauses += ["i.hash IS NOT NULL", "i.url IS NOT NULL", "i.content IS NOT NULL", "i.canonical_url IS NOT NULL"]
-    clauses.append("NOT EXISTS (SELECT 1 FROM main.articles a WHERE a.hash = i.hash)")
+    # Row 1313: neither an article held here (its checked pair) nor one stored under a neutral key goes to a part.
+    clauses.append("i.id NOT IN (SELECT old FROM temp.article_twin)")
+    clauses.append("i.id NOT IN (SELECT old FROM temp.article_key)")
+    clauses.append("i.id NOT IN (SELECT old FROM temp.article_left)")
     # Every exclusion below is UNCORRELATED (``i.id NOT IN (SELECT ...)``): SQLite builds each list once, so a backup that
     # ships a table without its article_id index costs one scan, never one scan per article.
     clauses.append("i.hash NOT IN (SELECT hash FROM inc.articles WHERE hash IS NOT NULL GROUP BY hash HAVING count(*) > 1)")
@@ -363,7 +367,8 @@ def _hashes_in_parts(con: Any) -> list[int] | None:
     # EVERY incoming article the main file does not hold, part-bound or not: one a part holds is a duplicate either way.
     rows = con.execute(
         "SELECT i.id, i.hash FROM inc.articles i WHERE i.hash IS NOT NULL"
-        " AND NOT EXISTS (SELECT 1 FROM main.articles a WHERE a.hash = i.hash) ORDER BY i.id"
+        # Row 1313: only a hash that is its own text's may say a part holds the article already.
+        " AND i.id NOT IN (SELECT old FROM temp.article_twin) AND i.id NOT IN (SELECT old FROM temp.article_key) ORDER BY i.id"
     ).fetchall()
     by_hash = _ids_by_hash(rows)
     hashes = list(by_hash)
@@ -384,6 +389,8 @@ def _ids_by_hash(rows: Iterable[tuple[Any, Any]]) -> dict[str, list[int]]:
     return out
 
 
+# A part's own rows are not judged again here: a part is written only by the phase below, from articles the identity step found to
+# hold a hash of their own text (row 1313), and no released version ever wrote one (the segment write switch of segment_open.py is off).
 def _found_in(part: Any, hashes: list[str], by_hash: dict[str, list[int]]) -> Iterator[int]:
     for i in range(0, len(hashes), _HASH_CHUNK):
         chunk = hashes[i : i + _HASH_CHUNK]
@@ -620,11 +627,11 @@ class _Reader:
             " WHERE cp.kw = 1 AND cp.www = 1 ORDER BY cp.old")]
 
     def present_in_main(self, ids: Sequence[int]) -> int:
-        """How many of ``ids`` (backup ids) have a hash the live main file holds."""
+        """How many of ``ids`` (backup ids) the live main file holds."""
         self._ids_table(ids)
         return int(self.con.execute(
             "SELECT count(*) FROM temp.part_chunk pc JOIN inc.articles i ON i.id = pc.old"
-            " WHERE EXISTS (SELECT 1 FROM main.articles a WHERE a.hash = i.hash)").fetchone()[0])
+            " WHERE EXISTS (SELECT 1 FROM temp.article_twin tw WHERE tw.old = i.id)").fetchone()[0])
 
     def _load_carry(self) -> None:
         """The plan rows of the chunk in ``temp.part_chunk`` (per chunk, so memory follows the chunk, not the import)."""
@@ -749,6 +756,23 @@ _DEDUPE: dict[str, str] = {
 }
 
 
+def _pair_with_main(con: Any, ids: Iterable[int]) -> None:
+    """``temp.article_twin`` for the articles planned for a part: each was judged new, with a hash of its own text, before the
+    swap (row 1313), but a fetch may have stored one of those texts in the main file since. A hash held there by a row whose text
+    it is not says nothing, here as in the merge."""
+    from src.backup import merge as m
+
+    m._clear_identity_tables(con)
+    con.execute("DROP TABLE IF EXISTS temp.part_ids")
+    con.execute("CREATE TEMP TABLE part_ids (old INTEGER PRIMARY KEY)")
+    con.executemany("INSERT INTO temp.part_ids (old) VALUES (?)", ((int(i),) for i in ids))
+    pairs = con.execute("SELECT p.old, a.id FROM temp.part_ids p CROSS JOIN inc.articles i ON i.id = p.old"
+                        " CROSS JOIN main.articles a ON a.hash = i.hash").fetchall()
+    con.executemany("INSERT INTO temp.article_twin (old, new) VALUES (?, ?)",
+                    [(old, new) for old, new in pairs if (row := m._local_article_row(con, "id", new)) is not None and row[3] != "bad"])
+    con.execute("DROP TABLE temp.part_ids")
+
+
 def _reader(main: Path, staged_corpus: Path, plan: dict, batch_id: int, key: str | None) -> _Reader:
     """A connection to the LIVE main file (read only by this module), memory temp, the backup attached as ``inc``, the
     source map loaded and the carry plan computed again."""
@@ -771,6 +795,7 @@ def _reader(main: Path, staged_corpus: Path, plan: dict, batch_id: int, key: str
 
         plan_staged_country_codes(con, schema="inc")
         results: dict[str, Any] = {}
+        _pair_with_main(con, plan["ids"])
         m._plan_derived_carry(con, batch_id, results)
         carry = results.get("_derived_carry") or {}
         plan = {**plan, "_carry": carry, "_batch_id": int(batch_id)}

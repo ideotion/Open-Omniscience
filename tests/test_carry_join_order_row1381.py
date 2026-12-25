@@ -182,7 +182,10 @@ def test_a_library_part_reads_the_mentions_the_same_way(backup, tmp_path, plans)
     # An empty library the plan can carry into: the articles just merged would all be refused as already present.
     con.executescript("DELETE FROM keyword_mentions; DELETE FROM articles;")
     con.close()
-    reader = part_import._reader(main, backup, {"source_map": source_map}, batch_id, None)
+    con = sqlite3.connect(backup)
+    planned = [int(r[0]) for r in con.execute("SELECT id FROM articles ORDER BY id")]
+    con.close()
+    reader = part_import._reader(main, backup, {"source_map": source_map, "ids": planned}, batch_id, None)
     try:
         ids = [int(r[0]) for r in reader.con.execute("SELECT old FROM temp.carry_plan ORDER BY old")]
         assert ids, "the plan carries nothing, so no statement below would mean anything"

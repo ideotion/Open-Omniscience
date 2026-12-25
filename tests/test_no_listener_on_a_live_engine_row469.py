@@ -38,6 +38,7 @@ _ALLOWED: dict[tuple[str, str], str] = {
     ("database/pool_watch.py", "register"): "called on the app engine during session.py import and on a just-built read engine",
     ("database/read_snapshot.py", "_build_read_engine"): "the engine this function has just created",
     ("database/writer.py", "register_write_gate"): "the app's session factory and the Engine CLASS, during session.py import",
+    ("ingest/held_text.py", "release_hash"): "a single Session instance, used by the one thread that holds it (row 1313)",
     ("monitoring/slowquery.py", "install"): "called on the app engine during session.py import (row 469); later calls are no-ops",
     ("testing/corpus_gen.py", "_build_engine"): "the engine this function has just created",
     ("testing/scale_bench.py", "_bench_engine"): "the engine this function has just created",

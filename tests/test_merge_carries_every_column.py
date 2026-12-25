@@ -39,6 +39,7 @@ Copyright (C) 2026 Ideotion. GPL-3.0-or-later.
 from __future__ import annotations
 
 import ast
+import hashlib
 import re
 from datetime import UTC, datetime
 from pathlib import Path
@@ -112,13 +113,13 @@ def test_an_articles_deduced_language_and_source_ip_survive_the_merge(tmp_path):
         s.add(Article(
             url="https://lemonde.fr/a", canonical_url="https://lemonde.fr/a",
             source_id=src.id, title="A", content="body",
-            hash="h-article-1", language="fr", detected_language="fr",
+            hash=hashlib.sha256(b"body").hexdigest(), language="fr", detected_language="fr",
             server_ip="9.9.9.9", server_ip_reason="socket", ip_observed_at=_T0,
             content_multihash="1220abcd", canon_version="v1",
         ))
 
     with _corpus(_merged(tmp_path, populate))() as s:
-        got = s.query(Article).filter_by(hash="h-article-1").one()
+        got = s.query(Article).filter_by(url="https://lemonde.fr/a").one()
         assert got.language == "fr", "control: the merge ran at all"
         assert got.detected_language == "fr", "the deduced-language channel was dropped"
         assert got.server_ip == "9.9.9.9", "an unrecoverable socket observation was dropped"

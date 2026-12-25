@@ -36,15 +36,13 @@ Design notes / honesty:
 
 from __future__ import annotations
 
-import hashlib
-from collections.abc import Callable
 from datetime import UTC, datetime
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from src.database.models import Article, Source
-from src.utils.url_utils import generate_content_hash
+from src.utils.article_hash import HASH_KINDS, claimed_value, is_unmatched, matching_kind, row_body
 
 # THE HASH KINDS (FIX-1, field round 2026-09-24). Four ingest paths write
 # ``Article.hash``, with three different formulas -- and the audit used to re-hash
@@ -60,11 +58,7 @@ from src.utils.url_utils import generate_content_hash
 #                  src/stats/series_corpus.py);
 #   url+content -- hazards: SHA-256 of "<url>\n<body>", so two events with identical
 #                  prose cannot collide on the hash's unique index (src/hazards/ingest.py).
-HASH_KINDS: dict[str, Callable[[str, str], str]] = {
-    "normalised": lambda url, content: generate_content_hash(content),
-    "raw": lambda url, content: hashlib.sha256(content.encode()).hexdigest(),
-    "url+content": lambda url, content: hashlib.sha256(f"{url}\n{content}".encode()).hexdigest(),
-}
+# The formulas themselves live in src/utils/article_hash.py (HASH_KINDS), shared with the restore and the fetch (row 1313).
 
 
 def expected_hash_kind(url: str | None, domain: str | None) -> str:
@@ -144,8 +138,8 @@ def audit_fixity(session: Session, limit: int | None = None) -> dict:
     other_kind_examples: list[dict] = []
     mismatches: list[dict] = []
 
-    # Only the columns we need -- avoid dragging compressed_content etc. through the
-    # SQLCipher codec. ``content`` is required for the recompute; the source's domain
+    # Only the columns we need. ``content`` is required for the recompute, and ``compressed_content`` (NULL in an ordinary
+    # row) because the app shows that copy when there is one; the source's domain
     # says which writer's formula applies (an outer join: a row whose source is gone
     # is still audited, under the scraper's formula).
     stmt = (
@@ -156,6 +150,8 @@ def audit_fixity(session: Session, limit: int | None = None) -> dict:
             Article.content,
             Article.hash,
             Source.domain,
+            Article.content_multihash,
+            Article.compressed_content,
         )
         .outerjoin(Source, Source.id == Article.source_id)
         .order_by(Article.id)
@@ -167,9 +163,10 @@ def audit_fixity(session: Session, limit: int | None = None) -> dict:
     # Stream in batches so a large corpus is never fully materialised in memory.
     for row in session.execute(stmt.execution_options(yield_per=_BATCH)):
         checked += 1
-        art_id, url, title, content, stored, domain = row
+        art_id, url, title, content, stored, domain, multihash, packed = row
         kind = expected_hash_kind(url, domain)
-        text = content or ""
+        body = row_body(content, packed)
+        text = body.text or ""
 
         stored_hash = (stored or "").strip()
         if not stored_hash:
@@ -189,7 +186,9 @@ def audit_fixity(session: Session, limit: int | None = None) -> dict:
             continue
 
         computed = HASH_KINDS[kind](url or "", text)
-        if computed == stored_hash:
+        # The shared rule (row 1313) decides whether the hash is good; the expected writer only says where it is counted.
+        found = matching_kind(stored_hash, text, url) if body.whole else None
+        if found is not None and computed == stored_hash:
             ok += 1
             by_kind[kind] += 1
             continue
@@ -197,7 +196,7 @@ def audit_fixity(session: Session, limit: int | None = None) -> dict:
         # mismatch. A match there is a MISCLASSIFIED writer (a scraped page on a
         # Wikipedia domain, say), which is named and counted -- a preimage under a
         # second formula is not something altered content can produce.
-        other = next((k for k, fn in HASH_KINDS.items() if k != kind and fn(url or "", text) == stored_hash), None)
+        other = found
         if other is not None:
             ok += 1
             matched_other_kind += 1
@@ -214,7 +213,11 @@ def audit_fixity(session: Session, limit: int | None = None) -> dict:
                 "stored_hash": stored_hash,
                 "computed_hash": computed,
                 "hash_kind": kind,
-                "reason": "stored content matches its capture-time hash under no known ingest formula",
+                "reason": "stored content matches its capture-time hash under no known ingest formula" if body.whole
+                else "the compressed copy of the text cannot be read" if not body.readable
+                else "the row holds two different texts, in content and in compressed_content",
+                # Row 1313: a row already given a neutral key; the value it arrived with was never checked.
+                **({"neutral_key": True, "claimed_hash_unchecked": claimed_value(multihash)} if is_unmatched(stored_hash) else {}),
             }
         )
 
