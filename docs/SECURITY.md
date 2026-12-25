@@ -1405,7 +1405,7 @@ imply a protection we cannot deliver.
   line printed says which. In memory is not "never on disk": a computer that uses swap can write parts of its memory there.
   **Several copies of the app on one data folder (row 1493):** each keeps a small record there (process number and start
   time), and an emergency wipe ends the others at once before it destroys a key, since a copy still running would write
-  the database's first page back. Only a process that matches its record and was started as this app is ended. One that
+  the database's first page back. Only a process that matches its record and was started as this app is ended, with what it started (an AI engine, for example). One that
   cannot be ended or told (another user's, another computer's or container's) is named in the result, which is then never
   a clean one. **A wipe that was cut** (a power cut, a hard kill) leaves one small file that says so; the next start opens
   nothing and asks whether to finish it (row 1358). Cut while an unencrypted library, already deleted, was being

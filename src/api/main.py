@@ -4275,7 +4275,7 @@ def export_articles(  # plain def -> threadpool (S2.5): export uses limit=None, 
             and not _cf_ids.segments_closed_with_files()
             and not _cf_ids.read_missed_segments(ids_seg_before)
         ):
-            export_exact_total = len(shown)
+            export_exact_total = len(set(article_ids))
     else:
         # limit=None -> export every matching row, faithful to the filter. The SAME call
         # /api/articles makes, with the same arguments, so the two cannot disagree.
@@ -5849,7 +5849,7 @@ def _panic_cli(*, force: bool, one_of_both: bool = False) -> None:
         left += not_there
     for line in left:
         print("THE ERASE IS NOT COMPLETE: " + line)
-    doubt = holder == "held" or any(report.get(k) for k in (
+    doubt = holder == "held" or bool(servers_line) or any(report.get(k) for k in (
         "partially_overwritten", "not_overwritten", "unlisted_folders", "mounts_left", "folder_back"))
     if report.get("scope") == "data-folder" and not nothing and not kept_db and stores_in(target) != []:
         doubt = True

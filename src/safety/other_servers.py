@@ -37,7 +37,7 @@ from src.safety.process_owner import machine_tag, owner_record, record_state
 
 _LOG = logging.getLogger(__name__)
 
-#: One small file per running server, named by its process number.
+#: One small file per running server: its process number, and a mark of its own, since two containers on one folder often give the app the same number.
 FOLDER = ".oo_servers"
 _MAX_BYTES = 4096
 #: How long the wipe waits, in all, for the ended ones to be gone. A killed process closes its files within milliseconds; the erase asks again whether anything holds the store.
@@ -105,6 +105,11 @@ def _read(p: Path, limit: int) -> Any:
         return None
 
 
+def _number(p: Path) -> str:
+    """The process number a record's file name starts with."""
+    return p.stem.partition("-")[0]
+
+
 def _write(p: Path, record: dict[str, Any]) -> None:
     """A new file of that name, never through what is there: a link's target, or a file with a second name, may be anything of the person's."""
     p.unlink(missing_ok=True)
@@ -113,11 +118,16 @@ def _write(p: Path, record: dict[str, Any]) -> None:
         f.write(json.dumps(record).encode())
 
 
+def _own_name(record: dict[str, Any]) -> str:
+    said = json.dumps({k: v for k, v in record.items() if k != "started" or "ticks" not in record}, sort_keys=True)  # "started" moves with the wall clock
+    return f"{record['pid']}-{hashlib.sha256(said.encode('utf-8', 'surrogatepass')).hexdigest()[:12]}.json"
+
+
 def _names_nobody(record: Any, p: Path) -> bool:
     """A record that says nothing (a power cut while it was written), whose number no process here has."""
     import psutil
 
-    return not (isinstance(record, dict) and "pid" in record) and not (p.stem.isdigit() and len(p.stem) < 10 and psutil.pid_exists(int(p.stem)))
+    return not (isinstance(record, dict) and "pid" in record) and not ((pid := _number(p)).isdigit() and len(pid) < 10 and psutil.pid_exists(int(pid)))
 
 
 def register() -> None:
@@ -132,7 +142,7 @@ def register() -> None:
             if record_state(record, machine=machine) == "dead" or _names_nobody(record, p):
                 p.unlink(missing_ok=True)
         if mine := owner_record():  # {} where this process cannot be read: a record without it would stay "cannot be told" for ever
-            _write(folder / f"{os.getpid()}.json", mine | {"folder": _identity(folder.parent), "place": _place(folder.parent)})
+            _write(folder / _own_name(mine), mine | {"folder": _identity(folder.parent), "place": _place(folder.parent)})
     except Exception as exc:  # noqa: BLE001 - never blocks a start
         _LOG.warning("this server could not be recorded in the data folder (%s): an emergency wipe from another copy of the app would not find it", type(exc).__name__)
 
@@ -141,8 +151,9 @@ def unregister() -> None:
     """The other end. Never raises."""
     try:
         folder = _folder()
-        if folder is not None:
-            (folder / f"{os.getpid()}.json").unlink(missing_ok=True)
+        for p, record in _records(folder) if folder is not None else []:
+            if _is_this_process(record):  # never by its number alone: another container's server may have the same
+                p.unlink(missing_ok=True)
     except Exception:  # noqa: BLE001 - a record left behind is read as dead  # nosec B110
         pass
 
@@ -165,7 +176,7 @@ def _named(record: Any, p: Path) -> str:
     import platform
 
     got = record if isinstance(record, dict) else {}
-    pid = got.get("pid") if isinstance(got.get("pid"), int) else p.stem
+    pid = got.get("pid") if isinstance(got.get("pid"), int) else _number(p)
     host = got.get("host")
     text = f"{pid} ({host})" if isinstance(host, str) and host != platform.node() else str(pid)
     return "".join(c for c in text if c.isprintable())[:80]

@@ -94,6 +94,7 @@ def test_every_file_holds_what_the_list_shows(corpus, kind):
             assert all(r["provenance"] == kind for r in shown["results"])
             got = client.get("/api/articles/export", params={**view, "provenance": kind, "format": "csv"})
             assert got.status_code == 200 and _csv_ids(got.text) == want, (kind, view)
+            assert got.headers["X-OO-Matches-Total"] == str(len(want)), "the total is of what the file holds, not of the set before the choice"
             got = client.get("/api/articles/export", params={**view, "provenance": kind, "format": "json"})
             assert got.status_code == 200 and got.text.count(f"harbour {marker}\"") >= len(want), (kind, view)
             body = {**scope, "filters": {"provenance": kind}}

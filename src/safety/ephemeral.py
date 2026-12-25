@@ -301,10 +301,16 @@ def _watch(root: Path) -> None:
     if not root.is_dir():
         return
     from src.api import control_lane
+    from src.ingest import end_what_the_switch_stops, engage_kill_switch
     from src.safety import panic_wipe
+    from src.safety.children import end_every_child, start_no_more
     from src.safety.shutdown import request_shutdown
 
     _LOG.warning("the temporary session's launcher is gone: erasing the session and closing")
+    engage_kill_switch()  # in the order of the wipe the page asks for (src/api/safety.py): nothing is fetched, and nothing started, while the session is erased
+    start_no_more()
+    control_lane.start(end_what_the_switch_stops)
+    control_lane.start(end_every_child)
     try:
         control_lane.erase_first(lambda: (panic_wipe(confirm=True), erase(root)))
     finally:

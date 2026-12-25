@@ -1715,13 +1715,17 @@
       tm = setTimeout(close, 1600);
     }
     // A press to go offline that the app has not answered yet (row 1491): the plane keeps the last CONFIRMED state and a dashed ring says it is being asked.
-    let _netAsking = 0;
+    let _netAsking = 0, _netTitle = "";
     function _paintNetAsking(by) {
       _netAsking = Math.max(0, _netAsking + by);
       const btn = $("net-toggle"); if (!btn) return;
       btn.classList.toggle("asking", _netAsking > 0);
       btn.setAttribute("aria-busy", _netAsking > 0 ? "true" : "false");
-      if (_netAsking > 0) btn.title = ((window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s))("Going offline — cutting new network requests…");
+      if (_netAsking > 0) {
+        const said = ((window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s))("Going offline — cutting new network requests…");
+        if (btn.title !== said) _netTitle = btn.title;
+        btn.title = said;
+      } else if (_netTitle) { btn.title = _netTitle; _netTitle = ""; }   // no answer came: what it said before stands
     }
     function _paintNetwork(online) {
       // From here on the button's state is a REAL, confirmed answer -- see

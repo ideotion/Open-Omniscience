@@ -18,7 +18,7 @@ from pathlib import Path
 
 import pytest
 
-from src.safety import other_servers, panic
+from src.safety import other_servers, panic, wipe_marker
 from src.safety.data_scope import APP_DIRS
 from src.safety.process_owner import machine_tag, owner_record
 from tests.test_a_wipe_is_never_cut_row1358 import _ROOT, _Server
@@ -95,7 +95,7 @@ def test_a_wipe_from_one_server_ends_the_other_and_nothing_comes_back(tmp_path):
     try:
         second = _App(tmp_path, 0)
         folder = tmp_path / "data"
-        assert sorted(p.stem for p in (folder / other_servers.FOLDER).iterdir()) == sorted([str(first.process.pid), str(second.process.pid)])
+        assert sorted(map(other_servers._number, (folder / other_servers.FOLDER).iterdir())) == sorted([str(first.process.pid), str(second.process.pid)])
         assert second.ask("GET", "/api/articles")[0] == 200
         status, body = first.ask("POST", "/api/safety/panic/confirmed")
         report = json.loads(body)
@@ -116,7 +116,7 @@ def test_a_server_takes_its_record_away_when_it_stops(tmp_path):
     server = _App(tmp_path, 0)
     folder = tmp_path / "data" / other_servers.FOLDER
     try:
-        assert [p.stem for p in folder.iterdir()] == [str(server.process.pid)]
+        assert [other_servers._number(p) for p in folder.iterdir()] == [str(server.process.pid)]
         server.process.terminate()
         server.process.wait(60)
         assert list(folder.iterdir()) == []
@@ -204,12 +204,13 @@ def test_a_start_never_writes_its_record_through_what_has_the_name(tmp_path, mon
     folder = tmp_path / "data" / other_servers.FOLDER
     folder.mkdir(parents=True)
     try:
-        os.link(mine, folder / f"{os.getpid()}.json") if second_name else (folder / f"{os.getpid()}.json").symlink_to(mine)
+        name = folder / other_servers._own_name(owner_record())
+        os.link(mine, name) if second_name else name.symlink_to(mine)
     except OSError:
         pytest.skip("no links here")
     other_servers.register()
     assert mine.read_text(encoding="utf-8") == "a file of the person's"
-    record = json.loads((folder / f"{os.getpid()}.json").read_text(encoding="utf-8"))
+    record = json.loads(name.read_text(encoding="utf-8"))
     assert record["pid"] == os.getpid() and record["folder"] == other_servers._identity(tmp_path / "data")
 
 
@@ -220,7 +221,7 @@ def test_an_empty_record_of_nobody_goes_at_the_next_start(tmp_path, monkeypatch)
     (folder / "999999999.json").write_bytes(b"")
     (folder / "1.json").write_bytes(b"")  # a process has that number: it may be about to write
     other_servers.register()
-    assert sorted(p.stem for p in folder.iterdir()) == sorted(["1", str(os.getpid())])
+    assert sorted(map(other_servers._number, folder.iterdir())) == sorted(["1", str(os.getpid())])
 
 
 def test_a_record_never_gets_another_program_ended(tmp_path, program):
@@ -287,10 +288,23 @@ def test_a_start_drops_the_records_of_the_dead_and_keeps_those_it_cannot_judge(t
     _put(tmp_path, gone, "4000000")
     _put(tmp_path, {"pid": 5, "started": 1.0, "host": "elsewhere", "machine": machine_tag()}, "5")
     other_servers.register()
-    assert sorted(p.stem for p in (tmp_path / other_servers.FOLDER).iterdir()) == sorted(["5", str(os.getpid())])
+    assert sorted(map(other_servers._number, (tmp_path / other_servers.FOLDER).iterdir())) == sorted(["5", str(os.getpid())])
     other_servers.unregister()
     assert [p.stem for p in (tmp_path / other_servers.FOLDER).iterdir()] == ["5"]
     assert other_servers.FOLDER in APP_DIRS  # so a wipe or an uninstall of a shared folder takes it too
+
+
+def test_a_server_in_another_container_with_the_same_number_keeps_its_record(tmp_path, monkeypatch):
+    monkeypatch.setenv("OO_DATA_DIR", str(tmp_path))
+    theirs = owner_record() | {"host": "another-container"}
+    _put(tmp_path, theirs, other_servers._own_name(theirs).removesuffix(".json"))
+    _put(tmp_path, theirs, str(os.getpid()))
+    other_servers.register()
+    assert len(list((tmp_path / other_servers.FOLDER).iterdir())) == 3
+    named = f"{os.getpid()} (another-container)"
+    assert other_servers.end_others(tmp_path) == {"ended": 0, "left": [named, named]}
+    other_servers.unregister()
+    assert len(list((tmp_path / other_servers.FOLDER).iterdir())) == 2
 
 
 def test_a_record_is_never_written_through_a_link_nor_into_a_folder_that_is_not_there(tmp_path, monkeypatch):
@@ -338,6 +352,46 @@ def test_one_that_could_not_be_ended_is_said_everywhere_and_the_wipe_is_never_cl
     for p in (_ROOT / "src/static/locales").glob("*.json"):
         text = json.loads(p.read_text(encoding="utf-8"))[_SENTENCE]
         assert "{pid}" in text and (p.stem == "en" or text != _SENTENCE), p.name
+
+
+def _command_line(tmp_path: Path, *args: str, program: str = "src.api.main", **more: str) -> subprocess.CompletedProcess:
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("OO_", "DATABASE_URL"))}
+    env |= {"OO_DATA_DIR": str(tmp_path / "data"), "OO_AUDIT_DIR": str(tmp_path / "logs"), "OO_AUDIT_EARLIER_DIR": str(tmp_path / "logs"), "PYTHONPATH": str(_ROOT), **more}
+    return subprocess.run([sys.executable, "-m", program, *args], env=env, cwd=tmp_path, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
+
+
+@pytest.mark.parametrize("other", [False, True], ids=["alone", "one that cannot be ended"])
+def test_the_terminal_s_wipe_ends_with_3_when_a_copy_may_still_be_running(tmp_path, other):
+    import sqlite3
+
+    (tmp_path / "data").mkdir()
+    con = sqlite3.connect(tmp_path / "data" / "open_omniscience.db")
+    con.execute("create table t(x)")
+    con.commit()
+    con.close()
+    if other:
+        _put(tmp_path / "data", {"pid": 4242, "started": 1.0, "host": "the-other", "machine": None})
+    r = _command_line(tmp_path, "panic", "--yes")
+    assert (r.returncode, "another copy of the app may still be running" in r.stdout) == ((3, True) if other else (0, False)), r.stdout + r.stderr
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the launcher is a bash script")
+@pytest.mark.parametrize("wiped", ["folder gone", "still erasing", "never wiped"])
+def test_the_launcher_of_an_ended_copy_makes_nothing_again(tmp_path, wiped):
+    """The wipe ends the other copy hard, and its launcher used to note that end in the data folder: the folder was back after a wipe that had said "removed"."""
+    from tests.test_exit_evidence import _launcher_tree, _run_launcher
+
+    data = tmp_path / "data"
+    body = {"folder gone": 'rm -rf "$OO_DATA_DIR"', "still erasing": f'rm -rf "$OO_DATA_DIR"/diagnostics/*.jsonl; echo x > "$OO_DATA_DIR/{wipe_marker.MARKER_NAME}"', "never wiped": ":"}[wiped]
+    root, env = _launcher_tree(tmp_path, body + "\nsleep 0.5; kill -9 $$\n")
+    r = _run_launcher(root, env | {"OO_DATA_DIR": str(data)})
+    assert "SIGKILL" in r.stdout + r.stderr or "137" in r.stdout + r.stderr, r.stdout + r.stderr
+    time.sleep(1.0)  # what a launcher hands on to a child of its own
+    rows = sorted(p.name for p in data.rglob("*.jsonl"))
+    if wiped == "never wiped":
+        assert "launcher_exits.jsonl" in rows
+    else:
+        assert rows == [] and data.exists() == (wiped == "still erasing")
 
 
 def test_a_wipe_of_what_is_off_a_missing_drive_ends_nothing(tmp_path, monkeypatch):

@@ -446,8 +446,14 @@ oo_rec_locked() {
 }
 
 # append ROW to FILE and, when FILE then has more than MAX lines (MAX 0: never), keep its newest KEEP lines
+# An emergency wipe is erasing the data folder, or has: no row is written, and the folder is never made again (row 1493). The folder of the records is made when a
+# launch starts and by the app, never by a row.
+_oo_rec_erased() {
+    [ ! -d "${1%/*}" ] || [ -e "${1%/*}/../oo-wipe-unfinished.json" ]
+}
 _oo_rec_append_trim() {
     local f="$1" row="$2" max="$3" keep="$4"
+    ! _oo_rec_erased "$f" || return 0
     printf '%s\n' "$row" >> "$f" 2>/dev/null || return 1
     _oo_rec_trim "$f" "$max" "$keep"
     return 0
@@ -484,6 +490,7 @@ _oo_rec_defer() {
 # oo_rec_append FILE ROW MAX KEEP: 0 appended or handed on, 1 the append failed
 oo_rec_append() {
     local rc=0
+    ! _oo_rec_erased "$1" || return 0
     oo_rec_locked "$1" _oo_rec_append_trim "$1" "$2" "$3" "$4" || rc=$?
     case "$rc" in
         99) _oo_rec_defer "$1" "$2" "$3" "$4"; return 0 ;;
@@ -502,7 +509,7 @@ oo_rec_append_stdin() {
 }
 # The text of the helpers, for the filter: awk starts the appending shell itself, and a function exported through the environment does not reach it under
 # every awk and sh (measured: the one-true-awk lost every row, silently, with a close status of 0), so the shell is handed the definitions to eval.
-oo_rec_lib() { declare -f oo_pid_alive _oo_rec_claim _oo_rec_take _oo_rec_reap_dir _oo_rec_pidstate _oo_rec_nopid_seen _oo_rec_still_nopid _oo_rec_nopid_cleared oo_rec_locked _oo_rec_append_trim _oo_rec_trim _oo_rec_defer oo_rec_append oo_rec_append_stdin; }
+oo_rec_lib() { declare -f _oo_rec_erased oo_pid_alive _oo_rec_claim _oo_rec_take _oo_rec_reap_dir _oo_rec_pidstate _oo_rec_nopid_seen _oo_rec_still_nopid _oo_rec_nopid_cleared oo_rec_locked _oo_rec_append_trim _oo_rec_trim _oo_rec_defer oo_rec_append oo_rec_append_stdin; }
 # --- end of the evidence file helpers ------------------------------------------------------------------------------------------------------
 
 # How the server ended when this launcher did not stop it (2026-09-26, the daily-crash
@@ -515,6 +522,7 @@ oo_rec_lib() { declare -f oo_pid_alive _oo_rec_claim _oo_rec_take _oo_rec_reap_d
 EXIT_RECORD=""
 record_exit() {
     local status="$1" name="" sig_json="null" boot boot_json="null" dd f
+    [ "${OO_EPHEMERAL:-}" != "1" ] || return 1  # a temporary session: its data folder is not this one, and nothing of it is kept
     if [ "$status" -gt 128 ]; then
         name="$(kill -l "$((status - 128))" 2>/dev/null || true)"
         [ -n "$name" ] && sig_json="\"SIG${name#SIG}\""
@@ -526,7 +534,7 @@ record_exit() {
     esac
     dd="$(oo_data_dir)"
     f="$dd/diagnostics/launcher_exits.jsonl"
-    mkdir -p "$dd/diagnostics" 2>/dev/null || return 1
+    ! _oo_rec_erased "$f" || return 1
     # Bounded: the newest 20 exits are plenty to see a pattern, and a crash loop must
     # never grow this file without limit.
     oo_rec_append "$f" "$(printf '{"schema":"oo-launcher-exit-1","at":"%s","started_at":"%s","pid":%s,"boot_id":%s,"status":%s,"signal":%s}' \
@@ -541,6 +549,7 @@ record_exit() {
 # incomplete" instead of leaving the end unexplained. Never fails the stop: every error is swallowed. Bounded like the exit record.
 record_stop() {
     local name="$1" boot boot_json="null" dd f
+    [ "${OO_EPHEMERAL:-}" != "1" ] || return 0
     boot="$(cat /proc/sys/kernel/random/boot_id 2>/dev/null || true)"
     case "$boot" in
         ""|*[!0-9a-f-]*) ;;
@@ -548,7 +557,7 @@ record_stop() {
     esac
     dd="$(oo_data_dir)" || return 0
     f="$dd/diagnostics/launcher_stops.jsonl"
-    mkdir -p "$dd/diagnostics" 2>/dev/null || return 0
+    ! _oo_rec_erased "$f" || return 0
     oo_rec_append "$f" "$(printf '{"schema":"oo-launcher-stop-1","at":"%s","pid":%s,"boot_id":%s,"signal":"SIG%s"}' \
         "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$SERVER" "$boot_json" "$name")" 40 20 || true
     return 0

@@ -53,6 +53,7 @@ from typing import NamedTuple
 
 from src.monitoring.secret_scrub import log_failure
 from src.safety import wipe_marker
+from src.safety.data_volume import MARKER_NAME as VOLUME_MARKER
 from src.utils.interrupts import kept
 
 _LOG = logging.getLogger(__name__)
@@ -5394,8 +5395,8 @@ def _quick_crypto_erase(*, data_dir: Path | None, generation: int, missed: list[
     #    are destroyed only by step 6's full rewrite. A folder that cannot be listed is named as a
     #    failure. In a folder the app does not own, only the app's entries are reached.
     heads_elsewhere = 0
-    # The marker is read once more here: 5b overwrites every file's head, the marker's too, so later re-checks compare the folder's
-    # device, inode and file-system id only.
+    # The marker is read once more here; later re-checks compare the folder's device, inode and file-system id only. 5b leaves it alone: until step 6 forgets the drive's
+    # id, a wipe cut after the marker went would read at the next start as a drive that is not connected, and nothing would ask to finish it (row 1358).
     roots = [] if _off_drive(marker=True) else _erase_roots(base, app_only=app_only, unlisted=_unlisted, unreached=_unreached,
                                                              dfd=walk_fd)
     # R826: a corpus folder holding items that are not the app's is left out of both walks (its segments went in the sweep).
@@ -5403,7 +5404,7 @@ def _quick_crypto_erase(*, data_dir: Path | None, generation: int, missed: list[
     # Security reads (row 402): a segment the sweep refused to write (a link, a second name) keeps the folder out of the walks too,
     # or 5b and step 6 would write through it by path.
     corpus_kept = corpus_sweep.get("foreign", 0) > 0 or corpus_sweep.get("left", 0) > 0
-    for p, at in _files_under(roots, base, _unlisted, skip={paths["keys_dir"], base / wipe_marker.MARKER_NAME, *([corpus_dir] if corpus_kept else []), *_shaped_skip(base, walk_fd)},
+    for p, at in _files_under(roots, base, _unlisted, skip={paths["keys_dir"], base / wipe_marker.MARKER_NAME, base / VOLUME_MARKER, *([corpus_dir] if corpus_kept else []), *_shaped_skip(base, walk_fd)},
                               unreached=_unreached, base_fd=walk_fd):
         if _kind(p, _unreached, at) != "file":
             continue

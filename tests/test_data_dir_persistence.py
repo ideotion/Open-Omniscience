@@ -32,6 +32,12 @@ def test_tmpfs_data_dir_is_at_risk_with_a_note(monkeypatch, tmp_path):
     assert "stop using" not in p["note"].lower()  # never blames the user's VM choice
 
 
+def test_a_temporary_session_is_not_told_to_keep_its_data(monkeypatch, tmp_path):
+    monkeypatch.setenv("OO_EPHEMERAL_ROOT", str(tmp_path))
+    p = _persist(monkeypatch, fstype="tmpfs", disposable=None, override=False, tmp_path=tmp_path)
+    assert p["at_risk"] is True and p["note"] is None
+
+
 def test_qubes_disposable_is_at_risk(monkeypatch, tmp_path):
     p = _persist(monkeypatch, fstype="ext4", disposable=True, override=False, tmp_path=tmp_path)
     assert p["at_risk"] is True

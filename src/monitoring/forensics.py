@@ -1786,7 +1786,7 @@ def data_dir_persistence() -> dict[str, Any]:
         reason = "could not prove whether this location survives a restart (unknown)."
 
     note = None
-    if at_risk is True:
+    if at_risk is True and not os.environ.get("OO_EPHEMERAL_ROOT"):  # a temporary session is meant to go (src/safety/ephemeral.py)
         note = (
             f"Your corpus is being written to {dd}: {reason[:1].upper() + reason[1:]} To keep it across restarts, "
             "set OO_DATA_DIR to a persistent path (a bind-mounted folder or an external drive) "

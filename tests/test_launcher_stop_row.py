@@ -77,6 +77,24 @@ def test_a_forwarded_stop_leaves_its_row_before_the_server_is_told(tmp_path, nam
 
 
 @posix_only
+def test_a_temporary_session_leaves_no_row_in_the_data_folder(tmp_path):
+    root, env = _launcher_tree(tmp_path, SERVER_WAITS)
+    (root / "data" / "diagnostics").mkdir(parents=True)
+    env.update(OO_EPHEMERAL="1", OO_DATA_DIR=str(root / "data"), OO_TEST_STOPFILE="/dev/null", OO_TEST_ORDER=str(tmp_path / "order"), OO_TEST_READY=str(tmp_path / "ready"))
+    proc = subprocess.Popen(["bash", str(root / "scripts" / "launch.sh")], cwd=str(root), env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL, start_new_session=True)
+    try:
+        assert _wait(tmp_path / "ready")
+        time.sleep(0.5)
+        os.kill(proc.pid, signal.SIGHUP)
+        proc.wait(timeout=30)
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+    assert (tmp_path / "order").exists() and list((root / "data" / "diagnostics").iterdir()) == []
+
+
+@posix_only
 def test_ctrl_c_leaves_its_row_and_the_server_is_not_sent_a_signal_by_the_launcher(tmp_path):
     root, proc, pid = _launch(tmp_path)
     try:

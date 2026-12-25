@@ -211,6 +211,24 @@ print("goes on")
 """
 
 
+def test_a_session_whose_launcher_is_gone_is_offline_before_it_is_erased(places, monkeypatch):
+    import src.ingest as ingest
+    import src.safety as safety
+    from src.api import control_lane
+    from src.safety import children, shutdown
+
+    root = _session(places[0], "a", {"pid": 4_000_000, "started": 1.0})
+    seen: list[object] = []
+    monkeypatch.setattr(ephemeral, "_launcher_gone", lambda _root: True)
+    monkeypatch.setattr(safety, "panic_wipe", lambda *, confirm: seen.append((ingest.kill_switch_active(), children._NO_MORE.is_set())))
+    monkeypatch.setattr(ephemeral, "erase", lambda _root: seen.append("erased"))
+    monkeypatch.setattr(shutdown, "request_shutdown", lambda **_k: seen.append("closed"))
+    monkeypatch.setattr(control_lane, "erase_first", lambda fn: fn())
+    ingest.clear_kill_switch()
+    ephemeral._watch(root)
+    assert seen == [(True, True), "erased", "closed"]
+
+
 def _server_of(root: Path, **more: str) -> subprocess.CompletedProcess:
     return subprocess.run([sys.executable, "-c", _SERVER], env=ephemeral._environment(root) | {"PYTHONPATH": str(_ROOT)} | more, cwd=_ROOT, capture_output=True, text=True, timeout=60)
 
@@ -260,7 +278,7 @@ class _Launcher:
                 time.sleep(0.2)
         (self.root,) = [p for p in self.places.iterdir() if p.name.startswith(ephemeral.PREFIX)]
         (record,) = list((self.root / "data" / other_servers.FOLDER).iterdir())
-        self.server = int(record.stem)
+        self.server = int(other_servers._number(record))
         assert (self.root / "logs" / "api.log").exists() and not (tmp_path / "library").exists() and not (tmp_path / "logs").exists()
 
     def said(self) -> str:

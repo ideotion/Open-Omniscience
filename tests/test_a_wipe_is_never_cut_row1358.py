@@ -244,6 +244,31 @@ def test_a_wipe_cut_in_the_middle_leaves_the_file(tmp_path, monkeypatch, shared)
     assert wipe_marker.on_disk(base)
 
 
+_CUT_ON_A_DRIVE = """
+import os, sys
+from pathlib import Path
+from src.safety import data_volume, wipe_marker
+base = Path(os.environ["OO_DATA_DIR"])
+(base / "wiki_dumps").mkdir(parents=True)
+(base / "wiki_dumps" / "big.bz2").write_bytes(b"w" * 100_000)
+os.environ["OO_DATA_VOLUME_ID"] = data_volume.write_marker(base)
+def cut(*_a):
+    print(data_volume.probe()["state"], wipe_marker.on_disk(base), flush=True)
+    os._exit(9)
+data_volume.recorded_elsewhere = cut  # asked just before the drive's id is forgotten
+from src.safety import panic_wipe
+panic_wipe(confirm=True)
+"""
+
+
+def test_a_wipe_cut_on_a_marked_drive_still_finds_the_drive(tmp_path):
+    """Its marker used to be overwritten before the app forgot the drive: cut between the two, the next start waited for a drive that was there, and asked nothing."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("OO_", "DATABASE_URL"))}
+    env |= {"OO_DATA_DIR": str(tmp_path / "data"), "OO_AUDIT_DIR": str(tmp_path / "logs"), "OO_AUDIT_EARLIER_DIR": str(tmp_path / "logs"), "PYTHONPATH": str(_ROOT)}
+    r = subprocess.run([sys.executable, "-c", _CUT_ON_A_DRIVE], env=env, cwd=tmp_path, capture_output=True, text=True, timeout=120)
+    assert r.returncode == 9 and r.stdout.split() == ["ok", "True"], r.stdout + r.stderr
+
+
 def test_a_wipe_of_what_is_off_a_missing_drive_writes_nothing(tmp_path, monkeypatch):
     wrote: list[Path] = []
     monkeypatch.setattr(wipe_marker, "write", wrote.append)

@@ -288,7 +288,7 @@ function makeNetSandbox({apiImpl, ensureOnlineImpl} = {}) {
     function maybeShowNetCoach() {}
     function _flashNet() {}
     function _airplanePopup() {}
-    let _netAsking = 0;
+    let _netAsking = 0, _netTitle = "";
     ${extract("_paintNetAsking")}
     function toast() {}
     let api = (...args) => this._apiImpl(...args);
@@ -398,6 +398,11 @@ async function runToggleTests() {
     done = sandbox.toggleNetwork();
     answer.no(new Error("no answer")); await done;
     assert(!btn.classList.contains("asking") && !btn.classList.contains("off") && sandbox.getNetOnline() === true, "a press with no answer leaves the state the app confirms");
+    const quiet = makeNetSandbox({apiImpl: (_path, opts) => (opts && opts.method ? Promise.reject(new Error("no answer")) : Promise.reject(new Error("nor here")))});
+    quiet._paintNetwork(true);
+    const before = quiet.netToggleEl.title;
+    await quiet.toggleNetwork();
+    assert(before && quiet.netToggleEl.title === before, "with no answer at all the button goes back to what it said, never on saying that it goes offline");
   });
 
   await test("row 1495: while the answer waits for the collector, the button shows OFF as soon as the app says it is offline", async () => {
