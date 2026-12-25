@@ -49,7 +49,7 @@ import threading
 import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 from src.monitoring.secret_scrub import log_failure
 from src.utils.interrupts import kept
@@ -2006,6 +2006,36 @@ def _real(db: Path) -> Path:
         return db.resolve() if db.is_symlink() else db
     except OSError:
         return db
+
+
+#: The longest the erase waits to learn where a link of the anchor book leads (it may lead to a network drive that does not answer).
+_BOOK_ANSWER_S = 2.0
+
+
+def _link_text(link: Path) -> str | None:
+    """Where ``link`` says it leads, as a full path, read from the link alone: nothing beyond it is looked at. None when it cannot be read."""
+    try:
+        return os.path.join(os.path.dirname(os.path.abspath(link)), os.readlink(link))
+    except OSError:
+        return None
+
+
+def _in_time(ask: Any) -> Any:
+    """``ask()``'s answer, or None when it did not come within :data:`_BOOK_ANSWER_S` or failed. Asked on a thread of its own that is
+    left behind when a drive does not answer, so the erase goes on without it."""
+    got: list[Any] = []
+
+    def _ask() -> None:
+        with contextlib.suppress(OSError, ValueError, RuntimeError):
+            got.append(ask())
+
+    asker = threading.Thread(target=_ask, name="erase-anchor-book", daemon=True)
+    try:
+        asker.start()
+    except RuntimeError:  # no thread to be had: not looked at
+        return None
+    asker.join(_BOOK_ANSWER_S)
+    return got[0] if got else None
 
 
 def _key_files_lock() -> contextlib.AbstractContextManager:
@@ -5123,13 +5153,6 @@ def _quick_crypto_erase(*, data_dir: Path | None, generation: int, missed: list[
     dbs = [_real(db) for db in (main_db, paths["custody_db"], *paths.get("lane_dbs", ())) if db is not None]
     if drive_absent:
         dbs = [db for db in dbs if not _under(db, base)]  # R809: a store reached through a link into the absent drive is not touched
-    # Row 1497: an encryption leaves a plaintext copy beside the anchor book too, at the book's real place when it is reached through a
-    # link. Read now: step 4 removes the link. Only the copies are looked for there; the book itself is step 4's.
-    copied_dbs = list(dbs)
-    if paths["anchors_db"] is not None:
-        book = _real(paths["anchors_db"])
-        if not (drive_absent and _under(book, base)):
-            copied_dbs.append(book)
     head_ok: dict[Path, bool] = {}
     # Row 602 (R895): the encrypted verdict was taken on the pinned file (main_pin); its page 1 is written through a descriptor that
     # is that very file, by its own fstat, and first of all, as pass 1 would. Another file at the name since the verdict (a rename
@@ -5383,7 +5406,21 @@ def _quick_crypto_erase(*, data_dir: Path | None, generation: int, missed: list[
     #    L1, 2026-07-17 -- it used to be always-plaintext regardless of the corpus).
     #    A full overwrite destroys it either way (it is small, so this is cheap
     #    even though a head-only pass would already crypto-erase it if encrypted).
-    anchors_db = paths["anchors_db"] if paths["anchors_db"] is not None and not (_under(paths["anchors_db"], base) and _off_drive()) else None
+    # Its folder is asked about, never the name itself: that may be a link to a drive that does not answer.
+    anchors_db = paths["anchors_db"] if paths["anchors_db"] is not None and not (
+        _under(paths["anchors_db"].parent, base) and _off_drive()) else None
+    book_link: str | None = None
+    if anchors_db is not None and _kind(anchors_db) == "link":
+        # The link goes, and nothing behind it is written: said as a file not overwritten, so the result is never a clean one.
+        book_link = _link_text(anchors_db)
+        overwrite_failures.append(str(anchors_db))
+        failed_writes.append(str(anchors_db))
+        seen += 1
+        with contextlib.suppress(OSError):  # one that stays is seen by step 6
+            os.unlink(anchors_db)
+            wiped += 1
+        anchors_db = None
+    book_plain = anchors_db  # the book in its own place, or None (a link, or a drive that changed)
     anchors_seen, _anchors_overwritten, anchors_wiped = _track(anchors_db, keyed=False) if anchors_db is not None else (False, False, False)
     seen += anchors_seen
     wiped += anchors_wiped
@@ -5460,6 +5497,20 @@ def _quick_crypto_erase(*, data_dir: Path | None, generation: int, missed: list[
     copies_left["_left"].update(f["ident"] for f in corpus_sweep.get("files", []))
     copy_dirs: list[int] = []
     copies_off = _off_drive()
+    # Row 1497: an encryption leaves a plaintext copy beside the anchor book too, at the book's real place when it is reached through a
+    # link. Only the copies are looked for there; the book itself is step 4's. Asked here, once the keys and the passphrase are gone,
+    # and never waited for beyond :data:`_BOOK_ANSWER_S`: a drive that does not answer must not hold the erase.
+    copied_dbs = list(dbs)
+    if book_link is not None:
+        book = _in_time(lambda: os.path.realpath(book_link))
+        if book is not None:
+            copied_dbs.append(Path(book))
+        else:  # not looked in: said, never skipped in silence
+            _unlisted(OSError(errno.ETIMEDOUT, "no answer", os.path.dirname(book_link)))
+    elif book_plain is not None:
+        copied_dbs.append(book_plain)
+    if drive_absent:
+        copied_dbs = [db for db in copied_dbs if not _under(db, base)]
     for folder in dict.fromkeys([*([] if copies_off else [base]), *(db.parent for db in copied_dbs if not (copies_off and _under(db, base)))]):
         cdfd = _copy_folder(folder, _unlisted)
         if cdfd is not None:

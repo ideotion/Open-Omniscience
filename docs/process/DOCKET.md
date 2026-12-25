@@ -1692,3 +1692,4 @@ Rows already in this docket: the newest owner/status Plan's working log and GitH
 | 1505 | A database whose name is a link is encrypted where its file is (coordinator-class) | F1 | built with row 1497, for 0.7.1; the full text follows once v0.7.0 is published |
 | 1384 | The update check compares commits when the version numbers are equal, and says so when it cannot tell (coordinator-class for its one extra request, ruled 12-24) | F1 | built, for 0.7.1; the full text follows once v0.7.0 is published |
 | 1385 | The recorded data folder is read by one reader at every start: the test that holds it | F1 | built (test only), for 0.7.1 |
+| 1603 | An erase asks where the anchor book's link leads only after the keys are gone, and for two seconds at most (coordinator-class) | F1 | built with row 1497, for 0.7.1 |
