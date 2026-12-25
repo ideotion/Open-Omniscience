@@ -5997,22 +5997,21 @@ def _plan_article_identity(con, batch_id, results) -> None:
                 twins.append((old, new))
                 continue
             # One good hash is one text up to its spacing, but for a hazard event and a text that begins with its address: the event keeps it.
-            begins = local[3] == "good" and [ah.reads_as_hazard(b) for b in (body, local[1])]
-            if begins and any(begins) and ah.normalised_hash(local[1].text) != ah.normalised_hash(body.text):
-                if begins[0]:
-                    con.execute("INSERT INTO temp.article_bad (old) VALUES (?)", (old,))
-                    continue
-                gives_up = True
-            else:
-                gives_up = local[3] == "bad"
-            if gives_up:
+            begins = [local[3] == "good" and ah.reads_as_hazard(b) for b in (body, local[1])]
+            if any(begins):
+                spaced = ah.normalised_hash(body.text)
+                if spaced is not None and spaced == ah.normalised_hash(local[1].text):
+                    begins = [False, False]
+            if begins[0]:
+                con.execute("INSERT INTO temp.article_bad (old) VALUES (?)", (old,))
+                continue
+            if local[3] == "bad" or begins[1]:
                 claim = ah.claimed_text(claimed)
-                key = _free_neutral_key(con, local[1].identity, claim)
-                if key is not None:
-                    # Only the key and the kept claim change, never the text.
-                    con.execute("UPDATE main.articles SET hash = ?, content_multihash = ? WHERE id = ?", (key, claim, new))
-                    con.execute("INSERT INTO temp.article_rekeyed (was, article_id, key) VALUES (?, ?, ?)", (claimed, new, key))
-                    continue
+                key = _free_neutral_key(con, local[1].identity, claim) or ah.spare_key()
+                # Only the key and the kept claim change, never the text.
+                con.execute("UPDATE main.articles SET hash = ?, content_multihash = ? WHERE id = ?", (key, claim, new))
+                con.execute("INSERT INTO temp.article_rekeyed (was, article_id, key) VALUES (?, ?, ?)", (claimed, new, key))
+                continue
             tally["conflict"] += 1
             if local[3] == "good":
                 twins.append((old, new))
@@ -7382,7 +7381,7 @@ def _plan_derived_carry(con, batch_id, results) -> None:
                     kw_ok = False
                 else:
                     www_ok = False
-            if kw_ok and _language_resolution_moves(lang, detected, text):
+            if kw_ok and text is not None and _language_resolution_moves(lang, detected, text):
                 # index_article resolves the language before it files a single mention
                 # (store._resolve_known_language): a tag its own script refutes is cleared
                 # (R699) and an untagged article is detected. Either changes which keyword

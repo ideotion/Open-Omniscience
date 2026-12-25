@@ -22,7 +22,7 @@ from src.monitoring.secret_scrub import log_failure
 
 _LOG = logging.getLogger(__name__)
 
-_NOTE = ("the recorded hash was not a hash of the stored text under any formula this app has used; the text was not changed, "
+_NOTE = ("the recorded hash was not a hash of the stored text under any formula this app has used, or is also that of a hazard event; the text was not changed, "
          "the recorded value is kept as unchecked and the row has a neutral key")
 
 

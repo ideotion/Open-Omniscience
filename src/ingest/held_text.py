@@ -50,8 +50,9 @@ def held_article_id(session: Session, content_hash: str) -> int | None:
     return held[0] if held is not None and held[2] != "bad" else None
 
 
-def _to_free(held: tuple[int, ah.Body, str], hazard: bool) -> bool:
-    return held[2] == "bad" or (hazard and held[2] == "good" and ah.reads_as_hazard(held[1]))
+def _to_free(held: tuple[int, ah.Body, str], content_hash: str, hazard: bool) -> bool:
+    return held[2] == "bad" or (hazard and held[2] == "good" and ah.reads_as_hazard(held[1])
+                                     and ah.text_hash(held[1].text) == content_hash)  # never an event's own row
 
 
 def release_hash(session: Session, content_hash: str, *, hazard: bool = False) -> bool:
@@ -60,22 +61,20 @@ def release_hash(session: Session, content_hash: str, *, hazard: bool = False) -
     hazard event's, so a row whose text only begins with an event's address gives the hash up too (:func:`ah.reads_as_hazard`)."""
     with session.no_autoflush:
         held = _held(session, content_hash)
-        if held is None or not _to_free(held, hazard):
+        if held is None or not _to_free(held, content_hash, hazard):
             return False
         # Read again with the write window held: another writer may have given the row its true text since.
         had_window = holds_write_window(session)
         hold_write_window(session)
         held = _held(session, content_hash)
-        if held is None or not _to_free(held, hazard):
+        if held is None or not _to_free(held, content_hash, hazard):
             if not had_window:  # nothing was written: the caller may go on without a commit, and must not keep others waiting
                 release_if_held(session)
             return False
         article_id, body, _ = held
         claim = ah.claimed_text(content_hash)
         taken = {h for (h,) in session.execute(select(Article.hash).where(Article.hash.in_(ah.neutral_keys(body.identity, claim))))}
-        key = next((k for k in ah.neutral_keys(body.identity, claim) if k not in taken), None)
-        if key is None:
-            return False  # every key made for this row is held by another one: only a crafted store gets here, and it is left alone
+        key = next((k for k in ah.neutral_keys(body.identity, claim) if k not in taken), None) or ah.spare_key()
         session.execute(
             update(Article).where(Article.id == article_id)
             .values(hash=key, content_multihash=claim, updated_at=Article.updated_at)

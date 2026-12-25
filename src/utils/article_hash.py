@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+import secrets
 from collections.abc import Callable
 from typing import Any, NamedTuple
 from urllib.parse import quote
@@ -43,7 +44,7 @@ CLAIMED_MAX = 64
 #: Said beside a neutral key in files this app writes (the interface has its own translated sentence).
 UNMATCHED_NOTE = (
     "this value is not a hash of the article's text: the row's recorded hash did not match its own text under any formula "
-    "this app has used, or could not be checked against it, so it is kept under a neutral key"
+    "this app has used, could not be checked against it, or is also that of a hazard event, so it is kept under a neutral key"
 )
 MISMATCH_NOTE = "this value is not a hash of the article's text under any formula this app has used"
 TWO_TEXTS_NOTE = ("this value is not vouched for: the article holds two different texts, one that search and exports read and one that "
@@ -194,6 +195,12 @@ def neutral_key(content: Any) -> str:
     return neutral_keys(_bytes(content))[0]
 
 
+def spare_key() -> str:
+    """The key of a row that must give its hash up when every key made for it is held. Rows of a crafted backup can take those in
+    advance, never one drawn now. It recomputes from nothing, so it is only for a row that is already stored here."""
+    return UNMATCHED_PREFIX + secrets.token_hex(_KEY_HEX // 2)
+
+
 def is_unmatched(stored: Any) -> bool:
     """Whether ``stored`` has the form of a neutral key."""
     return isinstance(stored, str) and _KEY_FORM.match(stored) is not None
@@ -276,5 +283,5 @@ def listed_hash_note(article: Any) -> str | None:
 __all__ = [
     "Body", "CLAIMED_MAX", "CLAIMED_PREFIX", "COPY_NOTE", "HASH_KINDS", "MISMATCH_NOTE", "TWO_TEXTS_NOTE", "UNMATCHED_NOTE", "UNMATCHED_PREFIX", "UNREADABLE_NOTE",
     "article_hash_note", "claimed_text", "claimed_value", "hash_note", "hashes_of", "is_own_neutral_key", "is_stand_in", "is_unmatched",
-    "judge", "listed_hash_note", "matching_kind", "neutral_key", "neutral_keys", "normalised_hash", "reads_as_hazard", "row_body", "text_hash",
+    "judge", "listed_hash_note", "matching_kind", "neutral_key", "neutral_keys", "normalised_hash", "reads_as_hazard", "row_body", "spare_key", "text_hash",
 ]

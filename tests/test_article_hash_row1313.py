@@ -490,6 +490,69 @@ def test_a_new_event_takes_its_hash_back_and_another_writer_finds_its_own_text(t
     assert "release_hash(session, content_hash, hazard=True)" in (REPO / "src/hazards/ingest.py").read_text(encoding="utf-8")
 
 
+def test_an_event_whose_own_text_begins_so_keeps_its_hash(tmp_path):
+    from src.ingest.held_text import release_hash
+
+    path, text = tmp_path / "live.db", "hazard://quoted/by the title\nmagnitude 5"
+    own = hashlib.sha256(f"{EVENT}\n{text}".encode()).hexdigest()
+    _build_corpus(path, [{"domain": "s.example"}], [_art(0, text, own, url=EVENT)])
+    _orm(path, lambda s: pytest.fail("given up") if release_hash(s, own, hazard=True) else None)
+
+
+@pytest.mark.parametrize("by_fetch", [True, False])
+def test_a_store_that_holds_every_key_of_a_text_cannot_keep_the_hash(tmp_path, by_fetch):
+    """A crafted backup can take in advance the keys made from a text and a claim, never one drawn when it is needed."""
+    from src.ingest.held_text import release_hash
+
+    keys = ah.neutral_keys(QUOTED.encode(), f"claimed:{EVENT_HASH}")
+    local = [_art(0, QUOTED, EVENT_HASH), *(_art(n + 1, f"filler {n}", k) for n, k in enumerate(keys))]
+    working, staged = _stores(tmp_path, local, [_art(99, "quake", EVENT_HASH, url=EVENT)])
+    if by_fetch:
+        _orm(working, lambda s: None if release_hash(s, EVENT_HASH, hazard=True) else pytest.fail("kept"))
+    else:
+        counts, batch = merge_corpus(staged, working, _BATCH_META)
+        _ok(working, staged, batch)
+        assert counts["articles"]["new"] == 1 and _rows(working)["quake"][0] == EVENT_HASH
+    key = _rows(working)[QUOTED][0]
+    assert ah.is_unmatched(key) and key not in keys
+
+
+def test_two_texts_that_cannot_be_compared_are_not_one(tmp_path, monkeypatch):
+    working, staged = _stores(tmp_path, [_art(0, "quake", EVENT_HASH, url=EVENT)], [_art(1, QUOTED, EVENT_HASH)])
+    monkeypatch.setattr(ah, "_MAX_NORMALISED", 1)
+    counts, batch = merge_corpus(staged, working, _BATCH_META)
+    assert counts["articles"]["new"] == 1 and len(_rows(working)) == 2
+
+
+def test_the_page_says_not_checked_when_that_is_what_is_known(tmp_path):
+    from fastapi.testclient import TestClient
+
+    from src.api.main import app
+    from src.database.session import get_db
+    from src.utils.compression import database_compressor
+
+    text = "ab " * 200_000
+    path = tmp_path / "live.db"
+    _build_corpus(path, [{"domain": "s.example"}], [_art(0, FALSE, H), _art(1, "x", ah.text_hash(text)), _art(2, "honest text")])
+    _sql(path, ("UPDATE articles SET content = '', compressed_content = ? WHERE hash = ?",
+                (database_compressor.compress_text_for_storage(text), ah.text_hash(text))))
+    engine = app_sqlite_engine(path, future=True, connect_args={"check_same_thread": False})
+
+    def _db():
+        with sessionmaker(bind=engine, future=True)() as s:
+            yield s
+
+    app.dependency_overrides[get_db] = _db
+    try:
+        with TestClient(app) as client:
+            pages = [client.get(f"/api/articles/{i}/view").text for i in (1, 2, 3)]
+    finally:
+        app.dependency_overrides.pop(get_db, None)
+        engine.dispose()
+    said = [["could not be checked against the text shown here" in p, "is not a hash of this stored text" in p] for p in pages]
+    assert said == [[False, True], [True, False], [False, False]]
+
+
 def test_a_layout_difference_of_such_a_text_is_still_one_article(tmp_path):
     working, staged = _stores(tmp_path, [_art(0, QUOTED)], [_art(1, QUOTED + "\n")])
     counts, batch = merge_corpus(staged, working, _BATCH_META)

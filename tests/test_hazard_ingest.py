@@ -334,7 +334,7 @@ def test_article_hash_collision_degrades_to_duplicate_content_never_raises(db, e
 
     # The race itself: the winner commits after this writer looked at who holds the hash (a holder that is there before, on a
     # text that is not the hash's, gives the hash up: row 1313, tests/test_article_hash_row1313.py).
-    monkeypatch.setattr("src.hazards.ingest.release_hash", lambda *_: False)
+    monkeypatch.setattr("src.hazards.ingest.release_hash", lambda *_, **__: False)
     res = ingest_hazard_record(db, rec, extractor=extractor)
     assert res["status"] == "duplicate-content"
     assert res["article_id"] == winner.id
