@@ -625,7 +625,7 @@ artifacts:
     last_verified: "2026-11-23"
 
   - id: trafilatura-floor
-    title: trafilatura (article extraction), floor 2.1.0
+    title: trafilatura (article extraction), 2.1.x
     kind: runtime-coupling
     description: >
       src/ingest/extract.py runs every parse of the app's article HTML (the article extractor: trafilatura, and inside it lxml, htmldate and
@@ -633,28 +633,56 @@ artifacts:
       intermittent SEGV or SIGABRT in concurrent extraction with 50 to 100+ threads, fixed by PR #856, released in 2.1.0 on 2026-06-07),
       so the floor is the first release without it. The floor is NOT what the 2026-10-14 abort is attributed to: the machine that aborted
       ran a newer release than requirements.lock (its frames match trafilatura 2.3.1, inferred from line numbers), so the floor changes
-      nothing for that crash. No ceiling is set; nothing is known to break above it. WHAT WAS RUN, said exactly: tests/test_extract_lock.py,
+      nothing for that crash. The ceiling holds every install on 2.1.x, the line requirements.lock
+      pins and CI runs; 2.3.0 and later also ask for htmldate 1.11.0 (htmldate-dates). WHAT IT COSTS (made-up pages, 2026-12-25): 2.2.0 and
+      2.4.0 also read an article whose text is only in JSON-LD inside @graph or as FAQ answers, and the later posts of a page marked as a forum
+      thread; 2.1.0 gives no article for the first two and the first post for the third. WHAT WAS RUN, said exactly: tests/test_extract_lock.py,
       tests/test_extract_single_parse.py, tests/test_extract_date_bound.py and tests/test_collect_extraction_outside_gate.py passed by hand
       on 2.1.0 (the floor and the pin of requirements.lock, with the lock's courlan, htmldate and justext), 2.2.0 and 2.3.1 (the newest,
       with htmldate 1.11.0) on 2026-10-16, every run with lxml 6.1.3 (the lock's lxml 6.1.1 was not exercised). tests/test_extract_lock.py
       uses fakes for the extractor; the real-release coverage comes from tests/test_extract_single_parse.py and
-      tests/test_extract_date_bound.py. In CI the test, core-only and portability jobs run the tests on whatever release pip resolves that
-      day (2.3.1 on 2026-10-16); no CI job runs them on the floor (lockfile-install imports and type-checks the app but runs no test), so the floor is verified by
-      that hand run.
+      tests/test_extract_date_bound.py. Since the ceiling, CI runs the tests on 2.1.x; a later line is run by hand.
     upstream: https://pypi.org/project/trafilatura/ (https://github.com/adbar/trafilatura)
     check_upstream: "pypi.org/pypi/trafilatura/json - compare info.version; 2.3.1 (2026-10-06) was the newest on 2026-10-16 and is the release the tests were run on"
     license: Apache-2.0
-    pin: {floor: "2.1.0", verified: "2.3.1"}
+    pin: {floor: "2.1.0", verified: "2.3.1", ceiling: "2.2"}  # ceiling = the first release line not installed (pyproject says <ceiling)
     upstream_check: {github: "adbar/trafilatura", type: release, current: "2.3.1"}
     refresh: >
       on a new trafilatura release run the four test files named above on it, then move verified and upstream_check.current together;
       the floor moves only when a release is found to carry a defect this app meets. A release that changes how it builds or frees trees
       (Document, load_html) is read first: the lock in src/ingest/extract.py is only as good as its coverage of that call tree.
     couplings:
-      - "pyproject.toml dependencies trafilatura carries the same floor (test-enforced)"
+      - "pyproject.toml dependencies trafilatura carries the same floor and ceiling (test-enforced)"
       - "requirements.lock pins a release at or above the floor (2.1.0 today, the floor; test-enforced)"
       - "src/ingest/extract.py _LXML_LOCK is meant to be the only way the app reaches libxml2 (tests/test_extract_lock.py walks src/ for imports and calls, and its docstring names what the walks do not see)"
     last_verified: "2026-10-16"
+
+  - id: htmldate-dates
+    title: htmldate (the publication date of an article), 1.10.x
+    kind: runtime-coupling
+    description: >
+      trafilatura asks htmldate for the publication date of every page, so the installed release decides which day an article is stored
+      with, and whether a time of day is stored with it. src/ingest/stated_time.py reads a time only from a field of the page that means
+      published; where a page states nothing usable, htmldate's reading is kept, and on 1.10.x a plain <time> that states a time gives its
+      day alone (one that states only a day gives nothing).
+      The dates were compared page by page (23 made-up page shapes) on htmldate 1.10.0 with trafilatura 2.1.0, 2.2.0 and 2.4.0 and on 1.11.0 with 2.1.0 and
+      2.4.0 on 2026-12-25: they depend on htmldate only, and 1.11.0 reads <time>, JSON-LD and <abbr> dates and a timestamp written in
+      the text differently. Hence the limit. src/ingest/date_patterns.py puts 1.11.0's bounds on two text patterns of 1.10.x.
+    upstream: https://pypi.org/project/htmldate/ (https://github.com/adbar/htmldate)
+    check_upstream: "pypi.org/pypi/htmldate/json - compare info.version; 1.11.0 (2026-10-02) was the newest on 2026-12-25 and is not taken over yet"
+    license: Apache-2.0
+    pin: {floor: "1.10.0", verified: "1.10.0", ceiling: "1.11"}  # ceiling = the first release line NOT taken over (pyproject says <ceiling)
+    upstream_check: {github: "adbar/htmldate", type: release, current: "1.11.0"}  # current = the newest release looked at, not the one installed
+    refresh: >
+      run tests/test_stated_publication_time.py, tests/test_publish_time_row66.py and tests/test_extract_date_bound.py on the new release;
+      where a stored date changes, src/ingest is changed to give the same date first (never loosen a test to pass), then the pyproject
+      range, this entry, .github/dependabot.yml and requirements.lock move together. trafilatura 2.3.0 and later ask for htmldate 1.11.0,
+      so they arrive with it. src/ingest/date_patterns.py and its test go then.
+    couplings:
+      - "pyproject.toml dependencies htmldate carries the same floor and ceiling (tests/test_dependency_ceilings.py)"
+      - "requirements.lock pins a release inside the range (tests/test_lock_satisfies_pyproject.py)"
+      - "trafilatura 2.3.0 and later ask for htmldate 1.11.0, so its ceiling (trafilatura-floor) does not move past them alone"
+    last_verified: "2026-12-25"
 
   - id: fastapi-strict-content-type
     title: fastapi (the API framework), floor 0.133.0

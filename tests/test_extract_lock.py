@@ -357,6 +357,8 @@ _ALLOWED_IMPORTS: dict[str, frozenset[str]] = {
     # low-memory pause loop (runner.py), which can overlap a run-now pass, the housekeeping lane or the API; the memory guard's
     # in-pass release is release_residents (gc.collect, malloc_trim), not reset_caches. OPEN_QUEUE "THE lxml SIGABRT" lists both.
     "src/scheduler/hygiene.py": frozenset({"trafilatura.meta"}),
+    # Reads and replaces two compiled text patterns of htmldate, once, when extract.py imports it; it parses nothing and builds no tree.
+    "src/ingest/date_patterns.py": frozenset({"htmldate.core", "htmldate.extractors"}),
     # The diagnostics bundle's machine block reads etree.LIBXML_VERSION, LIBXML_COMPILED_VERSION and LIBXSLT_VERSION (module constants)
     # so a crash report names the libxml2 the process ran. It parses nothing and builds no tree; the module (the native-libraries
     # reader of the diagnostics follow-on) is not in the tree before that bundle, and an entry for a file that is absent allows nothing.
