@@ -3047,7 +3047,7 @@
   "It was deleted.": "Она была удалена.",
   "It was no longer there.": "Её там уже не было.",
   "It was not encrypted. On an SSD or a copy-on-write file system (APFS, btrfs, ZFS), the drive may still keep old copies of its blocks.": "Она не была зашифрована. На SSD или в файловой системе с копированием при записи (APFS, btrfs, ZFS) накопитель ещё может хранить старые копии её блоков.",
-  "It was stopped before its end, so files of the library can still be on this computer. Nothing has been opened, and nothing is erased without your answer.": "Оно было остановлено до конца, поэтому на этом компьютере ещё могут оставаться файлы библиотеки. Ничего не открыто, и без вашего ответа ничего не стирается.",
+  "It was stopped before its end, so files of the library can still be on this computer. Nothing has been opened, and nothing is erased without your answer.": "Оно было прервано раньше, чем завершилось, поэтому на этом компьютере ещё могут оставаться файлы библиотеки. Ничего не открыто, и без вашего ответа ничего не стирается.",
   "Item accessed": "Элемент открыт",
   "Item anchored": "Элемент закреплён",
   "Item annotated": "Элемент аннотирован",
