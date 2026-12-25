@@ -5,22 +5,24 @@ const fs = require("fs"), path = require("path"), vm = require("vm"), assert = r
 const SRC = fs.readFileSync(path.join(__dirname, "..", "src", "static", "unlock.js"), "utf8");
 const HTML = fs.readFileSync(path.join(__dirname, "..", "src", "static", "unlock.html"), "utf8");
 
-function page({ state, update, docsFail, laterFail }) {
+function page({ state, update, docsFail, laterFail, notice, wrong }) {
   const els = {}, handlers = {}, posts = [], went = [];
   const el = (id) => els[id] || (els[id] = {
-    id, textContent: "", innerHTML: "", value: "", disabled: false, checked: false, style: {}, focus() { els.focused = id; },
+    id, textContent: "", innerHTML: "", value: "", disabled: false, checked: false, style: {}, focus(o) { els.focused = id; els.stay = !!(o && o.preventScroll); },
     _c: new Set(new RegExp(`id="${id}"[^>]*class="[^"]*\\bhidden\\b`).test(HTML) ? ["hidden"] : []),
     get classList() {
       const c = this._c;
       return { add: (x) => c.add(x), remove: (x) => c.delete(x), contains: (x) => c.has(x),
         toggle: (x, on) => ((on === undefined ? !c.has(x) : on) ? c.add(x) : c.delete(x)) };
     },
-    appendChild() {}, append() {}, setAttribute() {}, addEventListener() {}, querySelector() { return null; },
+    appendChild() {}, append() {}, setAttribute() {}, addEventListener() {}, querySelector: (s) => (s === "button" ? el("first-button") : null),
+    scrollIntoView() { els.scrolled = id; },
   });
   const srv = { update };
   const ok = (data) => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(data) });
   const fetch = (url, opt) => {
     if (opt && opt.method === "POST") {
+      if (wrong) return Promise.resolve({ ok: false, status: 403, json: () => Promise.resolve({ detail: "no" }) });
       posts.push([url, JSON.parse(opt.body)]);
       if (url.endsWith("/later") && laterFail) return Promise.resolve({ ok: false, status: 500, json: () => Promise.resolve({ detail: "no" }) });
       srv.update = false;
@@ -37,7 +39,7 @@ function page({ state, update, docsFail, laterFail }) {
     return ok({});
   };
   const document = {
-    getElementById: el, querySelector: () => el("card"), createElement: () => el("made" + Math.random()),
+    getElementById: (id) => (id === "data-scope-notice" && !notice ? null : el(id)), querySelector: () => el("card"), createElement: () => el("made" + Math.random()),
     addEventListener: (t, f) => { (handlers[t] = handlers[t] || []).push(f); }, documentElement: {}, body: el("body"),
   };
   const location = { search: "?corpus=7", replace: (u) => went.push(u) };
@@ -46,10 +48,36 @@ function page({ state, update, docsFail, laterFail }) {
     console, setTimeout, clearTimeout, setInterval: () => 0, clearInterval() {}, OOI18N: window.OOI18N, URLSearchParams, navigator: {} });
   const settle = () => new Promise((r) => setTimeout(r, 20));
   const click = async (id) => { (handlers.click || []).forEach((f) => f({ target: el(id), isTrusted: true })); await settle(); };
-  return { focused: () => els.focused, el, posts, went, settle, click, shown: (id) => !el(id)._c.has("hidden") };
+  return { focused: () => els.focused, stays: () => els.stay, scrolled: () => els.scrolled, el, posts, went, settle, click, shown: (id) => !el(id)._c.has("hidden") };
 }
 
 (async () => {
+  // with the shared-folder notice at the top of the card the page opens at its top, whichever view it opens on; without it, at the control
+  for (const [o, id] of [[{ state: "fresh" }, "first-button"], [{ state: "locked" }, "pw"], [{ state: "encrypt-at-start" }, "as-pw1"], [{ state: "locked", update: true }, "lg-update"]]) {
+    for (const notice of [true, false]) {
+      const q = page(Object.assign({ notice }, o));
+      await q.settle();
+      assert.strictEqual(q.focused(), id);
+      assert.strictEqual(q.stays(), notice, id);
+      if (id !== "lg-update") continue;
+      await q.click("lg-later");
+      assert(q.focused() === "pw" && !q.stays(), "the view after the first one is scrolled to");
+    }
+  }
+  // a refused passphrase: with the notice above the form, its message is brought into view; without it, nothing is scrolled
+  for (const notice of [true, false]) {
+    const q = page({ state: "locked", notice, wrong: true });
+    await q.settle();
+    await q.click("btn-unlock");
+    assert.strictEqual(q.el("msg").textContent, "no");
+    assert.strictEqual(q.scrolled(), notice ? "msg" : undefined);
+  }
+  // the start page keeps its place: its two buttons stand one above the other, and the lower one acts on one click
+  const s = page({ state: "encrypt-at-start", notice: true, wrong: true });
+  await s.settle();
+  s.el("as-consent").checked = true;
+  await s.click("btn-at-start");
+  assert(s.shown("view-at-start") && s.el("as-msg").textContent && s.scrolled() === undefined);
   // a locked library: asked first, in the page's language, with what changed and without the decline that erases the library
   let p = page({ state: "locked", update: true });
   await p.settle();
