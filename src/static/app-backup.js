@@ -5945,19 +5945,40 @@
       unreadable: "{path} could not be looked at: it is kept, untouched.",
       holds_wiped: "{path} is on another disk or is a mount point, and holds your data folder or columnar store: those are wiped as planned, and everything else in it is kept, untouched.",
     };
+    // Row 1499: a library outside the data folder (src/safety/uninstall_library.py, held together by a test).
+    const _LIBRARY_LINES = {
+      erase: "Your library file {path} is outside the data folder: it and its log files will be overwritten and deleted too.",
+      keep: "Your library file {path} is outside the data folder and is kept.",
+      not_opened: "Your library file {path} is outside the data folder and will NOT be erased: the app has not opened it since it started, so it cannot confirm that this is your library. Unlock the app and try again, or delete the file by hand.",
+      not_found: "The library file {path} was not found or could not be looked at, so it will NOT be erased. If it is on a drive that is not connected, connect the drive, start the app again and come back here, or delete the file by hand.",
+      venv_kept: "Your library file {path} is inside the app's .venv folder: that folder is kept, with everything in it.",
+      not_local: "Your library is not a file on this computer (DATABASE_URL names a database server): this uninstall does not erase it.",
+      not_known: "The app could not find out where its library file is: if it is outside the data folder, it will NOT be erased.",
+    };
+    function _uninstallLibraryParts(p, tf2) {   // the same sentences for the confirm, as plain text (row 1506: named where the question is asked)
+      const lib = p.library, out = [];
+      if (!lib) return out;
+      const inside = !p.app_folder_kept && (p.kept_inside || []).some((k) => k.what === "library");
+      if (inside) out.push(tf2("Your library file {path} is inside the app folder and is kept: the rest of the app folder is deleted around it.", { path: lib.path }));
+      if (lib.what !== "copies" && !(lib.what === "keep" && inside)) out.push(tf2(_LIBRARY_LINES[lib.why || lib.what], { path: lib.path }));
+      if (p.wipe_data && lib.copies.length) {
+        out.push(tf2("Copies of your library beside {path} will NOT be erased: {n}. The uninstall log names them.", { path: lib.path, n: fmtNum(lib.copies.length, 0) }));
+      }
+      return out;
+    }
     function _uninstallPreviewHtml(p) {
       // Rows 499/501 (R861 e): every sentence is keyed and says what WILL be done; a folder rides as a value, isolated so a
       // right-to-left line cannot reorder it (R835), and the caveat never says "encrypted" or "destroyed" in advance.
       const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
       const tfp = (window.OOI18N && OOI18N.tf) ? OOI18N.tf : ((tpl, v) => tpl.replace(/\{(\w+)\}/g, (_m, k) => v[k]));
-      const withPath = (key, path) => esc(tfp(key, { path: "\u0000" })).replace("\u0000",
+      const withPath = (key, path, more) => esc(tfp(key, { ...more, path: "\u0000" })).replace("\u0000",
         () => `<bdi translate="no" dir="ltr"><code>${esc(String(path || ""))}</code></bdi>`);  // a function: "$&" in a folder name stays text
       const nL = (p.launchers || []).length;
       const lines = [
         // row 1288: a .venv that is there but kept is said, with why, never "No virtualenv found."
         // row 1289: a venv on another disk or at a mount point is named below with the other items kept untouched
-        p.venv_boundary ? null : (p.venv || p.venv_in_folder) ? esc(t("Will remove the virtualenv.")) : p.venv_kept ? withPath("The virtualenv {path} is kept: the folder it is in is not the app's own install folder.", p.venv_kept)
-          : p.venv_data ? withPath("The virtualenv {path} is kept: a data folder is inside it.", p.venv_data)   // row 1506
+        p.venv_boundary || (p.library && p.library.why === "venv_kept") ? null : (p.venv || p.venv_in_folder) ? esc(t("Will remove the virtualenv.")) : p.venv_kept ? withPath("The virtualenv {path} is kept: the folder it is in is not the app's own install folder.", p.venv_kept)
+          : p.venv_data ? withPath("The virtualenv {path} is kept: some of your data is inside it.", p.venv_data)   // row 1506
           : p.venv_link ? withPath("{path} is a link: the virtualenv it points to is not removed.", p.venv_link) : esc(t("No virtualenv found.")),
         esc(nL === 0 ? t("No desktop launchers found.")
           : nL === 1 ? tfp("Will remove {n} desktop launcher.", { n: fmtNum(1, 0) })
@@ -5975,9 +5996,18 @@
       const inside = Array.isArray(p.kept_inside) && !p.app_folder_kept ? p.kept_inside : [];
       const dataInside = inside.some((k) => k.what === "data" && k.path === p.data_dir);
       if (!p.wipe_data_dir && p.data_dir && !dataInside) lines.push(withPath("Your data at {path} is kept.", p.data_dir));
+      const lib = p.library, libInside = inside.some((k) => k.what === "library");
+      if (lib && lib.what !== "copies" && !(lib.what === "keep" && libInside)) lines.push(`<strong>${withPath(_LIBRARY_LINES[lib.why || lib.what], lib.path)}</strong>`);
+      if (lib && p.wipe_data && lib.copies.length) {
+        lines.push(`<strong>${withPath("Copies of your library beside {path} will NOT be erased: {n}. The uninstall log names them.", lib.path, { n: fmtNum(lib.copies.length, 0) })}</strong>`);
+      }
       for (const k of inside) {
         lines.push(`<strong>${withPath(k.wiped
           ? "The folder {path} inside the app folder is kept after the wipe, with anything in it the app did not write: the rest of the app folder is deleted around it."
+          : k.library_erased
+          ? "The folder {path} is inside the app folder and is kept, except your library file, which is erased: the rest of the app folder is deleted around it."
+          : k.what === "library"
+          ? "Your library file {path} is inside the app folder and is kept: the rest of the app folder is deleted around it."
           : k.what === "store"
           ? "Your columnar store at {path} is inside the app folder and is kept: the rest of the app folder is deleted around it."
           : "Your data at {path} is inside the app folder and is kept: the rest of the app folder is deleted around it.", k.path)}</strong>`);
@@ -6017,21 +6047,22 @@
       let plan = null;
       try { plan = await api(`/api/safety/uninstall/plan?mode=${encodeURIComponent(sel.mode)}&remove_folder=${sel.remove_folder}&wipe_data=${sel.wipe_data}`); }
       catch (_e) { plan = null; }
+      const tfr = (window.OOI18N && OOI18N.tf) ? OOI18N.tf : ((tpl, v) => tpl.replace(/\{(\w+)\}/g, (_m, k) => v[k]));
       if (plan && plan.removable === false) {
         // Row 1288: nothing would go: said with its reasons, as the server says it, and no confirm asks to go ahead with it.
-        const tfr = (window.OOI18N && OOI18N.tf) ? OOI18N.tf : ((tpl, v) => tpl.replace(/\{(\w+)\}/g, (_m, k) => v[k]));
         const say = () => {   // computed at each render, so a language switch says it again in the new language (ooLive)
           const kept = plan.app_folder_refused || plan.install_refused;
           const why = kept && _APP_FOLDER_REFUSED[kept.why];
-          const parts = (why || plan.venv_kept || plan.venv_link || plan.venv_boundary || plan.venv_data) ? [t("Nothing will be removed.")]
+          const parts = (why || plan.venv_kept || plan.venv_link || plan.venv_boundary || plan.venv_data || plan.folder_holds_data) ? [t("Nothing will be removed.")]
             : [t("Nothing to remove (no virtualenv or launchers found). Delete the app folder manually if needed.")];
           if (why) parts.push(tfr(why, { path: kept.path }));
           if (plan.venv_kept) parts.push(tfr("The virtualenv {path} is kept: the folder it is in is not the app's own install folder.", { path: plan.venv_kept }));
-          if (plan.venv_data) parts.push(tfr("The virtualenv {path} is kept: a data folder is inside it.", { path: plan.venv_data }));
+          if (plan.venv_data && !(plan.library && plan.library.why === "venv_kept")) parts.push(tfr("The virtualenv {path} is kept: some of your data is inside it.", { path: plan.venv_data }));
           if (plan.venv_link) parts.push(tfr("{path} is a link: the virtualenv it points to is not removed.", { path: plan.venv_link }));
           // row 1289: a venv on another disk or at a mount point, kept untouched, said with why
           const vb = plan.venv_boundary && (plan.boundary_kept || []).find((b) => b.path === plan.venv_boundary);
           if (vb && _BOUNDARY_KEPT[vb.why]) parts.push(tfr(_BOUNDARY_KEPT[vb.why], { path: vb.path }));
+          parts.push(..._uninstallLibraryParts(plan, tfr));
           return parts.join(" ");
         };
         ooLive($("uninstall-result"), say);
@@ -6049,6 +6080,7 @@
       }
       if (sel.wipe_data) msg += "\n" + t("Also WIPE your data and keys — IRREVERSIBLE.") + "\n\n" + t("Your browser's own history and cache are outside the app's reach: its history keeps the addresses of the pages you opened here, searches included, and versions up to 0.6.0 also let its cache keep the articles you read. Clear them in your browser (Clear browsing data: browsing history and cached files).");
       else msg += "\n" + t("Your data is KEPT.");
+      if (plan) for (const line of _uninstallLibraryParts(plan, tfr)) msg += "\n\n" + line;   // row 1506
       if (!confirm(msg + "\n\n" + t("Continue?"))) return;
       const want = sel.wipe_data ? "WIPE" : "UNINSTALL";
       if (prompt(want === "WIPE" ? t("To confirm, type WIPE in capitals:") : t("To confirm, type UNINSTALL in capitals:")) !== want) {

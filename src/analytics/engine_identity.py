@@ -259,6 +259,10 @@ NOT_OUTPUT_AFFECTING: dict[str, str] = {
         "never changes one a pass writes"
     ),
     "src/services/duckduckgo.py": "imported by the services package; makes no call in a pass",
+    "src/utils/log_typed_text.py": (
+        "says a typed value in a log line by its length or its count (row 1241); services/duckduckgo.py imports it for its own log "
+        "lines and a pass calls neither, so a change here can make no indexed article stale"
+    ),
     "src/utils/logging_config.py": "log formatting only",
 }
 

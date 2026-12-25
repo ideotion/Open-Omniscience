@@ -28,6 +28,7 @@ including file and console logging with consistent formatting.
 Author: Ideotion
 """
 
+import contextlib
 import logging
 import os
 from logging.handlers import RotatingFileHandler
@@ -117,37 +118,58 @@ def scrub_api_log_for_server(name: str = "api", log_file: str = "api.log") -> di
     start path (``src.api.main._serve``) only. It used to run inside :func:`setup_logging`, so every process that imported
     ``src.api.main`` ran it: re-analysis workers (spawn and forkserver re-import the main module before the child knows its
     parent) and command-line subcommands beside a live server, any of which could replace the file under the server's handler.
+    Row 1241 (R1112, R1131): then past typed text out of the other logs (``log_typed_scrub``), the same way.
 
-    The logger's own file handler is closed first and reopens on its next record (a ``FileHandler`` whose stream is ``None``
+    Each logger's own file handler is closed first and reopens on its next record (a ``FileHandler`` whose stream is ``None``
     opens it again), so the rewrite replaces a file nothing in this process holds open (Windows refuses to replace an open
     file) and later lines go to the new file. Records logged before this call are in the file and are kept as they were."""
     from src.utils.log_query_scrub import STATE as scrub_state
     from src.utils.log_query_scrub import scrub_api_logs
+    from src.utils.log_typed_scrub import LOG_FILES, scrub_typed_logs
+    from src.utils.log_typed_scrub import STATE as typed_state
 
-    target = os.path.abspath(AUDIT_DIR / log_file)
-    logger = logging.getLogger(name)
-    # One file handler per logger (``setup_logging`` adds one); found in a generator, its own frame (no loop under the try below).
-    held = next((h for h in logger.handlers if isinstance(h, logging.FileHandler) and os.path.abspath(h.baseFilename) == target), None)
-    if held is not None:
-        held.acquire()
+    targets = {os.path.abspath(AUDIT_DIR / f) for f in (log_file, *LOG_FILES)}
+    owners = {name, *(f[: -len(".log")] for f in LOG_FILES)}
+    # One file handler per logger (``setup_logging`` adds one); found in a comprehension, its own frame (no loop under the try below).
+    held = [h for n in sorted(owners) for h in logging.getLogger(n).handlers
+            if isinstance(h, logging.FileHandler) and os.path.abspath(h.baseFilename) in targets]
+    _hold_handlers(held)
     try:
-        stream = held.stream if held is not None else None
-        if held is not None and stream is not None:
-            held.stream = None  # type: ignore[assignment]
-            try:
-                stream.flush()
-            finally:
-                stream.close()
         state = scrub_api_logs(AUDIT_DIR, log_file)
+        scrub_typed_logs(AUDIT_DIR)
     finally:
-        if held is not None:
-            held.release()
+        _release_handlers(held)
+    logger = logging.getLogger(name)
     if scrub_state.get("left"):
         logger.warning(
             "Past search text could not be removed from %d api log item(s) (a file, or the log folder); the next start tries again (row 1237)",
             len(scrub_state["left"]),
         )
+    if typed_state.get("left"):
+        logger.warning(
+            "Past typed text could not be removed from %d log item(s) (a file, or the log folder); the next start tries again (row 1241)",
+            len(typed_state["left"]),
+        )
     return state
+
+
+def _hold_handlers(held: list[logging.FileHandler]) -> None:
+    """Take each handler's lock and close its file (it reopens on its next record)."""
+    for h in held:
+        h.acquire()
+        stream = h.stream
+        if stream is not None:
+            h.stream = None  # type: ignore[assignment]
+            with contextlib.suppress(Exception):
+                stream.flush()
+            with contextlib.suppress(Exception):
+                stream.close()
+
+
+def _release_handlers(held: list[logging.FileHandler]) -> None:
+    for h in reversed(held):
+        with contextlib.suppress(Exception):
+            h.release()
 
 
 def uvicorn_log_config() -> dict:

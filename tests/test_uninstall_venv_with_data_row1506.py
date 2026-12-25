@@ -3,8 +3,8 @@ Open Omniscience - Global Intelligence Platform for Investigative Journalism
 Copyright (C) 2026 Ideotion. GPL-3.0-or-later.
 
 Row 1506, the rest: a library or data folder placed by hand inside the app's own ``.venv`` was deleted with it, in every
-uninstall mode, although the preview said it is kept. The ``.venv`` now stays when only it would go; when the app folder goes,
-the rest of the ``.venv`` goes with that folder, around the data.
+uninstall mode, although the preview said it is kept. A ``.venv`` with anything in it that is not erased now stays, whole, in every
+mode; what an uninstall does erase in it is overwritten before the ``.venv`` goes.
 """
 
 from __future__ import annotations
@@ -18,6 +18,7 @@ from pathlib import Path
 import pytest
 
 from src.safety import uninstall as U
+from src.safety import uninstall_library as L
 from tests._app_install import mark_app_install, with_app_ident
 from tests._watcher_script import watcher_file
 from tests.js_source_helper import function_source, read_static
@@ -39,6 +40,7 @@ def _install(tmp_path: Path, monkeypatch, inside: str = "library") -> tuple[Path
     monkeypatch.setattr(U, "_launcher_paths", lambda: [])
     monkeypatch.setattr(U, "_interpreter_folders", lambda: [])
     monkeypatch.setattr(U, "_open_database_folder", lambda: str(folder))
+    monkeypatch.setattr("src.api.unlock.main_db_path", lambda **_k: folder / "open_omniscience.db")
     return app, folder
 
 
@@ -61,13 +63,21 @@ def test_a_library_in_the_venv_keeps_the_venv_when_only_it_would_go(tmp_path, mo
     assert plan["venv"] is None and plan["venv_data"] == str(app / ".venv"), plan
     assert plan["venv_kept"] is None and plan["removable"] is False, "the folder is the app's own: another reason, and nothing goes"
     res = U.request_uninstall(confirm=True, src_dir=app, _spawn=lambda *a: pytest.fail("nothing is removed"), _arm_shutdown=lambda: None)
+    assert [p["i18n"] for p in res["note_parts"]] == [U.NOTE_NOTHING_WILL_BE_REMOVED, L.NOTE_LIBRARY["venv_kept"]], res["note_parts"]
+    assert res["note_parts"][1]["vars"] == {"path": os.path.realpath(folder / "open_omniscience.db")}
+
+
+def test_a_data_folder_in_the_venv_is_said_with_the_venv(tmp_path, monkeypatch):
+    app, folder = _install(tmp_path, monkeypatch)
+    (folder / "open_omniscience.db").unlink()   # no library yet: what is kept is the folder
+    monkeypatch.setenv("OO_DATA_DIR", str(folder))
+    res = U.request_uninstall(confirm=True, src_dir=app, _spawn=lambda *a: pytest.fail("nothing is removed"), _arm_shutdown=lambda: None)
     assert [p["i18n"] for p in res["note_parts"]] == [U.NOTE_NOTHING_WILL_BE_REMOVED, U.NOTE_VENV_DATA], res["note_parts"]
     assert res["note_parts"][1]["vars"] == {"path": str(app / ".venv")}
 
 
 def test_the_data_folder_in_use_inside_the_venv_keeps_it_too_unless_it_is_wiped(tmp_path, monkeypatch):
     app, folder = _install(tmp_path, monkeypatch)
-    monkeypatch.setattr(U, "_open_database_folder", lambda: None)
     monkeypatch.setenv("OO_DATA_DIR", str(folder))
     assert U.plan_uninstall(app)["venv_data"] == str(app / ".venv")
     wiped = U.plan_uninstall(app, wipe_data=True)
@@ -82,28 +92,38 @@ def test_with_launchers_the_request_says_only_they_go_and_why(tmp_path, monkeypa
     seen: dict = {}
     res = U.request_uninstall(confirm=True, src_dir=app, _spawn=lambda p, _pid: seen.update(p), _arm_shutdown=lambda: None)
     keys = [p["i18n"] for p in res["note_parts"]]
-    assert seen["venv"] is None and keys[0] == U.NOTE_STOP_LAUNCHERS and U.NOTE_VENV_DATA in keys, keys
+    assert seen["venv"] is None and keys[0] == U.NOTE_STOP_LAUNCHERS and L.NOTE_LIBRARY["venv_kept"] in keys, keys
 
 
 @posix_only
-def test_a_full_uninstall_removes_the_rest_of_the_venv_around_the_library(tmp_path, monkeypatch):
-    app, folder = _install(tmp_path, monkeypatch)
+@pytest.mark.parametrize(("inside", "as_data"), [("library", False), ("library", True), ("", False)])
+def test_a_full_uninstall_keeps_the_venv_that_holds_your_data_whole(tmp_path, monkeypatch, inside, as_data):
+    """Row 1547 too: what the preview calls kept is still there after the uninstall."""
+    app, folder = _install(tmp_path, monkeypatch, inside=inside)
+    if as_data:
+        monkeypatch.setenv("OO_DATA_DIR", str(folder))
     before = (folder / "open_omniscience.db").read_bytes()
     plan = U.plan_uninstall(app, remove_folder=True)
-    assert plan["venv"] is None and plan["venv_data"] is None and plan["venv_in_folder"] == str(app / ".venv"), plan
-    assert {"what": "data", "path": str(folder), "wiped": False} in plan["kept_inside"], plan
+    assert plan["venv"] is None and plan["venv_in_folder"] is None and plan["venv_data"] == str(app / ".venv"), plan
+    assert not as_data or {"what": "data", "path": str(folder), "wiped": False} in plan["kept_inside"], plan
     text = _run(tmp_path, plan)
-    assert (folder / "open_omniscience.db").read_bytes() == before, text
-    assert not (app / ".venv" / "bin").exists() and not (app / "install.sh").exists(), text
+    assert (folder / "open_omniscience.db").read_bytes() == before and (app / ".venv" / "bin" / "tool").exists(), text
+    assert not (app / "install.sh").exists() and "kept the virtualenv, which holds some of your data," in text, text
 
 
 @posix_only
-def test_a_library_at_the_top_of_the_venv_keeps_all_of_it(tmp_path, monkeypatch):
-    app, folder = _install(tmp_path, monkeypatch, inside="")
-    plan = U.plan_uninstall(app, remove_folder=True)
-    assert plan["venv"] is None and plan["venv_in_folder"] is None and plan["venv_data"] == str(app / ".venv"), plan
-    text = _run(tmp_path, plan)
-    assert (folder / "open_omniscience.db").exists() and (folder / "bin" / "tool").exists() and not (app / "install.sh").exists(), text
+def test_a_copy_of_the_library_in_the_venv_keeps_it_too(tmp_path, monkeypatch):
+    """A copy is named as not erased, so the folder it is in must not go: the library erased where it is, or by the data folder's wipe."""
+    app, folder = _install(tmp_path, monkeypatch)
+    copy = folder / "pre-encrypt-20261224T101010Z-open_omniscience.db"
+    copy.write_bytes(b"d" * 100)
+    real = L.plan_library
+    monkeypatch.setattr(L, "plan_library", lambda *a, **k: {**real(*a, **k), "what": "erase", "why": None, "form": "plain"})
+    plan = U.plan_uninstall(app, remove_folder=True, wipe_data=True)
+    assert plan["library"]["copies"] == [os.path.realpath(copy)] and plan["venv"] is None and plan["venv_data"] == str(app / ".venv"), plan
+    copy.unlink()
+    plan = U.plan_uninstall(app, remove_folder=True, wipe_data=True)
+    assert plan["venv"] == str(app / ".venv") and plan["venv_data"] is None, plan
 
 
 def test_without_folder_handles_the_whole_app_folder_stays(tmp_path, monkeypatch):
@@ -113,15 +133,12 @@ def test_without_folder_handles_the_whole_app_folder_stays(tmp_path, monkeypatch
     assert plan["app_folder_kept"] is True and plan["venv"] is None and plan["venv_data"] == str(app / ".venv"), plan
 
 
-def test_a_venv_on_another_disk_with_data_inside_is_said_as_that(tmp_path, monkeypatch):
+def test_a_venv_on_another_disk_with_data_inside_is_said_once(tmp_path, monkeypatch):
     app, folder = _install(tmp_path, monkeypatch)
     monkeypatch.setattr(U, "_mount_points", lambda: {str(app / ".venv")})
     plan = U.plan_uninstall(app, remove_folder=True)
-    assert plan["venv"] is None and plan["venv_in_folder"] is None, plan
-    if plan["app_folder_kept"]:
-        assert plan["venv_data"] == str(app / ".venv"), plan   # no folder handles (Windows): the whole folder stays
-    else:
-        assert plan["venv_boundary"] == str(app / ".venv") and plan["venv_data"] is None and plan["venv_link"] is None, plan
+    assert plan["venv"] is None and plan["venv_in_folder"] is None and plan["venv_link"] is None, plan
+    assert plan["venv_data"] == str(app / ".venv") and plan["venv_boundary"] is None and plan["boundary_kept"] == [], plan
     assert (folder / "open_omniscience.db").exists()
 
 
@@ -130,7 +147,6 @@ def test_a_venv_on_another_disk_with_data_inside_is_said_as_that(tmp_path, monke
 def test_an_erase_overwrites_the_data_in_the_venv_before_the_venv_goes(tmp_path, monkeypatch, watcher_popen, fake_watcher_spawn, full):
     """The watcher removed the .venv first, so the library in it was only unlinked while the page said "overwritten"."""
     app, folder = _install(tmp_path, monkeypatch)
-    monkeypatch.setattr(U, "_open_database_folder", lambda: None)
     monkeypatch.setenv("OO_DATA_DIR", str(folder))
     held = open(folder / "open_omniscience.db", "rb")  # noqa: SIM115 - the file's own bytes, whatever happens to its name
     before = held.read()
@@ -169,6 +185,7 @@ def test_an_erase_that_keeps_the_app_folder_keeps_a_library_it_does_not_erase(tm
 def test_a_venv_without_data_still_goes(tmp_path, monkeypatch):
     app, _folder = _install(tmp_path, monkeypatch)
     monkeypatch.setattr(U, "_open_database_folder", lambda: str(tmp_path / "elsewhere"))
+    monkeypatch.setattr("src.api.unlock.main_db_path", lambda **_k: tmp_path / "elsewhere" / "open_omniscience.db")
     for full in (False, True):
         plan = U.plan_uninstall(app, remove_folder=full)
         assert plan["venv"] == str(app / ".venv") and plan["venv_data"] is None and plan["removable"] is True, plan
