@@ -213,7 +213,7 @@ SHAPED_DIRS: dict[str, tuple[dict, ...]] = {
         {"re": r"downloads\.json(?:\.tmp)?", "kind": "file"},
         {"re": r"(?=[a-z-]{1,64}-latest\.)[a-z]+(?:-[a-z]+)*-latest\.osm\.pbf", "kind": "file"},
     ),
-    # src/osm/apply.py:676, src/osm/reader.py:304, :528 and src/osm/block_read.py ``_Work``
+    # src/osm/apply.py:676, src/osm/reader.py:304, :528 and src/osm/block_read.py ``Work``
     "osm_work": (
         {"re": r"[A-Z]{3}-[0-9]+\.osc\.gz", "kind": "file"},
         {"re": r"osm-locations\.sqlite(?:-wal|-shm|-journal)?", "kind": "file"},

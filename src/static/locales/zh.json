@@ -6670,6 +6670,7 @@
   "The queue runs on the server: you can close this tab or the browser and it goes on. Stop a run here or in the task manager.": "队列在服务器上运行：关闭此标签页或浏览器后它仍会继续。可在此处或任务管理器中停止某次运行。",
   "The ranges are NOT equal in width, so read one bar against another but not the shape as a distribution. Counts only, never a score — a long article is not better and a short one is not click-bait.": "这些区间宽度并不相等，因此请比较柱与柱，而不要把整体形状当作分布来读。仅为计数，绝非评分 — 长文章并不更好，短文章也不是标题党。",
   "The raw-count guard beneath the rate. A rate cannot tell 1-in-1,992 from 600-in-1,200, and on the field corpus every 'failing' verdict was the former.": "位于比率之下的原始计数保护。比率无法区分 1992 篇中的 1 篇与 1200 篇中的 600 篇，而在实地语料中，每一个“失败”结论都属于前者。",
+  "The read of this country is not finished. Taking the country off this list does not stop it and does not free the disk it uses; add the country again to see it. Take it off the list?": "该国家/地区的读取尚未完成。将其移出此列表不会停止读取，也不会释放读取占用的磁盘空间；重新添加该国家/地区即可再次看到。要将其移出列表吗？",
   "The readable Markdown rendering of the newest sitting: each source passage with every model's answer underneath it. This is the file to read, and the file to send to someone else.": "最近一次运行的可读 Markdown 版本：每段原文下方附有每个模型的答案。这是用来阅读的文件，也是可以发送给他人的文件。",
   "The reading of this country did not finish. Continue the reading, then update.": "该国家/地区的读取尚未完成。请先继续读取，再更新。",
   "The rebuild did not start": "重建未启动",

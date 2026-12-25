@@ -204,6 +204,7 @@ class Index:
         self._first: dict[int, tuple[int, int]] = {}
         self.ways = self._bound(WAY)
         self.relations = self._bound(RELATION)
+        self._one_kind_each()
 
     def first(self, i: int) -> tuple[int, int]:
         got = self._first.get(i)
@@ -220,6 +221,14 @@ class Index:
             else:
                 lo = mid + 1
         return lo
+
+    def _one_kind_each(self) -> None:
+        """Every published extract gives each kind blocks of its own; one that mixes them cannot be cut into pieces. Told before anything is
+        written. In a file in the usual order, only the last block before each border can hold two kinds."""
+        with open(self.path, "rb") as fh:
+            for i in {self.ways - 1, self.relations - 1, self.n - 1}:
+                if i >= 0 and len({kind for blk in _blocks(fh, self.spans[2 * i], self.spans[2 * i + 1]) for kind, _m, _d in _items(blk)}) > 1:
+                    raise NotInOrder("a block of this file holds objects of two kinds")
 
     def part(self, kind: int) -> tuple[int, int]:
         return [(0, self.ways), (self.ways, self.relations), (self.relations, self.n)][kind]

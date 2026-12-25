@@ -33,25 +33,25 @@ function extract(name) {
 }
 
 const NAMES = ["_osmReadLive", "_osmDuration", "_osmGoesOn", "_osmReadEstimate", "_osmReadPill", "_osmReadButtons", "_osmReadNotes", "_osmPickLaneCell",
-  "_osmReadAct", "osmReadStart", "osmReadStop", "osmReadClear", "osmReadIndexes", "_osmFileIsHere", "osmDownloadAndRead"];
+  "_osmRefusal", "_osmReadAct", "osmReadStart", "osmReadStop", "osmReadClear", "osmReadIndexes", "_osmFileIsHere", "osmDownloadAndRead", "osmPickRemove"];
 
-function build(lang, { lane = {}, reads = {}, updating = [], downloads = {}, online = true, confirmed = true, here = false } = {}) {
+function build(lang, { lane = {}, reads = {}, updating = [], downloads = {}, online = true, confirmed = true, here = false, refuse = null } = {}) {
   const loc = LOCALE(lang);
   const t = (s) => (loc[s] || s);
   const tf = (s, v) => t(s).replace(/\{(\w+)\}/g, (m, k) => (v[k] == null ? m : String(v[k])));
-  const calls = [], asked = [];
+  const calls = [], asked = [], said = [];
   const env = {
     window: { OOI18N: { t, tf } }, OOI18N: { t, tf },
     esc: (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;"),
     humanBytes: (n) => n + " B", fmtNum: (n) => String(n), ooIsoDate: (s) => String(s).slice(0, 10), ooLtrIsolate: (s) => s,
     ooOsmUpdated: () => false, ooOsmUpdatesHtml: () => "", _osmPickLabel: (a3) => "<" + a3 + ">", _osmLaneByA3: () => lane, _osmReads: reads, _osmUpdating: updating,
-    _osmDlByCode: () => downloads, _osmPicker: { selected: [{ cc: "at", extract: { code: "europe" } }] },
+    _osmDlByCode: () => downloads, _osmPicker: { selected: [{ cc: "at", alpha3: "AUT", extract: { code: "europe" } }] },
     ensureOnline: async (what) => { asked.push(what); return online; },
-    api: async (url, opt) => { if (!opt) return { selected: [{ cc: "at", on_disk: here }] }; calls.push([opt.method, url, JSON.parse(opt.body)]); return {}; },
-    toast: () => {}, _failMsg: (m) => m, loadOsmPicker: () => {}, _osmPoll: () => {}, confirm: () => confirmed,
+    api: async (url, opt) => { if (opt && refuse) throw refuse; if (!opt) return { selected: [{ cc: "at", on_disk: here }] }; calls.push([opt.method, url, JSON.parse(opt.body)]); return {}; },
+    toast: (m) => said.push(m), _failMsg: (m) => m, loadOsmPicker: () => {}, _osmPoll: () => {}, confirm: (m) => { said.push(m); return confirmed; }, _osmPickSave: (codes) => { calls.push(["SAVE", codes]); },
   };
   const out = new Function(...Object.keys(env), NAMES.map(extract).join("\n") + "\nreturn { " + NAMES.join(", ") + " };")(...Object.values(env));
-  return { ...out, calls, asked };
+  return { ...out, calls, asked, said };
 }
 
 const EST = { seconds: 5400, index_seconds: 1800, disk_bytes: 6200, method: "How." };
@@ -233,6 +233,34 @@ const buttons = (html) => [...html.matchAll(/data-on-click="(\w+)\(/g)].map((m) 
     const fr = build("fr")._osmPickLaneCell(ROW), ar = build("ar")._osmPickLaneCell(ROW);
     assert(fr.includes("Télécharger et lire") && fr.includes("Bâtiments"), fr);
     assert(ar.includes("التنزيل والقراءة"), ar);
+  });
+
+  await test("a refusal is said in the reader's language, without the lead of a failure", async () => {
+    const why = "There is not enough free disk to read this country. Free some space, then read it.";
+    const fr = build("fr", { refuse: Object.assign(new Error(why), { status: 409, detail: why }) });
+    await fr.osmReadStart("at", {});
+    assert(fr.said[0] === LOCALE("fr")[why] && fr.said[0] !== why, String(fr.said));
+    const broken = build("fr", { refuse: Object.assign(new Error("x"), { status: 500, detail: "x" }) });
+    await broken.osmReadStart("at", {});
+    assert(broken.said[0] === "Reading failed: {error}", String(broken.said));
+  });
+
+  await test("a read that waits for other work on the map data says that it waits", () => {
+    const b = build("en", { reads: { AUT: { state: "running", phase: "waiting", what: "read" } } });
+    assert(b._osmPickLaneCell(ROW).includes("Waiting its turn"), "waiting");
+  });
+
+  await test("a country with a read that is not finished leaves the list only after a question", () => {
+    const some = { AUT: { alpha3: "AUT", status: "ingesting", unfinished: true } };
+    const no = build("en", { lane: some, confirmed: false });
+    no.osmPickRemove("at");
+    assert(no.said.length === 1 && no.calls.length === 0, "asked, and kept");
+    const yes = build("en", { reads: { AUT: { state: "running", what: "read" } } });
+    yes.osmPickRemove("at");
+    assert(yes.said.length === 1 && yes.calls.length === 1, "asked, and taken off");
+    const whole = build("en", { lane: { AUT: { alpha3: "AUT", status: "complete", unfinished: false } } });
+    whole.osmPickRemove("at");
+    assert(whole.said.length === 0 && whole.calls.length === 1, "nothing to ask");
   });
 
   console.log(passed + " passed");

@@ -3636,7 +3636,7 @@
     function _osmReadPill(r, c, j, t, osmTf) {
       if (j && j.state === "running" && j.stopping) return `<span class="pill">${esc(t("Stopping…"))}</span>`;
       const waiting = `<span class="pill">${esc(t("Waiting its turn"))}</span>`;
-      if (j && j.state === "queued") return waiting;
+      if (j && (j.state === "queued" || (j.state === "running" && j.phase === "waiting"))) return waiting;
       if (j && j.state === "running") {
         const text = j.phase === "clear" ? t("Removing…")
           : j.phase === "index" ? t("Preparing the search and the map…")
@@ -3699,10 +3699,15 @@
       return `<div class="osm-read-cell">${_osmReadPill(r, c, j, t, osmTf)} ${buttons} ${tick}</div>`
         + (offers ? _osmReadEstimate(r, c, t, osmTf) : "") + _osmReadNotes(r, c, j, t, osmTf);
     }
+    // A refusal (409) is one of the app's own sentences, whole and translated; anything else is a failure.
+    function _osmRefusal(e) {
+      const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
+      return e && e.status === 409 && typeof e.detail === "string" ? t(e.detail) : "";
+    }
     async function _osmReadAct(btn, url, body) {
       if (btn) btn.disabled = true;
       try { await api(url, { method: "POST", body: JSON.stringify(body || {}) }); }
-      catch (e) { toast(_failMsg("Reading failed: {error}", e), "err"); }
+      catch (e) { toast(_osmRefusal(e) || _failMsg("Reading failed: {error}", e), "err"); }
       loadOsmPicker();
     }
     function osmReadStart(cc, btn) { return _osmReadAct(btn, `/api/osm/countries/${encodeURIComponent(cc)}/read`); }
@@ -3831,6 +3836,11 @@
       return osmPickAddCode(sel ? sel.value : "");
     }
     function osmPickRemove(cc) {
+      const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
+      const r = ((_osmPicker || {}).selected || []).find((x) => x.cc === cc) || {}, c = _osmLaneByA3()[r.alpha3];
+      // Its Stop, Continue and Remove buttons are only in this row, so a read that is not finished is said before the row goes.
+      if ((_osmReadLive(_osmReads[r.alpha3]) || (c && c.unfinished))
+        && !confirm(t("The read of this country is not finished. Taking the country off this list does not stop it and does not free the disk it uses; add the country again to see it. Take it off the list?"))) return;
       const cur = ((_osmPicker || {}).selected || []).map((r) => r.cc);
       return _osmPickSave(cur.filter((c) => c !== cc));
     }
@@ -3939,7 +3949,7 @@
         : t("No daily change file has been applied to this country yet.");
       let status = "";
       if (j && j.state === "queued" && j.held_by) status = t("Held: the transport changed. Resume the queue in the task manager.");
-      else if (j && j.state === "queued") status = t("Waiting for its turn.");
+      else if (j && (j.state === "queued" || (j.state === "running" && j.phase === "waiting"))) status = t("Waiting for its turn.");
       else if (j && j.state === "running" && j.phase === "rebaselining") status = t("Cutting the country again from the downloaded extract…");
       else if (j && j.state === "running") {
         status = j.owed
@@ -3977,7 +3987,7 @@
       try {
         await api(`/api/osm/countries/${encodeURIComponent(alpha3)}/update`, { method: "POST", body: JSON.stringify({ consent: true }) });
       } catch (e) {
-        toast(t("The update could not start."));
+        toast(_osmRefusal(e) || t("The update could not start."));
         return;
       }
       toast(t("Update queued. The task manager shows its progress."));

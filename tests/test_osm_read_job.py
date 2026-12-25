@@ -379,16 +379,84 @@ def test_an_update_let_go_while_the_country_is_read_does_not_run(lane, held, mon
     go.set()
 
 
-def test_a_worker_that_could_not_start_is_tried_again_by_the_next_press(lane, monkeypatch):
+def test_a_worker_that_could_not_start_is_said_and_the_button_works_again(lane, monkeypatch):
     job = bg.get_job(J.KIND)
     real = job.start
     monkeypatch.setattr(job, "start", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("can't start new thread")))
     monkeypatch.setattr(job, "join", lambda *a, **k: None)
-    J.request_read("ZZ")
-    assert J.jobs()[0]["state"] == "queued"
+    assert J.request_read("ZZ")["outcome"] == "failed"
+    assert J.jobs()[0]["state"] == "done" and J.jobs()[0]["sentence"] == J.OUTCOME_SENTENCES["failed"]
     monkeypatch.setattr(job, "start", real)
-    assert J.request_read("ZZ")["started"] is False
+    assert J.request_read("ZZ")["started"] is True
     assert _wait()["outcome"] == "read"
+
+
+def test_the_wait_for_another_jobs_work_is_shown_and_is_not_reading_time(lane):
+    from src.osm.lane_work import lane_work
+
+    with lane_work():
+        J.request_read("ZZ")
+        end = time.monotonic() + 20
+        while J.jobs()[0]["phase"] != "waiting" and time.monotonic() < end:
+            time.sleep(0.02)
+        assert J.jobs()[0]["phase"] == "waiting"
+        time.sleep(3)
+        began = time.monotonic()
+    assert _wait()["outcome"] == "read"
+    assert _row().ingest_seconds < time.monotonic() - began + 2.5, "the three seconds of waiting were counted as reading"
+
+
+def test_a_wish_that_cannot_start_for_an_unknown_reason_says_so(lane, monkeypatch):
+    path = lane.pop("fixture")
+    J.request_after_download("ZZ")
+    lane["fixture"] = path
+    monkeypatch.setattr(J, "_file_is_older", lambda *a: (_ for _ in ()).throw(RuntimeError("busy")))
+    assert J.note_download_done("fixture") == [] and not J.waits_for_download("zz")
+    assert J.jobs()[0]["sentence"] == J.OUTCOME_SENTENCES["failed"]
+
+
+def test_leaving_the_buildings_out_asks_for_less_disk(lane, monkeypatch):
+    from src.osm import read_cost
+
+    monkeypatch.setitem(read_cost.SHARE_PPM, "zz", 1)
+    size = lane["fixture"].stat().st_size
+    whole = read_cost.estimate("zz", size, readers=1, speed=None)["disk_bytes"]
+    monkeypatch.setattr(B, "free_where_the_map_is", lambda: B.KEEP_FREE + round(whole * 0.9))
+    with pytest.raises(J.ReadNotStarted) as exc:
+        J.request_read("ZZ", buildings=True)
+    assert exc.value.kind == "no-room"
+    J.request_read("ZZ", buildings=False)
+    assert _wait()["outcome"] == "read"
+
+
+def test_a_pause_that_was_withdrawn_while_the_read_closed_still_goes_on(lane, held, monkeypatch):
+    there, go = held
+    job, real = bg.get_job(J.KIND), B._Pool.close
+
+    def close(self):
+        real(self)
+        job._yield.clear()  # the import gave up waiting and took its request back
+
+    J.request_read("ZZ")
+    assert there.wait(30)
+    monkeypatch.setattr(B._Pool, "close", close)
+    job._yield.set()
+    go.set()
+    assert _wait()["outcome"] == "read"
+
+
+def test_a_read_that_started_beside_an_update_of_its_country_waits_for_it(lane, monkeypatch):
+    """The refusals look before the read is queued; this is the look when it starts."""
+    updating = threading.Event()
+    updating.set()
+    real, pieces = B._commit_piece, []
+    monkeypatch.setattr(J, "_being_updated", lambda alpha3: updating.is_set())
+    monkeypatch.setattr(B, "_commit_piece", lambda *a, **k: (pieces.append(updating.is_set()), real(*a, **k))[1])
+    J._enqueue("ZZ", "ZZZ", "read", path=lane["fixture"], leave_out=())
+    time.sleep(1.2)
+    assert not pieces and J.jobs()[0]["state"] == "running"
+    updating.clear()
+    assert _wait()["outcome"] == "read" and pieces and not any(pieces)
 
 
 def test_a_country_with_changes_on_record_is_not_removed(lane):

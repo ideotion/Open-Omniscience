@@ -39,6 +39,7 @@ from pathlib import Path
 from typing import Any
 
 from src.monitoring.secret_scrub import log_failure
+from src.osm.lane_work import is_waiting
 
 _LOG = logging.getLogger(__name__)
 
@@ -201,6 +202,8 @@ def _public(job: dict[str, Any]) -> dict[str, Any]:
     itself raised, the exception CLASS. The run's own ``reason`` is NOT here: it can quote the network's or a library's words (a URL, a
     host), and nothing on a screen or in a response needs them (the log and the diagnostics member keep the facts)."""
     out = {k: v for k, v in job.items() if not k.startswith("_")}
+    if job.get("state") == "running" and _WORKER is not None and is_waiting(_WORKER.ident):
+        out["phase"] = "waiting"  # for another job's work on the map data to end
     if job.get("state") == "done" and job.get("outcome") in OUTCOME_SENTENCES:
         out["sentence"] = OUTCOME_SENTENCES[job["outcome"]]
     return out
@@ -302,7 +305,7 @@ def _rebaseline_from_download(alpha3: str, reason: str, args: dict[str, Any], jo
     """Row 783: cut the country again from its finished map download and publish the gap as a re-baseline. Returns the fields that
     replace the run's own on the job record; an empty dict leaves ``rebaseline_needed`` as the run ended it (no finished download)."""
     from src.osm.apply import RebaselineRefused, rebaseline
-    from src.osm.block_read import unfinished
+    from src.osm.block_read import half_done
     from src.osm.lane_models import OsmCountry
     from src.osm.replication import region_of
     from src.versioned import store
@@ -312,7 +315,7 @@ def _rebaseline_from_download(alpha3: str, reason: str, args: dict[str, Any], jo
             row = s.query(OsmCountry).filter_by(alpha3=alpha3).one_or_none()
             if row is None:
                 return None, None, None, False
-            return row.status, row.extract_sequence, row.extract_name, bool((unfinished(row) or {}).get("at"))
+            return row.status, row.extract_sequence, row.extract_name, half_done(row)
 
     try:
         _status, before_seq, name, _half = standing()

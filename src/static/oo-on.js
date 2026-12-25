@@ -455,6 +455,7 @@
       "schedSpeedLabel",
     ],
     keydown: [
+      // Row 1041 (audit 0.7 D2-7): Enter and Space reach the clickable cells, cards, rows and pills that had a click only.
       "_conceptDrillCountry", "agOpenDeduced", "agOpenMonth", "agOpenMonthYear", "agOpenYear", "agPickDate",
       "agShowDay", "agendaSetTag", "applySrcFilters", "chartSymbol", "conjCombine", "conjContrast",
       "createSuperGroup", "dumpFtsSearch", "dumpReadPage", "expandCitedSource", "exploreTerm", "filterDoc",

@@ -330,12 +330,13 @@ def _read_facts(row: dict[str, Any], readers: int, speed: float | None, waiting:
     cc = row["cc"]
     found = read_job.extract_on_disk(cc)
     size = found[1].stat().st_size if found else (row.get("extract") or {}).get("size_estimate_bytes")
+    buildings = read_job.buildings_wanted(cc)
     return {
-        "buildings": read_job.buildings_wanted(cc),
+        "buildings": buildings,
         "read_after_download": cc in waiting,
         "on_disk": found is not None,
         "file_bytes": size if found else None,
-        "read_estimate": read_cost.estimate(cc, size, readers=readers, speed=speed),
+        "read_estimate": read_cost.estimate(cc, size, readers=readers, speed=speed, leave_out=() if buildings else ("building",)),
     }
 
 

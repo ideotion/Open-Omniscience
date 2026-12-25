@@ -6670,6 +6670,7 @@
   "The queue runs on the server: you can close this tab or the browser and it goes on. Stop a run here or in the task manager.": "キューはサーバー上で動作します。このタブやブラウザを閉じても続行します。実行の停止はここかタスクマネージャーで行えます。",
   "The ranges are NOT equal in width, so read one bar against another but not the shape as a distribution. Counts only, never a score — a long article is not better and a short one is not click-bait.": "範囲は等幅ではありません。バー同士を比べ、全体の形を分布として読まないでください。計数のみで評価ではありません — 長い記事が優れているわけでも、短い記事が釣りタイトルなわけでもありません。",
   "The raw-count guard beneath the rate. A rate cannot tell 1-in-1,992 from 600-in-1,200, and on the field corpus every 'failing' verdict was the former.": "率の下にある生の件数による歯止めです。率では 1,992 件中 1 件と 1,200 件中 600 件を区別できず、実地コーパスで「不良」とされた判定はすべて前者でした。",
+  "The read of this country is not finished. Taking the country off this list does not stop it and does not free the disk it uses; add the country again to see it. Take it off the list?": "この国の読み込みは終わっていません。この一覧から国を外しても、読み込みは止まらず、使っているディスク容量も空きません。もう一度国を追加すると表示されます。一覧から外しますか？",
   "The readable Markdown rendering of the newest sitting: each source passage with every model's answer underneath it. This is the file to read, and the file to send to someone else.": "直近の実施分を読みやすい Markdown で表したものです。各原文の下に、各モデルの回答が並びます。読むためのファイルであり、他の人に送るためのファイルです。",
   "The reading of this country did not finish. Continue the reading, then update.": "この国の読み込みは完了していません。読み込みを続けてから更新してください。",
   "The rebuild did not start": "再構築は開始されませんでした",

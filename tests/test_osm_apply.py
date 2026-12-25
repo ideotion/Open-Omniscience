@@ -412,6 +412,19 @@ def _half_read(monkeypatch, tmp_path, stop_at: int) -> Path:
     return newer
 
 
+def test_what_a_daily_file_takes_out_is_told_to_the_country_that_counted_it_as_stored_here(cut, osm_lane_dir):
+    """Deleted from OpenStreetMap: nobody misses it. Moved out of this country only: the other one misses it, and reading it again helps."""
+    with store.lane_session("osm") as s:
+        s.add(OsmCountry(alpha2="YY", alpha3="YYY", status="complete",
+                         counts_json=json.dumps({"shared": {"ZZZ": {"n": 2, "w": 0, "r": [], "ids": {"n": [5, 6]}}}})))
+    body = ('<delete><node id="5" version="9" timestamp="2025-01-02T00:00:00Z"/></delete>'
+            '<modify><node id="6" version="9" timestamp="2025-01-02T00:00:00Z" lat="80" lon="80"><tag k="shop" v="bakery"/></node></modify>')
+    assert A.update_country("ZZ", Mirror(SEQ0 + 1, {SEQ0 + 1: _osc(body)}), kill_switch=lambda: False).outcome == "applied"
+    with store.lane_session("osm") as s:
+        counts = json.loads(s.query(OsmCountry).filter_by(alpha3="YYY").one().counts_json)
+    assert counts == {"missing": 1, "shared": {"ZZZ": {"n": 0, "w": 0, "r": [], "ids": {"n": []}}}}
+
+
 def test_an_update_waits_for_a_second_read_that_stopped_half_way_and_changes_nothing(cut, osm_lane_dir, monkeypatch):
     from src.osm import block_read as B
     from src.osm.update_job import OUTCOME_SENTENCES

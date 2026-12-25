@@ -242,6 +242,7 @@ def ingest_country(
     """
     from sqlalchemy import delete, insert
 
+    from src.osm.block_read import Work, check_what_others_count
     from src.osm.lane_models import OsmCountry, osm_objects_table
     from src.paths import data_dir
     from src.versioned import store
@@ -296,6 +297,7 @@ def ingest_country(
         kept_ways = _IdSet()
         with store.lane_session("osm") as s:
             begin(s)
+            Work(data_dir() / "osm_work", alpha3).remove()  # of an in-app read that did not finish: its place has just been given up
             _clear_derived(s, alpha3)
             s.execute(delete(osm_objects_table).where(osm_objects_table.c.country_alpha3 == alpha3))
         stands = False
@@ -413,6 +415,9 @@ def ingest_country(
                 row.error = report.error
                 if report.name:
                     row.name = report.name
+                if report.status == "complete":
+                    s.flush()
+                    check_what_others_count(s, alpha3)
     if report.status == "complete":
         # The "Places" facet and the geocoder read an index, never the rows on a keystroke
         # (src/osm/places.py). Built from what was just written; a failure is logged and the

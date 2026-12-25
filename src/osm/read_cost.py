@@ -13,6 +13,7 @@ country, its own times correct the speeds. All of it is an estimate and is label
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from typing import Any
 
 #: When the shares below were sampled, and the file they were sampled from (registered in configs/external_artifacts.yml).
@@ -26,6 +27,8 @@ SKIP_PER_READER = 3_100_000
 READ_SECONDS_PER_BYTE = 1.4e-6
 INDEX_SECONDS_PER_BYTE = 1.7e-6
 STORED_PER_BYTE = 8.0
+#: What is left of each of the three when the country's buildings are left out (test computer, Luxembourg read both ways side by side).
+WITHOUT_BUILDINGS = {"read": 0.9, "index": 0.65, "disk": 0.75}
 
 METHOD = (
     "Estimated from reads on a test computer (4 processor cores, 15 GB of memory, solid-state disk) and from how much OpenStreetMap "
@@ -64,14 +67,18 @@ def own_bytes(cc: str) -> int | None:
     return None if ppm is None else max(LEAST_OWN_BYTES, round(PLANET_BYTES * ppm / 1_000_000))
 
 
-def _seconds(file_bytes: int, own: int, readers: int) -> float:
+def _part(what: str, leave_out: Iterable[str]) -> float:
+    return WITHOUT_BUILDINGS[what] if "building" in leave_out else 1.0
+
+
+def _seconds(file_bytes: int, own: int, readers: int, leave_out: Iterable[str] = ()) -> float:
     """The read alone, without the search and the map: what a country's row keeps as its own time (``ingest_seconds``)."""
-    return file_bytes / (SKIP_PER_READER * max(1, readers)) + own * READ_SECONDS_PER_BYTE
+    return file_bytes / (SKIP_PER_READER * max(1, readers)) + own * READ_SECONDS_PER_BYTE * _part("read", leave_out)
 
 
 def speed_here(readers: int) -> float | None:
     """How this computer's finished reads compare with the estimate (2.0 = twice as long); None before the first one."""
-    from src.osm.block_read import READER_NAME
+    from src.osm.block_read import READER_NAME, left_out
     from src.osm.lane_models import OsmCountry
     from src.versioned import store
 
@@ -79,27 +86,30 @@ def speed_here(readers: int) -> float | None:
         return None
     with store.lane_session("osm") as s:
         rows = [
-            (r.alpha2, r.extract_bytes, r.ingest_seconds)
+            (r.alpha2, r.extract_bytes, r.ingest_seconds, left_out(r))
             for r in s.query(OsmCountry).filter_by(status="complete", reader=READER_NAME)
         ]
     took = expected = 0.0
-    for cc, size, seconds in rows:
+    for cc, size, seconds, without in rows:
         own = own_bytes(cc or "")
         if own and size and seconds:
             took += seconds
-            expected += _seconds(size, min(own, size), readers)
+            expected += _seconds(size, min(own, size), readers, without)
     return took / expected if expected else None
 
 
-def estimate(cc: str, file_bytes: int | None, *, readers: int, speed: float | None) -> dict[str, Any] | None:
+def estimate(
+    cc: str, file_bytes: int | None, *, readers: int, speed: float | None, leave_out: Iterable[str] = ()
+) -> dict[str, Any] | None:
     """``{"seconds", "disk_bytes", "method"}`` for one country out of a file of ``file_bytes``; None when either size is not known."""
     own = own_bytes(cc)
     if own is None or not file_bytes:
         return None
     own = min(own, file_bytes)
+    index = own * INDEX_SECONDS_PER_BYTE * _part("index", leave_out)
     return {
-        "seconds": round((_seconds(file_bytes, own, readers) + own * INDEX_SECONDS_PER_BYTE) * (speed or 1.0)),
-        "index_seconds": round(own * INDEX_SECONDS_PER_BYTE * (speed or 1.0)),  # the last part of "seconds", whatever was read before a stop
-        "disk_bytes": round(own * STORED_PER_BYTE),
+        "seconds": round((_seconds(file_bytes, own, readers, leave_out) + index) * (speed or 1.0)),
+        "index_seconds": round(index * (speed or 1.0)),  # the last part of "seconds", whatever was read before a stop
+        "disk_bytes": round(own * STORED_PER_BYTE * _part("disk", leave_out)),
         "method": METHOD,
     }

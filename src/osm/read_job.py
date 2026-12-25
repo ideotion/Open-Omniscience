@@ -29,6 +29,7 @@ from typing import Any
 
 from src.jobs.background import BackgroundJob, JobContext, StartHeldForRestore, register_job
 from src.monitoring.secret_scrub import log_failure
+from src.osm.lane_work import is_waiting
 
 _LOG = logging.getLogger(__name__)
 
@@ -177,7 +178,7 @@ def request_read(country: str, *, buildings: bool | None = None) -> dict[str, An
     leave_out = _choice_begun(alpha3)
     if leave_out is None:
         leave_out = () if buildings_wanted(cc) else ("building",)
-    if not _has_room(cc, alpha3, found[1]):
+    if not _has_room(cc, alpha3, found[1], leave_out):
         raise ReadNotStarted("no-room")
     try:
         if found[1].stat().st_size == 0:
@@ -236,7 +237,7 @@ def _choice_begun(alpha3: str) -> tuple[str, ...] | None:
         return None if state is None else tuple(state["leave_out"])
 
 
-def _has_room(cc: str, alpha3: str, path: Path) -> bool:
+def _has_room(cc: str, alpha3: str, path: Path, leave_out: tuple[str, ...]) -> bool:
     """False when the disk cannot hold what a first read is estimated to need. A country begun or read already holds most of it, so only
     the floor that stops a running read counts for it; so does a country with no estimate."""
     from src.osm import block_read, read_cost
@@ -248,7 +249,7 @@ def _has_room(cc: str, alpha3: str, path: Path) -> bool:
         with store.lane_session("osm") as s:
             held = s.query(OsmCountry.status).filter_by(alpha3=alpha3).scalar()
     try:
-        est = None if held is not None else read_cost.estimate(cc, path.stat().st_size, readers=1, speed=None)
+        est = None if held is not None else read_cost.estimate(cc, path.stat().st_size, readers=1, speed=None, leave_out=leave_out)
         return block_read.free_where_the_map_is() >= block_read.KEEP_FREE + (est["disk_bytes"] if est else 0)
     except OSError:
         return True  # neither size can be asked: the read's own checks say what is wrong
@@ -321,6 +322,7 @@ def _read_if_it_waited(cc: str) -> None:
     except ReadNotStarted as exc:
         _note_refusal(cc, exc.kind)
     except Exception as exc:  # noqa: BLE001 - the job that has just ended is not this one's to fail
+        _note_refusal(cc, "failed")
         log_failure(_LOG, f"osm: {cc.upper()} could not be read after its download", exc, level=logging.WARNING)
 
 
@@ -343,6 +345,7 @@ def note_download_done(code: str) -> list[str]:
             log_failure(_LOG, f"osm: {cc.upper()} was not read after its download", exc, level=logging.INFO)
             _note_refusal(cc, exc.kind)
         except Exception as exc:  # noqa: BLE001 - one country must not keep the others from starting
+            _note_refusal(cc, "failed")
             log_failure(_LOG, f"osm: {cc.upper()} could not be read after its download", exc, level=logging.WARNING)
     return started
 
@@ -391,7 +394,11 @@ def _enqueue(alpha2: str, alpha3: str, what: str, **args: Any) -> dict[str, Any]
                 "finished_at": None, "phase": None, "done": 0, "total": None, "kept": 0, "outcome": None, "_args": args,
             }
             _QUEUE.append(alpha3)
-    start_if_needed()
+    if not start_if_needed():
+        with _LOCK:  # no worker could be started: said, and the button is there again
+            if alpha3 in _QUEUE:
+                _QUEUE.remove(alpha3)
+                _JOBS[alpha3].update(state="done", outcome="failed", finished_at=_now())
     return {**_public(alpha3), "started": True}
 
 
@@ -435,7 +442,7 @@ def _worker(ctx: JobContext) -> dict[str, int]:
                     return {"countries": ended}
                 alpha3 = _QUEUE.pop(0)
                 job = _JOBS[alpha3]
-                job.update(state="running", started_at=_now())
+                job.update(state="running", started_at=_now(), _thread=threading.get_ident())
             outcome = "failed"
             try:
                 outcome = _one(ctx, job)
@@ -444,7 +451,9 @@ def _worker(ctx: JobContext) -> dict[str, int]:
                     asked = alpha3 in _STOP
                     _STOP.discard(alpha3)
                     job["stopping"] = False
-                    if outcome in ("stopped", "clear-stopped") and ctx.pausing_for_import and not asked:
+                    cancelled = ctx.stopping and not ctx.pausing_for_import
+                    # Decided by why it stopped, seen when it did: an import can have withdrawn its request by now, and the read goes on.
+                    if outcome in ("stopped", "clear-stopped") and job.pop("_for_import", False) and not asked and not cancelled:
                         job.update(state="queued", phase=None)
                         _QUEUE.insert(0, alpha3)
                     else:
@@ -466,6 +475,8 @@ def _one(ctx: JobContext, job: dict[str, Any]) -> str:
     alpha3 = job["alpha3"]
 
     def stopping() -> bool:
+        if ctx.pausing_for_import:
+            job["_for_import"] = True
         return ctx.stopping or alpha3 in _STOP
 
     def progress(phase: str, done: int, total: int, kept: int) -> None:
@@ -523,6 +534,7 @@ def _build_missing_indexes(stopping, progress) -> None:
 def _read(job: dict[str, Any], stopping, progress) -> None:
     from src.osm import apply, block_read, pbf
     from src.osm.lane_models import OsmCountry
+    from src.paths import data_dir
     from src.versioned import store
 
     alpha3, path = job["alpha3"], job["_args"]["path"]
@@ -547,7 +559,8 @@ def _read(job: dict[str, Any], stopping, progress) -> None:
         )
 
     if stands is not None and stands[1]:
-        # Read already, whole: only the indexes can be missing (the read was stopped while it built them).
+        # Read already, whole: only the indexes can be missing (the read was stopped while it built them), or its work files be left over.
+        block_read.Work(data_dir() / "osm_work", alpha3).remove()
         _build_missing_indexes(stopping, progress)
     elif stands is not None and stands[0] is not None and sequence is not None and sequence > stands[0]:
         # The days between were not seen as changes, and that is published with the cut (row 783).
@@ -563,6 +576,8 @@ def _public(alpha3: str) -> dict[str, Any]:
     with _LOCK:
         job = dict(_JOBS[alpha3])
     out = {k: v for k, v in job.items() if not k.startswith("_")}
+    if out["state"] == "running" and is_waiting(job.get("_thread")):
+        out["phase"] = "waiting"  # for another job's work on the map data to end
     if out["outcome"]:
         out["sentence"] = OUTCOME_SENTENCES.get(out["outcome"]) or REFUSALS[out["outcome"]]
     if out["phase"] == "read" and out["total"]:

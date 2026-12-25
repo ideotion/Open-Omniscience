@@ -36,7 +36,7 @@ import threading
 import time
 from array import array
 from collections import deque
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import suppress
 from datetime import UTC, datetime
@@ -50,7 +50,7 @@ from src.osm import tags as T
 from src.osm.block_child import ANSWER_LIMIT, NODE, RELATION, STRUCTURAL, WAY
 from src.osm.geometry import Border, BorderError, decode_rings
 from src.osm.ingest import TAG_COLUMNS, IngestReport, country_codes
-from src.osm.lane_work import LaneStopped, lane_work
+from src.osm.lane_work import LaneStopped, lane_work, waited_seconds
 from src.osm.machine import machine_kind
 from src.utils.drive_flush import drive_flush
 
@@ -276,7 +276,7 @@ class _Pool:
 # --------------------------------------------------------------------------- #
 #  the work files
 # --------------------------------------------------------------------------- #
-class _Work:
+class Work:
     """The four work files of one country, each a plain run of 8-byte entries appended piece by piece."""
 
     NAMES = {"ids": "nodes.ids", "positions": "nodes.pos", "kept_nodes": "kept-n.ids", "kept_ways": "kept-w.ids"}
@@ -351,6 +351,8 @@ _COLS = ", ".join(COLUMNS)
 _UPDATE = f"UPDATE osm_objects SET {', '.join(f'{c} = ?' for c in COLUMNS)} WHERE id = ?"  # noqa: S608  # nosec B608 # likewise
 _IN = 500
 #: Stored objects looked at together by a second read.
+#: How many ids of nodes, and of ways, one country keeps of those stored with another; past it only their number is kept.
+SHARED_IDS = 5_000
 HELD_PAGE = 20_000
 
 
@@ -468,6 +470,15 @@ def count_shared(sql, osm_type: str, kinds: dict[int, str], alpha3: str, counts:
             entry["r"].append(oid)
         else:
             entry[osm_type] += 1
+            ids = entry.setdefault("ids", {}).setdefault(osm_type, [])
+            if len(ids) < SHARED_IDS:
+                ids.append(oid)
+
+
+def _known(entry: dict[str, Any], osm_type: str) -> set[int] | None:
+    """The ids of the nodes or ways one ``shared`` entry counts, or None when they are not all known (too many, or an older row)."""
+    ids = (entry.get("ids") or {}).get(osm_type) or []
+    return set(ids) if len(ids) == entry[osm_type] else None
 
 
 @lru_cache(maxsize=4)
@@ -475,10 +486,11 @@ def _border(rings: bytes) -> Border:
     return Border(decode_rings(rings))
 
 
-def _take_shared(counts: dict[str, Any], lost_key: str, holder: str, gone: dict[str, set[int]], points, rings: bytes | None) -> bool:
-    """Move what ``holder`` gave up from ``counts["shared"]`` to ``counts[lost_key]``. True when something moved.
+def _take_shared(counts: dict[str, Any], lost_key: str | None, holder: str, gone: dict[str, set[int]], points, rings: bytes | None) -> bool:
+    """Move what ``holder`` gave up from ``counts["shared"]`` to ``counts[lost_key]``; with no key it only leaves "shared", because it is
+    gone from the map itself. True when something moved.
 
-    Relations are kept by id. Of nodes and ways only the number is kept, so those that lie inside this country's border are counted."""
+    By id. Where not every id of the nodes or ways is known, those whose last position lies inside this country's border are counted."""
     entry = (counts.get("shared") or {}).get(holder)
     if not entry:
         return False
@@ -486,31 +498,72 @@ def _take_shared(counts: dict[str, Any], lost_key: str, holder: str, gone: dict[
     entry["r"] = [i for i in entry["r"] if i not in relations]
     lost = len(relations)
     for t in "nw":
-        if entry[t] and points[t] and rings:
+        known = _known(entry, t)
+        if known is not None:
+            n = len(known & gone[t])
+            if n:
+                entry["ids"][t] = [i for i in entry["ids"][t] if i not in gone[t]]
+        elif points[t] and rings:
             inside = _border(rings)
             n = min(entry[t], sum(inside.contains(lat, lon) for lat, lon in points[t]))
-            entry[t] -= n
-            lost += n
-    counts[lost_key] = counts.get(lost_key, 0) + lost
+            if n:
+                (entry.get("ids") or {}).pop(t, None)  # which of them went is not known, so the ids kept no longer say who is left
+        else:
+            n = 0
+        entry[t] -= n
+        lost += n
+    if lost and lost_key is not None:
+        counts[lost_key] = counts.get(lost_key, 0) + lost
     return lost > 0
 
 
-def _tell_the_others(s, alpha3: str, gone: list[tuple[str, int, float | None, float | None]]) -> None:
+def tell_the_others(s, alpha3: str, gone: Sequence[tuple[str, int, float | None, float | None]], *, off_the_map: bool = False) -> None:
     """Objects this country no longer holds, which another country may count as stored here: that country now misses them, and its row says
-    so. Both its own counts and those of a read of it that is not finished are corrected."""
+    so. Both its own counts and those of a read of it that is not finished are corrected. ``off_the_map``: they were deleted from
+    OpenStreetMap or are of no kept kind any more, so nobody misses them."""
     from src.osm.lane_models import OsmCountry
 
     ids: dict[str, set[int]] = {t: {i for typ, i, _a, _o in gone if typ == t} for t in _TYPES}
     points = {t: [(a, o) for typ, _i, a, o in gone if typ == t and a is not None and o is not None] for t in "nw"}
     for other in s.query(OsmCountry).filter(OsmCountry.alpha3 != alpha3):
         counts, blob = _loads(other.counts_json), _loads(other.blob_json)
-        if _take_shared(counts, "missing", alpha3, ids, points, other.border_rings):
+        if _take_shared(counts, None if off_the_map else "missing", alpha3, ids, points, other.border_rings):
             other.counts_json = json.dumps(counts, sort_keys=True)
         state = blob.get(STATE_KEY)
         if isinstance(state, dict) and state.get("border"):
             rings = bytes.fromhex(state["border"]["rings_hex"])
-            if _take_shared(state, "lost", alpha3, ids, points, rings):
+            if _take_shared(state, None if off_the_map else "lost", alpha3, ids, points, rings):
                 other.blob_json = json.dumps(blob, sort_keys=True)
+
+
+def check_what_others_count(s, alpha3: str) -> None:
+    """This country's objects stand anew. What another country counts as stored here, by id, and is not here is missing for that country.
+    A read that starts over deletes everything first, so its own deletions cannot say it object by object."""
+    from src.osm.lane_models import OsmCountry
+
+    wanted: dict[str, set[int]] = {t: set() for t in _TYPES}
+    for other in s.query(OsmCountry).filter(OsmCountry.alpha3 != alpha3):
+        for counts in (_loads(other.counts_json), _loads(other.blob_json).get(STATE_KEY) or {}):
+            entry = (counts.get("shared") or {}).get(alpha3)
+            if entry:
+                wanted["r"].update(entry["r"])
+                for t in "nw":
+                    wanted[t].update(_known(entry, t) or ())
+    sql = runner(s)
+    gone = [(t, i, None, None) for t in _TYPES for i in sorted(wanted[t] - _held_ids(sql, t, sorted(wanted[t]), alpha3))]
+    if gone:
+        tell_the_others(s, alpha3, gone)
+
+
+def _held_ids(sql, osm_type: str, ids: list[int], alpha3: str) -> set[int]:
+    out: set[int] = set()
+    for i in range(0, len(ids), _IN):
+        part = ids[i : i + _IN]
+        out.update(r[0] for r in sql(
+            f"SELECT osm_id FROM osm_objects WHERE osm_type = ? AND osm_id IN ({','.join('?' * len(part))}) AND country_alpha3 = ?",  # noqa: S608  # nosec B608 # marks only
+            (osm_type, *part, alpha3),
+        ))
+    return out
 
 
 def _drop(sql, ids: list[int]) -> None:
@@ -587,7 +640,7 @@ def _renew(state: dict[str, Any], s, kind: int, rows: list[Row], alpha3: str, la
         gone = [r for r in page if r[1] not in here]
         if not gone:
             continue
-        _tell_the_others(s, alpha3, [(osm_type, oid, lat, lon) for rid, oid, _kind, lat, lon in gone if rid != top])
+        tell_the_others(s, alpha3, [(osm_type, oid, lat, lon) for rid, oid, _kind, lat, lon in gone if rid != top])
         for r in gone:
             if r[0] == top:
                 state["delete_last"].append(top)
@@ -609,7 +662,7 @@ def _renew(state: dict[str, Any], s, kind: int, rows: list[Row], alpha3: str, la
 #  the state of an unfinished read
 # --------------------------------------------------------------------------- #
 def _take_corrections(state: dict[str, Any], row) -> None:
-    """What another country's work wrote into this read's saved state since the last piece (:func:`_tell_the_others`, :func:`clear`) is
+    """What another country's work wrote into this read's saved state since the last piece (:func:`tell_the_others`, :func:`clear`) is
     taken over before the state is written again. Called inside ``lane_work`` and the transaction that then saves."""
     stored = _loads(row.blob_json).get(STATE_KEY)
     if isinstance(stored, dict) and stored.get("started_at") == state["started_at"]:
@@ -648,6 +701,13 @@ def missing(country) -> int:
     return n if isinstance(n, int) else 0
 
 
+def half_done(country) -> bool:
+    """A second read of this country stopped after it had changed some of the objects: they stand at two dates until a read ends. A read
+    that had to start over (another file, lost work files) carries the mark on, because the objects are still what the first one left."""
+    state = unfinished(country)
+    return state is not None and bool(state["renewal"]) and bool(state["at"] or state.get("half"))
+
+
 def percent_read(state: dict[str, Any] | None) -> float | None:
     """How much of the file an unfinished read has been through; None before the first piece."""
     if not state or not state.get("file", {}).get("bytes") or not state.get("at"):
@@ -667,7 +727,7 @@ def forget(alpha3: str) -> None:
             blob = _loads(row.blob_json)
             if blob.pop(STATE_KEY, None) is not None:
                 row.blob_json = json.dumps(blob, sort_keys=True) if blob else None
-    _Work(data_dir() / "osm_work", alpha3).remove()
+    Work(data_dir() / "osm_work", alpha3).remove()
 
 
 def tracked(s, alpha3: str) -> bool:
@@ -791,7 +851,7 @@ def read_country(
     file = _file_facts(path, hdr.replication_sequence)
     report = IngestReport(alpha2=alpha2, alpha3=alpha3, reader=READER_NAME)
     work_dir = data_dir() / "osm_work"
-    work = _Work(work_dir, alpha3)
+    work = Work(work_dir, alpha3)
     t0 = time.monotonic()
 
     def tell(phase: str, done: int, total: int, kept: int = 0) -> None:
@@ -803,6 +863,7 @@ def read_country(
         row = s.query(OsmCountry).filter_by(alpha3=alpha3).one_or_none()
         state = unfinished(row) if row is not None else None
         renewal = row is not None and row.status == "complete"
+        half = row is not None and half_done(row)
         if state is not None and (state["file"] != file or state["leave_out"] != out_kinds or bool(state["renewal"]) != renewal):
             state = None  # another file, or another choice: what was read of the old one is not a beginning of this one
         if state is not None and not work.start_at(state["work"]):
@@ -812,14 +873,15 @@ def read_country(
             state = {
                 "v": STATE_VERSION, "file": file, "leave_out": out_kinds, "renewal": renewal, "border": None, "at": 0, "kind": NODE,
                 "work": dict(work.counts), "counts": dict.fromkeys(T.KINDS, 0), "shared": {}, "seconds": 0.0, "last_id": None,
-                "compared": {"n": None, "w": None, "r": None}, "changes": {"appeared": 0, "changed": 0, "gone": 0}, "delete_last": [], "held": {},
+                "compared": {"n": None, "w": None, "r": None}, "changes": {"appeared": 0, "changed": 0, "gone": 0}, "delete_last": [], "held": {}, "half": half,
                 "started_at": datetime.now(UTC).isoformat(),
             }
         fresh = state["border"] is None
-    before = float(state["seconds"])
+    before, waited = float(state["seconds"]), waited_seconds()
 
     def spent() -> float:
-        return round(before + time.monotonic() - t0, 3)
+        # Without the time spent waiting for another job's work on the store: the estimates of later reads are corrected by this figure.
+        return round(before + time.monotonic() - t0 - (waited_seconds() - waited), 3)
 
     def save(row) -> None:
         state["seconds"] = spent()
@@ -978,7 +1040,7 @@ def runner(s) -> Callable[..., Any]:
     return run
 
 
-def _commit_piece(state: dict[str, Any], kind: int, end: int, frames, alpha3: str, work: _Work, save, stopping: Callable[[], bool]) -> None:
+def _commit_piece(state: dict[str, Any], kind: int, end: int, frames, alpha3: str, work: Work, save, stopping: Callable[[], bool]) -> None:
     """The work files first, then the rows, the counts and the place reached, in one transaction."""
     from src.osm.lane_models import OsmCountry
     from src.versioned import store
@@ -1029,7 +1091,7 @@ def _finish(state: dict[str, Any], alpha3: str, path: Path, hdr, rings: bytes, r
         sql = runner(s)
         if last := state["delete_last"]:
             # The others are told of it now that it goes: one read while it was still here counted it as stored with this country.
-            _tell_the_others(s, alpha3, [tuple(r) for r in sql(
+            tell_the_others(s, alpha3, [tuple(r) for r in sql(
                 f"SELECT osm_type, osm_id, lat, lon FROM osm_objects WHERE id IN ({','.join('?' * len(last))}) AND country_alpha3 = ?",  # noqa: S608  # nosec B608 # marks only
                 (*last, alpha3),
             )])
@@ -1062,6 +1124,7 @@ def _finish(state: dict[str, Any], alpha3: str, path: Path, hdr, rings: bytes, r
         row.border_rings = rings
         if report.name:
             row.name = report.name
+        check_what_others_count(s, alpha3)
 
 
 def _record_failure(alpha3: str, state: dict[str, Any], said: str | None, *, useless: bool) -> None:

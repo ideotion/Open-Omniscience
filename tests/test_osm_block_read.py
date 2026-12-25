@@ -313,7 +313,7 @@ def test_what_another_country_holds_stays_there_and_is_counted(osm_lane_dir, sma
     assert rep.status == "complete"
     assert set(_rows("YYY")) == {("r", 101), ("w", 11), ("n", 5)}
     assert len(_rows()) == 7
-    assert rep.counts["shared"] == {"YYY": {"n": 1, "w": 1, "r": [101]}}
+    assert rep.counts["shared"] == {"YYY": {"n": 1, "w": 1, "r": [101], "ids": {"n": [5], "w": [11]}}}
     assert json.loads(_country()["counts_json"])["shared"] == rep.counts["shared"]
     assert sum(rep.counts[k] for k in B.T.KINDS) == 7, "what another country holds was counted for this one"
 
@@ -456,6 +456,86 @@ def _other(state: dict | None = None, **shared) -> None:
 def _of_other() -> tuple[dict, dict]:
     row = _country("YYY")
     return json.loads(row["counts_json"]), json.loads(row["blob_json"] or "{}").get(B.STATE_KEY, {})
+
+
+def test_a_second_read_that_has_to_start_over_keeps_the_mark_that_the_country_is_half_done(osm_lane_dir, small_pieces):
+    """The first try deleted the building and stopped; the next, of another file, ends before its first piece. The objects still stand at
+    two dates, and a daily update that took the country for whole would hide it."""
+    B.read_country(_file(osm_lane_dir, size=1), "ZZ", readers=1)
+    stopping, progress = _stop_after(20)
+    with pytest.raises(B.ReadStopped):
+        B.read_country(_file(osm_lane_dir, "two.osm.pbf", size=1), "ZZ", readers=1, leave_out=("building",), stopping=stopping, on_progress=progress)
+    assert ("w", 13) not in _rows()
+    for _ in range(2):  # and the mark is carried on from one such try to the next
+        with pytest.raises(B.DiskFull):
+            B.read_country(_file(osm_lane_dir, "three.osm.pbf", size=1, **_newer()), "ZZ", readers=1, free_disk=lambda p: 0)
+        with store.lane_session("osm") as s:
+            row = s.query(OsmCountry).one()
+            assert B.unfinished(row)["at"] == 0 and B.half_done(row)
+    B.read_country(_file(osm_lane_dir, "three.osm.pbf", size=1, **_newer()), "ZZ", readers=1)
+    with store.lane_session("osm") as s:
+        assert not B.half_done(s.query(OsmCountry).one())
+
+
+def test_a_second_read_that_had_changed_nothing_is_not_half_done(osm_lane_dir, small_pieces):
+    B.read_country(_file(osm_lane_dir), "ZZ")
+    with pytest.raises(B.DiskFull):
+        B.read_country(_file(osm_lane_dir, "two.osm.pbf"), "ZZ", free_disk=lambda p: 0)
+    with store.lane_session("osm") as s:
+        assert not B.half_done(s.query(OsmCountry).one())
+
+
+def test_an_object_that_moved_to_the_other_country_is_found_by_its_id(osm_lane_dir, small_pieces):
+    """Its last place here was outside the other country's border, so its place would never have said it."""
+    B.read_country(_file(osm_lane_dir), "ZZ")
+    _other({}, n=2, ids={"n": [5, 6]})
+    with store.lane_session("osm") as s:
+        s.execute(sa.text("UPDATE osm_objects SET lat = 80, lon = 80 WHERE osm_type = 'n' AND osm_id = 6"))
+    B.read_country(_file(osm_lane_dir, "new.osm.pbf", **_newer()), "ZZ")
+    counts, state = _of_other()
+    for said, key in ((counts, "missing"), (state, "lost")):
+        assert said[key] == 1 and said["shared"]["ZZZ"] == {"n": 1, "w": 0, "r": [], "ids": {"n": [5]}}
+
+
+def test_past_the_limit_only_the_number_is_kept_and_the_place_decides(osm_lane_dir, small_pieces, monkeypatch):
+    path = _file(osm_lane_dir)
+    B.read_country(path, "ZZ")
+    _hold_for_another([("n", 5), ("n", 6)])
+    monkeypatch.setattr(B, "SHARED_IDS", 1)
+    shared = B.read_country(path, "ZZ").counts["shared"]
+    assert shared["YYY"]["n"] == 2 and len(shared["YYY"]["ids"]["n"]) == 1 and B._known(shared["YYY"], "n") is None
+
+
+@pytest.mark.parametrize("cut", ["pieces", "whole"])
+def test_a_first_read_that_starts_over_tells_who_counted_on_what_does_not_come_back(osm_lane_dir, small_pieces, cut):
+    B.read_country(_file(osm_lane_dir), "ZZ")
+    _other({}, r=[100, 101])
+    with store.lane_session("osm") as s:
+        s.execute(sa.text("UPDATE osm_countries SET status = 'failed' WHERE alpha3 = 'ZZZ'"))
+    path = _file(osm_lane_dir, "new.osm.pbf", **_newer())
+    B.read_country(path, "ZZ") if cut == "pieces" else ingest.ingest_country(path, "ZZ", reader="python")
+    counts, state = _of_other()
+    assert counts["missing"] == state["lost"] == 1 and counts["shared"]["ZZZ"]["r"] == state["shared"]["ZZZ"]["r"] == [100]
+
+
+def test_a_block_of_two_kinds_is_refused_before_anything_is_written(osm_lane_dir, small_pieces):
+    """The last node block also holds the first way: the first object of every block still looks right."""
+    B.read_country(_file(osm_lane_dir), "ZZ")
+    before = _rows()
+    nodes = [n for n in G._all_nodes() if n[0] != 6]
+
+    def block(**kw):
+        return G._fileblock("OSMData", G._primitive_block(**kw))
+
+    path = osm_lane_dir / "mixed.osm.pbf"
+    path.write_bytes(
+        G._fileblock("OSMHeader", G._header_block((1735776000, 110), in_order=True)) + b"".join(block(all_nodes=[n]) for n in nodes[:-1])
+        + block(all_nodes=nodes[-1:], all_ways=[(1, [20, 21], {})]) + b"".join(block(all_ways=[w]) for w in G.WAYS + G.LANE_WAYS)
+        + block(relations=[G.RELATION, *G.LANE_RELATIONS])
+    )
+    with pytest.raises(B.NotInOrder, match="two kinds"):
+        B.read_country(path, "ZZ")
+    assert _rows() == before
 
 
 def test_a_removal_that_stops_half_way_is_not_gone_on_from_as_a_read(osm_lane_dir, small_pieces, monkeypatch):
@@ -775,6 +855,16 @@ def test_a_whole_cut_from_a_file_without_the_country_leaves_a_finished_one_as_it
     with pytest.raises(BorderError):
         ingest.ingest_country(bad, "ZZ", reader="python")
     assert _country() == before and _rows() == rows
+
+
+def test_a_whole_cut_removes_the_work_files_of_a_read_that_did_not_finish(osm_lane_dir, small_pieces):
+    path = _file(osm_lane_dir, size=2)
+    stopping, progress = _stop_after(4)
+    with pytest.raises(B.ReadStopped):
+        B.read_country(path, "ZZ", readers=1, stopping=stopping, on_progress=progress)
+    assert list((osm_lane_dir / "osm_work").glob("ZZZ-*"))
+    ingest.ingest_country(path, "ZZ", reader="python")
+    assert not list((osm_lane_dir / "osm_work").glob("ZZZ-*"))
 
 
 def test_a_whole_cut_that_is_killed_leaves_no_place_to_go_on_from(osm_lane_dir, small_pieces, monkeypatch):

@@ -58,7 +58,7 @@ from sqlalchemy.orm import Session
 
 from src.monitoring.secret_scrub import log_failure, record_text
 from src.osm import tags as T
-from src.osm.block_read import DiskFull, can_read, forget, left_out, read_country, unfinished
+from src.osm.block_read import DiskFull, can_read, forget, half_done, left_out, read_country, tell_the_others, unfinished
 from src.osm.changes import OscChange, parse_osc, tag_changes
 from src.osm.geometry import (
     Border,
@@ -207,11 +207,19 @@ class _Ctx:
         #: The file's own timestamp (the tag rows' ``diff_timestamp``) and the rows waiting to be written.
         self.diff_timestamp = diff_timestamp
         self.pending: list[dict] = []
+        #: What this file took out of the country, told to the countries that count some of it as stored here: gone from the map for
+        #: everyone (True), or only from here (False).
+        self.gone: dict[bool, list[tuple[str, int, float | None, float | None]]] = {True: [], False: []}
+
+    def tell_the_others(self) -> None:
+        for off_the_map, gone in self.gone.items():
+            if gone:
+                tell_the_others(self.s, self.alpha3, gone, off_the_map=off_the_map)
 
     def stored(self, osm_type: str, osm_id: int):
         t = self.t
         return self.s.execute(
-            select(t.c.id, t.c.version, t.c.country_alpha3).where(t.c.osm_type == osm_type, t.c.osm_id == osm_id)
+            select(t.c.id, t.c.version, t.c.country_alpha3, t.c.lat, t.c.lon).where(t.c.osm_type == osm_type, t.c.osm_id == osm_id)
         ).first()
 
     def stored_tags(self, row_id: int) -> dict[str, str]:
@@ -294,8 +302,9 @@ class _Ctx:
         return pts
 
 
-def _delete(ctx: _Ctx, row_id: int) -> None:
-    ctx.s.execute(delete(ctx.t).where(ctx.t.c.id == row_id))
+def _delete(ctx: _Ctx, c: OscChange, stored, *, off_the_map: bool) -> None:
+    ctx.s.execute(delete(ctx.t).where(ctx.t.c.id == stored.id))
+    ctx.gone[off_the_map].append((c.osm_type, c.osm_id, stored.lat, stored.lon))
 
 
 def _write(ctx: _Ctx, c: OscChange, stored, row: dict, counts: DiffCounts, *, keep_shape: bool = False) -> None:
@@ -328,7 +337,7 @@ def _left_out(ctx: _Ctx, c: OscChange, stored, kind: str | None, counts: DiffCou
         return False
     if stored is not None:
         ctx.record_tags(c, stored, c.tags, counts)
-        _delete(ctx, stored.id)
+        _delete(ctx, c, stored, off_the_map=False)
         counts.deleted += 1
     counts.left_out += 1
     return True
@@ -341,7 +350,7 @@ def _apply_node(ctx: _Ctx, c: OscChange, counts: DiffCounts) -> None:
     if c.action == "delete":
         if stored is not None:
             ctx.record_tags(c, stored, None, counts, event="deleted")
-            _delete(ctx, stored.id)
+            _delete(ctx, c, stored, off_the_map=True)
             counts.deleted += 1
         return
     kind, pkey, pval, notable = T.classify(c.tags, is_way=False)
@@ -355,7 +364,7 @@ def _apply_node(ctx: _Ctx, c: OscChange, counts: DiffCounts) -> None:
         if stored is not None:
             if kind is None:  # its tags stopped qualifying: a real tag change. (Out of the border instead: the world did not change, no row.)
                 ctx.record_tags(c, stored, c.tags, counts, event="left_class")
-            _delete(ctx, stored.id)
+            _delete(ctx, c, stored, off_the_map=kind is None)
             counts.deleted += 1
             counts.left_class += 1 if kind is None else 0
             counts.left_country += 0 if kind is None else 1
@@ -379,7 +388,7 @@ def _apply_way(ctx: _Ctx, c: OscChange, counts: DiffCounts) -> None:
     if c.action == "delete":
         if stored is not None:
             ctx.record_tags(c, stored, None, counts, event="deleted")
-            _delete(ctx, stored.id)
+            _delete(ctx, c, stored, off_the_map=True)
             counts.deleted += 1
         return
     kind, pkey, pval, notable = T.classify(c.tags, is_way=True)
@@ -388,7 +397,7 @@ def _apply_way(ctx: _Ctx, c: OscChange, counts: DiffCounts) -> None:
     if kind is None:
         if stored is not None:
             ctx.record_tags(c, stored, c.tags, counts, event="left_class")
-            _delete(ctx, stored.id)
+            _delete(ctx, c, stored, off_the_map=True)
             counts.deleted += 1
             counts.left_class += 1
         elif c.tags:
@@ -411,7 +420,7 @@ def _apply_way(ctx: _Ctx, c: OscChange, counts: DiffCounts) -> None:
     rp = representative_point(pts)
     if rp is None or not ctx.border.contains(*rp):
         if stored is not None:
-            _delete(ctx, stored.id)
+            _delete(ctx, c, stored, off_the_map=False)
             counts.deleted += 1
             counts.left_country += 1
         else:
@@ -433,7 +442,7 @@ def _apply_relation(ctx: _Ctx, c: OscChange, counts: DiffCounts) -> None:
     if c.action == "delete":
         if stored is not None:
             ctx.record_tags(c, stored, None, counts, event="deleted")
-            _delete(ctx, stored.id)
+            _delete(ctx, c, stored, off_the_map=True)
             counts.deleted += 1
         return
     kind, pkey, pval, notable = T.classify(c.tags, is_way=False)
@@ -442,7 +451,7 @@ def _apply_relation(ctx: _Ctx, c: OscChange, counts: DiffCounts) -> None:
     if kind is None:
         if stored is not None:
             ctx.record_tags(c, stored, c.tags, counts, event="left_class")
-            _delete(ctx, stored.id)
+            _delete(ctx, c, stored, off_the_map=True)
             counts.deleted += 1
             counts.left_class += 1
         elif c.tags:
@@ -452,7 +461,7 @@ def _apply_relation(ctx: _Ctx, c: OscChange, counts: DiffCounts) -> None:
     # A country read without some kinds does not hold every member, so a relation it already has is not dropped for that.
     if not (c.osm_id == ctx.relation_id or ctx.any_stored_member(c.members) or (stored is not None and ctx.leave_out)):
         if stored is not None:
-            _delete(ctx, stored.id)
+            _delete(ctx, c, stored, off_the_map=False)
             counts.deleted += 1
             counts.left_country += 1
         else:
@@ -507,6 +516,7 @@ def apply_osc_file(
     for c in relations:
         _apply_relation(ctx, c, counts)
     ctx.flush_tags()
+    ctx.tell_the_others()
     return counts
 
 
@@ -628,7 +638,7 @@ def update_country(
             report.outcome, report.reason = "not-ready", "this country has no finished cut to update"
             return report
         begun = unfinished(row)
-        if begun is not None and begun["at"]:
+        if half_done(row):
             # Its objects stand at two dates. A daily file on top would give it a position that only half of them have.
             report.outcome, report.reason = "read-unfinished", "a second reading of this country's extract stopped part way"
             return report
