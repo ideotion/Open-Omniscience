@@ -103,6 +103,7 @@ def test_a_relative_place_is_handed_on_in_full(two, monkeypatch):
     env = _clean() | {"OO_DATA_DIR": "named", "DATABASE_URL": "sqlite:///named/x.db"}
     monkeypatch.setattr(paths, "LAUNCH", _started(top, app, dict(env)))
     monkeypatch.setattr(paths, "_START_DIR", str(top))
+    monkeypatch.chdir(top)   # Windows reads a relative place against the folder the app is in, which it never leaves
     su._same_places(env)
     assert Path(env["OO_DATA_DIR"]) == top / "named" and Path(env["DATABASE_URL"].removeprefix("sqlite:///")) == top / "named" / "x.db"
 

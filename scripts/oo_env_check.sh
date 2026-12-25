@@ -12,8 +12,10 @@
 
 _oo_file="$1"
 "$BASH" -n "$_oo_file" 2>/dev/null || exit 1
+set -u  # as in the launcher: "/drive/$NAME" is another folder when NAME is not set (a start from an icon has fewer names than a terminal)
 # shellcheck disable=SC1090
 . "$_oo_file" >/dev/null 2>&1 </dev/null
+set +euo pipefail  # options the file switched on are not this check's: with pipefail every name below would count as not there
 export LC_ALL=C
 before="(^|[^A-Za-z0-9_#])"
 for name in OO_DATA_DIR OO_DATA_VOLUME_ID DATABASE_URL OO_COLUMNAR_DIR XDG_DATA_HOME OO_FETCH_MODE OO_HTTP_PROXY OO_HTTP_PROXIES \

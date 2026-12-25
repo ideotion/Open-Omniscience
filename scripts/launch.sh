@@ -36,8 +36,12 @@ if [ -f "$DIR/oo.env" ]; then
                 if [ -n "${!OO_N:-}" ]; then OO_PLACES+=("$OO_N=${!OO_N}"); fi
             done
         fi
+        # Under the options the check ran it under: a command in it that fails is no damage ("|| true" alone is not enough in
+        # bash 3.2, macOS's); a name it reads that is not set is ("set -u", which stays on), and the check has refused the file.
+        set +e +o pipefail
         # shellcheck disable=SC1091
         . "$DIR/oo.env" || true
+        set -euo pipefail
         if [ "${OO_UPDATE_SAME_PLACES:-}" = 1 ]; then
             unset OO_DATA_DIR OO_DATA_VOLUME_ID OO_COLUMNAR_DIR DATABASE_URL XDG_DATA_HOME OO_LAUNCH_ENV_READ || true
             # shellcheck disable=SC2163
@@ -50,7 +54,7 @@ if [ -f "$DIR/oo.env" ]; then
         # file would be dropped and the next fetch would show this computer's own address.
         echo "Open Omniscience can't start: its settings file is damaged, or does not say clearly where your data is or which proxy to use:" >&2
         echo "    $DIR/oo.env" >&2
-        echo "Look for a quote that is never closed, a missing \"export\", or a folder name with a space and no quotes." >&2
+        echo "Look for a quote that is never closed, a missing \"export\", a folder name with a space and no quotes, or a \$NAME that is not set." >&2
         echo "Correct the file, then start the app again. Nothing was changed." >&2
         read -r -p "Press Enter to close..." _ || true
         exit 1
@@ -95,8 +99,10 @@ if [ ! -d .venv ]; then
     read -r -p "Press Enter to close..." _ || true
     exit 1
 fi
+set +e  # bash 3.2 (macOS) ends here without a word when the file is gone, whatever "|| true" says; the message below tells
 # shellcheck disable=SC1091
 . .venv/bin/activate || true
+set -e
 # A venv breaks if the system Python changed under it (e.g. an OS update between
 # launches) -- the app then fails to start from the icon until reinstalled. Detect
 # that HERE and tell the user exactly what to do, instead of exiting cryptically

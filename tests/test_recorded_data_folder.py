@@ -165,6 +165,7 @@ def test_what_the_launchers_shell_read_is_not_read_again(tmp_path):
     got = settle(_file(tmp_path, 'export OO_DATA_DIR="$HOME/x"\n'), lambda _x: tmp_path / "data", env)
     assert (got.state, got.recorded, env[READ_MARK]) == ("recorded", tmp_path / "x", "1")
     text = (REPO / "scripts" / "launch.sh").read_text(encoding="utf-8")
+    assert 'set +e +o pipefail\n        # shellcheck disable=SC1091\n        . "$DIR/oo.env" || true\n        set -euo pipefail\n' in text   # bash 3.2, as on macOS
     after = text.partition('. "$DIR/oo.env" || true\n')[2]
     assert after.index("        else\n            export OO_LAUNCH_ENV_READ=shell") < after.index("\n    else\n")   # row 1554: but after an update
 
@@ -174,6 +175,14 @@ def test_what_the_launchers_shell_read_is_not_read_again(tmp_path):
     ("export OO_DATA_DIR='/x y'\n", "shell", "/x y", False),
     ("export OO_PORT=1\nfalse\nexport OO_DATA_DIR=/x\n", "shell", "/x", False),         # a command that fails is no damage
     ("export OO_DATA_DIR='/x\n", "", "", True),                                          # a quote never closed
+    # the check and the launcher run the file under the same options, and the file's own never reach the check
+    ('export OO_DATA_DIR="$(echo "${NOT_SET}/x")"\n', "", "", True), ("export OO_DATA_DIR=/drive/$NOT_SET\n", "", "", True),
+    ("export OO_NOTE=$NOT_SET\n", "", "", True), ("export OO_NOTE=${NOT_SET:-a}\nexport OO_DATA_DIR=/x\n", "shell", "/x", False),
+    ("export HTTPS_PROXY=socks5h://$NOT_SET:9050\n", "", "", True), ("N=x\nexport OO_DATA_DIR=/$N\n", "shell", "/x", False),
+    ("if yes | head -1 >/dev/null; then export OO_DATA_DIR=/x; fi\n", "shell", "/x", False),
+    ("set -euo pipefail\nexport OO_DATA_DIR=/x\n", "shell", "/x", False),
+    ("set -o pipefail\nOO_DATA_DIR=/x\n", "", "", True), ("set -euo pipefail\nHTTPS_PROXY=socks5h://127.0.0.1:9050\n", "", "", True),
+    ("set -o pipefail\nexport OO_FETCH_MODE=nope\n", "", "", True),
     ("export OO_DATA_DIR=/x\nexport DATABASE_URL='sqlite:////lib.db\n", "", "", True),  # nothing is taken from a damaged file
     ("OO_DATA_DIR = '/x'\n", "", "", True), ("expor OO_DATA_DIR='/x'\n", "", "", True),  # it parses, and sets nothing
     ("OO_DATA_DIR='/x'\n", "", "", True),                                               # set, and not handed to the app
@@ -218,6 +227,18 @@ def test_the_launcher_never_goes_on_with_part_of_a_damaged_file(tmp_path, body, 
     if said and any(name in body for name in launch_env.NAMES) and "OO_FETCH_MODE" not in body:
         got = settle(tmp_path / "oo.env", lambda _x: tmp_path / "data", {})
         assert got.state == "unreadable" and "could not be read" in (refusal(got) or "")
+
+
+@pytest.mark.skipif(os.name != "posix", reason="the launcher is a shell script")
+def test_the_launcher_says_how_to_repair_a_broken_python_environment(tmp_path):
+    """bash 3.2 (macOS) used to end at the missing file, before the message."""
+    text = (REPO / "scripts" / "launch.sh").read_text(encoding="utf-8")
+    start = text.index("\nset +e  # bash 3.2")
+    (tmp_path / "part.sh").write_text('set -euo pipefail\nDIR="$PWD"\n' + text[start:text.index("\nfi\n", start) + 4], encoding="utf-8")
+    bash = shutil.which("bash") or "bash"
+    r = subprocess.run([bash, "part.sh"], capture_output=True, text=True, timeout=60, cwd=tmp_path, stdin=subprocess.DEVNULL,
+                       env={"PATH": str(tmp_path)})
+    assert r.returncode == 1 and "Python environment looks broken" in r.stderr, r
 
 
 @pytest.mark.skipif(os.name != "posix", reason="the launcher is a shell script")
