@@ -337,6 +337,7 @@ def test_the_first_page_fallback_is_said_as_such():
 def test_the_scrub_claims_the_guarantee_only_after_an_encrypted_erase(tmp_path, monkeypatch):
     for found, guaranteed in ((True, True), (False, False), (None, False)):
         monkeypatch.setattr(crypto_erase, "_LAST_ERASE_ENCRYPTED", found)
+        monkeypatch.setattr(crypto_erase, "_LAST_ERASE_SEPARATE", False)
         out = crypto_erase.full_secure_erase(1, base_dir=tmp_path, _cap_bytes=4096)
         if out["scrub_not_done"]:
             continue
