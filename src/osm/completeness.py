@@ -430,8 +430,8 @@ def countries() -> list[dict]:
         there = sa.inspect(s.connection())
         if not there.has_table(OsmCountry.__tablename__):
             return []  # row 1365: a first read has just made the file and is still laying its tables
-        built = [
-            dict(s.execute(sa.select(m.alpha3, m.basis_ingest)).all()) if there.has_table(m.__tablename__) else {}
+        built: list[dict[str, str | None]] = [
+            {r.alpha3: r.basis_ingest for r in s.execute(sa.select(m.alpha3, m.basis_ingest))} if there.has_table(m.__tablename__) else {}
             for m in (OsmSearchIndex, OsmViewIndex)
         ]
         for r in s.query(OsmCountry).order_by(OsmCountry.alpha3):

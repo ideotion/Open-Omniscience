@@ -387,6 +387,11 @@ def _corpus_paths() -> list[Path]:
     return paths
 
 
+def _corpus_path() -> Path:
+    """The corpus this app opens."""
+    return _corpus_paths()[-1]
+
+
 def _corpus_is_encrypted() -> bool:
     """Is the corpus ciphertext ON DISK? A header read, never an inference.
 
@@ -682,7 +687,7 @@ def create_lane(kind: str) -> Path:
         # corpus never reaches that branch, so nothing else in the app would notice.
         raise PlaintextLaneRefused(
             f"refusing to create the {spec.kind} lane in the clear: the corpus at "
-            f"{_corpus_paths()[-1].name} is encrypted, and OO_DB_PLAINTEXT is set. A lane "
+            f"{_corpus_path().name} is encrypted, and OO_DB_PLAINTEXT is set. A lane "
             "holds which sources you track, which is as revealing as the corpus. "
             "Unset OO_DB_PLAINTEXT for this process, or decrypt the corpus deliberately."
         )

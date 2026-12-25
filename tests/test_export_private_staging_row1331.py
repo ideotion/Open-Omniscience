@@ -240,14 +240,29 @@ def test_the_window_says_so_when_only_a_part_of_the_library_is_plain(home, monke
     from src.database.at_rest_state import SEGMENT_DIR
     from src.versioned import store
 
-    monkeypatch.setattr(store, "_corpus_is_encrypted", lambda: True)
-    monkeypatch.setattr(store, "_corpus_path", lambda: home / "corpus.db")
+    monkeypatch.setattr(store, "_corpus_path", lambda: home / "corpus-in-use.db")
+    (home / "corpus-in-use.db").write_bytes(b"\x8f" * 4096)
     assert inventory._library_encrypted() is True
     (home / SEGMENT_DIR).mkdir()
     (home / SEGMENT_DIR / "seg-1.db.old-1").write_bytes(b"SQLite format 3\0" + b"\0" * 4096)
     assert inventory._library_encrypted() is True  # a retired copy: no export carries it
     (home / SEGMENT_DIR / "seg-1.db").write_bytes(b"SQLite format 3\0" + b"\0" * 4096)
     assert inventory._library_encrypted() is False
+
+
+def test_the_window_speaks_of_the_library_in_use(home, monkeypatch):
+    """Not of an encrypted one left in the data folder while ``DATABASE_URL`` names another."""
+    from src.backup import inventory
+    from src.versioned import store
+
+    left, used = home / "open_omniscience.db", home / "elsewhere.db"
+    monkeypatch.setattr("src.paths.data_dir", lambda: home)
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{used}")
+    left.write_bytes(b"\x8f" * 4096)
+    used.write_bytes(b"SQLite format 3\0" + b"\0" * 4096)
+    assert store._corpus_is_encrypted() and inventory._library_encrypted() is False
+    used.write_bytes(b"\x8f" * 4096)
+    assert inventory._library_encrypted() is True
 
 
 def test_a_private_copy_that_cannot_be_emptied_does_not_cost_the_export(home, tmp_path, monkeypatch):

@@ -180,9 +180,9 @@ def _library_encrypted() -> bool:
     from src.database.at_rest_state import SEGMENT_DIR
     from src.database.connect import is_encrypted_file
     from src.database.segment_open import SEGMENT_NAME_RE
-    from src.versioned.store import _corpus_is_encrypted, _corpus_path
+    from src.versioned.store import _corpus_path
 
-    if not _corpus_is_encrypted():
+    if is_encrypted_file(_corpus_path()) is not True:
         return False
     parts = _corpus_path().parent / SEGMENT_DIR
     try:
