@@ -1897,7 +1897,9 @@ def plan_uninstall(src_dir: Path | None = None, *, remove_folder: bool = False,
         # this install's other data folder (src/launch_env.py): not the one in use, and as precious; kept, and named, in every mode
         for other in _other_data_folders(data):
             if other not in also_wiped and _inside(other, app_folder) and other not in [k["path"] for k in kept_inside]:
-                kept_inside.append({"what": "data", "path": other, "wiped": False})
+                # kept, but the library in it is erased by its own path (row 1499): said so, never "your data is kept"
+                erased_in = library is not None and wipe_library and _inside(library["path"], other)
+                kept_inside.append({"what": "data", "path": other, "wiped": False, **({"library_erased": True} if erased_in else {})})
         # the folder of the library in use, when it is neither in the data folder nor wiped: "your data is kept" is said of it too, and
         # what lies beside the library stays with it (a .venv that holds it is kept whole below, row 1506)
         used = None if wipe_data or library_venv else _open_database_folder()
@@ -1928,6 +1930,9 @@ def plan_uninstall(src_dir: Path | None = None, *, remove_folder: bool = False,
     venv_boundary = venv_ok and any(b["path"] == str(venv) for b in boundary_kept)
     if venv_boundary:
         venv_ok = False
+        if library and library["what"] == "goes_with_venv":   # row 1499: it does not go after all: erased by its path, or named as left
+            library = _library_plan(data, wiping=wipe_data, broad=bool(data_scope and data_scope.get("broad")), venv=None, app=str(root))
+            wipe_library = bool(library and library["what"] == "erase")
         removable = bool(launchers or (app_folder and root.exists()) or wipe_data_dir or wipe_library)
     venv_in_folder = folder_goes and not venv_ok and venv_link is None and _links_to_folder(venv)
     # row 1289: a .venv link into a folder kept at a device boundary: the link goes, what it points to stays (said as a link)
@@ -2790,6 +2795,8 @@ NOTE_KEPT_INSIDE = {
 }
 NOTE_KEPT_AFTER_WIPE = ("The folder {path} inside the app folder is kept after the wipe, with anything in it the app did not "
                         "write: the rest of the app folder is deleted around it.")
+NOTE_KEPT_BUT_LIBRARY = ("The folder {path} is inside the app folder and is kept, except your library file, which is erased: the rest of the "
+                         "app folder is deleted around it.")
 #: Row 1288: the app folder asked for is kept, and why.
 NOTE_APP_FOLDER_REFUSED = {
     "python_packages": ("The app folder {path} is kept: it is, or holds, a Python packages folder that other programs use too "
@@ -3000,7 +3007,8 @@ def request_uninstall(*, confirm: bool, remove_folder: bool = False, wipe_data: 
         parts.append(_part(NOTE_APP_FOLDER_KEPT, path=str(plan["app_folder"])))
     else:
         for k in plan.get("kept_inside") or ():
-            parts.append(_part(NOTE_KEPT_AFTER_WIPE if k.get("wiped") else NOTE_KEPT_INSIDE[k["what"]], path=str(k["path"])))
+            parts.append(_part(NOTE_KEPT_AFTER_WIPE if k.get("wiped") else NOTE_KEPT_BUT_LIBRARY if k.get("library_erased")
+                               else NOTE_KEPT_INSIDE[k["what"]], path=str(k["path"])))
     parts += _boundary_parts(plan)   # row 1289
     parts.append(_part(NOTE_LOG_PATH, path=str(plan["audit_log"])))
     return {**plan, "scheduled": True, "data_kept": not (plan.get("wipe_data_dir") or plan.get("data_erased_earlier") or (plan.get("library") or {}).get("what") == "erase"),

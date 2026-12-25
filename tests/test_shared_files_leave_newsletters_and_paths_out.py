@@ -12,6 +12,7 @@ import zipfile
 from datetime import UTC, datetime
 
 import pytest
+import yaml
 from fastapi import FastAPI
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.testclient import TestClient
@@ -223,6 +224,7 @@ def test_every_answer_of_the_router_sent_as_a_file_is_masked_and_a_page_is_not(l
     app.get("/page")(lambda: JSONResponse(held))
     app.get("/json")(lambda: JSONResponse(held, headers=as_file))
     app.get("/text")(lambda: Response(f"{HOST} /home/zquser/x/y.zip", media_type="text/plain", headers=as_file))
+    app.get("/yaml")(lambda: Response("a:\n  - b: 1\n", media_type="text/yaml", headers=as_file))
     app.get("/disk")(lambda: FileResponse(tmp_path / "r.json", media_type="application/json", filename="r.json"))
     app.get("/lines")(lambda: FileResponse(tmp_path / "r.jsonl", filename="r.jsonl"))
     app.get("/zip")(lambda: Response(b"PK\x00", media_type="application/zip", headers=as_file))
@@ -246,6 +248,8 @@ def test_every_answer_of_the_router_sent_as_a_file_is_masked_and_a_page_is_not(l
         monkeypatch.setattr(sfm.SharedFileMask, "_rows", broken)
         assert c.get("/json").json()["newsletters_checked"] is False, "a library that could not be read is said"
         assert c.get("/text").text.endswith('{"newsletters_checked": false}\n')
+        said = c.get("/yaml").text
+        assert yaml.safe_load(said) == {"a": [{"b": 1}]} and '# {"newsletters_checked": false}' in said, "still read as YAML"
 
 
 def test_the_archive_masks_members_markers_journal_and_manifest(library, tmp_path):

@@ -84,7 +84,8 @@ def _sent_text(text: str, name: str) -> str:
         except ValueError:
             return said
         return _dumps({**value, **_UNCHECKED}, 2) if isinstance(value, dict) else said
-    return said + ("" if said.endswith("\n") or not said else "\n") + json.dumps(_UNCHECKED) + "\n"
+    mark = "# " if name.endswith((".yaml", ".yml")) else ""   # a comment there: the file must still be read as YAML
+    return said + ("" if said.endswith("\n") or not said else "\n") + mark + json.dumps(_UNCHECKED) + "\n"
 
 
 def _headers(response: Response) -> dict[str, str]:
@@ -116,7 +117,7 @@ def masked_file(response: Any) -> Any:
         said = _sent_text(text, ".json")
     elif kind.startswith("text/"):
         text = bytes(response.body).decode("utf-8", errors="replace")
-        said = _sent_text(text, ".txt")
+        said = _sent_text(text, ".yaml" if "yaml" in kind else ".txt")
     else:
         return response
     if said is text:

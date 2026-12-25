@@ -6004,6 +6004,8 @@
       for (const k of inside) {
         lines.push(`<strong>${withPath(k.wiped
           ? "The folder {path} inside the app folder is kept after the wipe, with anything in it the app did not write: the rest of the app folder is deleted around it."
+          : k.library_erased
+          ? "The folder {path} is inside the app folder and is kept, except your library file, which is erased: the rest of the app folder is deleted around it."
           : k.what === "library"
           ? "Your library file {path} is inside the app folder and is kept: the rest of the app folder is deleted around it."
           : k.what === "store"

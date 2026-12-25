@@ -318,6 +318,42 @@ def test_one_inside_the_venv_is_said_to_go_with_it(tmp_path, monkeypatch):
     assert "was inside the virtualenv" in text and "INCOMPLETE" in text, text
 
 
+def test_one_inside_a_venv_that_is_kept_does_not_go_with_it(tmp_path, monkeypatch):
+    """The ``.venv`` on another disk or a mount point stays (row 1289), so the library in it is erased by its path, or named."""
+    app = mark_app_install(Path(os.path.realpath(tmp_path)) / "app")
+    venv = app / ".venv"
+    (venv / "bin").mkdir(parents=True)
+    (venv / "pyvenv.cfg").write_text("home = /usr", encoding="utf-8")
+    lib = venv / "library.db"
+    lib.write_bytes(WORDS)
+    monkeypatch.setenv("OO_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setattr("src.api.unlock.main_db_path", lambda **_k: lib)
+    assert U.plan_uninstall(app, wipe_data=True)["library"]["what"] == "goes_with_venv"
+    monkeypatch.setattr(U, "_boundary_points", lambda *_a, **_k: ([{"path": str(venv), "why": "mount_point"}], True))
+    plan = U.plan_uninstall(app, wipe_data=True)
+    assert (plan["venv"], plan["venv_boundary"]) == (None, str(venv))
+    assert (plan["library"]["what"], plan["library"]["why"], plan["library"]["path"]) == ("not_erased", "not_opened", str(lib)), plan["library"]
+
+
+def test_a_kept_folder_whose_library_is_erased_never_says_your_data_is_kept(tmp_path, monkeypatch):
+    """0.7.0 keeps the install's other data folder inside the app folder; the library in use may lie in it and is erased."""
+    app = mark_app_install(Path(os.path.realpath(tmp_path)) / "app")
+    other = app / "data"
+    other.mkdir()
+    (other / "library.db").write_bytes(WORDS)
+    lib = {"what": "erase", "why": None, "path": str(other / "library.db"), "form": "plain", "ident": [1, 2], "copies": [], "in_app": True}
+    monkeypatch.setenv("OO_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setattr(U, "_other_data_folders", lambda _d: [str(other)])
+    monkeypatch.setattr(U, "_library_plan", lambda *_a, **_k: lib)
+    plan = U.plan_uninstall(app, remove_folder=True, wipe_data=True)
+    assert plan["kept_inside"] == [{"what": "data", "path": str(other), "wiped": False, "library_erased": True}]
+    (tmp_path / "elsewhere").mkdir()
+    lib["path"] = str(tmp_path / "elsewhere" / "library.db")
+    Path(lib["path"]).write_bytes(WORDS)
+    assert "library_erased" not in U.plan_uninstall(app, remove_folder=True, wipe_data=True)["kept_inside"][0]
+    assert U.NOTE_KEPT_BUT_LIBRARY in read_static("app-backup.js"), "the page says it before, the answer after"
+
+
 @posix_only
 def test_a_link_to_another_name_in_a_shared_data_folder_is_taken_up(tmp_path, monkeypatch):
     """There the wipe goes by the app's own names, which the link's target does not have."""
