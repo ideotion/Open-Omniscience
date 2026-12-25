@@ -5022,7 +5022,7 @@
   "Reading the offline map…": "Чтение офлайн-карты…",
   "Reading the report…": "Чтение отчёта…",
   "Reading time: {time} (estimate).": "Время чтения (оценка): {time}.",
-  "Reading time: {time}; disk needed: {size} (estimate).": "Время чтения (оценка): {time}; место на диске: {size}.",
+  "Reading time: {time}; disk needed: {size} (estimate).": "Оценка: время чтения {time}; место на диске {size}.",
   "Reading what the mirror holds…": "Читается то, что хранит зеркало…",
   "Reading {country} into the map data": "Чтение в картографические данные: {country}",
   "Reading {percent}": "Чтение: {percent}",

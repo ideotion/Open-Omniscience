@@ -5022,7 +5022,7 @@
   "Reading the offline map…": "Lecture de la carte hors ligne…",
   "Reading the report…": "Lecture du rapport…",
   "Reading time: {time} (estimate).": "Durée de la lecture (estimation) : {time}.",
-  "Reading time: {time}; disk needed: {size} (estimate).": "Durée de la lecture (estimation) : {time} ; espace disque : {size}.",
+  "Reading time: {time}; disk needed: {size} (estimate).": "Estimation : durée de la lecture {time} ; espace disque {size}.",
   "Reading what the mirror holds…": "Lecture de ce que détient le miroir…",
   "Reading {country} into the map data": "Lecture de {country} pour les données cartographiques",
   "Reading {percent}": "Lecture : {percent}",

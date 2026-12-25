@@ -5022,7 +5022,7 @@
   "Reading the offline map…": "正在读取离线地图…",
   "Reading the report…": "正在读取报告…",
   "Reading time: {time} (estimate).": "读取时间（估计值）：{time}。",
-  "Reading time: {time}; disk needed: {size} (estimate).": "读取时间（估计值）：{time}；所需磁盘空间：{size}。",
+  "Reading time: {time}; disk needed: {size} (estimate).": "估计：读取时间 {time}；所需磁盘空间 {size}。",
   "Reading what the mirror holds…": "正在读取镜像服务器保存的内容…",
   "Reading {country} into the map data": "正在将{country}读取到地图数据",
   "Reading {percent}": "正在读取：{percent}",

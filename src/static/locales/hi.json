@@ -5022,7 +5022,7 @@
   "Reading the offline map…": "ऑफ़लाइन मानचित्र पढ़ा जा रहा है…",
   "Reading the report…": "रिपोर्ट पढ़ी जा रही है…",
   "Reading time: {time} (estimate).": "पढ़ने का समय (अनुमान): {time}।",
-  "Reading time: {time}; disk needed: {size} (estimate).": "पढ़ने का समय (अनुमान): {time}; ज़रूरी डिस्क जगह: {size}।",
+  "Reading time: {time}; disk needed: {size} (estimate).": "अनुमान: पढ़ने का समय {time}; ज़रूरी डिस्क जगह {size}।",
   "Reading what the mirror holds…": "मिरर में जो है उसे पढ़ा जा रहा है…",
   "Reading {country} into the map data": "{country} को पढ़कर मानचित्र डेटा में जोड़ा जा रहा है",
   "Reading {percent}": "पढ़ा जा रहा है: {percent}",

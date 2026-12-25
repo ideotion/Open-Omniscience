@@ -5022,7 +5022,7 @@
   "Reading the offline map…": "オフライン地図を読み込んでいます…",
   "Reading the report…": "レポートを読み込み中…",
   "Reading time: {time} (estimate).": "読み込み時間（推定）：{time}。",
-  "Reading time: {time}; disk needed: {size} (estimate).": "読み込み時間（推定）：{time}、必要なディスク容量：{size}。",
+  "Reading time: {time}; disk needed: {size} (estimate).": "推定：読み込み時間 {time}、必要なディスク容量 {size}。",
   "Reading what the mirror holds…": "ミラーサーバーの保持内容を読み取っています…",
   "Reading {country} into the map data": "{country} を地図データに読み込み中",
   "Reading {percent}": "読み込み中：{percent}",

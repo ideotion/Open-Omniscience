@@ -5022,7 +5022,7 @@
   "Reading the offline map…": "Offline-Karte wird gelesen…",
   "Reading the report…": "Bericht wird gelesen…",
   "Reading time: {time} (estimate).": "Dauer des Einlesens (Schätzung): {time}.",
-  "Reading time: {time}; disk needed: {size} (estimate).": "Dauer des Einlesens (Schätzung): {time}; Speicherplatz: {size}.",
+  "Reading time: {time}; disk needed: {size} (estimate).": "Schätzung: Dauer des Einlesens {time}; Speicherplatz {size}.",
   "Reading what the mirror holds…": "Liest, was der Spiegelserver bereithält…",
   "Reading {country} into the map data": "{country} wird in die Kartendaten eingelesen",
   "Reading {percent}": "Einlesen: {percent}",
