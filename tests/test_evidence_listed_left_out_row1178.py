@@ -138,21 +138,37 @@ def test_ids_that_name_no_article_are_still_counted_apart(key_path):
     assert "1 of the ids named no stored article" in md and "**Left out:** 1 listed" in md
 
 
-def test_an_article_set_aside_after_the_gate_refuses_rather_than_signs_short(key_path, monkeypatch):
+def test_an_article_set_aside_after_the_gate_is_in_the_state_the_file_names(key_path, monkeypatch):
+    """Row 1525: the file is one state of the library and names its moment, so an article set aside after that moment is
+    in it whole; the next file leaves it out. (Before, each chunk was read anew and this was a refusal.)"""
     ids = _seed(3)
     real = evidence_scope.gate_listed_ids
+    done = []
 
     def gate_then_quarantine(db, given, **kw):
         kept, left = real(db, given, **kw)
-        with session_scope() as s:  # set aside after the gate read it, before its chunk is read
-            s.get(Article, ids[0]).quarantined = True
+        if not done:
+            done.append(1)
+            with session_scope() as s:  # set aside after the gate read it, before its chunk is read
+                s.get(Article, ids[0]).quarantined = True
         return kept, left
 
     monkeypatch.setattr("src.api.reporting.gate_listed_ids", gate_then_quarantine)
     with TestClient(app) as client:
         r = client.post("/api/reports/evidence", json={"article_ids": ids})
-        with session_scope() as s:
-            s.get(Article, ids[0]).quarantined = False
+        later = client.post("/api/reports/evidence", json={"article_ids": ids})
+    assert r.status_code == 200 and [i["id"] for i in r.json()["manifest"]["items"]] == sorted(ids)
+    assert r.json()["manifest"]["library_read"]["one_state"] is True
+    assert later.status_code == 200 and later.json()["manifest"]["left_out"]["quarantined"] == 1
+
+
+def test_a_read_short_of_the_gate_is_still_refused(key_path, monkeypatch):
+    """The last check stays: a file never holds fewer articles than were chosen, whatever the reader returns."""
+    ids = _seed(3)
+    real = evidence_scope.iter_articles
+    monkeypatch.setattr("src.api.reporting.iter_articles", lambda db, wanted, **kw: real(db, wanted[1:], **kw))
+    with TestClient(app) as client:
+        r = client.post("/api/reports/evidence", json={"article_ids": ids})
         m = client.post("/api/reports/methods", json={"article_ids": ids})
     assert r.status_code == 409 and r.json()["detail"] == evidence_scope.LIST_CHANGED
     assert m.status_code == 409 and m.json()["detail"] == evidence_scope.LIST_CHANGED

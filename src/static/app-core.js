@@ -2619,6 +2619,10 @@
       if (s === "This file could not be read just now, so nothing was changed. Try again in a moment.") return t("This file could not be read just now, so nothing was changed. Try again in a moment.");
       // Row 1127: keep each entry byte-equal to its Python constant (the test reads both).
       const _OO_WHOLE_REFUSALS = [
+        // row 1525: src/reporting/signed_read.py READ_TIMEOUT
+        "Reading the library for this file took too long, so nothing was written. Choose fewer articles or narrow the search, and try again.",
+        // and ANOTHER_READ
+        "Another evidence file or appendix is being made from your library. Wait for it to finish, then try again. Nothing was written.",
         "This action is accepted only from the app's own page; reload the page and try again.",
         "This request did not carry the app's action token (X-OO-Action-Token): reload the page and try again. A script reads the token from GET /api/legal/action-token.",
         "The AI install window reached its deadline. The download that had already started was allowed to finish, but this new install step needs the network again: allow the AI install online to continue.",

@@ -54,12 +54,16 @@ _TILDE = re.compile(r"(?<![\w.$])~[\w.-]*(?=[\\/]|$)")
 
 
 def _homes() -> list[str]:
-    """Every home directory the process can name, each once."""
+    """Every home directory the process can name, and what it is a link to, each once."""
     found: list[str] = []
 
     def add(value: object) -> None:
-        if isinstance(value, str) and value and value not in {"~", "/", "\\"} and value not in found:
-            found.append(value)
+        if not isinstance(value, str) or not value:
+            return
+        real = os.path.realpath(value) if os.path.isabs(value) else value   # a home that is a link: the app resolves some of its paths
+        for one in (value, real):
+            if one not in {"~", "/", "\\"} and one not in found:
+                found.append(one)
 
     for name in ("HOME", "USERPROFILE"):
         add(os.environ.get(name))

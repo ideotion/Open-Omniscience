@@ -100,7 +100,7 @@ function harness(byId) {
     "ooLiveRepaint", "_uninstallSel", "_panicScrubHtml", "_wipePageStorage", "_wipeHeaders", "_uninstallLibraryParts", "panicWipe", "secureErase", "uninstallApp", "encryptCorpus"];
   const src = ["const _ooLiveNodes = new Set();", "let _ooLiveObs = null;", "let _panicPaint = null;", "let _panicScrubs = [];",
     "const _atRestDoc = {};", refusedMap(APP), libraryMap(APP), 'let _uninstallLibPath = "";',
-    ...["_DATA_BUT_LIBRARY", "_LIBRARY_VENV", "_uninstallLibraryLeft", "_uninstallPlanUrl"].map((n) => oneLine(APP, n)), ...names.map((n) => extractFrom(APP, n)),
+    ...["_DATA_BUT_LIBRARY", "_VENV_DATA", "_uninstallVenvData", "_uninstallLibraryLeft", "_uninstallPlanUrl"].map((n) => oneLine(APP, n)), ...names.map((n) => extractFrom(APP, n)),
     "const onUninstallMode = () => {};", "const shown = (p) => { _uninstallLibPath = p; };",
     "return { shown, ooLiveRepaint, panicWipe, secureErase, uninstallApp, encryptCorpus };"].join("\n");
   const api = async (url) => { asked.requests.push(url); const a = answers[url.split("?")[0]]; if (a instanceof Error) throw a; return a; };

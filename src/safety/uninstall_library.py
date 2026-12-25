@@ -39,6 +39,9 @@ NOTE_LIBRARY = {
     "not_opened": ("Your library file {path} is outside the data folder and will NOT be erased: the app has not opened it since it "
                    "started, so it cannot confirm that this is your library. Unlock the app and try again, or delete the file by "
                    "hand."),
+    "other_name": ("Your library file {path} is outside the data folder and will NOT be erased: it also has another name on the disk "
+                   "(a hard link), and your articles would stay readable under that name. Delete the file by hand under each of its "
+                   "names."),
     "not_found": ("The library file {path} was not found or could not be looked at, so it will NOT be erased. If it is on a drive that "
                   "is not connected, connect the drive, start the app again and come back here, or delete the file by hand."),
     "venv_kept": "Your library file {path} is inside the app's .venv folder: that folder is kept, with everything in it.",
@@ -47,8 +50,6 @@ NOTE_LIBRARY = {
     "not_known": ("The app could not find out where its library file is: if it is outside the data folder, it will NOT be erased."),
 }
 NOTE_LIBRARY_COPIES = "Copies of your library beside {path} will NOT be erased: {n}. The uninstall log names them."
-#: The data is wiped and the ``.venv`` stays, for a file of the library in it that is not erased.
-NOTE_LIBRARY_VENV = "The app's .venv folder {path} is kept, with everything in it: files of your library are in there."
 #: R1208: each file of the library, in the preview and in the answer; the log says the same once it is done.
 NOTE_FILE_ERASED = "Will be erased: {path}"
 NOTE_FILE_LEFT = "Not erased, still at {path}"
@@ -168,6 +169,8 @@ def _plan(data: str | None, *, wiping: bool, broad: bool, venv: str | None, app:
     form = last_open_of(ident) if ident is not None else None
     if ident is None or form is None:
         return left("not_opened")
+    if form == "plain" and st.st_nlink > 1:   # the watcher never writes one it does not hold alone: said now, and no box for it
+        return left("other_name")
     if ticked is not True and ticked != real:
         return {**left("not_ticked"), "can_erase": True}
     return {**out, "what": "erase", "form": form, "ident": list(ident), "can_erase": True}
@@ -192,13 +195,11 @@ def _ident(path: str) -> list[int]:
 
 
 def keep_entries(lib: dict | None) -> list[list]:
-    """The library file, or the ``.venv`` that holds a file of it, for the watcher's list of what is never removed with the app folder."""
-    if not lib:
+    """The library file for the watcher's list of what is never removed with the app folder (a ``.venv`` kept for it: the plan's
+    ``venv_data``)."""
+    if not lib or not lib["path"] or lib["what"] == "copies":
         return []
-    out = [["library_venv", lib["venv"], *_ident(lib["venv"])]] if lib.get("venv") else []
-    if lib["path"] and lib["what"] != "copies" and (lib["what"] == "erase" or not out):
-        out.append(["library", lib["path"], *_ident(lib["path"])])
-    return out
+    return [["library", lib["path"], *_ident(lib["path"])]]
 
 
 def watcher_library(lib: dict | None) -> dict | None:

@@ -7,6 +7,7 @@ root; none are needed for normal app use. Network-touching scripts say so.
 |---|---|---|
 | `bootstrap.sh` | One-shot dev setup (venv + editable install). | PyPI |
 | `launch.sh` | Start the app and open the Console in a browser. | loopback only |
+| `oo_env_check.sh` | Used by `launch.sh`: whether the settings file `oo.env` can be used as it is. | none |
 | `seed_sources.py` | Seed the curated source catalogs into the DB (idempotent). | no |
 | `catalog_coverage_report.py` | The 0.0.9 catalog-balance acceptance metric: global + per-region coverage vs `configs/catalog_targets.yml`, named gaps, concentration guards. | no |
 | `build_world_news_catalog.py` | Generate `configs/world_news_sources.yml` from Wikidata per country (see the runbook in `docs/ROADMAP.md`). | Wikidata |

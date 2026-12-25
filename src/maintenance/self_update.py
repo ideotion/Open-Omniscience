@@ -29,6 +29,7 @@ fetched, from the pinned origin", stated as such in the SECURITY document rather
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import os
@@ -63,6 +64,8 @@ RESULT_FILE = "update-result.json"
 #: The refusal for any ref that is not a release tag, at the apply and at the spawn (R760).
 NOT_A_RELEASE_TAG = "The version to install is not a release tag: only a published release can be installed."
 PLAN_FILE = "update-plan.json"
+#: Row 1554: tells ``scripts/launch.sh`` to keep the data places it was handed rather than those ``oo.env`` records.
+SAME_PLACES = "OO_UPDATE_SAME_PLACES"
 
 _LAST_CHECK: dict[str, Any] = {}
 
@@ -454,6 +457,32 @@ def validate_apply(ref: str, sha: str, *, now: float | None = None, root: Path |
     return last
 
 
+def _same_places(env: dict[str, str]) -> None:
+    """Row 1554: the start after the update opens the library this process has open. ``scripts/launch.sh`` runs ``oo.env``, whose folder
+    then replaces the one this process uses when it did not follow the file (``src/launch_env.py``: another folder named to it, or a
+    library already in the default one). :data:`SAME_PLACES` tells it to keep this process's own places. Not when the file names another
+    folder than it did at this start: that is a folder chosen since, meant for the next start. What is relative is made full, because
+    the launcher starts from the app folder."""
+    from src import launch_env, paths
+
+    env.pop(SAME_PLACES, None)
+    for name in launch_env.NAMES:
+        if env.get(name) and name != "OO_DATA_VOLUME_ID" and not env[name].startswith("~"):
+            with contextlib.suppress(ValueError):   # one that is not a plain place: as it is
+                env[name] = launch_env._place(name, env[name], paths.from_start(Path()))
+    settled = paths.LAUNCH
+    if os.name == "nt":   # its launcher never runs the file: the app reads it, by the same rules as at this start
+        return
+    if settled.state not in ("two-libraries", "explicit") and not settled.left_aside:
+        return
+    if settled.file is not None:
+        with contextlib.suppress(OSError, ValueError):   # not readable: it named nothing this process could follow
+            named = launch_env.read(settled.file).get(launch_env.DATA_DIR)
+            if (named is None) != (settled.recorded is None) or named and not launch_env.same_folder(named, str(settled.recorded)):
+                return
+    env[SAME_PLACES] = "1"
+
+
 def launch_helper(ref: str, sha: str, kind: str, *, root: Path | None = None, popen: Any = None) -> None:
     """Start :mod:`scripts.apply_update` detached, naming this process so it waits for it to exit. It does nothing until then."""
     from src.paths import data_dir, repo_root
@@ -478,6 +507,7 @@ def launch_helper(ref: str, sha: str, kind: str, *, root: Path | None = None, po
 
     env = child_env()
     env.pop("OO_LAUNCH_ENV_READ", None)  # the app it starts reads the recorded data folder for itself (src/launch_env.py)
+    _same_places(env)
     env.pop("OO_UPDATE_WATCH", None)  # for the one launcher a watched relaunch starts, never inherited by a later helper
     if env.get("OO_ARENA_MAX_DEFAULTED") == "1":  # launch.sh's malloc default (R114), never handed on as if the operator had chosen it
         env.pop("OO_ARENA_MAX_DEFAULTED", None)

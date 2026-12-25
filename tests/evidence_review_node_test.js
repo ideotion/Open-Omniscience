@@ -40,9 +40,10 @@ function extract(name) {
   return SRC.slice(at, j);
 }
 
-const FNS = ["_evNum", "evidenceLeftOutHtml", "evidenceSaveBody", "_evListChanged", "_evChangedPart", "evidenceMembersHtml", "evidenceDossierHtml", "evidenceReadingHtml", "evidenceFiltersHtml", "evidenceReviewHtml", "evidenceDoneHtml", "evidenceScopeRefusal"];
+const FNS = ["_evNum", "evVisible", "evidenceLeftOutHtml", "evidenceSaveBody", "_evListChanged", "_evChangedPart", "evidenceMembersHtml", "evidenceDossierHtml", "evidenceReadingHtml", "evidenceFiltersHtml", "evidenceReviewHtml", "evidenceDoneHtml", "evidenceScopeRefusal"];
 const src =
   "function esc(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\"/g, '&quot;'); }\n" +
+  ["_EV_COUNT_TIMEOUT", "_EV_READ_TIMEOUT", "_EV_ANOTHER_READ"].map((n) => SRC.match(new RegExp("const " + n + " = \"[^\"]+\";"))[0]).join("\n") + "\n" +
   FNS.map(extract).join("\n") + "\n" +
   "module.exports = {" + FNS.join(", ") + "};";
 const R = (() => {
@@ -174,6 +175,14 @@ assert.strictEqual(unusable, "The evidence signing key could not be used, so not
 assert.strictEqual(refusal(500, keyLead + "x"), null);
 assert.strictEqual(refusal(409, "x " + keyLead + "y"), null, "the lead counts only at the start");
 assert.strictEqual(R.evidenceScopeRefusal(null, tf), null);
+// Row 1525: the whole read past its limit, and a second read beside a running one, are said through the translator.
+const spoken = (status, detail) => R.evidenceScopeRefusal(Object.assign(new Error("x"), { status, detail }), (s) => "<" + s + ">");
+const readTooLong = "Reading the library for this file took too long, so nothing was written. Choose fewer articles or narrow the search, and try again.";
+const another = "Another evidence file or appendix is being made from your library. Wait for it to finish, then try again. Nothing was written.";
+assert.strictEqual(spoken(503, readTooLong), "<" + readTooLong + ">");
+assert.strictEqual(spoken(429, another), "<" + another + ">");
+assert.strictEqual(spoken(500, readTooLong), null);
+assert.strictEqual(spoken(429, "another refusal"), null);
 const completeLine = "Every article the search matched is in the file, with the query read as Search reads it; none is left out for relevance. No filter narrowed the search.";
 assert.ok(visible(R.evidenceReviewHtml(Object.assign({}, PLAN, { scope_complete: true }), t, tf, null)).includes(completeLine));
 assert.ok(!visible(R.evidenceReviewHtml(PLAN, t, tf, null)).includes(completeLine), "an id list makes no such claim");
@@ -235,6 +244,43 @@ console.log("evidence review node test: all checks passed");
 // Row 1178: a save refused because the list changed reads the review again, so the next save sends the current
 // counts; a save of a closed review touches nothing. Run as real code with a stub page and server.
 (async () => {
+  // Row 1525: the server makes one review at a time, so a second click on the same selection asks nothing more and the first
+  // answer opens the review; another selection is asked when the first answer is in, and only its review is shown.
+  const page = () => {
+    const sent = [], said = [], waits = [], shown = [], dlg = { open: false, showModal() { this.open = true; shown.push(m.scope()); } };
+    const api = (url, opts) => { sent.push(JSON.parse(opts.body)); return new Promise((ok, no) => waits.push([ok, no])); };
+    const m = new Function("$", "api", "_evT", "_evTf", "_evPaint", "_evidenceWire", "toast", "_failMsg", "evidenceScopeRefusal",
+      "let _evScope = null, _evPlan = null, _evDone = null, _evSeq = 0, _evAsking = null;\nasync " + extract("openEvidenceReview") +
+      "\nreturn { open: openEvidenceReview, scope: () => _evScope };")(
+      (id) => (id === "evidence-review" ? dlg : null), api, () => t, () => tf, () => {}, () => {}, (x) => said.push(x), (x) => x, () => null);
+    return { m, sent, said, waits, shown };
+  };
+  const tick = () => new Promise((r) => setTimeout(r, 0));
+  let q = page();
+  const first = q.m.open({ query: "a" });
+  await q.m.open({ query: "a" });
+  assert.strictEqual(q.sent.length, 1, "the second click asks nothing more");
+  q.waits[0][0]({ articles: 1 });
+  await first;
+  assert.deepStrictEqual([q.shown, q.said], [[{ query: "a" }], []]);
+  q = page();
+  const left = q.m.open({ query: "a" }), next = q.m.open({ query: "b" }), last = q.m.open({ query: "c" });
+  await tick();
+  assert.strictEqual(q.sent.length, 1, "asked one after the other");
+  q.waits[0][1](new Error("x"));
+  await left; await next; await tick();
+  assert.deepStrictEqual(q.sent, [{ query: "a" }, { query: "c" }], "a selection left behind is not asked for");
+  q.waits[1][0]({ articles: 1 });
+  await last;
+  assert.deepStrictEqual([q.shown, q.said], [[{ query: "c" }], []], "and its failure is not said");
+  q.waits.length = 0;
+  const again = q.m.open({ query: "c" });
+  await tick();
+  assert.strictEqual(q.sent.length, 3, "once answered, the same selection can be asked again");
+  q.waits[0][1](new Error("x"));
+  await again;
+  assert.strictEqual(q.said.length, 1);
+
   const names = ["_evNum", "_evListChanged", "_evChangedPart", "evidenceScopeRefusal", "evidenceSaveBody", "evidenceSave"];
   const LC = "refused: the library changed while this was being made (a listed article was removed, set aside or brought back), so the file would not hold what the review showed. Nothing was written; try again.";
   const make = (replies) => {
@@ -383,6 +429,34 @@ const bidi = R.evidenceFiltersHtml({ filters: { source: "abc" + ALL_BIDI + "def"
   ["k" + ALL_BIDI]: "v" + ALL_BIDI } }, t, tf);
 const inner = bidi.split("\u2068").slice(1).map((p) => p.split("\u2069")[0]);
 assert.ok(inner.length >= 4 && inner.every((p) => !/[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/.test(p)),
-  "every directional control is removed from each value and name, so none can close its isolate or reorder the line");
-assert.ok(bidi.includes("\u2068abcdef\u2069") && bidi.includes("\u2068xy\u2069") && bidi.includes("\u2068k\u2069: \u2068v\u2069"), bidi);
+  "every directional control in a value or name is shown as an escape, so none can close its isolate or reorder the line");
+const SAID = Array.from(ALL_BIDI, (c) => "&lt;U+" + c.charCodeAt(0).toString(16).toUpperCase().padStart(4, "0") + "&gt;").join("");
+assert.ok(bidi.includes("\u2068abc" + SAID + "def\u2069") && bidi.includes("\u2068x" + SAID + "y\u2069") && bidi.includes("\u2068k" + SAID + "\u2069: \u2068v" + SAID + "\u2069"), bidi);
 console.log("evidence_review_node_test row 1223: filter assertions passed");
+// row 1261: an invisible control typed into the query or held by a ring is shown as a visible escape, never as is, so
+// it cannot reorder or hide what the review shows nor close the isolate around a word early; joiners are kept
+{
+  const ctl = rd({ expand: true, expanded_terms: [{ term: "a\u202eb", languages: { fr: ["c\u2069d"] } }],
+    not_expanded_several_senses: ["e\u200bf"], not_widened: { phrases: ["g\u200dh", "\u0915\u094d\u200d\u0937"], prefixes: [], near_groups: [] } });
+  assert.ok(ctl.includes("a<U+202E>b") && ctl.includes("c<U+2069>d") && ctl.includes("e<U+200B>f"), ctl);
+  assert.ok(ctl.includes("\u0915\u094d\u200d\u0937"), "a zero-width joiner shapes letters and is kept");
+  assert.ok(ctl.includes("g<U+200D>h"), "straight after ASCII it shapes nothing and is shown");
+  assert.ok(!/[\u202a-\u202e\u2066\u2067\u200b]/.test(ctl), "no bidi or zero-width control reaches the review");
+  assert.strictEqual(R.evVisible("x\ty\u0007"), "x y<U+0007>");
+  assert.strictEqual(R.evVisible(null), "");
+}
+// row 1261 reads: line breaks read as spaces like the appendix; invisible letters (not controls) are shown too
+assert.strictEqual(R.evVisible("a\r\nb\u2028c\u0085d"), "a b c d");
+assert.strictEqual(R.evVisible("x\u034fy\u3164z\u2764\ufe0f"), "x<U+034F>y<U+3164>z\u2764\ufe0f");
+assert.strictEqual(R.evVisible("a\n"), "a");
+// the same rules as methods.py's _shown: hidden data in selectors, reserved and blank code points shown; real uses kept
+assert.strictEqual(R.evVisible("a\u{e0100}b\ufe0f\u2800\u2065\u{e0fff}"), "a<U+E0100>b<U+FE0F><U+2800><U+2065><U+E0FFF>");
+for (const kept of ["\u845b\u{e0100}\u57ce", "1\ufe0f\u20e3", "\u{1f3f3}\ufe0f\u200d\u{1f308}", "\u0645\u06cc\u200c\u062e"]) assert.strictEqual(R.evVisible(kept), kept);
+assert.strictEqual(R.evVisible("\u845b\u{e0100}\u{e0101}"), "\u845b\u{e0100}<U+E0101>");
+assert.strictEqual(R.evVisible("a\n\n"), "a ");
+// row 1261, third read: drawn signs, real flags and Persian suffixes stay; joiner runs and look-alike escapes do not
+const FLAG = "\u{1f3f4}\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f}";
+for (const kept of ["\u2139\ufe0f x", "\u0642 \u06dd", "#\ufe0f\u20e3", "PDF\u200c\u0647", FLAG + "\u200dx"]) assert.strictEqual(R.evVisible(kept), kept);
+assert.strictEqual(R.evVisible("\u0436\u200d\u200cb"), "\u0436\u200d<U+200C>b");
+assert.strictEqual(R.evVisible("a.\ufe00 <U+202E>"), "a.<U+FE00> <U+003C>U+202E>");
+assert.ok(R.evVisible(FLAG.slice(0, -2)).includes("<U+E0067>"));
