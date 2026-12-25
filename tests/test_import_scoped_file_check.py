@@ -246,12 +246,15 @@ def test_a_check_that_cannot_open_the_corpus_is_not_a_verdict(data, monkeypatch)
 
 def test_the_pruners_keep_the_net_an_owed_check_names(data, monkeypatch):
     import src.backup.merge as merge
+    from src.backup import own_net
 
+    monkeypatch.setattr(own_net, "data_dir", lambda: data)
+    monkeypatch.setattr(own_net, "may_be_swept", lambda _name: True)  # row 1497: a clean check covers them all
     names = [f"pre-restore-2026010{i}T000000Z.db" for i in range(1, 6)]
     for n in names:
         (data / n).write_bytes(b"x")
     merge._note_unverified_activation(data / names[0])
-    merge._prune_snapshots(keep=1)
+    merge._prune_snapshots(keep=1, overwrite=True)
     assert (data / names[0]).exists()
     merge.prune_pre_restore_snapshots_by_age(0)
     assert (data / names[0]).exists()

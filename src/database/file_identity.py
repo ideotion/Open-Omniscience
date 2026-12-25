@@ -34,8 +34,10 @@ from __future__ import annotations
 
 import contextlib
 import os
+import stat
 import threading
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -50,6 +52,65 @@ REPLACED_WORDS = (
 
 #: The key the identity is kept under in a pooled connection's ``info``.
 _KEY = "oo_file_identity"
+
+
+def places(path: Path) -> list[Path]:
+    """Row 1505: where a store's file may lie, with the app's copies beside it: ``path``, and, when that name is a link, the real
+    file it leads to (the encryption works on that one). Never raises: a link that leads nowhere is only its own name."""
+    try:
+        if path.is_symlink():
+            return [path, path.resolve(strict=True)]
+    except (OSError, RuntimeError):  # RuntimeError: a link that leads back to itself, before Python 3.13
+        pass
+    return [path]
+
+
+@dataclass(frozen=True)
+class Pinned:
+    """Row 1505: one store's real file, looked up ONCE and pinned by identity (the file's and its folder's), so a link that is
+    changed while a step runs never sends its write, or the removal of the old file, somewhere else."""
+
+    given: Path
+    real: Path
+    file: Identity
+    folder: Identity
+    #: How many other names (hard links) the file had when it was pinned. The app can count them and not find them.
+    other_names: int
+
+    @property
+    def linked(self) -> bool:
+        return self.real != self.given
+
+    def holds(self) -> bool:
+        """Whether the name the app uses still leads to the pinned file, in the pinned folder. Never raises."""
+        try:
+            at, folder, real = os.stat(self.given), os.stat(self.real.parent), os.lstat(self.real)
+        except OSError:
+            return False
+        return (at.st_dev, at.st_ino) == (real.st_dev, real.st_ino) == self.file and (folder.st_dev, folder.st_ino) == self.folder
+
+    def is_the_file(self, path: Path) -> bool:
+        """Whether the name ``path`` itself (a link is not followed) is the pinned file. Never raises."""
+        try:
+            st = os.lstat(path)
+        except OSError:
+            return False
+        return (st.st_dev, st.st_ino) == self.file
+
+
+def pin(path: Path) -> Pinned | None:
+    """The real file behind ``path``, pinned; None when a link leads nowhere or to anything but an ordinary file. A path that is not
+    a link is pinned as it is. Raises ``OSError`` when a plain path cannot be looked at (absent included)."""
+    real = path
+    if path.is_symlink():
+        try:
+            real = path.resolve(strict=True)
+        except (OSError, RuntimeError):
+            return None
+    st, folder = os.lstat(real), os.stat(real.parent)
+    if not stat.S_ISREG(st.st_mode):
+        return None
+    return Pinned(path, real, (st.st_dev, st.st_ino), (folder.st_dev, folder.st_ino), max(0, st.st_nlink - 1))
 
 
 class StoreReplacedError(RuntimeError):

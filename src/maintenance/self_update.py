@@ -11,9 +11,18 @@ manual steps spelled out, so the button never guesses.
 WHAT "NEWER" MEANS. The highest ``vX.Y.Z`` tag the repository publishes, when it is above the running version; tags are the maintainer's releases
 (each is a GitHub pre-release today, so the release API's "latest" would answer nothing). TAGS ONLY (Q1136, R760): a repository with no such tag has
 no release to update to, and the answer says exactly that (``kind: "none"``, ``no_release: true``); it never offers ``main``'s tip or anything else in
-its place. The check never moves backwards: a running version at or above the newest tag is "up to date".
+its place. The check never moves backwards: a running version above the newest tag is "up to date".
 
-THE NETWORK. The CHECK is the one in-process fetch: one ``GET`` on ``api.github.com`` through :func:`src.safety.fetcher.guarded_session`, so the kill
+THE SAME NUMBER IS NOT THE SAME RELEASE (row 1384). ``main`` carries the next version number before its tag exists, so an install made in between says
+the release's number and lacks its last changes. With equal numbers the COMMITS decide: the install is up to date when it runs the tag's commit or one
+that contains it. When git cannot show that (the installers make shallow clones, where the release could be before or after the running commit), the
+release commit's date is read and compared with the running commit's. When nothing can tell, the answer says so (``same_version: "unknown"``).
+STATED LIMITS. For a release tagged on another line of commits than ``main``, a shallow clone made after it reads as up to date. That release, or any for an
+install whose newest commit is the reader's own and dated before it, is offered once, which the install step refuses (it only moves forward); the release
+commit is then here, and the next check says "unknown". Commit dates are the committers' own word.
+
+THE NETWORK. The CHECK is the one in-process fetch: the tags list on ``api.github.com`` and, only for an install with the release's own number that
+git does not show to hold it, that release commit's date (asked by its public commit id; the commit this install runs is never sent), through :func:`src.safety.fetcher.guarded_session`, so the kill
 switch (airplane mode), the protected-mode proxy and the host list all apply, and the UI asks the ONE consent popup first. The ``git fetch`` of the update
 itself runs in :mod:`scripts.apply_update`, a separate process that starts only after this app has exited cleanly (the database and WAL closed through
 the ordinary shutdown path). Neither the socket guard nor the proxy reaches that process, so the apply is REFUSED before anything stops while airplane
@@ -37,6 +46,7 @@ import subprocess  # noqa: S404 - fixed argv, no shell
 import sys
 import threading
 import time
+from datetime import datetime
 from importlib.metadata import PackageNotFoundError
 from importlib.metadata import version as _pkg_version
 from pathlib import Path
@@ -50,6 +60,9 @@ REPO_URL_HTTPS = f"https://github.com/{REPO}"
 #: anywhere else is refused, not followed. There is no ``main`` endpoint: an update is a release tag or nothing (Q1136, R760).
 TAGS_URL = f"https://api.github.com/repos/{REPO}/tags?per_page=100"
 GITHUB_API_HOSTS = ("api.github.com",)
+#: Row 1384: the commit a release tag names, for its date. Asked with the tag's own public commit id, never with the commit this install runs.
+COMMIT_URL = f"https://api.github.com/repos/{REPO}/git/commits/"
+_FIRST_RELEASE = 1_767_225_600  # 2026-01-01T00:00:00Z: earlier than any release tag (v0.2.0 is from July 2026)
 
 #: ASCII digits and an end that admits no trailing newline (``\d`` takes any Unicode digit and ``$`` matches before a final "\n"): the security read
 #: of R760 found both laxer than the ref git is handed.
@@ -129,12 +142,15 @@ def _env_without_passphrases() -> dict[str, str]:
 
 def _git(root: Path, *args: str, timeout: int = 20) -> subprocess.CompletedProcess[str]:
     return subprocess.run(  # noqa: S603 - fixed argv, no shell
-        ["git", "-C", str(root), *args],
+        ["git", "-C", str(root), "-c", "fetch.bundleURI=", *args],
         capture_output=True,
         text=True,
         timeout=timeout,
         check=False,
-        env={**_env_without_passphrases(), "GIT_TERMINAL_PROMPT": "0"},
+        # These reads are local. In a partial clone git would fetch a missing commit by itself, from its own process, which neither airplane mode nor
+        # the proxy reaches (row 1384): a git that knows how is told not to try, and an older one is allowed no protocol
+        # ("none" names none; an empty value would allow an empty name) and no bundle address, which it would open before it looks at the protocol.
+        env={**_env_without_passphrases(), "GIT_TERMINAL_PROMPT": "0", "GIT_ALLOW_PROTOCOL": "none", "GIT_NO_LAZY_FETCH": "1"},
     )
 
 
@@ -252,14 +268,15 @@ def check(get_json: Any = None, *, root: Path | None = None, now: float | None =
     if newest is None:
         # No release tag: there is no release to update to, and nothing else is offered in its place (Q1136, R760). This answer cannot be
         # applied: validate_apply refuses it, since it is not available and its ref is not a tag.
-        ref, sha, kind, latest, available = "", "", "none", "", False
+        ref, sha, kind, latest, available, same = "", "", "none", "", False, ""
     else:
         ref, sha = newest
         kind = "tag"
         latest_t = _vtuple(ref) or (0, 0, 0)
         # The installed metadata can lag the checkout (a tag cut before its version flip, a pull without a reinstall): the commit we run being
         # the tag's commit is "up to date" whatever the metadata says.
-        available = latest_t > cur_t and not _checkout_contains(root, sha)
+        same = _same_version(root, sha, fetch) if latest_t == cur_t else ""
+        available = same == "older" or (latest_t > cur_t and not _checkout_contains(root, sha))
         latest = ref.lstrip("v")
     status = install_status(root)
     result = {
@@ -267,6 +284,7 @@ def check(get_json: Any = None, *, root: Path | None = None, now: float | None =
         "latest": latest,
         "update_available": bool(available),
         "no_release": newest is None,
+        "same_version": same,
         "kind": kind,
         "ref": ref,
         "sha": sha,
@@ -276,6 +294,88 @@ def check(get_json: Any = None, *, root: Path | None = None, now: float | None =
     _LAST_CHECK.clear()
     _LAST_CHECK.update(result)
     return result
+
+
+def _same_version(root: Path | None, sha: str, fetch: Any) -> str:
+    """Row 1384: this install carries the release's own number. ``"current"``: it runs the release commit ``sha`` or one made after it;
+    ``"older"``: it was made before it, so the release can be offered; ``"unknown"``: nothing here can tell (no git, no readable date)."""
+    from src.paths import repo_root
+
+    root = root or repo_root()
+    if not (root / ".git").exists() or not _local_head(root):  # git would answer for a repository the install merely lies in
+        return "unknown"
+    if _checkout_contains(root, sha):
+        return "current"
+    try:
+        if _git(root, "cat-file", "-e", sha + "^{commit}").returncode == 0:
+            if _git(root, "merge-base", "--is-ancestor", "HEAD", sha).returncode == 0:
+                return "older"
+            # The release commit is here and git links it to ours neither way. An installer run again leaves the earlier commits here, cut off from the
+            # new tip, so in a cut history the dates may still say we came after it. Otherwise it is on another line, which nothing can take us to.
+            here = _git(root, "show", "-s", "--no-show-signature", "--format=%ct", sha)
+            released = int(here.stdout.strip()) if here.returncode == 0 else None
+        else:
+            released = None
+        local = released is not None
+        cut = _cut_dates(root)
+        mine = _git(root, "show", "-s", "--no-show-signature", "--format=%ct", "HEAD")
+        made = int(mine.stdout.strip()) if mine.returncode == 0 else None
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return "unknown"
+    if made is not None and not local:
+        released = _commit_time(fetch, sha)
+    if made is None or released is None or released == made:  # the same second, and not the same commit: nothing says which came first
+        return "unknown"
+    if released > made:
+        return "unknown" if local else "older"
+    # Made after the release. Where the history was cut off after it too (what the installers make), the release is taken to lie beyond the cut. Where
+    # the history here goes back past the release, it would show it: this is another line of commits, or the reader's own, and not ours to place.
+    return "current" if cut and min(cut) >= released else "unknown"
+
+
+def _cut_dates(root: Path) -> list[int]:
+    """The dates of the commits this install's own history was cut off at; empty when it was not cut. Raises ``ValueError`` when git does not say.
+
+    Only cuts HEAD reaches: an installer run again fetches the new tip and resets to it, which leaves the first clone's cut in git's list."""
+    where = _git(root, "rev-parse", "--git-path", "shallow")
+    path = root / where.stdout.strip()
+    if where.returncode != 0 or not path.is_file():
+        return []
+    if path.stat().st_size > 1_000_000:
+        raise ValueError("shallow")
+    ends = _git(root, "rev-list", "--max-parents=0", "HEAD")
+    if ends.returncode != 0:
+        raise ValueError("rev-list")
+    ids = sorted(set(path.read_text(encoding="ascii").split()) & set(ends.stdout.split()))
+    if len(ids) > 1000:
+        raise ValueError("shallow")
+    if not ids:
+        return []
+    dates = _git(root, "show", "-s", "--no-show-signature", "--format=%ct", *ids)
+    if dates.returncode != 0:
+        raise ValueError("show")
+    return [int(x) for x in dates.stdout.split()]
+
+
+def _commit_time(fetch: Any, sha: str) -> int | None:
+    """When the release commit was made (its committer date, epoch seconds), or None when GitHub's answer does not say. Airplane mode is raised as
+    everywhere; any other failure only means the date is not known."""
+    try:
+        body = fetch(COMMIT_URL + sha)
+    except UpdateError:
+        return None
+    who = body.get("committer") if isinstance(body, dict) and body.get("sha") == sha else None
+    date = who.get("date") if isinstance(who, dict) else None
+    if not isinstance(date, str):
+        return None
+    try:
+        at = datetime.fromisoformat(date)
+        # a date still to come, or from before this project had a release, is no release's
+        if at.tzinfo is None or not _FIRST_RELEASE <= at.timestamp() <= time.time() + 86400:
+            return None
+        return int(at.timestamp())
+    except (ValueError, OverflowError, OSError):
+        return None
 
 
 def _checkout_contains(root: Path | None, sha: str) -> bool:

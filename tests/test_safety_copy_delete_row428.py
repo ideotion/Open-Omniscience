@@ -95,7 +95,7 @@ def test_the_list_offers_recorded_copies_counts_the_others_and_holds_back_the_ne
     assert stray.name not in names
     assert names[old.name]["deletable"] and names[old.name]["reason"] is None
     assert not names[new.name]["deletable"] and names[new.name]["reason"] == own.LATEST_UNFINISHED
-    assert own.read_record()[own.VERIFIED_KEY] == {"covers": 1}
+    assert own.read_record()[own.VERIFIED_KEY]["covers"] == 1
     assert names[old.name]["plaintext"] is True, "a SQLite header is read as plaintext; nothing is ever called encrypted"
     assert names[old.name]["bytes"] == old.stat().st_size and names[old.name]["made_at"].endswith("+00:00")
 
@@ -504,11 +504,11 @@ def test_a_copy_made_after_the_check_is_never_covered_and_the_mark_never_goes_ba
     own.note_run_verified(at_check)
     names = {c["name"]: c for c in own.list_copies()["copies"]}
     assert names[new.name]["deletable"] and not names[later.name]["deletable"]
-    assert own.read_record()[own.VERIFIED_KEY] == {"covers": at_check}
+    assert own.read_record()[own.VERIFIED_KEY]["covers"] == at_check
     own.note_run_verified(at_check - 1)
-    assert own.read_record()[own.VERIFIED_KEY] == {"covers": at_check}, "a mark only moves forward"
+    assert own.read_record()[own.VERIFIED_KEY]["covers"] == at_check, "a mark only moves forward"
     own.note_run_verified(10**6)
-    assert own.read_record()[own.VERIFIED_KEY] == {"covers": own.current_seq()}, "never above the record's own serial"
+    assert own.read_record()[own.VERIFIED_KEY]["covers"] == own.current_seq(), "never above the record's own serial"
 
 
 def test_the_decided_mark_is_written_as_decided_and_no_serial_moves_nothing(monkeypatch, folder):

@@ -2083,8 +2083,9 @@ Official **figures** are not here at all — they are data, so they live under
     scraped and deduced from public sources. Existing plaintext corpora keep
     working untouched; **Settings → Advanced → Safety → "Encrypt this corpus…"** converts
     one *in place* (explicit consent, full verification before the swap, and a
-    deliberate plaintext snapshot kept as your escape hatch — delete it once
-    you've unlocked successfully). Encrypting does not securely erase the
+    deliberate plaintext snapshot kept as your escape hatch — the same panel lists it
+    with the other unencrypted files the app finds, each with an Erase button where that is safe; a file to
+    keep says why). Encrypting does not securely erase the
     disk: the earlier plaintext file is overwritten once and then deleted where
     the file system allows it (one that cannot make a second link, such as FAT,
     leaves it deleted only), but

@@ -42,6 +42,7 @@ from src.database.session import get_db
 from src.database.source_manager import SourceManager
 from src.monitoring.secret_scrub import http_detail, log_failure
 from src.paths import repo_root
+from src.utils.log_typed_text import body_said, text_said
 
 # Import logging config
 from src.utils.logging_config import setup_logging
@@ -835,7 +836,7 @@ def list_sources(
     """
     logger.info(
         "List sources: enabled=%s tags=%s langs=%s countries=%s types=%s q=%s",
-        enabled, tags, languages, countries, types, q,
+        enabled, text_said(tags), text_said(languages), text_said(countries), text_said(types), text_said(q),
     )
 
     from sqlalchemy import and_, or_
@@ -1141,7 +1142,7 @@ def create_source(request: Request, source_data: dict, db: Session = Depends(get
     """
     Create a new source.
     """
-    logger.info(f"Create source request: {_reported_data(source_data)}")
+    logger.info(f"Create source request: {body_said(source_data)}")
 
     required_fields = ["name", "domain"]
     for field in required_fields:
@@ -1206,7 +1207,7 @@ def update_source(
     allowlisted field with the wrong type is a clean 400, not the generic 500 a bad
     value used to surface as at commit() time.
     """
-    logger.info(f"Update source request: source_id={source_id}, data={_reported_data(source_data)}")
+    logger.info(f"Update source request: source_id={source_id}, data={body_said(source_data)}")
 
     updates: dict[str, Any] = {}
     for field, expected_type in _SOURCE_UPDATE_FIELD_TYPES.items():
@@ -1402,7 +1403,7 @@ def batch_add_tags(
     """
     Add tags to multiple sources.
     """
-    logger.info(f"Batch add tags: {tags} to {source_ids}")
+    logger.info(f"Batch add tags: {text_said(tags)} to {source_ids}")
 
     with SourceManager(session=db) as manager:
         count = manager.add_tags_to_sources(source_ids, tags)
@@ -1417,7 +1418,7 @@ def batch_remove_tags(
     """
     Remove tags from multiple sources.
     """
-    logger.info(f"Batch remove tags: {tags} from {source_ids}")
+    logger.info(f"Batch remove tags: {text_said(tags)} from {source_ids}")
 
     with SourceManager(session=db) as manager:
         count = manager.remove_tags_from_sources(source_ids, tags)
@@ -1519,7 +1520,7 @@ def create_group(request: Request, group_data: dict, db: Session = Depends(get_d
     """
     Create a new source group.
     """
-    logger.info(f"Create group request: {group_data}")
+    logger.info(f"Create group request: {body_said(group_data)}")
 
     required_fields = ["name"]
     for field in required_fields:
@@ -1549,7 +1550,7 @@ def update_group(
     """
     Update a source group.
     """
-    logger.info(f"Update group request: group_id={group_id}, data={group_data}")
+    logger.info(f"Update group request: group_id={group_id}, data={body_said(group_data)}")
 
     with SourceManager(session=db) as manager:
         group = manager.update_group(group_id, **group_data)
@@ -1653,7 +1654,7 @@ def create_tag_based_group(
     """
     Create a tag-based group.
     """
-    logger.info(f"Create tag-based group: {name} with pattern {tag_pattern}")
+    logger.info(f"Create tag-based group: name {text_said(name)} with pattern {text_said(tag_pattern)}")
 
     with SourceManager(session=db) as manager:
         group = manager.create_tag_based_group(name, tag_pattern)
@@ -1751,7 +1752,7 @@ def create_metadata(
     """
     Create metadata for a source.
     """
-    logger.info(f"Create metadata request: source_id={source_id}, data={metadata_data}")
+    logger.info(f"Create metadata request: source_id={source_id}, data={body_said(metadata_data)}")
 
     with SourceManager(session=db) as manager:
         metadata = manager.create_metadata(source_id, **metadata_data)
@@ -1768,7 +1769,7 @@ def update_metadata(
     """
     Update metadata for a source.
     """
-    logger.info(f"Update metadata request: source_id={source_id}, data={metadata_data}")
+    logger.info(f"Update metadata request: source_id={source_id}, data={body_said(metadata_data)}")
 
     with SourceManager(session=db) as manager:
         metadata = manager.update_metadata(source_id, **metadata_data)
@@ -1989,7 +1990,7 @@ def discover_sources_by_topic(
 
     from src.ingest import fetch_mode_changed_since, kill_switch_active, kill_switch_epoch
 
-    logger.info(f"Discover sources by topic: {topic}")
+    logger.info(f"Discover sources by topic: {text_said(topic)}")
 
     if kill_switch_active():
         # The search was refused, not empty: the DuckDuckGo wrapper swallows the refusal into [] and this used to answer 200
@@ -2056,7 +2057,7 @@ def add_discovered_sources(
     - sources: List of discovered source dictionaries
     - group_name: Optional group name to add sources to
     """
-    logger.info(f"Add discovered sources: {len(sources)} sources, group={group_name}")
+    logger.info(f"Add discovered sources: {len(sources)} sources, group={text_said(group_name)}")
 
     # A discovery answer shows each URL masked (R637), and a discovered source is new or gains a feed it had none of: a sent ***@ is dropped.
     sources = [{**d, "rss_url": _to_store(d["rss_url"], None)} if isinstance(d, dict) and "rss_url" in d else d for d in sources]
@@ -2199,7 +2200,7 @@ def search_sources(
 
     ``total`` is every source the query matched; ``count`` is how many of them this page carries.
     """
-    logger.info(f"Search sources: query={query}")
+    logger.info(f"Search sources: query={text_said(query)}")
 
     with SourceManager(session=db) as manager:
         # Search by name, domain, or tags

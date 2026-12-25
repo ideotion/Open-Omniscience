@@ -3502,7 +3502,7 @@
         <span id="field-data-status" class="small" role="status" aria-live="polite"></span>
       </div>
       <!-- What the Diagnostics archive and the Field data files still name (row 1234; coordinator ruling 2026-12-24): visible, not a hover. -->
-      <p id="shared-files-note" class="small card-caveat" style="margin:4px 0 0">These files name the sources, Wikipedia pages and laws you follow. They can also hold newsletter senders and subjects, names you gave to merged keywords, other names, tags and notes you typed, and folder paths with your computer's user name. Check them before you share them.</p>
+      <p id="shared-files-note" class="small card-caveat" style="margin:4px 0 0">These files name the sources, Wikipedia pages and laws you follow. They can also hold other names and notes you typed, such as a file name, a tag or a market rule. Check them before you share them.</p>
       <!-- KPI BARS (S08-02 S2, R1085): each measure beside the bar it is judged against, read from the one KPI GET
            (/api/diagnostics/kpi: in-process instruments and what each recorded, never a scan or a fetch). A bar is a
            number only when a recorded run set it, with that run on hover; otherwise "no bar set yet", and a measure no
@@ -3760,6 +3760,8 @@
 
       <h3 style="margin-bottom:6px">At-rest encryption</h3>
       <div id="atrest-state" class="hint" data-i18n-dyn>Checking…</div>
+      <!-- Row 1497: the unencrypted files the app finds, one Erase button each where it is safe (app-backup.js _unencryptedPanel). -->
+      <div id="atrest-unencrypted" class="hint" data-i18n-dyn style="display:flex;flex-direction:column;gap:4px;margin-top:6px"></div>
       <p class="muted" style="margin-top:6px"><span>At-rest encryption protects a seized or copied file.</span>
         <span>It cannot protect a compromised running session.</span></p>
       <details id="atrest-encrypt" style="display:none">
@@ -3767,7 +3769,8 @@
         <div class="note-amber" style="border:1px dashed var(--warn);border-radius:8px;padding:8px 10px;margin:8px 0">
           <b>Choose something unique and remember it.</b>
           <span>There is no recovery and no decryption alternative.</span>
-          <span>A plaintext snapshot is kept as your escape hatch — delete it once you have unlocked successfully.</span>
+          <span>This also encrypts the custody log's local anchor book and the app's signing keys.</span>
+          <span>An unencrypted copy of each database is kept beside it, in case something goes wrong. The list of unencrypted files above shows it, with an Erase button once that database opens with your passphrase.</span>
           <span>Encrypting does not securely erase the disk: the earlier plaintext file is overwritten once and then deleted where the file system allows it, but SSDs and copy-on-write file systems may keep its old blocks, and the temporary files are deleted, not overwritten; the snapshot's contents may also stay recoverable after you delete it. Full-disk encryption that was on when they were written protects them; overwriting free space may help, but not reliably on SSDs or copy-on-write file systems.</span>
         </div>
         <div class="row">
@@ -3871,7 +3874,7 @@
       <summary><span class="adv-sec-t">Updates</span> <span class="muted">— check for a newer version and install it</span></summary>
     <section class="panel" id="update-panel">
       <h2>Updates</h2>
-      <p class="hint" style="margin-top:0">Checking asks GitHub's API (api.github.com) for the newest published version. That is a network request, so it asks before going online.</p>
+      <p class="hint" style="margin-top:0">Checking asks GitHub's API (api.github.com) for the newest published version. If that has the same version number as this install, it may also ask for the date of that release. These are network requests, so the app asks before going online.</p>
       <p class="card-caveat">Updating stops the app, downloads the new version with git, and starts it again. Your data folder is not touched, and nothing is installed without your click. Release tags are not signature-verified: the app checks that the commit it fetches is the one GitHub named, from this project's repository only.</p>
       <div class="row" style="gap:14px;flex-wrap:wrap;align-items:center;margin-top:10px">
         <span>Installed version: <code id="upd-current">…</code></span>
@@ -3913,6 +3916,9 @@
       <div id="uninstall-custom" style="display:none;margin:4px 0">
         <label class="row" style="gap:6px;align-items:center"><input type="checkbox" id="uninstall-folder" data-on-change="onUninstallMode()"> Also delete the app folder</label>
         <label class="row" style="gap:6px;align-items:center"><input type="checkbox" id="uninstall-data" data-on-change="onUninstallMode()"> Also wipe my data and keys (irreversible)</label>
+      </div>
+      <div id="uninstall-library-box" style="display:none;margin:4px 0">
+        <label class="row" style="gap:6px;align-items:center"><input type="checkbox" id="uninstall-library" data-on-change="onUninstallMode()"> Also overwrite and delete my library file outside the data folder, named below (irreversible)</label>
       </div>
       <div id="uninstall-passes" style="display:none;margin:4px 0">
         <label class="row" for="uninstall-passes-select" style="gap:6px;align-items:center">

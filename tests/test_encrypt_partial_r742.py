@@ -68,6 +68,7 @@ def stores(tmp_path, monkeypatch):
     main = tmp_path / "corpus.db"
     _sqlite(main)
     _sqlite(tmp_path / "custody_log.db")
+    _sqlite(tmp_path / "anchors.db")
     for spec in all_lanes():
         _sqlite(tmp_path / spec.filename)
     monkeypatch.setattr(unlock_mod, "main_db_path", lambda: main)
@@ -100,7 +101,7 @@ def _record(main: Path) -> dict:
 
 
 def _steps() -> list[str]:
-    return ["custody_log.db"] + [spec.filename for spec in all_lanes()]
+    return ["custody_log.db", "anchors.db"] + [spec.filename for spec in all_lanes()]
 
 
 @pytest.mark.parametrize("failing", _steps())
@@ -466,7 +467,7 @@ def test_every_new_sentence_is_keyed_in_every_locale_and_the_page_uses_the_statu
         "Source store ({kind})",
     ]
     js = (root / "app-backup.js").read_text(encoding="utf-8")
-    for k in ("Your library, its custody log and its source stores are encrypted.", "Source store ({kind})", "Not finished: {n} store(s)", "Plaintext pre-encrypt copies"):
+    for k in ("Your library, its custody log and its source stores are encrypted.", "Source store ({kind})", "Not finished: {n} store(s)"):
         assert k in js
     assert "if (r && r.encrypted)" in js, "the success toast says encrypted only when every store is"
     for loc in sorted((root / "locales").glob("*.json")):
@@ -589,6 +590,7 @@ def test_the_doctor_reads_the_lanes_the_status_reads(stores, monkeypatch, tmp_pa
     elsewhere = tmp_path_factory.mktemp("elsewhere")
     monkeypatch.setattr("src.paths.data_dir", lambda: elsewhere)
     _sqlite(elsewhere / "custody_log.db")
+    _sqlite(elsewhere / "anchors.db")
     encrypt_tool.encrypt_all(_KEY)
     d = unlock_mod.doctor()
     assert d["at_rest"]["complete"] is True

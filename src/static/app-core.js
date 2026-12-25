@@ -2631,6 +2631,10 @@
         "A backup or restore is working on your library's files. Encrypt once it has finished. Nothing was encrypted.",
         "The list of your library's parts could not be read, so nothing was encrypted.",
         "The app's at-rest record could not be written, so nothing was encrypted.",
+        "One of the app's database files is a link that does not lead to an ordinary file, so that database was not encrypted or changed. Put the real file in place of the link, with the app closed, then try again.",
+        "A database file, or a link to it, was replaced while the app was encrypting it, so it was not encrypted. Try again when nothing else is changing the app's files.",
+        "A database file, or a link to it, was replaced while the app was encrypting it, so it was not encrypted. Its write-ahead log was already removed, so the unencrypted copy made just before (pre-encrypt-…) is the complete copy. Try again when nothing else is changing the app's files.",
+        "A signing key could not be encrypted and is still stored in plain form. It still works, and the app tries again at the next unlock.",
         "None of this search's most relevant matches passes its filters, though other matching articles do; narrow the search words so the run can reach them.",
         "None of this search's most relevant matches passes its filters, and the full count could not be made; narrow the search words so the run can reach every match.",
       ];
@@ -2644,6 +2648,14 @@
       // code's, not words for the reader, so it is left out when the rest is one of these refusals.
       const _bare = s.trim().replace(/^(?:VllmLifecycleError|LLMUnavailable|InstallerUnavailable|EncryptToolError): /, "");
       if (_OO_WHOLE_REFUSALS.includes(_bare)) return t(_bare);
+      // Rows 793 and 1505: the reasons of several stores arrive one after the other, each a whole sentence; each is said in its place,
+      // and only when the rest is known too: never half a message in another language.
+      for (const r of _OO_WHOLE_REFUSALS) {
+        const at = _bare.indexOf(r);
+        if (at < 0) continue;
+        const around = [_bare.slice(0, at).trim(), _bare.slice(at + r.length).trim()], known = around.map((x) => x && ooServerText(x));
+        if (around.every((x, i) => !x || known[i] !== x)) return [known[0], t(r), known[1]].filter(Boolean).join(" ");
+      }
       // The same module's refusal for a part that cannot be opened: the reason is a fixed code, said as the server wrote it.
       const _partUnavail = /^Part (\d+) of your library could not be opened \((.+)\), so nothing was encrypted\.$/.exec(s.trim());
       if (_partUnavail) return tf("Part {n} of your library could not be opened ({reason}), so nothing was encrypted.", { n: _partUnavail[1], reason: _partUnavail[2] });
@@ -2850,6 +2862,7 @@
       const _encStore = (lab) => {
         if (lab === "Corpus") return t("Corpus");
         if (lab === "Custody log") return t("Custody log");
+        if (lab === "Anchor book") return t("Anchor book");
         const lane = /^Source store \((\w+)\)$/.exec(lab);
         if (!lane) return lab;
         const word = { wiki: "Wikipedia / Wikimedia", law: "Law", osm: "Maps / OpenStreetMap", medical: "Medical papers (PubMed)" }[lane[1]];

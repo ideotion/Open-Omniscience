@@ -36,6 +36,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from src.database.file_identity import places
 from src.monitoring.secret_scrub import log_failure
 
 _LOG = logging.getLogger("database.at_rest_state")
@@ -56,7 +57,7 @@ _RETIRED = re.compile(r"^(?P<store>.+)\.replaced-\d{8}T\d{6}Z$")
 
 def stores(main: Path | None = None) -> list[tuple[str, Path]]:
     """The at-rest stores, in the order ``encrypt_all`` encrypts them: the corpus FIRST. The same resolvers ``encrypt_all`` uses
-    (the custody log from ``data_dir()``, the lanes beside the corpus), so the two can never disagree about a file."""
+    (the custody log and its anchor book from ``data_dir()``, the lanes beside the corpus), so the two can never disagree about a file."""
     from src.paths import data_dir
     from src.versioned.lanes import all_lanes
 
@@ -66,7 +67,7 @@ def stores(main: Path | None = None) -> list[tuple[str, Path]]:
         main = main_db_path()
     if main is None:
         return []
-    out = [("corpus", main), ("custody", data_dir() / "custody_log.db")]
+    out = [("corpus", main), ("custody", data_dir() / "custody_log.db"), ("anchors", data_dir() / "anchors.db")]
     out += [(f"lane:{spec.kind}", main.parent / spec.filename) for spec in all_lanes()]
     return out
 
@@ -289,6 +290,20 @@ def _scrub_legacy(path: Path) -> None:
                 atomic_replace(path, json.dumps(_serialisable(_read_record_at(path)), indent=1, sort_keys=True))
     except OSError as exc:
         log_failure(_LOG, "the at-rest record could not be rewritten", exc)
+
+
+def library_name(real: Path) -> Path:
+    """Row 1505: the name the app opens the library under when that name is a link to ``real``, else ``real``: the record lies
+    beside the name, and a restore or a repair works on the real file. Never raises."""
+    try:
+        from src.api.unlock import main_db_path
+
+        main = main_db_path()
+        if main is not None and main.is_symlink() and places(main)[-1] == real.resolve():
+            return main
+    except Exception as exc:  # noqa: BLE001 - bookkeeping never fails a swap; an entry left behind names another file (no evidence)
+        log_failure(_LOG, "the library's own name could not be looked up", exc, level=logging.DEBUG)
+    return real
 
 
 def forget(name: str, store: Path) -> None:
@@ -1088,7 +1103,7 @@ def record_names_identity(raw: bytes | None, ident: tuple[int, int], head: bytes
 
 def _names_beside(rows: list[tuple[str, Path]]) -> list[tuple[Path, str]]:
     out: list[tuple[Path, str]] = []
-    for folder in sorted({p.parent for _name, p in rows}):
+    for folder in sorted({at.parent for _name, p in rows for at in places(p)}):
         try:
             out += [(folder, entry.name) for entry in os.scandir(folder) if entry.is_file(follow_symlinks=False)]
         except OSError:
@@ -1099,7 +1114,7 @@ def _names_beside(rows: list[tuple[str, Path]]) -> list[tuple[Path, str]]:
 def _plaintext_snapshots(rows: list[tuple[str, Path]]) -> list[str]:
     """The plaintext copies on the disk beside the stores: the deliberate pre-encrypt snapshots, and any replaced store a crash left
     under its second name (removed at the next unlock)."""
-    store_names = {p.name for _name, p in rows}
+    store_names = {at.name for _name, p in rows for at in places(p)}
     seen = set()
     for _folder, n in _names_beside(rows):
         m = _RETIRED.match(n)
@@ -1117,12 +1132,12 @@ def remove_leftover_replaced(main: Path | None = None, *, key: str) -> int:
     from src.safety.crypto_erase import _shred
 
     rows = stores(main)
-    by_name = {p.name: p for _name, p in rows}
+    beside = {(at.parent, at.name): at for _name, p in rows for at in places(p)}
     removed = 0
     for folder, n in _names_beside(rows):
         m = _RETIRED.match(n)
-        store = by_name.get(m.group("store")) if m else None
-        if store is None or store.parent != folder or is_encrypted_file(store) is not True:
+        store = beside.get((folder, m.group("store"))) if m else None
+        if store is None or is_encrypted_file(store) is not True:
             continue
         with contextlib.suppress(OSError):
             if os.path.samefile(store, folder / n):  # never overwrite the store itself through a second name
@@ -1422,7 +1437,21 @@ def status(main: Path | None = None) -> dict[str, Any]:
         "stores": out_rows,
         "plaintext_snapshots": _plaintext_snapshots(rows),
         "export_leftovers": _export_leftovers(),
+        "other_names": other_names(rows),
     }
+
+
+def other_names(rows: list[tuple[str, Path]] | None = None) -> list[str]:
+    """Row 1505 (3): the stores still unencrypted whose file has a second name on the disk (a hard link). An encryption replaces the
+    file at the app's name only, so the other name keeps leading to the unencrypted one: said before the person confirms. Never raises."""
+    out = []
+    for name, path in stores() if rows is None else rows:
+        try:
+            if os.stat(path).st_nlink > 1 and _read_header(path)[0] == "plaintext":
+                out.append(name)
+        except OSError:
+            continue
+    return out
 
 
 def _export_leftovers() -> list[str]:
@@ -1507,6 +1536,9 @@ def finish_pending(key: str, main: Path | None = None, *, encrypt: Callable[...,
         st = status(main)
     if st["corpus_encrypted"]:
         remove_leftover_replaced(main, key=key)
+        from src.custody.wrap_keys import wrap_all
+
+        wrap_all(key)  # row 1497: a signing key still in plain form beside an encrypted library
     if st["corpus_encrypted"] and st["busy"]:
         # A store in use right now is not pending, and may still be plaintext when its header could not be read: said, never skipped
         # silently. It is looked at again at the next unlock or encrypt.
