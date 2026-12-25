@@ -35,7 +35,7 @@ from sqlalchemy.orm import Session
 
 from src.analytics.quarantine_scope import deleting_ids_select
 from src.api.reporting import SearchReading
-from src.api.run_selection import check_run_scope, scoped_search
+from src.api.run_selection import check_run_scope, scoped_search, set_aside_among
 from src.api.search_refusal import search_query_http_error
 from src.database.fts import MAX_CANDIDATES, SearchQueryError, search_ids
 from src.database.models import Article, ArticleAnalysis
@@ -2949,6 +2949,7 @@ def prepare_bulk_run(
     *,
     resume_since: datetime | None = None,
     should_stop=None,
+    resolved: bool = False,
 ):
     """Resolve a bulk run's articles, register its task-manager row and return ``(token, stream, article_ids)``.
 
@@ -2960,6 +2961,9 @@ def prepare_bulk_run(
     after that moment was stored by this same run before the app stopped, so it is skipped (status ``skipped``, reason
     ``done before the restart``) whatever ``skip_existing`` says. That is what keeps a resumed run from storing an article
     twice, including the one whose result was committed just before the stop could be recorded.
+
+    ``resolved`` (row 1571): ``article_ids`` is what an earlier start of this same run resolved, not a set the reader named, so
+    a set-aside article in it is one its search showed on purpose and is kept.
 
     ``should_stop`` (the server-side queue, R689 (1)): a callable polled WHILE a generation is in flight, so a stop is honoured
     within a fraction of a second rather than after a whole generation (minutes on a CPU model, past the shutdown's 5 s deadline).
@@ -2978,6 +2982,7 @@ def prepare_bulk_run(
     check_run_scope(req)
     # Resolve the article set (the analysis window's own selection logic).
     left_out_deleting = 0
+    left_out_set_aside = 0  # row 1571
     cut: dict | None = None  # row 1140: set when a search's best matches only were taken
     if req.article_ids:
         seen: set[int] = set()
@@ -2995,6 +3000,8 @@ def prepare_bulk_run(
             by_id.update({a.id: a for a in db.query(Article).filter(Article.id.in_(chunk)).filter(not_a_stand_in_article())
                           .filter(Article.id.not_in(deleting_ids_select())).all()})
             left_out_deleting += _count_deleting(db, chunk)
+            for _aside in (() if resolved else set_aside_among(db, chunk)):
+                left_out_set_aside += by_id.pop(_aside, None) is not None
         articles = [by_id[i] for i in ids if i in by_id]
     elif any([req.query, req.source, req.language, req.start_date, req.end_date, req.scope]):
         from src.api.selection_cut import resolve_search
@@ -3127,7 +3134,7 @@ def prepare_bulk_run(
         try:
           yield emit({
             "event": "start", "op": op, "total": total, "requested": requested, "left_out_deleting": left_out_deleting,
-            "to_process": to_process, "already_done": len(already | resumed),
+            "left_out_set_aside": left_out_set_aside, "to_process": to_process, "already_done": len(already | resumed),
             "same_language": len(same_lang), "capped": capped, "cut": cut, "model": model,
             "target_language": target if op == "translate" else None,
             # PREEMPTION (2026-08-01 ruling 13): this is a USER-initiated batch, so

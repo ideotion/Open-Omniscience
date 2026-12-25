@@ -591,7 +591,7 @@ class LlmBulkQueue:
                 # R689 (1): the stop is looked at after the selection and while a generation runs, so a shutdown's stop lands
                 # within its deadline.
                 tok, gen, ids = prepare_bulk_run(
-                    req, db, client_info, resume_since=since, should_stop=lambda: ctx.stopping,
+                    req, db, client_info, resume_since=since, should_stop=lambda: ctx.stopping, resolved=bool(frozen),
                 )
         except BulkRunStopped:
             # Stopped while being prepared: nothing registered, nothing stored. A Cancel pressed meanwhile cancels it; the job's
@@ -641,6 +641,8 @@ class LlmBulkQueue:
                         # Row 1140: the run took a search's best matches only; kept on the entry (a resumed run reads its frozen
                         # id list, which says nothing of it, so a later start without one keeps this).
                         entry["cut"] = o.get("cut")
+                    if ev == "start" and o.get("left_out_set_aside"):
+                        entry["left_out_set_aside"] = int(o["left_out_set_aside"])  # row 1571: kept over a resume, as the cut is
                     if ev == "item":
                         entry["done"] = int(o.get("i") or entry["done"])
                         status = o.get("status")

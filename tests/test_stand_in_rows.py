@@ -688,7 +688,7 @@ def _make_article_2_a_link_list(session) -> None:
 
 def test_an_article_the_app_judged_not_an_article_is_still_reached_by_its_id_in_every_gate_that_leaves_the_stand_in_out(client, db, fake_llm, monkeypatch):
     """Only the stand-in is refused: an article that was quarantined for what it is (a link list) is a real row, and an explicit id reaches it
-    (the reader and the explicit id sets of the signed outputs do the same). Every gate of the by-id routes and the id sets is asked here, so
+    (the reader does the same; a run over a named set does not, row 1571). Every gate of the by-id routes and the id sets is asked here, so
     none of them can read ``quarantined`` instead of the stand-in's own reason and still pass."""
     import json
 
@@ -711,12 +711,14 @@ def test_an_article_the_app_judged_not_an_article_is_still_reached_by_its_id_in_
     synth = client.post("/api/llm/synthesize", json={"article_ids": [2]})
     assert synth.status_code == 200 and [m["id"] for m in synth.json()["members"]] == [2], synth.text
     monkeypatch.setattr("src.database.session.SessionLocal", lambda: _api_session(client))  # the bulk run writes through its own session
-    run = client.post("/api/llm/bulk", json={"op": "summarize", "model": "m", "article_ids": [2], "skip_existing": False})
+    run = client.post("/api/llm/bulk", json={"op": "summarize", "model": "m", "article_ids": [1, 2], "skip_existing": False})
     assert run.status_code == 200, run.text
     items = [json.loads(line) for line in run.text.splitlines() if line.strip()]
-    assert [i["article_id"] for i in items if i.get("event") == "item"] == [2], items
-    work = _resolve_work(db, article_ids=[2], query=None, source=None, language=None, start_date=None, end_date=None, cap=None)
-    assert [w.article_id for w in work] == [2], work
+    # Row 1571: a run over a named set is the exception. It takes what the list of that set shows, and says how many it left out.
+    assert [i["article_id"] for i in items if i.get("event") == "item"] == [1] and items[0]["left_out_set_aside"] == 1, items
+    aside: dict = {}
+    work = _resolve_work(db, article_ids=[1, 2], query=None, source=None, language=None, start_date=None, end_date=None, cap=None, aside_out=aside)
+    assert [w.article_id for w in work] == [1] and aside == {"left_out_set_aside": 1}, (work, aside)
     # the date lists and the id set of the corpus analyses reach it too
     assert [a["article_id"] for a in client.get("/api/article-dates/by-date", params={"date": "2026-03-05"}).json()["articles"]] == [1, 2]
     facets = client.get("/api/insights/corpus-source-language-facets", params={"article_ids": "2"}).json()

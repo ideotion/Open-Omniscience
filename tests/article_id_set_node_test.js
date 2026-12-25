@@ -25,7 +25,7 @@ assert.ok(extract("_anDrawArticles").includes('id="an-art-ids-cut"'));
 // Narrowing a set reads all of it, 900 ids at a time, and the line about a cut stays: it was taken from the part kept.
 (async () => {
   const nop = () => {}, ids = Array.from({ length: 2000 }, (_, i) => i + 1);
-  let asked = [], fails = false, answer = null;
+  let asked = [], fails = false, answer = null, failLang = false;
   const said = [];
   const tab = { id: "t0", kind: "ids", ids, idsOf: 6000 };
   const env = { _anArtFacetSel: { source: null, language: "fr" }, _anIds: ids.slice(), _anTabs: [tab], _anActiveId: "t0",
@@ -34,6 +34,7 @@ assert.ok(extract("_anDrawArticles").includes('id="an-art-ids-cut"'));
     api: async (url) => {
       const p = new URL(url, "http://x").searchParams, got = p.get("article_ids").split(",").map(Number);
       asked.push(got.length); if (fails && asked.length > 1) throw new Error("no");
+      if (failLang) { if (p.get("facet") === "source") return { article_ids: got.slice(0, 5) }; throw new Error("no"); }
       assert.strictEqual(p.get("facet") + p.get("value"), "languagefr");
       return { article_ids: answer ? answer() : got.filter((n) => n % 2) };
     } };
@@ -43,6 +44,11 @@ assert.ok(extract("_anDrawArticles").includes('id="an-art-ids-cut"'));
   const f = new Function(...Object.keys(env), src2)(...Object.values(env));
   fails = true; await f.apply();
   assert.deepStrictEqual([tab.ids.length, f.cut()], [2000, "2000/6000"], "a failed read narrows nothing");
+  assert.deepStrictEqual(said.splice(0), ["Could not apply that: no"], "and says so");
+  env._anArtFacetSel.source = "4"; fails = false; asked = []; failLang = true;
+  await f.apply();
+  assert.deepStrictEqual([tab.ids.length, said.splice(0).length], [2000, 1], "one filter of two is not applied alone");
+  env._anArtFacetSel.source = null; failLang = false;
   fails = false; asked = []; await f.apply();
   assert.deepStrictEqual([asked, tab.ids.length, f.cut()], [[900, 900, 200], 1000, "2000/6000"]);
   await f.apply();

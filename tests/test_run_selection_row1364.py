@@ -166,6 +166,45 @@ def test_a_source_being_deleted_is_left_out_of_a_named_set():
         insights._read_cache.clear()
 
 
+@pytest.mark.parametrize("custom", [False, True])
+def test_a_named_set_leaves_out_what_is_set_aside_and_says_how_many(custom):
+    ids = _seed("run" + uuid.uuid4().hex[:10])["ids"]
+    with session_scope() as s:
+        for i in ids[:3]:
+            s.get(Article, i).quarantined = True
+    with TestClient(app) as client:
+        listed = {r["id"] for r in client.get("/api/articles", params={"ids": ",".join(map(str, ids))}).json()["results"]}
+        for got in _taken({"article_ids": ids}):
+            assert got == listed == set(ids[3:])
+
+        class _Model:
+            def generate(self, prompt, **kw):
+                return SimpleNamespace(text="harbour", model="m")
+
+        app.dependency_overrides[get_llm_client] = _Model
+        path = f"/api/ai/prompts/{_a_prompt()}/run" if custom else "/api/ai/keywords/extract"
+        try:
+            r = client.post(path, json={"article_ids": ids[:4], "model": "m"})
+        finally:
+            app.dependency_overrides.pop(get_llm_client, None)
+    lines = [json.loads(x) for x in r.text.splitlines() if x.strip()]
+    assert [(x["event"], x["left_out_set_aside"]) for x in lines if x["event"] != "item"] == [("start", 3), ("done", 3)]
+
+
+def test_a_resumed_run_keeps_the_set_aside_articles_its_search_showed():
+    ids = _seed("run" + uuid.uuid4().hex[:10])["ids"]
+    with session_scope() as s:
+        s.get(Article, ids[0]).quarantined = True
+    for resolved, want in ((True, set(ids)), (False, set(ids[1:]))):
+        with SessionLocal() as db:
+            req = BulkLLMRequest(op="summarize", model="m", article_ids=ids)
+            tok, gen, got = prepare_bulk_run(req, db, ("ollama", _Fake()), resolved=resolved)
+            start = json.loads(next(gen))
+            gen.close()
+            tasks.finish(tok)
+        assert set(got) == want and start["left_out_set_aside"] == len(ids) - len(want)
+
+
 def test_a_waiting_run_keeps_the_near_distance_it_was_asked_with(monkeypatch):
     from src.api import search_filters
 

@@ -1897,14 +1897,12 @@
     // The drill -- ids ∩ facet -> the narrowed set, in corpus order (never a clear).
     async function _anFacetDrillIds(ids, facet, value) {
       const out = [];
-      try {
-        // The drill reads the first 900 ids it is given (_SQLITE_SAFE_IN_CAP), so a longer set goes in parts, all of them read.
-        for (let i = 0; i < ids.length; i += 900) {
-          const p = new URLSearchParams({article_ids: ids.slice(i, i + 900).join(","), facet, value});
-          out.push(...((await api("/api/insights/corpus-facet-articles?" + p.toString())).article_ids || []));
-        }
-        return out;
-      } catch (e) { return ids; }   // a failed drill never silently empties the corpus
+      // The drill reads the first 900 ids it is given (_SQLITE_SAFE_IN_CAP), so a longer set goes in parts, all of them read.
+      for (let i = 0; i < ids.length; i += 900) {
+        const p = new URLSearchParams({article_ids: ids.slice(i, i + 900).join(","), facet, value});
+        out.push(...((await api("/api/insights/corpus-facet-articles?" + p.toString())).article_ids || []));
+      }
+      return out;
     }
     // Commit the staged facet selection. For an id-seeded corpus (a card's exact
     // article set) this INTERSECTS via the drill grammar -- ids ∩ source ∩ language --
@@ -1921,12 +1919,16 @@
       // blank the other dimension's pre-existing Advanced value.
       if (_anIds && _anIds.length) {
         const was = _anIds, tb = _anTabs.find(x => x.id === _anActiveId);
-        let ids = was.slice();
-        if (selSrc) ids = await _anFacetDrillIds(ids, "source", selSrc);
-        if (selLang) ids = await _anFacetDrillIds(ids, "language", selLang);
+        let ids = was.slice(), failed = null;
+        try {
+          if (selSrc) ids = await _anFacetDrillIds(ids, "source", selSrc);
+          if (selLang) ids = await _anFacetDrillIds(ids, "language", selLang);
+        } catch (e) { failed = e; }
         // Another tab, or another set in this one, came up while the parts were read: this answer is not about it.
         if (_anIds !== was || (tb && tb.id !== _anActiveId)) return;
         const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
+        // Row 1572: a read that failed narrows nothing (one filter of two would be half an answer), and says so.
+        if (failed) { toast(t("Could not apply that:") + " " + (failed.message || failed), "err"); return; }
         if (!ids.length) { toast(t("No matches."), "err"); return; }   // the set stays: an empty one would be read as the whole library
         _anIds = ids;
         if (tb) {
@@ -4039,6 +4041,10 @@
       const text = _ooCutText(cut);
       return text ? `<div class="note" style="flex-basis:100%">${esc(text)}</div>` : "";
     }
+    // Row 1571: a run over a named set leaves out the articles set aside, as its list does, and says how many.
+    function _runLeftOutHtml(n) {
+      return Number(n) > 0 ? `<div class="hint muted" style="flex-basis:100%">${esc(_ooCutTf()("{n} held back as quarantined", {n: fmtNum(Number(n), 0)}))}</div>` : "";
+    }
     function _bulkCutText(ctx) {
       const c = ctx === "an" ? _anCut : ctx === "search" ? _searchCut : null;
       if (!c || typeof c.cap !== "number") return "";
@@ -4065,7 +4071,7 @@
       const cancel = (job.state === "queued" || job.state === "paused" || (job.state === "running" && !job.stopping))
         ? `<button class="ghost tiny" data-on-click="bulkJobCancel(${Number(job.id)})" style="margin-inline-start:auto">${esc(t("Cancel"))}</button>` : "";
       return `<div class="row" style="gap:8px;align-items:center;padding:4px 0;border-bottom:1px solid var(--line);flex-wrap:wrap">
-        <span style="font-weight:600">${esc(_bulkSelLabel(job.op, job.body || {}))}</span> ${state} ${cancel}${_ooCutHtml(job.cut)}</div>`;
+        <span style="font-weight:600">${esc(_bulkSelLabel(job.op, job.body || {}))}</span> ${state} ${cancel}${_ooCutHtml(job.cut)}${_runLeftOutHtml(job.left_out_set_aside)}</div>`;
     }
     function _bulkRenderQueue() {
       const conts = document.querySelectorAll(".bulk-queue");
@@ -4215,11 +4221,12 @@
               total = o.total;
               const n = total;
               run.cut = o.cut || null;  // rows 1141: the run took a search's best matches only
-              _aiProgSet(ctx, () => esc(t("Processing") + " 0/" + n + "…") + _ooCutHtml(run.cut));
+              run.aside = o.left_out_set_aside;
+              _aiProgSet(ctx, () => esc(t("Processing") + " 0/" + n + "…") + _ooCutHtml(run.cut) + _runLeftOutHtml(run.aside));
             } else if (o.event === "item") {
               done++;
               const d = done, n = total;
-              _aiProgSet(ctx, () => esc(t("Processing") + " " + d + "/" + n + "…") + _ooCutHtml(run.cut));
+              _aiProgSet(ctx, () => esc(t("Processing") + " " + d + "/" + n + "…") + _ooCutHtml(run.cut) + _runLeftOutHtml(run.aside));
             } else if (o.event === "done") {
               if (o.aborted && run.stopping && o.reason === _STOPPED_REASON) {
                 _aiProgSet(ctx, () => esc(t("Cancelled.")));
@@ -4231,7 +4238,7 @@
                     + `${o.skipped || 0} ${t("skipped")} · ${o.failed || 0} ${t("failed")}`;
                   return `<b>${esc(t("Done."))}</b> ${esc(tally)} `
                     + `<span class="muted">${esc(t("Open an article to see its AI-derived metadata."))}</span>`
-                    + _ooCutHtml(o.cut || run.cut);
+                    + _ooCutHtml(o.cut || run.cut) + _runLeftOutHtml(run.aside);
                 });
               }
             }

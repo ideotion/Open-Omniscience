@@ -259,7 +259,7 @@ def test_a_finished_run_keeps_no_trace_of_the_search_it_ran_on(queue, store, mon
     """R669 (b): the typed search lives in the encrypted store only while the run is pending; done or cancelled, it is gone."""
     rows, _ = store
 
-    def _prep(req, db, client_info, *, resume_since=None, should_stop=None):
+    def _prep(req, db, client_info, *, resume_since=None, should_stop=None, resolved=False):
         def gen():
             yield '{"event":"done","aborted":false}\n'
 
@@ -288,7 +288,7 @@ def test_a_search_the_index_refuses_leaves_a_fixed_phrase_not_its_words(queue, s
 
     rows, _ = store
 
-    def _prep(req, db, client_info, *, resume_since=None, should_stop=None):
+    def _prep(req, db, client_info, *, resume_since=None, should_stop=None, resolved=False):
         raise HTTPException(status_code=400, detail="Invalid search query: unexpected token: 'zebrafinch'")
 
     monkeypatch.setattr("src.api.llm.prepare_bulk_run", _prep)
@@ -397,10 +397,11 @@ def test_the_frozen_article_list_is_what_a_resumed_run_works_on(queue, store, mo
     """A search that matches more articles after the restart does not grow the run: the list is frozen when it first starts."""
     seen: list = []
 
-    def _prep(req, db, client_info, *, resume_since=None, should_stop=None):
-        seen.append((req.article_ids, req.query, resume_since))
+    def _prep(req, db, client_info, *, resume_since=None, should_stop=None, resolved=False):
+        seen.append((req.article_ids, req.query, resume_since, resolved))
 
         def gen():
+            yield '{"event":"start","total":2,"left_out_set_aside":0}\n'
             yield '{"event":"done","aborted":false}\n'
 
         return 1, gen(), [11, 12]
@@ -410,13 +411,16 @@ def test_the_frozen_article_list_is_what_a_resumed_run_works_on(queue, store, mo
     rows, _ = store
     rows[f"{lbq.IDS_KEY_PREFIX}5"] = {"ids": [11, 12]}
     rows[lbq.KV_KEY] = {"seq": 5, "paused": True, "entries": [
-        {"id": 5, "op": "summarize", "body": {"op": "summarize", "query": "flood"}, "state": "running", "since": "2026-11-13T10:00:00"},
+        {"id": 5, "op": "summarize", "body": {"op": "summarize", "query": "flood"}, "state": "running", "since": "2026-11-13T10:00:00",
+         "left_out_set_aside": 3},
     ]}
     q = _restart(store)
     monkeypatch.setattr(lbq, "_QUEUE", q)
     assert q.resume()
     assert lbq._JOB.join(15)
     assert seen and seen[0][0] == [11, 12] and seen[0][1] is None and seen[0][2] is not None, seen
+    assert seen[0][3] is True, "row 1571: the list is what this run resolved, so its set-aside articles are kept"
+    assert q.snapshot()["entries"][0]["left_out_set_aside"] == 3, "the first start's count is not lost by the resume"
     assert f"{lbq.IDS_KEY_PREFIX}5" not in rows, "a finished run's frozen list was left behind"
 
 
@@ -532,7 +536,7 @@ def test_a_source_the_run_cannot_find_is_not_quoted_in_its_error(queue, store, m
 
     rows, _ = store
 
-    def _prep(req, db, client_info, *, resume_since=None, should_stop=None):
+    def _prep(req, db, client_info, *, resume_since=None, should_stop=None, resolved=False):
         raise HTTPException(status_code=404, detail="Unknown source: 'Quietpaper Gazette'")
 
     monkeypatch.setattr("src.api.llm.prepare_bulk_run", _prep)

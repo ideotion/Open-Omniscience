@@ -17,6 +17,7 @@ from datetime import date, timedelta
 
 from fastapi import HTTPException
 
+from src.analytics.quarantine_scope import quarantined_ids_select
 from src.api.reporting import (
     ScopeFilters,
     SearchReading,
@@ -26,6 +27,8 @@ from src.api.reporting import (
     filter_dates_and_text,
 )
 from src.database.fts import NEAR_MIN
+from src.database.models import Article
+from src.database.stand_in import not_a_stand_in_article_id
 
 NOTHING_SELECTED = "Provide article_ids or a query/filter."
 TWO_FORMS = "Send the filters inside scope, or beside the query, not both."
@@ -81,3 +84,10 @@ def scoped_search(req) -> dict:
     plain = filter_dates_and_text(f)
     adv = advanced_from_filters(f, exact=scope.exact, near=near, include_quarantined=f.include_quarantined)
     return {"query": req.query, **plain, "provenance": _shown_kind(scope), "expand": expander, "adv": adv}
+
+
+def set_aside_among(db, ids) -> set[int]:
+    """Row 1571: which of ``ids`` are set aside (quarantined): the list of a named set leaves them out, so a run over it does
+    too, and says how many. The place-holder of a lost article is not one: it is no article."""
+    return {i for (i,) in db.query(Article.id).filter(
+        Article.id.in_(list(ids)), Article.id.in_(quarantined_ids_select()), not_a_stand_in_article_id(Article.id))}
