@@ -47,3 +47,21 @@ def test_a_process_that_ends_at_once_waits_for_the_start(tmp_path):
 
 def test_the_wait_is_bounded(tmp_path):
     assert _end_right_after_opening(tmp_path, "60", "0.2") == ["the script ended"]
+
+
+@pytest.mark.parametrize("ending", [False, True])
+def test_a_start_that_ends_while_the_process_ends_opens_no_parts(monkeypatch, ending):
+    """Python takes no new pool work while it ends, so opening the parts then would only print an error."""
+    import threading
+
+    from src.database import segment_open
+
+    opened = threading.Event()
+
+    class Parts:
+        def open_all(self):
+            opened.set()
+
+    monkeypatch.setattr(segment_open, "_ENDING", ending)
+    segment_open._open_parts_in_background(Parts())
+    assert opened.wait(0.5 if ending else 30) is not ending

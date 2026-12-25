@@ -1681,13 +1681,22 @@ def wait_started(timeout: float | None = None) -> bool:
 #: How long a process that ends waits for a start still running in it.
 EXIT_WAIT_S = 10.0
 _EXIT_WAIT_ARMED = False
+#: True once this process is ending: a start that finishes now opens no parts, for Python takes no new pool work by then.
+_ENDING = False
 
 
 def _wait_for_the_start_at_exit() -> None:
     """A process that opens the library and ends at once (the installer's database step, a script) would shut Python down under the
     start's thread while it is inside SQLite, and could crash after its own work was done (seen once, on macOS). Bounded: a start that
     takes longer is left as before."""
+    global _ENDING
+    _ENDING = True
     wait_started(EXIT_WAIT_S)
+
+
+def _open_parts_in_background(new: SegmentSet) -> None:
+    if not _ENDING:
+        threading.Thread(target=new.open_all, name="oo-segment-opener", daemon=True).start()
 
 
 def _arm_exit_wait() -> None:
@@ -1865,7 +1874,7 @@ def start_background_open(shared_con_factory: Any = None) -> SegmentSet | None:
         old.close()
     if new is None:
         return None
-    threading.Thread(target=new.open_all, name="oo-segment-opener", daemon=True).start()
+    _open_parts_in_background(new)
     return new
 
 
