@@ -95,6 +95,7 @@ import shutil
 import tempfile
 import threading
 import time
+from collections.abc import Collection
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -1616,14 +1617,15 @@ def _kind_where(kind: str | None, params: list) -> str:
 
 
 def windowed_term_counts(
-    con, *, start_day=None, end_day=None, kind: str | None = None
+    con, *, start_day=None, end_day=None, kind: str | None = None, only: Collection[int] | None = None
 ) -> dict[int, tuple[int, int]] | None:
     """Per-keyword windowed ``(mentions, articles_upper_bound)`` from the rollup.
 
     ``mentions`` is EXACT (== live SUM(count) over the window). ``articles_upper_bound`` is
     ``SUM(articles_on_day)`` — an UPPER BOUND on the window's distinct-article count (see the
     module honesty note). ``start_day`` inclusive / ``end_day`` inclusive; either may be None
-    for an open bound (None/None = all history). Counts only, no score.
+    for an open bound (None/None = all history). Counts only, no score. ``only``: these keywords alone (row 1484); without it the answer
+    holds every keyword of the window, about 300 bytes each.
 
     ON AN ENGINE ERROR (R194): ``{}`` for an ordinary error (the serve answers empty, and the fallback is counted), ``None``
     for the engine's out-of-memory error (``OutOfMemoryException``), which the serve reads as "answer from the live scan". A
@@ -1637,10 +1639,13 @@ def windowed_term_counts(
     if end_day is not None:
         where.append("d.day <= ?")
         params.append(end_day)
+    if only is not None:
+        where.append("d.keyword_id IN (SELECT UNNEST(CAST(? AS BIGINT[])))")
+        params.append([int(k) for k in only])
     kw = " WHERE " + " AND ".join(where) if where else ""
     try:
         rows = con.execute(
-            "SELECT keyword_id, SUM(mentions), SUM(articles_on_day) "  # nosec B608 # only the constant WHERE fragments (d.day >= ?/<= ?) are concatenated; every value is a bound ? param
+            "SELECT keyword_id, SUM(mentions), SUM(articles_on_day) "  # nosec B608 # only the constant WHERE fragments (d.day >= ?/<= ?, the id list) are concatenated; every value is a bound ? param
             "FROM keyword_daily d" + kw + " GROUP BY keyword_id", params
         ).fetchall()
     except Exception as exc:  # noqa: BLE001 - missing/cold rollup -> empty; the engine's memory wall -> live (R194)
@@ -1648,6 +1653,52 @@ def windowed_term_counts(
             _ALLOCATION_FATAL_PHRASE in str(exc))), con)
         return None if type(exc).__name__ == _PLAIN_OOM_CLASS else {}
     return {int(r[0]): (int(r[1]), int(r[2])) for r in rows}
+
+
+def windowed_total(con, *, start_day, end_day) -> int | None:
+    """Every keyword's mentions in ``[start_day, end_day]``, summed by the engine. An error answers as :func:`windowed_term_counts` does: 0, or ``None``."""
+    try:
+        return int(con.execute("SELECT COALESCE(SUM(mentions), 0) FROM keyword_daily WHERE day >= ? AND day <= ?", [start_day, end_day]).fetchone()[0])
+    except Exception as exc:  # noqa: BLE001 - as windowed_term_counts
+        _note_serve_fallback("window-total", type(exc).__name__, _serve_fatal_kind(type(exc).__name__, (
+            _ALLOCATION_FATAL_PHRASE in str(exc))), con)
+        return None if type(exc).__name__ == _PLAIN_OOM_CLASS else 0
+
+
+#: The two windows of trending in ONE statement: ``r`` the recent sums, ``k`` those over the floor, then the baseline of those alone. The first row
+#: (no keyword) carries how many keywords had any mention in the recent window. By keyword, as the day counts answer, so equal scores rank alike.
+_GROWTH_SQL = (
+    "WITH r AS MATERIALIZED (SELECT keyword_id, SUM(mentions) AS n FROM keyword_daily WHERE day >= ? AND day <= ? GROUP BY keyword_id), "
+    "k AS MATERIALIZED (SELECT keyword_id, n FROM r WHERE n >= ?), "
+    "b AS (SELECT keyword_id, SUM(mentions) AS n FROM keyword_daily WHERE day >= ? AND day <= ? AND keyword_id IN (SELECT keyword_id FROM k) GROUP BY keyword_id) "
+    "SELECT NULL AS keyword_id, COUNT(*) AS recent, NULL AS prior FROM r "
+    "UNION ALL SELECT k.keyword_id, k.n, b.n FROM k LEFT JOIN b USING (keyword_id) "
+    "ORDER BY keyword_id NULLS FIRST"
+)
+_GROWTH_FETCH = 20_000
+
+
+def windowed_growth_counts(con, *, lo, hi, base_lo, base_hi, min_recent: int) -> tuple[dict[int, int], dict[int, int], int] | None:
+    """``(recent, prior, keywords)`` for trending: the exact mention sums of ``[lo, hi]`` for the keywords with at least ``min_recent`` there, the sums of
+    ``[base_lo, base_hi]`` for those same keywords (absent where there were none), and how many keywords had any mention in ``[lo, hi]``.
+
+    Row 1484: two :func:`windowed_term_counts` held every keyword of both windows, about 300 bytes each (measured: 1.05 GiB at 700k articles), to read only
+    these. Rows are taken a batch at a time. An engine error answers as :func:`windowed_term_counts` does: empty, or ``None`` for the engine's own memory wall."""
+    recent: dict[int, int] = {}
+    prior: dict[int, int] = {}
+    try:
+        got = con.execute(_GROWTH_SQL, [lo, hi, int(min_recent), base_lo, base_hi])
+        keywords = int(got.fetchone()[1])
+        while rows := got.fetchmany(_GROWTH_FETCH):
+            for kid, n, before in rows:
+                recent[int(kid)] = int(n)
+                if before is not None:
+                    prior[int(kid)] = int(before)
+    except Exception as exc:  # noqa: BLE001 - as windowed_term_counts
+        _note_serve_fallback("growth-counts", type(exc).__name__, _serve_fatal_kind(type(exc).__name__, (
+            _ALLOCATION_FATAL_PHRASE in str(exc))), con)
+        return None if type(exc).__name__ == _PLAIN_OOM_CLASS else ({}, {}, 0)
+    return recent, prior, keywords
 
 
 def _top_terms_query(start_day, end_day, kind, limit: int) -> tuple[str, list]:

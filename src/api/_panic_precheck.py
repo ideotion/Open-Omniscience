@@ -12,12 +12,16 @@ agreed to erase only what is outside it), and another program holding a store ou
 Any import of this module with ``panic`` as the first argument runs it, as before; the program name is not checked, since a
 packaged launcher may name itself otherwise and must still reach the erase.
 
+Row 1392: a temporary session (``--ephemeral``) is started here too, for the same reason: the imports that follow would make the person's own data folder and log file.
+Only where this process IS the app's program (:func:`_is_the_program`); any other start of one reaches ``main()``, which starts it the same way, later.
+
 Open Omniscience - Global Intelligence Platform for Investigative Journalism
 Copyright (C) 2026 Ideotion. GPL-3.0-or-later.
 """
 
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 
@@ -277,4 +281,31 @@ def precheck(argv: list[str]) -> None:
     sys.exit(2)
 
 
+def _is_the_program() -> bool:
+    """``python -m src.api.main`` or the installed command, and not a test, a tool or a server that imports the app."""
+    spec = getattr(sys.modules.get("__main__"), "__spec__", None)
+    name = os.path.basename(sys.argv[0] if sys.argv else "").lower()
+    return getattr(spec, "name", None) == "src.api.main" or name in ("open-omniscience", "open-omniscience.exe", "open-omniscience-script.py")
+
+
+def temporary_session(argv: list[str]) -> None:
+    rest = [a for a in argv if a != "--ephemeral"]
+    if rest not in ([], ["serve"]) or not ("--ephemeral" in argv or os.environ.get("OO_EPHEMERAL") == "1") or not _is_the_program():
+        return
+    from src.safety import ephemeral
+
+    ephemeral.run(rest)
+    sys.exit(0)
+
+
+def server_of_a_temporary_session() -> None:
+    """The server such a session started, before anything here makes a folder: it holds the session's folder, or ends when that is gone."""
+    if os.environ.get("OO_EPHEMERAL_ROOT") and _is_the_program():
+        from src.safety import ephemeral
+
+        ephemeral.hold_the_session()
+
+
 precheck(sys.argv[1:])
+temporary_session(sys.argv[1:])
+server_of_a_temporary_session()

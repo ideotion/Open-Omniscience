@@ -36,9 +36,10 @@ _HERE = "http://127.0.0.1:8000"
 @pytest.mark.parametrize("state", ["locked", "fresh"])
 def test_only_the_two_wipe_routes_join_the_locked_allowlist_and_only_as_exact_paths(state):
     assert allowed_while_locked("/api/safety/panic", state)
+    assert allowed_while_locked("/api/safety/panic/confirmed", state)  # row 1491: the same wipe, its confirmation in the address
     assert allowed_while_locked("/api/safety/uninstall", state)
     for other in ("/api/safety/uninstall/plan", "/api/safety/secure-erase", "/api/safety/settings",
-                  "/api/safety/panicX", "/api/safety/uninstall/", "/api/safety/backup/encrypted"):
+                  "/api/safety/panicX", "/api/safety/panic/", "/api/safety/panic/confirmed/", "/api/safety/uninstall/", "/api/safety/backup/encrypted"):
         assert not allowed_while_locked(other, state), other
 
 
@@ -92,6 +93,7 @@ with TestClient(app, base_url="http://127.0.0.1:8000") as c:
         out["wrong_reached_route"] = w.headers.get("X-OO-Action-Token-Refused") is None
     here = {"Origin": "http://127.0.0.1:8000"}
     path, body = {"panic": ("/api/safety/panic", {"confirm": True}),
+                  "panic/confirmed": ("/api/safety/panic/confirmed", None),
                   "uninstall": ("/api/safety/uninstall", {"confirm": True, "mode": "secure"}),
                   "decline": ("/api/legal/decline", {"confirm": True, "word": "UNINSTALL"})}[action]
     r = c.post(path, json=body, headers={"X-OO-Action-Token": tok})
@@ -102,7 +104,8 @@ with TestClient(app, base_url="http://127.0.0.1:8000") as c:
     out["no_token"] = r.status_code
     out["no_token_layer"] = "middleware" if r.headers.get("X-OO-Action-Token-Refused") == "1" else "route"
     out["foreign"] = c.post(path, json=body, headers={"Origin": "http://127.0.0.1:9999", "X-OO-Action-Token": tok}).status_code
-    out["no_confirm"] = c.post(path, json={**body, "confirm": False}, headers={**here, "X-OO-Action-Token": tok}).status_code
+    if body:  # the other one's address is the confirmation (row 1491)
+        out["no_confirm"] = c.post(path, json={**body, "confirm": False}, headers={**here, "X-OO-Action-Token": tok}).status_code
     out["db_after_refusals"] = db.exists()
     r = c.post(path, json=body, headers={**here, "X-OO-Action-Token": tok})
     out["status"] = r.status_code
@@ -156,7 +159,7 @@ def _nothing_left(data: Path) -> list[str]:
 
 
 @pytest.mark.skipif(not have_driver(), reason="sqlcipher3 not installed")
-@pytest.mark.parametrize("action", ["panic", "uninstall", "decline"])
+@pytest.mark.parametrize("action", ["panic", "panic/confirmed", "uninstall", "decline"])
 @pytest.mark.parametrize("wrong_first", [False, True], ids=["", "after-a-wrong-passphrase"])
 def test_each_wipe_runs_from_a_locked_encrypted_store_and_leaves_nothing(tmp_path, action, wrong_first):
     out, data = _run(tmp_path, action, wrong_first)
@@ -168,11 +171,11 @@ def test_each_wipe_runs_from_a_locked_encrypted_store_and_leaves_nothing(tmp_pat
     # row 1078: the missing token is refused by the every-route check; the missing Origin by the wipe route's own stricter rule (row 1034)
     assert (out["no_origin_layer"], out["no_token_layer"]) == ("route", "middleware"), out
     assert out["no_origin_detail"] == action_token.REFUSED, out  # the wipe route's own words (row 1034), not the Origin middleware's
-    assert out["no_confirm"] == 400, out
+    assert out.get("no_confirm") == (None if action == "panic/confirmed" else 400), out
     assert out["db_after_refusals"] is True
     assert out["status"] == 200, out
     rep = out["report"]
-    if action == "panic":
+    if action.startswith("panic"):
         # The same erase and verdict rules as unlocked (R815/R819): with no key opened in this process and no record of this
         # installation, the store is NOT called encrypted (no evidence), it is overwritten as one that may be plaintext, and the
         # limit says the erase cannot promise it is unreadable. Never "not encrypted" either: nothing showed that.
@@ -224,7 +227,7 @@ _CLEAN_FIELDS = (
     "other_holder", "unlisted_folders", "partially_overwritten", "not_overwritten", "folder_back", "folder_kept_foreign",
     "scope", "removed", "drive_absent", "drive_lost", "not_removed", "keys_link", "keys_left", "shaped_left", "hf_token_left",
     "linked_files", "encrypted_corpus", "corpus_encryption", "at_rest_record", "copies_partially_overwritten",
-    "copies_not_overwritten", "corpus_segments",
+    "copies_not_overwritten", "corpus_segments", "other_servers",
 )
 
 
@@ -293,6 +296,7 @@ def test_a_clean_report_reads_as_the_app_says_it():
     {"drive_lost": True},
     {"copies_partially_overwritten": {"backups": 1}},
     {"copies_not_overwritten": {"backups": 1}},
+    {"other_servers": {"ended": 0, "left": ["4242"]}},
 ])
 def test_a_report_short_of_clean_never_says_crypto_erased_or_new_install(change):
     lines = _lines_for({**_CLEAN, **change})

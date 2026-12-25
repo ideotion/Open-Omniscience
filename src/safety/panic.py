@@ -52,24 +52,44 @@ def panic_wipe(data_dir: Path | None = None, *, confirm: bool = False, off_drive
         reader = sys.modules.get("src.ingest.feed_reader")
         if reader is not None:
             reader.stop_all(refuse=True)
-    from src.paths import data_dir_path
+    from src.paths import data_dir_path, erase_owned
+    from src.safety import other_servers, wipe_marker
     from src.safety.crypto_erase import (
         _drive_state,
         _latch,
         _pin_drive,
+        body_rewrite_ahead,
         finish_holder_check,
         finish_plaintext_rewrite,
         new_hold_generation,
         quick_crypto_erase,
     )
 
-    _latch(Path(data_dir) if data_dir is not None else data_dir_path())  # R802: from the wipe's first step, not from the erase's
+    base = Path(data_dir) if data_dir is not None else data_dir_path()
+    _latch(base)  # R802: from the wipe's first step, not from the erase's
     # R812 (coordinator decision 1): the drive's state is read BEFORE the first close: a drive not there or not identifiable gets its
     # connections pinned, never closed (closing the last one deletes <db>-wal / -shm BY PATH, on whatever drive is there now). The
     # erase then takes the drive's identity and re-checks it before each of its own close points; a swap between this read and
     # that one is the window left for this close.
-    if data_dir is None and _drive_state(data_dir_path()) in ("absent", "unidentified"):
-        _pin_drive(data_dir_path())
+    others: dict | None = None
+    cut_before = wipe_marker.says_deleted(base)  # an earlier wipe was cut while it overwrote the deleted library: nothing can reach that file any more
+
+    def take_the_folder() -> None:
+        """Before the erase's first step in the folder: at once, or from the erase itself when it finds a drive back that was away at the look below."""
+        nonlocal others
+        with erase_owned():  # the latch refuses every other write from here on
+            # Row 1358: a wipe cut before its end is asked about at the next start; the erase removes the file last.
+            if not wipe_marker.write(base, deleted=bool(cut_before), unknown=cut_before == "unknown") and base.is_dir():
+                _LOG.warning("the file that says a wipe is under way could not be written: if this one is cut, the next start does not ask about it")
+        # Row 1493: the other servers on this folder end here, before any key is destroyed: what refuses every write from now on is in this process only, and
+        # theirs would write the database's first page, key material included, back. A server that starts from here on finds the file above and opens nothing.
+        others = other_servers.end_others(base)
+
+    away = data_dir is None and _drive_state(base) in ("absent", "unidentified")
+    if away:
+        _pin_drive(base)
+    elif not off_drive_only:
+        take_the_folder()
     _close_database_now()
     generation = new_hold_generation()  # this wipe's own kept descriptors, closed by its own late pass (row 36)
     failed: list[str] = []
@@ -88,9 +108,17 @@ def panic_wipe(data_dir: Path | None = None, *, confirm: bool = False, off_drive
 
             log_failure(_LOG, "panic wipe: the settings cache could not be cleared before the erase", exc, level=logging.WARNING)
         erased = False  # the late pass is armed here only when the wipe stops before its last use of the kept descriptors
+        overwriting: bool | None = None  # not None: an unencrypted library is deleted and its overwrite goes on
         try:
             report = quick_crypto_erase(confirm=True, data_dir=data_dir, hold_for_rescrub=True, hold_generation=generation,
-                                        settle=False, off_drive_only=off_drive_only)
+                                        settle=False, off_drive_only=off_drive_only,
+                                        drive_is_back=take_the_folder if away and not off_drive_only else None)
+            # Never into a drive's folder this erase left alone (absent, another drive's, gone meanwhile, or off_drive_only): the store overwritten is then
+            # outside it. What the ERASE found decides, not the look before the first close: a drive can come or go between the two.
+            left_alone = off_drive_only or report.get("drive_absent") or report.get("drive_lost")
+            if not left_alone and (ahead := body_rewrite_ahead(generation)):
+                with erase_owned():
+                    overwriting = wipe_marker.overwriting(base, unknown=ahead == "unknown")  # at once: whatever ends this process from here on, the next start asks
             erased = True
         finally:
             # In a `finally` because a partial wipe still removed the store.
@@ -116,11 +144,15 @@ def panic_wipe(data_dir: Path | None = None, *, confirm: bool = False, off_drive
     # see (one process's POSIX locks never conflict), so they are counted; not knowing is "unknown", never "none".
     try:
         report["own_connections_open"] = own_open
-        from src.paths import erase_owned
-
+        if others is not None:
+            report["other_servers"] = others  # read by the check below: one that could not be ended is never a clean erase
         with erase_owned():  # the wipe's own rewrite through the descriptors it kept
             # R818 (b): a plaintext store's body is rewritten only now, its own pool disposed; not confirmed closed, it is left.
             finish_plaintext_rewrite(report, generation, own_open)
+            if overwriting is not None:
+                wipe_marker.overwritten(base, overwriting)
+            if cut_before and not report.get("plaintext_store"):
+                report["plaintext_store"] = {"state": "first_page", "reason": "stopped", "other_names": 0, "deleted": True, "touched": True, "form": "unknown" if cut_before == "unknown" else None}
             finish_holder_check(report, generation)
     except BaseException:
         # no report is returned: the names its own handles kept are still removed, and the entry not left behind (row 590)
@@ -349,7 +381,7 @@ def exit_after_panic(*, delay: float = PANIC_EXIT_DELAY_S, hard_after: float = P
     close on the way out); if the process is still running ``hard_after`` seconds later, it ends without it, the operating system
     then releasing the descriptors without SQLite's own close. Never raises."""
     from src.monitoring.secret_scrub import log_failure
-    from src.safety.shutdown import _default_arm, _reap_worker_processes
+    from src.safety.shutdown import _default_arm, reap_worker_processes_within
 
     try:
         (_arm or _default_arm)(delay)
@@ -358,8 +390,8 @@ def exit_after_panic(*, delay: float = PANIC_EXIT_DELAY_S, hard_after: float = P
 
     def _watchdog() -> None:
         time.sleep(delay + hard_after)
-        _LOG.warning("panic: the app did not stop within %.0f s; ending the process", delay + hard_after)
-        _reap_worker_processes()
+        # row 1361: whatever is stuck in the app may hold a lock these two need, so both have a time limit and the exit has none before it
+        reap_worker_processes_within(first=lambda: _LOG.warning("panic: the app did not stop within %.0f s; ending the process", delay + hard_after))
         _exit()
 
     try:

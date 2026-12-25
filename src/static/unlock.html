@@ -195,6 +195,15 @@
     </div>
   </div>
 
+  <!-- Row 1358: a start that found an emergency wipe cut before its end. Nothing is open and nothing is erased until the answer. -->
+  <div id="view-wipe-unfinished" class="hidden">
+    <h1>An emergency wipe did not finish. Finish it?</h1>
+    <p>It was stopped before its end, so files of the library can still be on this computer. Nothing has been opened, and nothing is erased without your answer.</p>
+    <button type="button" id="wu-finish" class="danger">Finish the wipe</button>
+    <button type="button" id="wu-keep" class="secondary">Keep what is left</button>
+    <p class="tm">If you keep it, the app starts with what remains and does not ask again. What the wipe already erased does not come back.</p>
+  </div>
+
   <div id="view-create" class="hidden">
     <h1>Create your corpus passphrase</h1>
     <p>Your corpus will be encrypted at rest by default (SQLCipher 4). Pick ONE stable passphrase — you will enter it at every start, like a user ID.</p>

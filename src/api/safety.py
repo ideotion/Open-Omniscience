@@ -187,6 +187,17 @@ async def panic_route(body: PanicBody) -> dict:
     erase starts, and it stays offline whatever the erase answers. Every child process is ended beside the erase, which waits for none of them."""
     if not body.confirm:
         raise HTTPException(status_code=400, detail=_PANIC_UNCONFIRMED)
+    return await _wipe_now(body)
+
+
+@router.post("/panic/confirmed", dependencies=[Depends(require_this_page)])
+async def panic_confirmed_route() -> dict:
+    """The same wipe, its confirmation said by the address and no body (row 1491): the web server gives up a request that has a body when its page closes before it was
+    read, and a confirmed wipe was lost. The app's pages send this one, after both of their questions."""
+    return await _wipe_now(PanicBody(confirm=True))
+
+
+async def _wipe_now(body: PanicBody) -> dict:
     from src.ingest import end_what_the_switch_stops, engage_kill_switch
     from src.safety.children import end_every_child, start_no_more
 

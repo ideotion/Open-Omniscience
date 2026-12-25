@@ -798,13 +798,32 @@ trap 'kill "$SERVER" 2>/dev/null || true; [ -z "$PANEL" ] || kill "$PANEL" 2>/de
 
 # Wait up to ~80 s for the health endpoint: a start right after a stop first waits for the old server, for up to 50 s (row 1336). It ends early when the
 # server has ended (it said "already running", or it failed).
+#
+# A Ctrl-C IN THIS WAIT (row 1496): bash starts a background command of a script with SIGINT ignored, and the server hears one only from the moment uvicorn takes
+# the signal. Before that (it waits for the old server, or prepares the library) a Ctrl-C that landed in the curl below reached nothing, and the window stayed until
+# the start was over; one that landed in the sleep ended the launcher before its server had ended. So a stop asked for here is handed over as a TERM, once, and only while the server still IGNORES SIGINT: one that hears it has it already.
+oo_deaf_to_int() {
+    local ign=""
+    if [ -r "/proc/$SERVER/status" ]; then
+        ign="$(sed -n 's/^SigIgn:[[:space:]]*//p' "/proc/$SERVER/status" 2>/dev/null || true)"
+    else
+        ign="$(ps -o ignored= -p "$SERVER" 2>/dev/null | tr -d ' ' || true)"  # macOS, from its manual page; never run there
+    fi
+    case "$ign" in ""|*[!0-9a-fA-F]*) return 1 ;; esac  # not known: nothing is sent, as before
+    [ $(( 0x$ign & 2 )) -ne 0 ]
+}
+handed_over=0
 for _ in $(seq 1 160); do
     if curl -fsS "${BASE}/api/health" >/dev/null 2>&1; then break; fi
     kill -0 "$SERVER" 2>/dev/null || break
-    sleep 0.5
+    sleep 0.5 || true  # the terminal's Ctrl-C ends it too
+    if [ "$STOP_REQUESTED" = 1 ] && [ "$handed_over" = 0 ] && oo_deaf_to_int; then
+        handed_over=1
+        kill "$SERVER" 2>/dev/null || true
+    fi
 done
 
-open_browser "$URL"
+[ "$STOP_REQUESTED" = 1 ] || open_browser "$URL"
 
 # THE TERMINAL PANEL (R600, 8 Nov; R658, 11 Nov): while the server runs, this window shows src/tui/panel.py -- status, an activity log
 # that grows for as long as the app runs, and Open UI / Pause collection / Stop app, clickable where the terminal sends mouse clicks -- so the browser can be closed on an instance left running

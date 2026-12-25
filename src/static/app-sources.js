@@ -2242,6 +2242,7 @@
       const t9 = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
       try {
         const st = await api("/api/scheduler/stop", {method: "POST"});
+        if (st && st.still_stopping) { toast(t9(st.detail), "err"); return; }   // row 1495: offline, and no status to draw
         renderSchedStatus(st);
         // Row 1026: the Stop goes offline; an AI install it asked to stop that is still going is said, never hidden
         if (st && st.ai_install_still_running) toast(t9("Offline for this app, but the AI install it started has not stopped yet: it may still be downloading. Check the task manager."), "err");

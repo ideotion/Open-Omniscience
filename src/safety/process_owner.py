@@ -120,7 +120,8 @@ def is_alive(mark: Any) -> bool:
 
 
 def record_state(data: Any, *, machine: str | None = None) -> str:
-    """``alive`` / ``dead`` / ``unknown`` for a record from :func:`owner_record`. ``machine`` is this machine's tag (default: :func:`machine_tag`)."""
+    """``alive`` / ``dead`` / ``unknown`` for a record from :func:`owner_record`. ``machine`` is this machine's tag (:func:`machine_tag`); without it a
+    record that carries one is ``unknown``."""
     try:
         pid, started = int(data["pid"]), float(data["started"])
         host = data.get("host")

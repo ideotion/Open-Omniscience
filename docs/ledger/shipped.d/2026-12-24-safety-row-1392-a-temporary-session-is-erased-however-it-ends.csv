@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-24,safety,row 1392 a temporary session is erased however it ends,shipped,PR pending,src/safety/ephemeral.py;src/api/main.py,"--ephemeral runs on a folder of its own, in memory on Linux when there is room and otherwise on disk, says which, and is erased with the wipe's own steps on Ctrl-C, a closed terminal, a stopped or killed launcher, or at the next such start."

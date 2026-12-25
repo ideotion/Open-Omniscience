@@ -5538,7 +5538,7 @@
     // provenance, a folder path, the simple view's open search). Preferences (theme, language) stay.
     function _wipePageStorage() {
       const keys = ["oo.climate.place", "oo.an.tabs.v1", "oo.search.history.firstrun", "oo.export.lastDir",
-        "oo.feed.mark.shuffled", "oo.feed.mark.recent"];
+        "oo.feed.mark.shuffled", "oo.feed.mark.recent", "oo.net.offline-unconfirmed"];
       try {
         for (let i = localStorage.length - 1; i >= 0; i--) {
           const k = localStorage.key(i);
@@ -5572,6 +5572,9 @@
       const corpusState = atRest && atRest.corpus ? atRest.corpus.state : null;
       const firstPageOnly = !atRest || (atRest.erase_rewrites_plaintext_body !== true
         && !["encrypted", "n/a"].includes(corpusState));
+      let sent = false;
+      const headers = _wipeHeaders();  // row 1491: asked before the questions, so the wipe is one request once they are answered
+      headers.catch(() => {});         // a failure is met where it is awaited
       // Row 1025 (R1020) + row 1027 (R1021): the wipe reaches what this page stored in the browser, never the browser's own
       // cache and history, and says so in the same breath.
       if (!confirm(t("PANIC WIPE: irreversibly delete the corpus, the keys and the app’s logs on this machine, and the searches this page kept in the browser?") + "\n\n" +
@@ -5585,13 +5588,15 @@
         // as information only (nothing to answer). Read from the at-rest state the page holds, or asked for once here.
         // Only where the erase rewrites the body after the delete (not the first-page fallback, Windows).
         if (atRest && atRest.erase_rewrites_plaintext_body === true && atRest.corpus && atRest.corpus.state === "plaintext") {
-          toast(t("Overwriting the unencrypted main database may take several minutes. Closing this page does not stop it; quitting the app does, and by then the file is already deleted."), "ok");
+          toast(t("Overwriting the unencrypted main database may take several minutes. Closing this page does not stop it, and the app waits for it before it closes."), "ok");
         }
         // Row 1027 (R1021): what this page kept in the browser goes first (the Climate place, R683, the search tabs and the
         // rest of _wipePageStorage's list), so a failed or refused server wipe still removes it.
         _wipePageStorage();
         // Phase 1 — instant crypto-erase (destroys the SQLCipher salt; fast at any size).
-        const r = await api("/api/safety/panic", {method: "POST", headers: await _wipeHeaders(), body: JSON.stringify({confirm: true})});
+        const own = await headers;
+        sent = true;
+        const r = await api("/api/safety/panic", {method: "POST", headers: own, body: JSON.stringify({confirm: true})});
         _wipePageStorage();   // once more: another open window of the app may have written in between
         // R815 (3): the crypto-erase guarantee only for a main database KNOWN to be encrypted; plaintext or unknown fails closed.
         const plaintext = r.encrypted_corpus !== true;
@@ -5657,7 +5662,9 @@
         // Security reads (row 402): a corpus folder that could not be reached counts too (the server says "not_overwritten" with no file)
         const segShort = Math.max((Number(seg.partially_overwritten) || 0) + (Number(seg.not_overwritten) || 0) + (Number(seg.left) || 0),
           (seg.corpus === "not_overwritten" || seg.corpus === "partially_overwritten") ? 1 : 0);
-        const clean = holder === "none" && unlisted === 0 && partial === 0 && failed === 0 && !back && !notRemoved && !keysLink && !leftOver && !shapedN && !hfTokenLeft.length && !mountsLeft.length && !linkedLeft && !linkedRefused && !linkedKeys && !driveAbsent && !driveLost && !plaintext && !keyLeft && !recordLeft && !copiesShort && !segShort && !auditLeft.length && !auditUnwritten.length;
+        // Row 1493: another copy of the app on this data folder that the wipe could not end: named, and never clean.
+        const othersLeft = (r.other_servers && Array.isArray(r.other_servers.left)) ? r.other_servers.left.map(String) : [];
+        const clean = holder === "none" && unlisted === 0 && partial === 0 && failed === 0 && !back && !notRemoved && !keysLink && !leftOver && !shapedN && !hfTokenLeft.length && !mountsLeft.length && !linkedLeft && !linkedRefused && !linkedKeys && !driveAbsent && !driveLost && !plaintext && !keyLeft && !recordLeft && !copiesShort && !segShort && !auditLeft.length && !auditUnwritten.length && !othersLeft.length;
         // R815 (2)/(4): the plaintext main database kept outside the data folder, said apart from the file count, never in it.
         const tfwNow = (window.OOI18N && OOI18N.tf)
           ? OOI18N.tf
@@ -5760,6 +5767,7 @@
           // Row 1337: the app went offline when the wipe was asked for, and stays so whatever the erase answered.
           (r.offline === true && !clean ? `<div class="hint">${esc(t("Offline — every new network request is refused. One in-flight request may finish."))}</div>` : "") +
           (holder === "none" ? "" : `<div class="card-caveat">${esc(holderNote())}</div>`) +
+          (othersLeft.length ? `<div class="card-caveat">${esc(tfw("Another copy of the app may still be running on this data folder (process {pid}), so the erase may be incomplete. Close it, open this app again and run the wipe again.", { pid: "\u2066" + othersLeft.join(", ") + "\u2069" }))}</div>` : "") +
           // R806 (4): one of two outcomes for the folder, a count and never the names of what was kept.
           (keptForeign
             ? (keptCount ? `<div class="card-caveat">${esc(tfw("The data folder was kept because it holds items the app did not create (count: {n}).", { n: fmtNum(keptCount, 0) }))}</div>` : "")
@@ -5821,7 +5829,9 @@
           : driveAbsent ? t("The erase failed. Read the notice under the wipe button.")  // R809: a failure, never "may be incomplete"
           : t("The erase may be incomplete. Read the notice under the wipe button."), clean ? "warn" : "err");
       } catch (e) {
-        toast(_failMsg("Panic wipe failed: {error}", e), "err");
+        // Row 1358: no answer at all is not a failure of the wipe
+        toast(!sent || (e && e.status) ? _failMsg("Panic wipe failed: {error}", e)
+          : t("The app stopped answering before the wipe could say how it ended. A wipe under way is finished before the app closes; if it was cut, the app asks about it at its next start."), "err");
         // Row 1337: a wipe that failed after it was accepted leaves the app offline; one refused before that changed nothing. Read, never assumed.
         try {
           const nm = await api("/api/system/network");

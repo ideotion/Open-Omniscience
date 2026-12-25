@@ -30,6 +30,8 @@ function makeBrowser() {
     function start() {
       started = true; b.open++;
       b.sent.push(method + " " + url.pathname);
+      (b.asked = b.asked || []).push({ path: url.pathname, body: init && init.body, keepalive: init && init.keepalive });
+      if (b.dead) return end(no, new TypeError("the page has gone"));
       const body = url.pathname === "/api/legal/action-token" ? JSON.stringify({ token: "T" }) : "{}";
       const answer = () => end(ok, new Response(body, { status: 200 }));
       if (b.slow[url.pathname]) (b.held = b.held || []).push(answer); else setTimeout(answer, 0);
@@ -38,7 +40,8 @@ function makeBrowser() {
   });
   b.letGo = () => { const h = b.held || []; b.held = []; h.forEach((f) => f()); };
   b.tab = (withChannel, more) => {
-    const window = { fetch: b.fetch, location: { href: BASE + "/", origin: BASE } };
+    const window = { fetch: b.fetch, location: { href: BASE + "/", origin: BASE }, addEventListener: (what, run) => { b.on = b.on || {}; b.on[what] = run; } };
+    if (b.kept) window.localStorage = { setItem: (k, v) => { b.kept[k] = v; }, removeItem: (k) => { delete b.kept[k]; } };
     class BroadcastChannel {
       constructor(name) { this.name = name; b.channels.push(this); }
       postMessage(data) { for (const c of b.channels) if (c !== this && c.name === this.name) setTimeout(() => c.onmessage && c.onmessage({ data }), 0); }
@@ -195,7 +198,7 @@ const within = (p, ms) => Promise.race([p, tick(ms).then(() => { throw new Error
           b.slow = {}; b.letGo();
           assert.strictEqual((await within(off, 500)).status, 200);
           await Promise.all(writes);
-          assert.deepStrictEqual(b.sent.filter((s) => s === "POST " + p).length, p === stop ? 1 : 0, p + " after " + stop);
+          assert.strictEqual(b.sent.filter((s) => s === "POST " + p).length, 0, p + " after " + stop);  // the press itself has its own address
         }
       }
     }
@@ -263,6 +266,76 @@ const within = (p, ms) => Promise.race([p, tick(ms).then(() => { throw new Error
     mine.abort(new Error("mine"));
     await assert.rejects(within(last, 300), /mine/);
   }
-  console.log("oo-make-room node suite: 13 groups passed");
+  // 14. row 1491: the two presses that must count when their page closes go without a body, to their own address, and outlive the page
+  {
+    const NOTE = "oo.net.offline-unconfirmed", json = { "Content-Type": "application/json" };
+    const b = makeBrowser(); b.kept = {};
+    const tab = b.tab();
+    b.on.load();   // the token is read with the page, so the press is one request
+    await tick(5);
+    assert.deepStrictEqual(b.sent, ["GET /api/legal/action-token"]);
+    const press = () => tab.fetch("/api/system/network", { method: "POST", headers: json, body: JSON.stringify({ online: false }) });
+    b.slow["/api/system/network/offline"] = 1;
+    const t = Date.now(), waits = press();
+    await tick(5);
+    assert.deepStrictEqual(b.asked.slice(1), [{ path: "/api/system/network/offline", body: undefined, keepalive: true }]);
+    assert.ok(Number(b.kept[NOTE]) >= t, "until it is answered, its time is kept");
+    assert.deepStrictEqual(Object.keys(b.kept), [NOTE]);
+    assert.ok(/^\d+$/.test(b.kept[NOTE]), "the time and nothing else");
+    b.slow = {}; b.letGo(); await waits;
+    assert.deepStrictEqual(b.kept, {}, "an answer removes it");
+    b.dead = true;
+    await assert.rejects(press(), /has gone/);
+    assert.ok(b.kept[NOTE], "no answer: it stays for the next page load");
+    b.dead = false;
+    await tab.fetch("/api/system/network", { method: "POST", body: JSON.stringify({ online: true }) });
+    assert.deepStrictEqual(b.kept, {}, "going online later, on purpose, replaces it");
+    assert.strictEqual(b.asked.at(-1).path, "/api/system/network");
+    b.dead = true;
+    await assert.rejects(tab.fetch("/api/safety/panic", { method: "POST", headers: json, body: JSON.stringify({ confirm: true }) }), /has gone/);
+    assert.deepStrictEqual(b.asked.at(-1), { path: "/api/safety/panic/confirmed", body: undefined, keepalive: true });
+    assert.deepStrictEqual(b.kept, {}, "a wipe leaves nothing in the browser");
+    b.dead = false;
+    // anything said in other words goes as it is, to be refused or not by the route that reads it
+    for (const [p, body] of [["/api/safety/panic", "{}"], ["/api/safety/panic", '{"confirm":false}'], ["/api/safety/panic", '{"confirm":true,"also":1}'],
+      ["/api/system/network", '{"online":0}'], ["/api/system/network", undefined], ["/api/scheduler/stop", '{"online":false}']]) {
+      await tab.fetch(p, { method: "POST", body });
+      assert.strictEqual(b.asked.at(-1).path, p);
+      assert.strictEqual(b.asked.at(-1).body, body);
+    }
+  }
+  // 15. row 1491: the next page load, over what the app answers
+  {
+    const NOTE = "oo.net.offline-unconfirmed";
+    const page = fs.readFileSync(path.join(__dirname, "..", "src", "static", "app-core.js"), "utf8");
+    const at = page.indexOf("async function repeatUnconfirmedOffline(");
+    const body = page.slice(at, page.indexOf("\n    }\n", at) + 6);
+    async function load(note, state, more) {
+      const kept = note === null ? {} : { [NOTE]: String(note) }, did = [];
+      const ctx = {
+        Date, Number, JSON, window: {}, localStorage: { getItem: (k) => (k in kept ? kept[k] : null), removeItem: (k) => { delete kept[k]; } },
+        setTimeout: (_f, ms) => did.push("later " + (ms > 0 && ms <= 5000)), _paintNetwork: (on) => did.push("paint " + on), _flashNet: () => {}, toast: (m) => did.push(m),
+        api: async (p, init) => {
+          if (more && more.dead) throw new Error("no answer");
+          if (!init) { did.push("read"); return state; }
+          did.push(p + " " + init.body); delete kept[NOTE]; return { online: false };   // as oo-token.js does on an answer
+        },
+      };
+      vm.runInContext(body + "\nthis.run = repeatUnconfirmedOffline;", vm.createContext(ctx));
+      await ctx.run();
+      return { did, kept: NOTE in kept };
+    }
+    const old = Date.now() - 600000;
+    assert.deepStrictEqual(await load(null, { online: true }), { did: [], kept: false }, "no note: the page asks for nothing");
+    assert.deepStrictEqual(await load(old, { online: true, online_since: (old - 1000) / 1000 }), { kept: false,
+      did: ["read", '/api/system/network {"online":false}', "paint false", "Your last airplane press was not confirmed, so the app is now offline."] });
+    assert.strictEqual((await load(old, { online: true, online_since: null })).did.length, 4, "online since the app started");
+    assert.strictEqual((await load(old, { online: true, online_since: (old + 5000) / 1000 })).did.length, 4, "an older press to go online that was still under way");
+    assert.deepStrictEqual(await load(old, { online: false, online_since: null }), { did: ["read"], kept: false }, "already offline: nothing to say");
+    assert.deepStrictEqual(await load(old, { online: true, online_since: (old + 300000) / 1000 }), { did: ["read"], kept: false }, "gone online since, on purpose");
+    assert.deepStrictEqual(await load(Date.now(), { online: true }), { did: ["later true"], kept: true }, "another tab may be waiting for that answer");
+    assert.deepStrictEqual(await load(old, null, { dead: true }), { did: [], kept: true });
+  }
+  console.log("oo-make-room node suite: 15 groups passed");
   process.exit(0);
 })().catch((e) => { console.error(e); process.exit(1); });

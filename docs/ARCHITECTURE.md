@@ -429,6 +429,8 @@ Machine-readable exports carry a stable, self-describing contract (schema `oo-ex
 - **JSON** (`/api/articles/export?format=json`, `/api/links/export.json`): an envelope —
   `{export_schema, kind, app_version, generated_at, query, count, articles|data}`. The
   `query` object is the verbatim generating selection; provenance travels with the data.
+  In the article export `count` comes after `articles`: the file is written while it is read, so it says
+  how many were written. A file that stops half-way has no end and is not valid JSON.
 - **CSV** (`/api/articles/export?format=csv`): no comment line (it would break naive readers);
   the same envelope rides as HTTP headers (`X-OO-Export-Schema`, `X-OO-App-Version`,
   `X-OO-Generated-At`, `X-OO-Query`). The columns keep their order, and a new one is only

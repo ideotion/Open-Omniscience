@@ -24,7 +24,9 @@ from __future__ import annotations
 import contextlib
 import logging
 import os
+import threading
 import time
+from collections.abc import AsyncIterator
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
@@ -65,7 +67,20 @@ def system_shutdown(body: ShutdownBody) -> dict:
         raise HTTPException(status_code=400, detail="confirmation required to shut down")
     from src.safety.shutdown import request_shutdown
 
+    if control_lane.wiping():
+        # Row 1358: the stop comes when the wipe has ended, so the wipe is never cut and the page that asked for it gets its answer
+        threading.Thread(target=_stop_after_the_wipe, name="oo-stop-after-wipe", daemon=True).start()
+        return {"ok": True, "wiping": True, "detail": "The emergency wipe is still erasing. The app closes when it has finished."}
     return request_shutdown(confirm=True)
+
+
+def _stop_after_the_wipe() -> None:
+    from src.safety.shutdown import request_shutdown
+
+    while control_lane.wiping():
+        time.sleep(0.2)
+    request_shutdown(confirm=True)
+
 
 # Process handle + start time, resolved once. psutil is a core dependency, but we
 # stay defensive: if it is somehow unavailable the endpoint still returns the
@@ -270,9 +285,9 @@ def system_vitals() -> dict:
 @router.get("/network")
 async def network_mode() -> dict:
     """The app-wide network mode (the kill switch, surfaced as online/offline)."""
-    from src.ingest import kill_switch_active
+    from src.ingest import kill_switch_active, online_since
 
-    return {"online": not kill_switch_active()}
+    return {"online": not kill_switch_active(), "online_since": online_since()}
 
 
 @router.get("/interfaces")
@@ -319,16 +334,25 @@ def local_interfaces() -> dict:
 async def set_network_mode_route(payload: dict, request: Request) -> dict:
     """Flip the network mode without ever waiting behind another request (row 1337): going offline, the switch is set here, before this function waits for anything.
     What it ends is ended at once, on a thread; the collector's start and stop run one after the other, in the order they were asked for."""
+    if payload.get("online"):
+        from src.ingest import kill_switch_active
+
+        async with control_lane.while_asked(request):
+            return await control_lane.in_turn(lambda: set_network_mode(payload), lambda: {"online": not kill_switch_active()})
+    return await go_offline_route()
+
+
+@router.post("/network/offline")
+async def go_offline_route() -> dict:
+    """Airplane mode, asked for without a body (row 1491): the web server gives up a request that has one when its page closes before it was read, and the press was
+    lost. This one counts once its first bytes have arrived, as Stop's does. The app's pages send this one."""
     from src.ingest import end_what_the_switch_stops, engage_kill_switch
 
-    if payload.get("online"):
-        await control_lane.refuse_if_gone(request)
-        return await control_lane.in_order(lambda: set_network_mode(payload))
     engage_kill_switch()
     ended = control_lane.at_once(end_what_the_switch_stops)
-    done = control_lane.in_order(lambda: set_network_mode(payload, engaged=True))
+    done = control_lane.in_order(lambda: set_network_mode({"online": False}, engaged=True))
     await ended
-    return await control_lane.say_if_an_install_goes_on(await done)
+    return await control_lane.say_if_an_install_goes_on(await control_lane.within(done, {"online": False}))
 
 
 def set_network_mode(payload: dict, *, engaged: bool = False) -> dict:
@@ -507,10 +531,13 @@ def _ai_install_blocked() -> str | None:
     return ai_install_block_reason()
 
 
-async def _opening_asker_is_here(body: EgressWindowBody, request: Request) -> None:
+async def _opening_asker_is_here(body: EgressWindowBody, request: Request) -> AsyncIterator[None]:
     """``control_lane.refuse_if_gone`` for an opening only: a page that is closing the window need not wait for the answer."""
-    if body.open:
-        await control_lane.refuse_if_gone(request)
+    if not body.open:
+        yield
+        return
+    async with control_lane.while_asked(request):
+        yield
 
 
 @router.post("/egress-window", dependencies=[Depends(_opening_asker_is_here)])

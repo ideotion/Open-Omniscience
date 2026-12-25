@@ -29,6 +29,7 @@ from __future__ import annotations
 import logging
 from collections import defaultdict
 from datetime import UTC, date, datetime
+from typing import TYPE_CHECKING
 
 from sqlalchemy import distinct, func
 
@@ -38,6 +39,9 @@ from src.database.models import Article, Keyword, Source
 from src.database.outlet import OutletMap, outlet_expr, outlets_unhealed
 from src.database.stand_in import not_a_stand_in_article_id
 from src.utils.publish_day import order_note
+
+if TYPE_CHECKING:
+    from src.analytics.window_pass import Tallies
 
 _LOG = logging.getLogger(__name__)
 
@@ -78,12 +82,16 @@ def find_story_propagation(
     max_articles_per_item: int = 400,
     max_items: int = 8,
     today: date | None = None,
+    tallies: Tallies | None = None,
 ) -> dict:
     """Surface terms whose coverage propagated across sources over time.
 
     Returns ``{"items": [...], "count": n, "terms_scanned": n, "lookback_days": ...,
     "min_sources": ..., "min_span_days": ..., "method": ..., "caveat": ...}``. Bounded
     (recent window + capped candidate terms); degrades to an honest empty result.
+
+    ``tallies``: the window as ``src.analytics.window_pass`` counted it for several pages at once (row 1535); without it
+    this function counts for itself. Same answer either way.
     """
     from src.analytics.queries import _hidden_predicate
 
@@ -106,13 +114,15 @@ def find_story_propagation(
     # voice: row J, R146).
     outlets = OutletMap(session)
     n_outlets = func.count(distinct(outlet_expr(KeywordMentionRead.source_id, Source.outlet_id, unhealed=outlets_unhealed(session))))
-    cand_rows = (
+    if tallies is not None:
+        tallies.must_cover(today, propagation_days=lookback_days, propagation_min_sources=min_sources, propagation_max_terms=max_terms)
+    cand_rows = [(kid, len(first)) for kid, first in tallies.propagation] if tallies is not None else (
         session.query(KeywordMentionRead.keyword_id, n_outlets.label("n_src"))
         .outerjoin(Source, Source.id == KeywordMentionRead.source_id)
         .filter(*win)
         .group_by(KeywordMentionRead.keyword_id)
         .having(n_outlets >= min_sources)
-        .order_by(n_outlets.desc())
+        .order_by(n_outlets.desc(), KeywordMentionRead.keyword_id)
         .limit(max_terms)
         .all()
     )
@@ -128,11 +138,16 @@ def find_story_propagation(
     from src.database.outlet import outlets_per_language
 
     active_by_lang = outlets_per_language(
-        session, [r[0] for r in session.query(distinct(KeywordMentionRead.source_id)).filter(*win)], outlets, normalize_lang)
+        session,
+        sorted(tallies.propagation_sources) if tallies is not None
+        else [r[0] for r in session.query(distinct(KeywordMentionRead.source_id)).filter(*win)],
+        outlets, normalize_lang)
 
     # One grouped query: per (keyword, source) FIRST mention date in the window.
     first_seen: dict[int, dict[int, date]] = defaultdict(dict)
-    for chunk in _chunks(cand_ids):
+    if tallies is not None:
+        first_seen.update(tallies.propagation)
+    for chunk in _chunks(cand_ids if tallies is None else []):
         for kid, sid, first in (
             session.query(
                 KeywordMentionRead.keyword_id,

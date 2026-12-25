@@ -65,6 +65,8 @@ APP_FILES: frozenset[str] = frozenset({
     "import-safety-copies.json",
     # Row 1021 (R1062): a request to encrypt the library at the next start, {"v":1} only (src/database/encrypt_at_start.py)
     "encrypt-at-next-start.json",
+    # Row 1358: an emergency wipe has begun and has not finished, {"v": 1} only (src/safety/wipe_marker.py)
+    "oo-wipe-unfinished.json",
     # Row 619 (R907): the lock file one restore at a time holds open in src/backup (its existence means nothing)
     "restore.lock",
 })
@@ -74,6 +76,10 @@ APP_DIRS: frozenset[str] = frozenset({
     "annotations", "bench", "bulletin", "cache", "diagnostics", "duckdb_tmp", "import_reports", "ip_geo", "keys",
     "leases", "models", "osm_borders", "osm_regions", "osm_work", "rings", "run_logs", "runtime", "thesauri", "triage",
     "vllm_failed_starts", "vllm_venv", "weather_context", "wiki_dumps", ".oo_scrub",
+    # Row 1493: one small file per running server (src/safety/other_servers.py)
+    ".oo_servers",
+    # Row 1392: a temporary session's own temporary files (src/safety/ephemeral.py)
+    ".oo_tmp",
 })
 
 #: The app's names an operator's own entry can also carry. In a SHARED folder these are left and named in the report, never

@@ -1131,6 +1131,8 @@ _S5_CLASSIFIED: dict[str, dict[tuple[str, str], int]] = {
         # R160 follow-on: the same ONE phrase, read once in each serve handler to tell the memory wall from any other fatal; only a
         # word ("allocation" / "other") leaves the handler, and the canary keeps only an outcome word and the class name
         ('windowed_term_counts', '_ALLOCATION_FATAL_PHRASE in str(exc))), con)'): 1,
+        ('windowed_total', '_ALLOCATION_FATAL_PHRASE in str(exc))), con)'): 1,
+        ('windowed_growth_counts', '_ALLOCATION_FATAL_PHRASE in str(exc))), con)'): 1,
         ('windowed_top_terms_raw', '_ALLOCATION_FATAL_PHRASE in str(exc))), con)'): 1,
         ('serve_canary', 'out["outcome"] = "out-of-memory" if _ALLOCATION_FATAL_PHRASE in str(exc) else "fatal"'): 1,
         ('_checkpoint', 'out["outcome"] = "out-of-memory" if _ALLOCATION_FATAL_PHRASE in str(exc) else "fatal"'): 1,

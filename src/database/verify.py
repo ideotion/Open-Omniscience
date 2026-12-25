@@ -860,7 +860,7 @@ def plan_boot(*, previous_end: dict[str, Any] | None = None) -> dict[str, Any] |
     """What the start-up check will do, or ``None`` when it has nothing to do.
 
     A file is checked when the previous session ended unclean (``previous_end["clean"] is False``: an UNKNOWN
-    end, ``None``, is not a reason), an earlier process left a check of that file unfinished, an earlier process's check
+    end, ``None``, is not a reason), an earlier process left a check of that file unfinished (one that has ended: another server's check under way is not it), an earlier process's check
     found it DAMAGED, or an earlier process met a corruption error on it while it ran and no check has finished since (the
     latch lives in memory and the ledger reads a clean end, so without this a restart would forget the finding; the file is
     read again at every start until it reads clean or is replaced). A file that
@@ -886,13 +886,15 @@ def plan_boot(*, previous_end: dict[str, Any] | None = None) -> dict[str, Any] |
             continue
         last = damage.registry.previous_verification(key)
         carried = damage.carried_damage(last)
+        # Row 1360: "running" or "owed" in the record of a server that is running now is its own business, not something a crash left. An earlier finding stays a reason.
+        elsewhere = damage.under_way_elsewhere(last)
         try:
             if not path.is_file() or path.stat().st_size == 0:
                 continue
         except OSError:
             # Could not tell whether there is a file: UNCHECKED, never "nothing to read". An earlier finding stands.
             reason = "the file could not be examined (an I/O error), so the check of it was not run"
-            unfinished_before = last is not None and last.get("state") in ("running", "owed")
+            unfinished_before = last is not None and last.get("state") in ("running", "owed") and not elsewhere
             if carried:
                 skipped.append({"file": key, "path": path, "attempts": _attempts_of(last or {}), "tables": carried, "reason": reason})
             elif unclean or unfinished_before:
@@ -915,7 +917,7 @@ def plan_boot(*, previous_end: dict[str, Any] | None = None) -> dict[str, Any] |
         # entry THIS process wrote at a locked boot is the same process unlocking: due, not unfinished, and its own
         # trigger names why (an "unfinished check" label for a file damaged before was untrue).
         own_owed = last is not None and bool(last.get("own")) and last.get("state") == "owed"
-        unfinished = last is not None and (last.get("state") == "running" or (last.get("state") == "owed" and not own_owed))
+        unfinished = last is not None and not elsewhere and (last.get("state") == "running" or (last.get("state") == "owed" and not own_owed))
         # Damage an EARLIER process found while it ran (a corruption error on a request, ``damage.note``) is a reason to read the
         # file now: the latch lived in memory and an ordinary quit wrote a clean end, so without this the notice's "repaired at the
         # next start" was never true for it.

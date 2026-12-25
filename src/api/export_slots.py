@@ -43,8 +43,8 @@ import math
 import os
 import threading
 import time
-from collections.abc import AsyncIterator, Callable, Iterable, Iterator
-from typing import Any, TypeVar
+from collections.abc import AsyncIterator, Callable, Iterator
+from typing import Any
 
 import anyio
 from fastapi import HTTPException, Request
@@ -52,15 +52,15 @@ from fastapi.responses import StreamingResponse
 
 from src.api.ended_task import end
 from src.api.heavy import BUSY_DETAIL
+from src.monitoring.secret_scrub import log_failure
 
 _LOG = logging.getLogger(__name__)
-T = TypeVar("T")
 
 SOURCE_QUALITY = "source-quality"
 KEYWORDS = "keywords"
 ARTICLES = "articles"
-#: The kinds, each with one slot: ``/api/diagnostics/source-quality``, ``/api/diagnostics/keywords`` (every format) and ``/api/articles/export`` (row 1337: it builds every
-#: matching row in memory, and sixty at once took a server to 3 to 4 GiB).
+#: The kinds, each with one slot: ``/api/diagnostics/source-quality``, ``/api/diagnostics/keywords`` (every format) and ``/api/articles/export`` (row 1337: it reads every
+#: matching row, and sixty at once took a server to 3 to 4 GiB).
 KINDS = (SOURCE_QUALITY, KEYWORDS, ARTICLES)
 
 #: The query parameters that change what an export of a kind costs: a measurement stands only for an export asked with
@@ -244,19 +244,56 @@ class StallGuarded:
             _LOG.info("export response cut: a send waited more than %g s for the reader", stall_after_s())
 
 
-#: One piece of a file already made: each send waits for the piece before it to leave, so a reader that has stopped is noticed.
-_PIECE_BYTES = 1 << 20
+class MadeInPieces(StallGuarded, StreamingResponse):
+    """A file made while it is sent (row 1356): ``pieces`` runs in the threadpool, one piece per call, and ``release`` (the session, the maker's hold on
+    the slot) is called once when it has stopped, however it ends. The first piece is made here, so what goes wrong before the answer starts is raised to
+    the route. After that the status has gone out: a failure marks the exchange CUT, as a stall does, so the reader gets a download that failed and never a
+    shorter file that looks whole."""
 
+    def __init__(self, pieces: Iterator[bytes], reader: Reader, release: Callable[[], None], *, media_type: str, headers: dict[str, str] | None = None) -> None:
+        self._release = _once(release)
+        self._reader = reader
+        self._failed = False
+        try:
+            self._maker = self._run(next(pieces, b""), pieces)
+            super().__init__(self._maker, media_type=media_type, headers=headers)
+        except BaseException:
+            pieces.close()  # type: ignore[attr-defined]
+            self._release()
+            raise
 
-class HeldFile(StallGuarded, StreamingResponse):
-    """A whole export already in memory, sent in pieces, so its slot stays held until the reader has it (or has stopped reading)."""
+    def _run(self, first: bytes, pieces: Iterator[bytes]) -> Iterator[bytes]:
+        try:
+            yield first
+            yield from pieces
+        except Exception as exc:  # noqa: BLE001 - the exchange cuts the answer
+            self._failed = True
+            if not self._reader.gone():  # else nobody is there, and it is not an error of the app
+                log_failure(_LOG, "article export cut: it failed after it had started", exc)
+        finally:
+            pieces.close()  # type: ignore[attr-defined]
+            self._release()
 
-    def __init__(self, data: bytes, *, media_type: str, headers: dict[str, str] | None = None) -> None:
-        async def pieces() -> AsyncIterator[bytes]:
-            for at in range(0, len(data), _PIECE_BYTES):
-                yield data[at : at + _PIECE_BYTES]
+    async def __call__(self, scope, receive, send) -> None:  # noqa: ANN001
+        state = scope.get(CUT_STATE)
 
-        super().__init__(pieces(), media_type=media_type, headers=headers)
+        async def _send(message: dict) -> None:
+            # Looked at before the end of the body goes out: this response then never sends it, and the layer keeps back the one a middleware makes up.
+            if self._failed and message.get("type") == "http.response.body" and not message.get("more_body", False):
+                if isinstance(state, dict):
+                    state["cut"] = True
+                return
+            await send(message)
+
+        try:
+            await super().__call__(scope, receive, _send)
+        finally:
+            self._reader.leave()
+            # ValueError: a piece is still being made in the threadpool; it ends at its next look at the reader, and releases itself then.
+            # Closing a maker that never started runs no ``finally``, so it is released here too.
+            with contextlib.suppress(ValueError):
+                self._maker.close()  # type: ignore[attr-defined]
+                self._release()
 
 
 class _Cut(Exception):
@@ -304,8 +341,6 @@ class ExportCutLayer:
 
 #: Once the reader has gone: how often the statement running for them is interrupted again, in seconds, until the export has ended.
 _GONE_POLL_S = 0.25
-#: Rows between two looks at the answer while the file is written: a row is microseconds, so this is well under a poll.
-_GONE_EVERY_ROWS = 200
 
 
 class ReaderGone(Exception):
@@ -327,12 +362,14 @@ class Reader:
     def gone(self) -> bool:
         return self._gone.is_set()
 
-    def each(self, rows: Iterable[T]) -> Iterator[T]:
-        """``rows``, ending with :class:`ReaderGone` once the reader has left."""
-        for n, row in enumerate(rows):
-            if n % _GONE_EVERY_ROWS == 0 and self._gone.is_set():
-                raise ReaderGone
-            yield row
+    def leave(self) -> None:
+        """The exchange is over: whatever is still being made for it is for nobody."""
+        self._gone.set()
+
+    def check(self) -> None:
+        """:class:`ReaderGone` once the reader has left."""
+        if self._gone.is_set():
+            raise ReaderGone
 
     def ends(self) -> None:
         """The exchange is over: the watch stops at its next look, whatever becomes of its cancel."""

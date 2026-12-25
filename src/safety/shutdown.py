@@ -18,6 +18,7 @@ import os
 import signal
 import threading
 import time
+from collections.abc import Callable
 
 from src.monitoring.secret_scrub import log_failure
 
@@ -43,6 +44,29 @@ def _reap_worker_processes() -> None:
         terminate_live_pools()
     except Exception as exc:  # noqa: BLE001 - best-effort; never block the shutdown
         log_failure(_LOG, "shutdown: reaping worker processes failed", exc, level=logging.DEBUG)
+
+
+#: Row 1361: how long an end of the process waits for that. Ending the workers is a kill each, well under a second; past this a lock is stuck, and the process ends without it
+#: (a worker notices by itself that its parent has gone: row 1329).
+REAP_WITHIN_S = 5.0
+
+
+def reap_worker_processes_within(seconds: float = REAP_WITHIN_S, *, first: Callable[[], None] | None = None) -> bool:
+    """:func:`_reap_worker_processes` on a thread of its own, waited for at most ``seconds``; whether it finished. For a thread whose next step ends the process, which
+    nothing may hold up. ``first`` (a log line: the journal's file has a lock too) runs there before it. Never raises."""
+
+    def work() -> None:
+        if first is not None:
+            first()
+        _reap_worker_processes()
+
+    worker = threading.Thread(target=work, name="oo-reap", daemon=True)
+    try:
+        worker.start()
+    except RuntimeError:  # no thread to be had: ended without it
+        return False
+    worker.join(seconds)
+    return not worker.is_alive()
 
 
 def _note_download_retries() -> None:
@@ -84,7 +108,7 @@ def _default_arm(delay: float) -> None:
     def _stop() -> None:
         time.sleep(delay)
         # Children first: once we SIGTERM ourselves there is nobody left to do it.
-        _reap_worker_processes()
+        reap_worker_processes_within()
         # The engine is NOT disposed here (R689): the signal below runs the lifespan shutdown, which stops the scheduler, asks every
         # background job to stop and waits for them, writes the log back and only then disposes. Disposing first, as this did, closed the
         # pool while jobs and the collector were still writing, so they reopened it, the stop-all came too late, and the lifespan's own

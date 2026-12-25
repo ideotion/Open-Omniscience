@@ -850,6 +850,7 @@ jobs:
             tests/test_columnar_persisted_spill_bounded.py \
             tests/test_keyword_daily_rollup.py tests/test_source_coverage_rollup.py \
             tests/test_rollup_serve.py tests/test_columnar_httpfs_loader.py \
+            tests/test_rollup_serve_holds_only_what_is_read_row1484.py \
             tests/test_rollup_build_streaming.py tests/test_rollup_serve_persisted.py \
             tests/test_columnar_key_derivation.py \
             tests/test_corpus_epoch.py tests/test_keyword_daily_merge_interrupted.py \
@@ -896,6 +897,7 @@ jobs:
             tests/test_columnar_persisted_spill_bounded.py \
             tests/test_keyword_daily_rollup.py tests/test_source_coverage_rollup.py \
             tests/test_rollup_serve.py tests/test_columnar_httpfs_loader.py \
+            tests/test_rollup_serve_holds_only_what_is_read_row1484.py \
             tests/test_rollup_build_streaming.py tests/test_rollup_serve_persisted.py \
             tests/test_columnar_key_derivation.py \
             tests/test_corpus_epoch.py tests/test_keyword_daily_merge_interrupted.py \

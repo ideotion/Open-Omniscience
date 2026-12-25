@@ -1240,7 +1240,7 @@ imply a protection we cannot deliver.
   through the kept handle (`SEEK_DATA`/`SEEK_HOLE`, else the logical size stopping before the 64 MiB reserve, R797), after a
   `fstat` check that it is the same regular file, and fsynced; there is no deadline: the CLI prints, and the page shows before
   the request (only where the body is rewritten, not on Windows), that it may take several minutes, that closing the page
-  does not stop it and quitting the app does, by when the file is already deleted, and a stop
+  does not stop it and that the app waits for it before it closes (row 1358), and a stop
   partway is said as "only partially overwritten" wherever a report is still made. The late pass, armed only after the body rewrite and the
   holder check (both use the kept handles), then rewrites page 1 again and closes the handles (R789); another holder is said under R792. Where
   an open file cannot be unlinked (Windows: no share-delete open here) the order is the old one, the first page then the
@@ -1398,7 +1398,19 @@ imply a protection we cannot deliver.
   named in the report (`after_erase_failures`), never answered as a failed wipe. **Honest limit:** overwrite-in-place does *not*
   guarantee unrecoverability on SSD/flash or copy-on-write filesystems — only full-disk
   encryption (LUKS/Qubes/Tails) plus key destruction does. Also exposed as a `panic` CLI and
-  an `--ephemeral` mode (RAM-only data dir, wiped on process exit).
+  an `--ephemeral` mode (row 1392): the app on a data folder and a log folder of its own, erased with the emergency
+  wipe's own steps when the session ends, also when the terminal is closed, the launcher is stopped or the launcher is
+  killed; what a power cut or a hard kill of both leaves is erased at the start of the next such session. On Linux the
+  folder is in memory (`/dev/shm`) when that has room, otherwise, and always on macOS and Windows, on the disk; the first
+  line printed says which. In memory is not "never on disk": a computer that uses swap can write parts of its memory there.
+  **Several copies of the app on one data folder (row 1493):** each keeps a small record there (process number and start
+  time), and an emergency wipe ends the others at once before it destroys a key, since a copy still running would write
+  the database's first page back. Only a process that matches its record and was started as this app is ended. One that
+  cannot be ended or told (another user's, another computer's or container's) is named in the result, which is then never
+  a clean one. **A wipe that was cut** (a power cut, a hard kill) leaves one small file that says so; the next start opens
+  nothing and asks whether to finish it (row 1358). Cut while an unencrypted library, already deleted, was being
+  overwritten, it is asked about too, and its end then says that the library was not overwritten in full. An airplane press whose answer never came is kept in the browser as a
+  time only, and the app goes offline when it is next opened (row 1491); nothing of the kind is kept for a wipe.
 - **Protected fetch mode** (`src/safety/settings.py`, `fetcher.py`): routes the app's web
   fetches through a proxy you run (the newsletter mailbox pull, OpenTimestamps anchoring and the
   local-AI downloads connect directly, as the consent popup's transport lines above say, which is why the local-AI

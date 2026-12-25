@@ -1195,6 +1195,13 @@ def _forget_pmi_totals() -> None:
         logging.getLogger(__name__).debug("the kept PMI denominators could not be dropped")
 
 
+def _forget_kept_answers() -> None:
+    """Row 1535: drop the pages' kept answers (src/analytics/kept_answers.py). Only where the module is already loaded: nothing is kept otherwise."""
+    kept_answers = sys.modules.get("src.analytics.kept_answers")
+    if kept_answers is not None:
+        kept_answers.forget()
+
+
 def dispose_engine() -> dict[str, Any]:
     """Dispose the engine's connection pool (call on app shutdown), and say what the pool held when it did.
 
@@ -1227,6 +1234,7 @@ def dispose_engine() -> dict[str, Any]:
             _REPLACED_POOLS.add(replaced)
     _close_idle_in_replaced_pools()
     _forget_keyed_reads()  # R819 (1): after a disposal the store at the path may be another file (restore, repair, a swap)
+    _forget_kept_answers()  # row 1535, for the same reason as the next
     _forget_pmi_totals()  # row 543: a kept PMI denominator is never reused across a lock, an unlock, a restore or a repair
     n = seen.get("checked_out")
     with _LEFT_BEHIND_LOCK:

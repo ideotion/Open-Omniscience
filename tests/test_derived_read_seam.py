@@ -257,7 +257,7 @@ _RAW_CEILING: dict[str, int] = {
     "src/analytics/map_serve.py": 1,
     # Row 544: one slot is not a read: ``PRAGMA index_list`` names the physical table to ask SQLite whether the unique
     # (keyword_id, article_id) index stands (an index belongs to the table, never to the view); its rows are read via the view.
-    "src/analytics/queries.py": 9,
+    "src/analytics/queries.py": 8,
     "src/analytics/source_quality.py": 1,
     "src/analytics/source_topics.py": 5,
     "src/analytics/store.py": 5,

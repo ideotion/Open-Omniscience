@@ -313,7 +313,7 @@
       : t(s).replace(/\{(\w+)\}/g, (m, k) => (vars && vars[k] != null) ? String(vars[k]) : m));
     // The same entries the app's own wipe removes from the browser (app-backup.js _wipePageStorage; a test keeps the two equal).
     const _PAGE_KEYS = ["oo.climate.place", "oo.an.tabs.v1", "oo.search.history.firstrun", "oo.export.lastDir",
-      "oo.feed.mark.shuffled", "oo.feed.mark.recent"];
+      "oo.feed.mark.shuffled", "oo.feed.mark.recent", "oo.net.offline-unconfirmed"];
     function _lockWipePageStorage() {
       const keys = _PAGE_KEYS.slice();
       try {
@@ -359,7 +359,8 @@
         && r.corpus_encryption !== "encrypted_key_left" && r.at_rest_record !== "left"
         && !(sum(r.copies_partially_overwritten) + sum(r.copies_not_overwritten)) && !segShort
         && !(r.audit_logs && Array.isArray(r.audit_logs.left) && r.audit_logs.left.length)  // row 1238: a log file still there
-        && !(r.audit_logs && Array.isArray(r.audit_logs.removed_not_overwritten) && r.audit_logs.removed_not_overwritten.length);
+        && !(r.audit_logs && Array.isArray(r.audit_logs.removed_not_overwritten) && r.audit_logs.removed_not_overwritten.length)
+        && !(r.other_servers && Array.isArray(r.other_servers.left) && r.other_servers.left.length);  // row 1493: another copy of the app the wipe could not end
     }
     function _lockPanicLines(r) {
       const clean = _eraseClean(r);
@@ -445,6 +446,8 @@
       const holder = r.other_holder || "unknown";
       if (holder === "held") lines.push(t("Another program had the database open during the erase, so the erase may be incomplete: that program may have written the database’s key material back to the disk. Close that program or restart the computer."));
       else if (holder !== "none") lines.push(t("The erase could not check whether another program had the database open. If one did, the erase may be incomplete: close such a program or restart the computer."));
+      const others = (r.other_servers && Array.isArray(r.other_servers.left)) ? r.other_servers.left.map(String) : [];  // row 1493
+      if (others.length) lines.push(tfl("Another copy of the app may still be running on this data folder (process {pid}), so the erase may be incomplete. Close it, open this app again and run the wipe again.", { pid: "\u2066" + others.join(", ") + "\u2069" }));
       if (r.removed === true && r.folder_kept_foreign !== true) lines.push(t("The data folder was removed."));
       if (!clean) lines.push(t("Not everything could be confirmed erased: some data or key material may remain on this computer."));
       lines.push(t("The optional full overwrite of free disk space is not offered on this screen."));
@@ -452,6 +455,8 @@
       return lines;
     }
     async function lockPanic(btn) {
+      const headers = _actionHeaders();  // row 1491: asked before the questions, so the wipe is one request once they are answered
+      headers.catch(() => {});           // a failure is met where it is awaited
       // Row 610: the at-rest state cannot be read while locked, so the first-page line is said (said when in doubt).
       if (!confirm(t("PANIC WIPE: irreversibly delete the corpus, the keys and the app’s logs on this machine, and the searches this page kept in the browser?") + "\n\n" +
                    t(_BROWSER_LINE) + "\n\n" +
@@ -460,17 +465,35 @@
       if (prompt(t("To confirm, type WIPE in capitals:")) !== "WIPE") { $("lw-msg").textContent = t("Panic wipe cancelled."); return; }
       btn.disabled = true; $("lw-msg").textContent = "";
       _lockWipePageStorage();
+      let sent = false;
       try {
-        const r = await post("/api/safety/panic", { confirm: true }, await _actionHeaders());
+        const own = await headers;
+        sent = true;
+        const r = await post("/api/safety/panic", { confirm: true }, own);
         _lockWipePageStorage();
         const lines = _lockPanicLines(r);
         const box = $("lw-result"); box.textContent = "";
         for (const l of lines) { const p = document.createElement("p"); p.textContent = l; box.appendChild(p); }
       } catch (e) {
         _lockWipeFailed("Panic wipe failed: {error}", e); btn.disabled = false;
+        // Row 1358: no answer at all is not a failure of the wipe
+        if (sent && !(e && e.status)) $("lw-msg").textContent = t("The app stopped answering before the wipe could say how it ended. A wipe under way is finished before the app closes; if it was cut, the app asks about it at its next start.");
         // Row 1337: 500 is an erase that failed after it was accepted, and the app went offline before it began; a refusal (4xx) changed nothing.
         if (e && e.status === 500) $("lw-msg").textContent += " " + t("Offline — every new network request is refused. One in-flight request may finish.");
       }
+    }
+    // Row 1358: the two answers to "An emergency wipe did not finish. Finish it?"
+    async function wipeFinish(btn) {
+      $("wu-keep").disabled = true;
+      await lockPanic(btn);
+      $("wu-keep").disabled = btn.disabled;  // cancelled or refused: both answers are there again
+    }
+    async function wipeKeep(btn) {
+      btn.disabled = $("wu-finish").disabled = true; $("lw-msg").textContent = "";
+      try {
+        const r = await post("/api/system/wipe-unfinished/keep", {}, await _actionHeaders());
+        if (r && String(r.state).startsWith("unlocked")) { $("view-wipe-unfinished").classList.add("hidden"); await waitReadyThenEnter(false); } else location.reload();
+      } catch (e) { btn.disabled = $("wu-finish").disabled = false; $("lw-msg").textContent = t(String((e && e.message) || "")); }
     }
     async function lockUninstall(btn) {
       const mode = ($("lw-mode") || {}).value || "minimal";
@@ -548,6 +571,8 @@
     async function boot(legalAnswered) {
       try {
         const s = await (await fetch("/api/system/lock-state")).json();
+        // Row 1358: an emergency wipe that was cut; the question comes before everything else, and what the wipe answers is shown here
+        if (s.state === "wipe-unfinished") { $("view-wipe-unfinished").append($("lw-msg"), $("lw-result")); $("view-wipe-unfinished").classList.remove("hidden"); return; }
         if (s.state === "fresh") { showLanguageStep(); return; }  // first launch: language first
         // Row 1470: the documents changed since they were accepted here. Asked before the library opens, except while an
         // encryption already runs (that one is waited for, and "/" asks afterwards).
@@ -876,6 +901,8 @@
       const id = ev.target.id;
       if (id === "lw-panic") { lockPanic(ev.target); return; }
       if (id === "lw-uninstall") { lockUninstall(ev.target); return; }
+      if (id === "wu-finish") { wipeFinish(ev.target); return; }
+      if (id === "wu-keep") { wipeKeep(ev.target); return; }
       if (id === "btn-unlock") doUnlock(ev.target);
       if (id === "btn-create") doCreate(ev.target);
       if (id === "btn-at-start") doAtStart(ev.target);

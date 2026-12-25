@@ -143,7 +143,10 @@ def checkpoint_before_dispose(path: Path | str | None = None) -> dict[str, Any]:
         elif (state := locked_state(db)) not in ("unlocked-plaintext", "unlocked-encrypted"):
             out["why"] = state  # "locked" or "fresh": this process never opened it
         elif _at_start_waiting():
-            out["why"] = "encrypt-at-start"  # row 1021: a plaintext library whose start-page answer is awaited: never opened here
+            from src.safety import wipe_marker
+
+            # rows 1021 and 1358: a library whose start-page answer is awaited: never opened here
+            out["why"] = "wipe-unfinished" if wipe_marker.asked() else "encrypt-at-start"
         else:
             out["wal_bytes_before"] = _wal_bytes(db)
             with library_generation.connecting():

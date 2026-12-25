@@ -118,7 +118,9 @@ def run_window():
 def waiting() -> bool:
     """Whether this start's answer is still awaited or running: the library has not been opened by this process yet, so a helper that
     would open it (a close-time checkpoint, a run token, a suspend checkpoint) leaves it alone (row 1021)."""
-    if running():
+    from src.safety import wipe_marker
+
+    if running() or wipe_marker.asked():  # row 1358: nor before the answer to "an emergency wipe did not finish"
         return True
     if not asked():
         return False

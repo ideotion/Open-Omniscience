@@ -106,6 +106,8 @@ _ALLOWED: dict[str, tuple[int, str]] = {
     "src/monitoring/storage_events.py": (2, "WAL"),
     "src/osm/reference_run.py": (2, "OSM"),
     "src/safety/data_location.py": (1, "Q"),
+    # row 1392: the mark in a temporary session's folder, which mkdtemp has just made for this process alone (0700); written once, before the server is started
+    "src/safety/ephemeral.py": (1, "Q"),
     "src/safety/data_volume.py": (4, "Q"),
     "src/scheduler/runlog.py": (2, "rc2"),
     "src/utils/log_query_scrub.py": (1, "row 1237: the rewrite keeps the file's mode (atomic_replace would widen it to the umask) and runs under file_lock"),

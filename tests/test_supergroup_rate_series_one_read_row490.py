@@ -27,6 +27,7 @@ _N_KW = 50
 @pytest.fixture
 def db(monkeypatch):
     monkeypatch.setattr(rollup_serve, "windowed_counts", lambda *_a, **_k: None)  # the live path, as without duckdb
+    monkeypatch.setattr(rollup_serve, "windowed_total", lambda *_a, **_k: None)
     eng = app_sqlite_engine(":memory:")
     Base.metadata.create_all(eng)
     rng = random.Random(490)
@@ -98,6 +99,7 @@ def test_twelve_groups_cost_one_read(db):
 def test_when_the_rollup_answers_each_group_is_read_as_before(db, monkeypatch):
     served = {k: 2 * k for k in range(1, _N_KW + 1)}
     monkeypatch.setattr(rollup_serve, "windowed_counts", lambda *_a, **_k: served)
+    monkeypatch.setattr(rollup_serve, "windowed_total", lambda *_a, **_k: sum(served.values()))
     sets = _sets()
     assert ss.rates_and_series(db, sets, window_days=7, baseline_days=30) == _one_by_one(db, sets, 7, 30)
 

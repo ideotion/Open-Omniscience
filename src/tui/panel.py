@@ -368,6 +368,8 @@ def _lock_key(snap: Snapshot) -> str:
     """The lock state as a word of its own, so a change of LANGUAGE is never read as a change of state (it compares keys, not text)."""
     if snap.lock_state == "encrypt-at-start":
         return "at-start-running" if snap.encrypting else "at-start"  # row 1021: a plaintext library waits for the answer in the UI (encrypt now, or start without)
+    if snap.lock_state == "wipe-unfinished":
+        return "wipe-unfinished"  # row 1358
     if snap.locked:
         return "locked"
     if snap.lock_state == "unlocked-plaintext":
@@ -386,6 +388,8 @@ def _lock_text(snap: Snapshot) -> tuple[str, str] | None:
         return _t("Encrypting the library at this start; the app is unavailable until this ends."), "warn"
     if key == "at-start":
         return _t("Waiting for an answer in the UI: encrypt the library now, or start without encrypting. Nothing is open until then."), "warn"
+    if key == "wipe-unfinished":
+        return _t("Waiting for an answer in the UI: an emergency wipe did not finish. Nothing is open until then."), "warn"
     if key == "plain":
         return _t("Unlocked (the database is not encrypted)."), "ok"
     if key == "encrypted":
@@ -699,7 +703,11 @@ def do_action(action: str, state: PanelState, snap: Snapshot, port: int, url: st
                                                                               url=url))
     elif action == "pause":
         r = fetch(port, "POST", "/api/scheduler/stop", {})
-        if isinstance(r, dict) and "_error" not in r:
+        # The answer of a stop that is stuck comes later than this waits for one; the press counted at once, and the status says so.
+        now_offline = r is None and isinstance(sch := fetch(port, "GET", "/api/scheduler/status"), dict) and sch.get("online") is False
+        if now_offline or isinstance(r, dict) and r.get("still_stopping"):
+            say(_t("Offline for this app, but the collection has not finished stopping yet. Check the task manager."), "warn")  # row 1495: offline, the loop not ended yet
+        elif isinstance(r, dict) and "_error" not in r:
             say(_t("Collection paused and the app is offline. To resume, open the UI (it asks before going online)."))
         else:
             say(_t("Pause did not go through. Try again, or use the UI."), "warn")

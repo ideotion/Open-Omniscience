@@ -1391,6 +1391,7 @@ def clear_kill_switch() -> None:
     non-negotiable the flag was written to leave untouched.
     """
     with _KILL_EPOCH_LOCK:  # never between an engagement's set and its count (R614)
+        _note_opened()
         _KILL.clear()
 
 
@@ -1403,10 +1404,27 @@ def clear_kill_switch_unless_engaged_since(epoch: int) -> bool:
     the switch again) -- never between them.
     """
     with _KILL_EPOCH_LOCK:
-        if epoch < _LAST_ENGAGED:
+        if epoch < _LAST_ENGAGED or _asker_has_left():
             return False
+        _note_opened()
         _KILL.clear()
         return True
+
+
+#: When the switch was last turned off in this process (seconds since 1970), or ``None``.
+_OPENED_AT: float | None = None
+
+
+def _note_opened() -> None:
+    global _OPENED_AT
+    if _KILL.is_set():
+        _OPENED_AT = time.time()
+
+
+def online_since() -> float | None:
+    """When the app last went from offline to online in this process, or ``None`` when it did not or is offline. A page that finds an airplane press of its own
+    without an answer asks it: a later, deliberate press to go online has replaced that press (row 1491)."""
+    return None if _KILL.is_set() else _OPENED_AT
 
 
 def kill_switch_active() -> bool:
@@ -1422,8 +1440,26 @@ def note_request_arrival() -> None:
     _ARRIVAL_EPOCH.set(_KILL_EPOCH)
 
 
+#: Set once the page that sent the request being served has closed its connection (row 1337); ``None`` where nobody watches it.
+_ASKER_LEFT: contextvars.ContextVar[threading.Event | None] = contextvars.ContextVar("oo_asker_left", default=None)
+
+
+def watch_the_asker(left: threading.Event) -> None:
+    """For the request being served: from now on nothing it does opens the network once ``left`` is set. The routes that open it wait for their turn or for a thread
+    first, and a page can drop its request meanwhile, as every page does when the app is sent offline."""
+    _ASKER_LEFT.set(left)
+
+
+def _asker_has_left() -> bool:
+    left = _ASKER_LEFT.get()
+    return left is not None and left.is_set()
+
+
 def arrival_epoch() -> int:
-    """The engagement count to test a request to go online against: as it was when the request arrived, or now where there is none."""
+    """The engagement count to test a request to go online against: as it was when the request arrived, or now where there is none. A request whose page has left is
+    older than anything: -1."""
+    if _asker_has_left():
+        return -1
     epoch = _ARRIVAL_EPOCH.get()
     return _KILL_EPOCH if epoch is None else epoch
 

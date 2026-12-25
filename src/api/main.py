@@ -25,9 +25,7 @@ For inquiries, contact: open-omniscience@ideotion.com
 # It also serves the HTML5 frontend static files and includes rate limiting.
 # Author: Ideotion
 
-import csv
 import functools
-import io
 import itertools
 import logging
 import mimetypes
@@ -36,7 +34,8 @@ import re
 import sys
 import threading
 import time
-from collections.abc import Callable
+from array import array
+from collections.abc import Callable, Sequence
 from contextlib import asynccontextmanager, suppress
 from datetime import UTC, datetime
 from importlib.metadata import PackageNotFoundError
@@ -1137,6 +1136,16 @@ async def lifespan(app: FastAPI):
                 logger.warning("data folder: %s", _note)
     except Exception as exc:  # noqa: BLE001 - forensics must never block startup
         log_failure(logger, "could not stamp the session sentinel", exc, level=logging.WARNING)
+    # Row 1493: this server's own record in the data folder, whatever its lock state: an emergency wipe from another copy of the app on this folder ends it.
+    from src.safety import other_servers as _other_servers
+
+    _other_servers.register()
+    try:
+        from src.safety import ephemeral as _ephemeral
+
+        _ephemeral.watch_the_launcher()  # row 1392: a temporary session whose launcher was killed erases itself
+    except Exception as exc:  # noqa: BLE001 - never blocks a start; the next temporary session erases what is left
+        log_failure(logger, "could not watch the temporary session's launcher", exc, level=logging.WARNING)
 
     # Import/export run journals that never reached run_end: marked here, BEFORE the
     # lock check, because they need no database (only files under data_dir()) and
@@ -1221,6 +1230,15 @@ async def lifespan(app: FastAPI):
     except Exception as exc:  # noqa: BLE001 - the watchdog must never block startup
         log_failure(logger, "could not start the event-loop watchdog", exc, level=logging.WARNING)
     yield
+
+    # Row 1358: an emergency wipe still erasing is finished before anything else here, however long it takes. This step has no time limit and comes before the
+    # server ends the process by the stop signal it was sent (the power button, a logout, a service stop), which cut the wipe after 30 s.
+    try:
+        from src.api import control_lane as _control_lane
+
+        await _asyncio.to_thread(_control_lane.finish_wipes)
+    except Exception as exc:  # noqa: BLE001 - the wait at the process's end is still there
+        log_failure(logger, "could not wait for the emergency wipe at the shutdown", exc, level=logging.WARNING)
 
     # Row 1076 (Opus read and security reads of #2695): FIRST, a stop that comes while the store is still being opened in the
     # background stops that open at its next step and waits for it (bounded), so nothing it would start (timers, the boot sequence,
@@ -1414,6 +1432,7 @@ async def lifespan(app: FastAPI):
         record_clean_shutdown()
     except Exception as exc:  # noqa: BLE001 - best-effort
         log_failure(logger, "could not stamp the clean-shutdown sentinel", exc, level=logging.WARNING)
+    _other_servers.unregister()
     logger.info("Open Omniscience API shut down cleanly")
 
 
@@ -1468,12 +1487,13 @@ metrics_app = make_asgi_app()
 app.mount("/metrics", metrics_app)
 
 # Rate limiter setup
+from src.api import export_slots
 from src.api.cross_site import refuse_cross_site_get
 from src.api.export_slots import (
     ARTICLES,
     ExportCutLayer,
     ExportSlot,
-    HeldFile,
+    MadeInPieces,
     Reader,
     export_reader,
     export_slot,
@@ -2864,7 +2884,7 @@ def _fts_id_query(session, sort_by: str | None):
 
 def _query_segmented(
     session, segs, hits, *, id_q_filters, sort_by, descending, keyword_id, limit, offset, timer, coverage,
-    plain_gate: bool = True, count_only: bool = False, watch=None,
+    plain_gate: bool = True, count_only: bool = False, watch=None, every_id: bool = False,
 ) -> tuple[list, int]:
     """The text path's resolve, order and page when the matches come from corpus segment files too (R826 stage 4c).
 
@@ -2875,6 +2895,8 @@ def _query_segmented(
 
     Row 504 (stage 4f): each file's resolve is ONE statement over ``json_each(:ids)`` (``fts_resolve.resolve_rows``, the
     single-file path's), not one per 900 ids. ``plain_gate`` is that path's: the reader has not asked for quarantined items.
+
+    ``every_id`` (row 1356): the ordered ids of every match and no rows, for the export, which reads them a few at a time.
 
     ``count_only`` (R864 (2), row 509): the exact count over every file, ``([], total)``, no order and no rows. A segment that
     could not be counted makes no count at all (``CountOverSegments``, or the ``watch``'s own stop), never a lower bound."""
@@ -2947,6 +2969,12 @@ def _query_segmented(
             ordered_ids, exact = global_rank.reorder(session, segs, hits, ordered_ids, page_end=page_end, watch=page_watch)
             if coverage is not None:
                 coverage["relevance_exact"] = bool(exact and not missed)
+    if every_id:  # row 1356: the export reads the rows itself, a few at a time
+        if missed and coverage is not None:
+            newly = [m for m in missed if m not in hits.coverage.not_searched]
+            coverage["searched"] = max(0, int(coverage.get("searched", 0)) - len(newly))
+        _record_search_timing(timer)
+        return ordered_ids, len(ordered_ids)
     # A segment that fails while its page rows load is not searched: its ids leave the ordered list (so the total and the
     # rows shown describe one set) and the page is made again from what is left. At most once per segment.
     while True:
@@ -3095,7 +3123,8 @@ def _query_articles(
     call. The ids are the same by construction: every id on the page was read from the
     article table moments earlier in the same read transaction, and the row load only keeps
     the ids it finds. A segmented search still loads its page (a segment that fails while
-    its rows load leaves the set, which only a load can tell), then returns the ids; a page
+    its rows load leaves the set, which only a load can tell), then returns the ids, except for
+    every match (``limit=None``, the export: it reads the rows itself, and ends if it cannot); a page
     from the search top lists over parts (row 1105 A) returns its ids without a load, since
     every id on it was read from its file's index, and the page's end check (the index's totals
     key) saw no write to that file's index since.
@@ -3297,7 +3326,12 @@ def _query_articles(
                 session, _segs, _hits, id_q_filters=(_q_gate, [*filters, *_dgate]), sort_by=None if count_all else sort_by,
                 descending=descending, keyword_id=keyword_id, limit=limit, offset=offset, timer=_timer, coverage=coverage,
                 plain_gate=not adv.include_quarantined, count_only=count_all, watch=_watch,
+                every_id=ids_only and limit is None,
             )
+            if ids_only and limit is None:
+                if where_out is not None:
+                    where_out.update({i: _hits.where[i] for i in seg_rows if i in _hits.where})
+                return seg_rows, seg_total
             if where_out is not None:
                 where_out.update({a.id: _hits.where[a.id] for a in seg_rows if a.id in _hits.where})
             return ([a.id for a in seg_rows] if ids_only else seg_rows), seg_total
@@ -3379,8 +3413,9 @@ def _query_articles(
     # ``Article`` here carried every row's ``content`` into the sorter of any ordering an index
     # does not give (a language filter, a title sort: all matching rows' bodies sorted, and spilled
     # to temp files when they did not fit) and read the whole body of every row an OFFSET skipped.
-    # ``limit=None`` (the export: every match, bodies included) keeps the single full-row query.
-    paged = limit is not None
+    # ``limit=None`` with ``ids_only`` (the export, row 1356) selects ids the same way, all of them;
+    # ``limit=None`` alone keeps the single full-row query.
+    paged = limit is not None or ids_only
     if paged:
         # The quarantine gate with the exclusion answered by the index: a stand-in row is quarantined, so the
         # default view leaves it out through the same list, and a reader that opts in to quarantined items
@@ -3453,18 +3488,17 @@ def _query_articles(
     q = q.order_by(order_col.desc() if descending else order_col.asc(), Article.id.desc())
     if limit is not None:
         q = q.offset(offset).limit(limit)
-    if ids_only and paged:
-        rows = [r[0] for r in q.all()]  # row 505: the ordered page ids, not their rows
+    if ids_only:
+        # Row 505: the ordered page ids, not their rows. Row 1356: read a few thousand at a time into eight bytes each, for every match can be millions.
+        rows: Sequence = array("q", (r[0] for r in q.yield_per(5000))) if limit is None else [r[0] for r in q.all()]
     elif paged:
         rows = _load_articles_in_order(session, [r[0] for r in q.all()])
     else:
         rows = q.all()
-        if ids_only:
-            rows = [a.id for a in rows]
     if _timer is not None:
         _timer.phase("rows")
     _record_search_timing(_timer)
-    return rows, total
+    return rows, total  # type: ignore[return-value]  # an array when every id is asked for
 
 
 def _browse_segmented(
@@ -4092,11 +4126,27 @@ def _export_exact_total(db, **kw) -> int | None:
     return int(total)
 
 
+@app.get("/api/articles/export/ready", status_code=204)
+async def export_ready(query: str | None = None, _here: None = Depends(refuse_cross_site_get)) -> None:
+    """Whether an export asked for now would be made (row 1494): 204, or the refusal it would get, a query that cannot be read or an export already
+    running. The page asks before it starts the download, because a browser gives a page no way to see why a download was refused. Async: it must
+    answer while every shared thread is busy."""
+    from src.api.search_refusal import search_query_http_error
+    from src.database.fts import SearchQueryError, parse_query
+
+    try:
+        parse_query(query)
+    except SearchQueryError as exc:
+        raise search_query_http_error(exc) from exc
+    export_slots.claim(ARTICLES).release()
+
+
 @app.get("/api/articles/export")
 @limiter.limit("50/hour")
 def export_articles(  # plain def -> threadpool (S2.5): export uses limit=None, so it
-    # materializes EVERY matching row; that synchronous codec work must never run on the
-    # event loop (it would freeze the single worker for the whole export).
+    # reads EVERY matching row; that synchronous codec work must never run on the event loop
+    # (it would freeze the single worker for the whole export). Row 1356: the rows are read and
+    # sent piece by piece, each piece in the threadpool too.
     request: Request,
     format: str = "csv",
     query: str | None = None,
@@ -4184,6 +4234,7 @@ def export_articles(  # plain def -> threadpool (S2.5): export uses limit=None, 
     ordering_label = str(ordering["by"]) + (f" {ordering['direction']}" if ordering["direction"] else "")
     export_capped: dict = {}  # R864: filled when more articles match than the search ranks
     export_cov: dict = {}  # R1044: filled when segment files were searched
+    export_where: dict[int, int] = {}  # row 1356: the segment file of each article one holds
     export_exact_total: int | None = None  # row 1137 (R1080): the "Matches Total" column, empty when not known
     reader.reads_from(db.connection().connection.driver_connection)
     ids_cut = False  # row 1137: an explicit id set longer than the export's bound
@@ -4199,20 +4250,20 @@ def export_articles(  # plain def -> threadpool (S2.5): export uses limit=None, 
         ids_seg_before = _cf_ids.snapshot()  # row 1137: before the read, so a set opened and closed during it is seen
         asked = [int(x) for x in ids.split(",") if x.strip().lstrip("-").isdigit()]
         id_list = asked[:1000]  # the same parse and cut as search_articles (repeats kept), so the two lists agree
-        by_id = {
-            a.id: a
-            for a in (
-                db.query(Article)
+        shown = {
+            i for (i,) in (
+                db.query(Article.id)
                 .filter(Article.id.in_(id_list), *_quarantine_gate(adv.include_quarantined), *_deletion_pending_gate(db))
                 .all()
                 if id_list
                 else []
             )
         }
-        articles = [by_id[i] for i in id_list if i in by_id]
-        if provenance:  # row 1335: the list narrows a fixed set by the "Show" choice, so its file does too
-            articles = [a for a in articles if provenance_of(
-                a.source.domain if a.source else None, a.source.source_type if a.source else None) == provenance]
+        article_ids: Sequence[int] = [i for i in id_list if i in shown]
+        if provenance and article_ids:  # row 1335: the list narrows a fixed set by the "Show" choice, so its file does too
+            of = {i: provenance_of(domain, kind) for i, domain, kind in (
+                db.query(Article.id, Source.domain, Source.source_type).outerjoin(Source, Article.source_id == Source.id).filter(Article.id.in_(article_ids)))}
+            article_ids = [i for i in article_ids if of.get(i) == provenance]
         # Row 1137 (R1080): an id set past the bound is cut (the file holds its first 1000 entries: a cap applied, unless
         # every entry past the bound repeats one already in); the file is the whole set only when nothing was cut and no
         # segment file exists (this path reads the main file only, so a set's articles in a part would be missing from
@@ -4224,7 +4275,7 @@ def export_articles(  # plain def -> threadpool (S2.5): export uses limit=None, 
             and not _cf_ids.segments_closed_with_files()
             and not _cf_ids.read_missed_segments(ids_seg_before)
         ):
-            export_exact_total = len({a.id for a in articles})
+            export_exact_total = len(shown)
     else:
         # limit=None -> export every matching row, faithful to the filter. The SAME call
         # /api/articles makes, with the same arguments, so the two cannot disagree.
@@ -4235,7 +4286,7 @@ def export_articles(  # plain def -> threadpool (S2.5): export uses limit=None, 
         from src.analytics import corpus_files as _cf_export
 
         export_seg_before = _cf_export.snapshot()
-        articles, _total = _query_articles(
+        article_ids, _total = _query_articles(
             db,
             query=query,
             source=source,
@@ -4244,6 +4295,8 @@ def export_articles(  # plain def -> threadpool (S2.5): export uses limit=None, 
             language=language,
             tags=tags,
             limit=None,
+            ids_only=True,  # row 1356: the rows are read as they are written
+            where_out=export_where,
             offset=0,
             sort_by=sort_by,
             sort_dir=sort_dir,
@@ -4262,7 +4315,7 @@ def export_articles(  # plain def -> threadpool (S2.5): export uses limit=None, 
                     tags=tags, provenance=provenance, source_type=source_type, expand=expander, adv=adv,
                 )
         elif _coverage_complete(export_cov) and not (not export_cov and _cf_export.read_missed_segments(export_seg_before)):
-            export_exact_total = len(articles)  # every match of every file is in the file
+            export_exact_total = len(article_ids)  # every match of every file is in the file
         if _across_parts(export_cov):  # _parts_capped implies it
             ordering = result_ordering(
                 query if has_ranked_part(query) else None, sort_by, sort_dir,
@@ -4285,66 +4338,79 @@ def export_articles(  # plain def -> threadpool (S2.5): export uses limit=None, 
 
     # Row 1137: "Cap Applied" says the search reached its cap (R864, as the headers say) or a chosen set was cut. The
     # search cap is reached before the structured filters run, so a filtered capped file can still hold every match;
-    # "Matches Total" tells. The file is never called whole from the count: the count is a later read than the rows, so
+    # "Matches Total" tells. The file is never called whole from the count: the rows are read apart from it, so
     # an equal number need not be the same articles (a delete in between could make it so).
     file_capped = bool(export_capped) or ids_cut
+    from src.api import article_export
+
+    # Row 1356: from here on nothing is held whole.
+    def sent(pieces, **kwargs) -> MadeInPieces:
+        # The maker keeps the slot until it has stopped, whoever ends it. Taken last: nothing between here and the answer can fail and leave it held.
+        let_go = slot.hold() if isinstance(slot, ExportSlot) else (lambda: None)
+
+        def release() -> None:
+            reader.reads_from(None)  # before the connection goes back to the pool: the next one to use it is not interrupted
+            try:
+                db.close()
+            finally:
+                let_go()
+
+        return MadeInPieces(pieces, reader, release, **kwargs)
+
+    rows = article_export.rows_in_pieces(db, article_export.compact(article_ids), export_where, _load_articles_in_order, reader.check)
     if format == "csv":
-        stream = io.StringIO()
-        writer = csv.writer(stream)
         # Neutralize spreadsheet formula injection: ingested title/url/content are
         # attacker-controlled, so every cell is passed through csv_safe_cell (S-004).
         from src.utils.security import csv_safe_cell as _c
 
-        writer.writerow(
-            [
-                "ID",
-                "Title",
-                "URL",
-                "Canonical URL",
-                "Source",
-                "Published At",
-                "Language",
-                "Content",
-                "Hash",
-                # Queue item 61, last so every earlier column keeps its place: the host the page was fetched from, after
-                # its redirects (empty when not recorded).
-                "Fetched From Host",
-                # Row 457 (R847), after it for the same reason: the date the feed gave the item, only for an article whose
-                # page gave none of its own ("Published At" stays the article's own date, empty when it has none).
-                "Feed Entry Date (no date of its own)",
-                # Row 1137 (R1080), last for the same reason: the file alone says whether it holds every match. "Cap
-                # Applied" is true when the search reached its cap (the file holds the most relevant candidates only,
-                # though filters may have left every match among them) or a chosen id set was cut at 1000 entries with
-                # a new id past the bound; "Matches Total" is the exact number of matching articles when it could be
-                # counted, empty otherwise.
-                "Cap Applied",
-                "Matches Total",
-            ]
-        )
+        header = [
+            "ID",
+            "Title",
+            "URL",
+            "Canonical URL",
+            "Source",
+            "Published At",
+            "Language",
+            "Content",
+            "Hash",
+            # Queue item 61, last so every earlier column keeps its place: the host the page was fetched from, after
+            # its redirects (empty when not recorded).
+            "Fetched From Host",
+            # Row 457 (R847), after it for the same reason: the date the feed gave the item, only for an article whose
+            # page gave none of its own ("Published At" stays the article's own date, empty when it has none).
+            "Feed Entry Date (no date of its own)",
+            # Row 1137 (R1080), last for the same reason: the file alone says whether it holds every match. "Cap
+            # Applied" is true when the search reached its cap (the file holds the most relevant candidates only,
+            # though filters may have left every match among them) or a chosen id set was cut at 1000 entries with
+            # a new id past the bound; "Matches Total" is the exact number of matching articles when it could be
+            # counted, empty otherwise.
+            "Cap Applied",
+            "Matches Total",
+        ]
         cap_applied = "true" if file_capped else "false"
         matches_total = "" if export_exact_total is None else str(export_exact_total)
-        for a in reader.each(articles):
-            writer.writerow(
-                [
-                    a.id,
-                    _c(a.title or ""),
-                    _c(a.url or ""),
-                    _c(a.canonical_url or ""),
-                    _c(a.source.name if a.source else ""),
-                    shown_moment(a.published_at) or "",
-                    _c(a.language or ""),
-                    _c(a.content or ""),
-                    _c(a.hash or ""),
-                    _c(a.fetched_host or ""),
-                    (feed_date_fields(a.published_at, a.feed_entry_published_at)["feed_entry_published_at"] or ""),
-                    cap_applied,
-                    matches_total,
-                ]
-            )
+
+        def line(a) -> list:
+            return [
+                a.id,
+                _c(a.title or ""),
+                _c(a.url or ""),
+                _c(a.canonical_url or ""),
+                _c(a.source.name if a.source else ""),
+                shown_moment(a.published_at) or "",
+                _c(a.language or ""),
+                _c(a.content or ""),
+                _c(a.hash or ""),
+                _c(a.fetched_host or ""),
+                (feed_date_fields(a.published_at, a.feed_entry_published_at)["feed_entry_published_at"] or ""),
+                cap_applied,
+                matches_total,
+            ]
+
         from src.utils.export_envelope import envelope_headers
 
-        return HeldFile(
-            stream.getvalue().encode("utf-8"),
+        return sent(
+            article_export.csv_pieces(rows, header, line),
             media_type="text/csv",
             headers={
                 # R1080: a capped file says so in its name too.
@@ -4370,8 +4436,8 @@ def export_articles(  # plain def -> threadpool (S2.5): export uses limit=None, 
     # app version, generated-at, and the exact generating query.
     from src.utils.export_envelope import envelope
 
-    rows = [
-        {
+    def item(a) -> dict:
+        return {
             "id": a.id,
             "title": a.title,
             "url": a.url,
@@ -4385,14 +4451,13 @@ def export_articles(  # plain def -> threadpool (S2.5): export uses limit=None, 
             # Queue item 61: where the page was fetched from, after its redirects (null when not recorded).
             "fetched_host": a.fetched_host,
         }
-        for a in reader.each(articles)
-    ]
-    body = envelope(kind="articles", query=envelope_query, count=len(rows), payload=rows)
-    body["ordering"] = ordering
+
+    body = envelope(kind="articles", query=envelope_query, count=0, payload=None)
+    head = {k: v for k, v in body.items() if k not in ("count", "articles")}  # both are written with the rows
+    tail: dict = {"ordering": ordering}
     if cap_note:
-        body["candidate_cap"] = export_capped["cap"]
-        body["cap_note"] = cap_note
-    return HeldFile(bytes(JSONResponse(content=body).body), media_type="application/json")
+        tail |= {"candidate_cap": export_capped["cap"], "cap_note": cap_note}
+    return sent(article_export.json_pieces(rows, head, item, tail), media_type="application/json")
 
 
 @app.get("/api/articles/{article_id}/view", response_class=HTMLResponse)
@@ -5628,7 +5693,7 @@ def main() -> None:
             "  migrate-countries  move the store's country codes to alpha-3 (app CLOSED; --estimate reads only)\n"
             "  terms        show the legal documents to accept (docs/legal/) and the consent status\n"
             "  accept-terms record explicit acceptance of the legal documents (asks to confirm)\n"
-            "  --ephemeral  run against a throwaway temp data dir, wiped on exit\n"
+            "  --ephemeral  run on a temporary data folder, erased when the session ends\n"
         )
         return
     if argv and argv[0] in ("terms", "show-terms"):
@@ -5664,6 +5729,7 @@ def _panic_cli(*, force: bool, one_of_both: bool = False) -> None:
         plaintext_store_sentences,
     )
     from src.safety.data_scope import in_use_not_there, named_places, stores_in
+    from src.safety.other_servers import left_sentence
 
     target = data_dir_path()  # named, never made or checked: data_dir() raises when the marked drive is not there (R809)
     from src.api import _panic_precheck
@@ -5749,6 +5815,8 @@ def _panic_cli(*, force: bool, one_of_both: bool = False) -> None:
     elif holder != "none":
         print("The erase could not check whether another program had the database open. If one did, the erase may be "
               "incomplete: close such a program or restart the computer.")
+    if (servers_line := left_sentence(report)):
+        print(servers_line)  # row 1493
     if report.get("partially_overwritten"):
         # R797 (row 332): a rewrite that stopped short (disk reserve, error) is "partially overwritten", never destroyed.
         print("THE ERASE MAY BE INCOMPLETE: some files were only partially overwritten before they were deleted "
@@ -5897,31 +5965,10 @@ def _accept_terms_cli(*, force: bool) -> None:
 
 
 def _run_ephemeral(argv: list[str]) -> None:
-    """Run the app against a throwaway temp data dir, wiped on exit (leave-no-trace).
+    """Run the app against a throwaway data folder, erased however the session ends (:mod:`src.safety.ephemeral`)."""
+    from src.safety import ephemeral
 
-    Runs in a child process so the DB engine binds to the temp dir; the parent wipes it
-    afterwards. Honest limit: this leaves no *application* trace; it cannot scrub OS-level
-    swap/temp artefacts — pair with an amnesic OS (Tails) for that.
-    """
-    import shutil
-    import subprocess
-    import sys
-    import tempfile
-
-    tmp = tempfile.mkdtemp(prefix="oo-ephemeral-")
-    # a process that is this program again: the passphrases taken out of this environment at start are handed over by name
-    from src.launch_env import without_data_location
-    from src.monitoring.secret_scrub import taken_environment
-
-    env = {**without_data_location(os.environ), **taken_environment(), "OO_DATA_DIR": tmp, "OO_EPHEMERAL": "0"}
-    print(f"Ephemeral mode: data in {tmp} (wiped on exit). Ctrl-C to stop.")
-    try:
-        subprocess.run([sys.executable, "-m", "src.api.main", *(argv or ["serve"])], env=env)
-    except KeyboardInterrupt:
-        pass
-    finally:
-        shutil.rmtree(tmp, ignore_errors=True)
-        print(f"Ephemeral data wiped: {tmp}")
+    ephemeral.run(argv)
 
 
 #: The event loop the server runs on (R642): the stdlib's, whose resolves and connects go through the patched ``socket`` calls the

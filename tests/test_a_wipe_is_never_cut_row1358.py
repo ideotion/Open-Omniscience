@@ -1,0 +1,493 @@
+"""Row 1358: a stop never cuts an emergency wipe, and one cut all the same is asked about at the next start.
+
+A stop signal ended the process 30 s after it, with the wipe in the middle: uvicorn sends itself the signal again as soon as the app's own shutdown step is over. Here a
+real server is stopped in the middle of a stand-in wipe that outlasts its grace. A hard kill or a power cut still ends one, so the wipe says in the data folder that it
+has begun, takes that file away last, and a start that finds it opens nothing before the person's answer.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import signal
+import socket
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+import pytest
+
+from src.api import control_lane
+from src.api.unlock import (
+    ALLOWED_EXACT_WHILE_LOCKED,
+    KEEP_WHAT_IS_LEFT,
+    LOCKED_STATES,
+    allowed_while_locked,
+)
+from src.safety import crypto_erase, panic, wipe_marker
+from src.safety.data_scope import APP_FILES
+
+_ROOT = Path(__file__).resolve().parents[1]
+NAME = wipe_marker.MARKER_NAME
+
+# -- the file ---------------------------------------------------------------------------------------------------------
+
+
+def test_the_file_says_nothing_but_that_a_wipe_began(tmp_path):
+    assert not wipe_marker.on_disk(tmp_path)
+    assert wipe_marker.write(tmp_path) and wipe_marker.write(tmp_path)
+    assert json.loads((tmp_path / NAME).read_text(encoding="utf-8")) == {"v": 1} and [p.name for p in tmp_path.iterdir()] == [NAME]
+    assert wipe_marker.on_disk(tmp_path)
+    (tmp_path / NAME).write_bytes(b"")  # cut while it was written
+    assert wipe_marker.on_disk(tmp_path)
+    assert wipe_marker.remove(tmp_path) and not wipe_marker.on_disk(tmp_path) and wipe_marker.remove(tmp_path)
+
+
+def test_it_is_never_written_where_there_is_no_folder(tmp_path):
+    assert not wipe_marker.write(tmp_path / "gone")
+    assert not (tmp_path / "gone").exists()
+
+
+def test_a_link_a_folder_or_a_large_file_of_that_name_is_not_one(tmp_path):
+    other = tmp_path / "other"
+    other.write_text("mine", encoding="utf-8")
+    try:
+        (tmp_path / NAME).symlink_to(other)
+    except OSError:
+        pytest.skip("no links here")
+    assert not wipe_marker.on_disk(tmp_path)
+    assert wipe_marker.remove(tmp_path) and other.read_text(encoding="utf-8") == "mine"
+    (tmp_path / NAME).mkdir()
+    assert not wipe_marker.on_disk(tmp_path)
+    (tmp_path / NAME).rmdir()
+    (tmp_path / NAME).write_bytes(b"x" * 300)
+    assert not wipe_marker.on_disk(tmp_path)
+
+
+def test_it_is_one_of_the_app_s_own_files_and_no_backup_names_it():
+    assert NAME in APP_FILES  # so a wipe or an uninstall of a shared folder takes it too
+    for p in (_ROOT / "src" / "backup").rglob("*.py"):
+        assert NAME not in p.read_text(encoding="utf-8") and "wipe_marker" not in p.read_text(encoding="utf-8"), p
+
+
+# -- the wipe ---------------------------------------------------------------------------------------------------------
+
+
+def _folder(tmp_path: Path, *, shared: bool) -> Path:
+    base = tmp_path / "data"
+    (base / "bulletin").mkdir(parents=True)
+    (base / "bulletin" / "a.bin").write_bytes(b"c" * 5000)
+    (base / "session_state.json").write_text("{}", encoding="utf-8")
+    if shared:
+        (base / "my thesis.odt").write_text("mine", encoding="utf-8")
+    return base
+
+
+@pytest.mark.parametrize("shared", [False, True], ids=["its own folder", "a shared folder"])
+def test_the_wipe_says_it_began_before_anything_and_takes_that_away_last(tmp_path, monkeypatch, shared):
+    base = _folder(tmp_path, shared=shared)
+    seen: list[tuple[str, bool, list[str]]] = []
+
+    def look(what: str) -> None:
+        seen.append((what, wipe_marker.on_disk(base), sorted(p.name for p in base.rglob("*") if p.is_file())))
+
+    real_close, real_remove = panic._close_database_now, wipe_marker.remove
+    monkeypatch.setattr(panic, "_close_database_now", lambda: (look("first step"), real_close()))
+    monkeypatch.setattr(crypto_erase.wipe_marker, "remove", lambda *a: (look("last step"), real_remove(*a))[1])
+    real_folders = crypto_erase._remove_app_folders
+    monkeypatch.setattr(crypto_erase, "_remove_app_folders", lambda roots, *a, **k: (look("folders " + ",".join(r.name for r in roots)), real_folders(roots, *a, **k))[1])
+    report = panic.panic_wipe(base, confirm=True)
+    assert seen[0][:2] == ("first step", True) and "session_state.json" in seen[0][2]
+    rest = [n for n in seen[-1][2] if n not in (NAME, "my thesis.odt")]
+    assert seen[-1][1] is True and rest == [], "everything of the app's is gone before the file is"
+    if not shared:
+        assert seen[-1][0].endswith(NAME) or os.name == "nt", "the last name of the folder's removal"
+        assert not base.exists() and report["removed"] is True
+    else:
+        assert [p.name for p in base.iterdir()] == ["my thesis.odt"]
+        assert not report.get("not_removed")
+    assert report["files_wiped"] == report["files_seen"], "the file is not one of those the report counts"
+
+
+@pytest.mark.parametrize("planted", ["link", "second name", "large"])
+def test_what_has_its_name_already_is_replaced_and_never_written_through(tmp_path, planted):
+    base, other = tmp_path / "data", tmp_path / "other"
+    base.mkdir()
+    other.write_text("mine", encoding="utf-8")
+    try:
+        {"link": lambda: (base / NAME).symlink_to(other), "second name": lambda: os.link(other, base / NAME), "large": lambda: (base / NAME).write_bytes(b"x" * 300)}[planted]()
+    except OSError:
+        pytest.skip("no links here")
+    assert wipe_marker.write(base) and wipe_marker.on_disk(base)
+    assert other.read_text(encoding="utf-8") == "mine" and (base / NAME).read_bytes() == b'{"v": 1}'
+
+
+def _plain_library(tmp_path: Path, monkeypatch) -> Path:
+    import sqlite3
+
+    base = tmp_path / "data"
+    base.mkdir()
+    db = base / "open_omniscience.db"
+    con = sqlite3.connect(db)
+    con.execute("CREATE TABLE t(x)")
+    con.executemany("INSERT INTO t VALUES(?)", [("a private sentence " * 50,)] * 200)
+    con.commit()
+    con.close()
+    monkeypatch.setenv("OO_DATA_DIR", str(base))
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{db}")
+    return base
+
+
+@pytest.mark.skipif(os.name == "nt", reason="no body overwrite there: only the first page is written")
+def test_a_wipe_cut_while_it_overwrites_the_deleted_library_is_asked_about_and_never_called_clean(tmp_path, monkeypatch):
+    """The longest part, minutes on a large library: the folder is gone by then, and so was the file that says a wipe did not finish."""
+    base = _plain_library(tmp_path, monkeypatch)
+    real, seen = crypto_erase._rewrite_plain, []
+
+    def cut(rec, **k):
+        seen.append(([p.name for p in base.iterdir()], wipe_marker.says_deleted(base)))
+        raise SystemExit  # the process ends here
+
+    monkeypatch.setattr(crypto_erase, "_rewrite_plain", cut)
+    with pytest.raises(SystemExit):
+        panic.panic_wipe(base, confirm=True)
+    assert seen == [([NAME], "plain")]
+    assert wipe_marker.on_disk(base) and wipe_marker.says_deleted(base)
+
+    monkeypatch.setattr(crypto_erase, "_rewrite_plain", real)
+    report = panic.panic_wipe(base, confirm=True)  # "Finish the wipe"
+    assert (report["plaintext_store"]["state"], report["plaintext_store"]["deleted"]) == ("first_page", True)
+    assert any("not overwritten" in line for line in crypto_erase.plaintext_store_sentences(report))
+    assert not base.exists()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="as above")
+def test_from_the_deleted_library_to_the_end_of_its_overwrite_there_is_no_moment_that_leaves_nothing(tmp_path, monkeypatch):
+    """The logs' own overwrite, the walk over the other files, and what is closed and cleared between the erase and the overwrite: each can be long, or be where it ends."""
+    base, seen = _plain_library(tmp_path, monkeypatch), {}
+
+    def look(module, name):
+        real = getattr(module, name)
+
+        def looked(*a, **k):
+            seen.setdefault(name, wipe_marker.says_deleted(base))
+            return real(*a, **k)
+
+        monkeypatch.setattr(module, name, looked)
+
+    look(crypto_erase, "_take_record")  # just before the library's logs
+    look(crypto_erase, "_files_under")
+    look(panic, "_tidy_after_erase")
+    look(panic, "_dispose_after_erase")
+    report = panic.panic_wipe(base, confirm=True)
+    assert seen == dict.fromkeys(("_take_record", "_files_under", "_tidy_after_erase", "_dispose_after_erase"), "plain")
+    assert report["plaintext_store"]["state"] == "overwritten" and not base.exists()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="as above")
+def test_a_library_whose_encryption_cannot_be_told_is_asked_about_too_and_never_called_unencrypted(tmp_path, monkeypatch):
+    base, seen = _plain_library(tmp_path, monkeypatch), []
+    with (base / "open_omniscience.db").open("r+b") as f:
+        f.write(b"a damaged header")
+    real = crypto_erase._files_under
+    monkeypatch.setattr(crypto_erase, "_files_under", lambda *a, **k: (seen.append(wipe_marker.says_deleted(base)), real(*a, **k))[1])
+    rewrite = crypto_erase._rewrite_plain
+
+    def cut(rec, **k):
+        seen.append(wipe_marker.says_deleted(base))
+        raise SystemExit
+
+    monkeypatch.setattr(crypto_erase, "_rewrite_plain", cut)
+    with pytest.raises(SystemExit):
+        panic.panic_wipe(base, confirm=True)
+    assert set(seen) == {"unknown"}
+    monkeypatch.setattr(crypto_erase, "_rewrite_plain", rewrite)
+    report = panic.panic_wipe(base, confirm=True)
+    said = crypto_erase.plaintext_store_sentences(report)
+    assert said[0] == crypto_erase.PLAIN_STORE_STATE_UNKNOWN["first_page"] and not base.exists()
+
+
+@pytest.mark.parametrize("planted", ["link", "second name", "pipe"])
+def test_what_has_its_name_is_not_written_when_the_library_goes(tmp_path, planted):
+    mine = tmp_path / "mine.txt"
+    mine.write_text("a file of the person's", encoding="utf-8")
+    p = tmp_path / NAME
+    try:
+        p.symlink_to(mine) if planted == "link" else os.link(mine, p) if planted == "second name" else os.mkfifo(p)
+    except (OSError, AttributeError):
+        pytest.skip("not here")
+    wipe_marker.library_deleted(tmp_path)
+    assert mine.read_text(encoding="utf-8") == "a file of the person's"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="as above")
+def test_a_wipe_of_an_unencrypted_library_that_ends_leaves_nothing(tmp_path, monkeypatch):
+    base = _plain_library(tmp_path, monkeypatch)
+    report = panic.panic_wipe(base, confirm=True)
+    assert report["plaintext_store"]["state"] == "overwritten" and report["removed"] is True and not report.get("folder_back")
+    assert not base.exists()
+
+
+@pytest.mark.parametrize("shared", [False, True], ids=["its own folder", "a shared folder"])
+def test_a_wipe_cut_in_the_middle_leaves_the_file(tmp_path, monkeypatch, shared):
+    base = _folder(tmp_path, shared=shared)
+
+    def cut(*_a, **_k):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(crypto_erase, "_shaped_settle", cut)
+    with pytest.raises(KeyboardInterrupt):
+        panic.panic_wipe(base, confirm=True)
+    assert wipe_marker.on_disk(base)
+
+
+def test_a_wipe_of_what_is_off_a_missing_drive_writes_nothing(tmp_path, monkeypatch):
+    wrote: list[Path] = []
+    monkeypatch.setattr(wipe_marker, "write", wrote.append)
+    monkeypatch.setattr(crypto_erase, "_drive_state", lambda base: "absent")
+    monkeypatch.setattr(crypto_erase, "_pin_drive", lambda base: 0)
+    monkeypatch.setattr(panic, "_close_database_now", lambda: (_ for _ in ()).throw(RuntimeError("far enough")))
+    monkeypatch.setattr(crypto_erase, "_latch", lambda base: None)
+    with pytest.raises(RuntimeError, match="far enough"):
+        panic.panic_wipe(confirm=True)
+    assert wrote == []
+
+
+# -- the start that finds it ------------------------------------------------------------------------------------------
+
+
+def test_the_gate_lets_only_the_two_answers_through():
+    assert "wipe-unfinished" in LOCKED_STATES
+    assert allowed_while_locked(KEEP_WHAT_IS_LEFT, "wipe-unfinished")
+    for state in LOCKED_STATES:
+        assert allowed_while_locked(KEEP_WHAT_IS_LEFT, state) is (state == "wipe-unfinished")
+        assert all(allowed_while_locked(p, state) for p in ALLOWED_EXACT_WHILE_LOCKED)
+    for other in (KEEP_WHAT_IS_LEFT + "/", "/api/articles", "/api/system/network", "/api/system/data-location", "/api/system/encrypt-at-start/skip"):
+        assert not allowed_while_locked(other, "wipe-unfinished"), other
+
+
+_CHILD = """
+import json, os, sys
+from pathlib import Path
+data, action = Path(os.environ["OO_DATA_DIR"]), sys.argv[1]
+from fastapi.testclient import TestClient
+from src.api.main import app
+from src.api import main as app_main
+from src.safety import wipe_marker
+out = {}
+B = "http://127.0.0.1:8000"
+with TestClient(app, base_url=B) as c:
+    state = lambda: c.get("/api/system/lock-state").json()["state"]
+    out["state"] = state()
+    out["articles"] = c.get("/api/articles").status_code
+    out["home"] = c.get("/", follow_redirects=False).headers.get("location")
+    here = {"Origin": B, "X-OO-Action-Token": c.get("/api/legal/action-token").json()["token"]}
+    keep = "/api/system/wipe-unfinished/keep"
+    out["refused"] = [c.post(keep, headers={"Origin": B}).status_code, c.post(keep, headers={**here, "Origin": "http://elsewhere.example"}).status_code]
+    out["still"] = (data / wipe_marker.MARKER_NAME).exists()
+    if action == "unlock":
+        r = c.post("/api/system/unlock", headers=here, json={"passphrase": os.environ["TRIED"]})
+        out["answer"], out["after"] = r.status_code, state()
+    if action == "keep":
+        r = c.post(keep, headers=here)
+        out["answer"], out["after"] = r.status_code, state()
+        out["articles_after"] = c.get("/api/articles").status_code
+        out["again"] = c.post(keep, headers=here).status_code
+        out["there"] = (data / wipe_marker.MARKER_NAME).exists()
+    if action == "finish":
+        r = c.post("/api/safety/panic/confirmed", headers=here)
+        out["answer"], out["after"] = r.status_code, state()
+        out["articles_after"] = c.get("/api/articles").status_code
+print("RESULT " + json.dumps(out))
+"""
+
+
+def _start(tmp_path: Path, action: str, **env: str) -> dict:
+    data, home = tmp_path / "data", tmp_path / "home"
+    home.mkdir(exist_ok=True)
+    script = tmp_path / "child.py"
+    script.write_text(_CHILD, encoding="utf-8")
+    clean = {k: v for k, v in os.environ.items() if not k.startswith(("OO_", "DATABASE_URL"))}
+    clean |= {"OO_DATA_DIR": str(data), "OO_NO_SCHEDULER": "1", "OO_AUTOSEED": "0", "OO_LLM_AUTOSTART": "0", "OO_STORAGE_GUARD": "0", "OO_AUDIT_DIR": str(tmp_path / "logs"),
+              "OO_AUDIT_EARLIER_DIR": str(tmp_path / "logs"), "PYTHONPATH": str(_ROOT), "HOME": str(home)} | env
+    run = subprocess.run([sys.executable, str(script), action], env=clean, capture_output=True, text=True, encoding="utf-8", timeout=300, cwd=_ROOT)
+    line = next((ln for ln in run.stdout.splitlines() if ln.startswith("RESULT ")), None)
+    assert line, run.stdout[-3000:] + run.stderr[-3000:]
+    return json.loads(line.removeprefix("RESULT "))
+
+
+def test_a_start_that_finds_it_opens_nothing_and_either_answer_ends_the_question(tmp_path):
+    (tmp_path / "data").mkdir()
+    plain = {"OO_DB_PLAINTEXT": "1"}
+    first = _start(tmp_path, "look", **plain)
+    assert first["state"] == "unlocked-plaintext" and first["articles"] == 200  # an ordinary start, which makes the library
+    wipe_marker.write(tmp_path / "data")
+    kept = _start(tmp_path, "keep", **plain)
+    assert (kept["state"], kept["articles"], kept["home"]) == ("wipe-unfinished", 503, "/unlock")
+    assert kept["refused"] == [403, 403] and kept["still"] is True
+    assert (kept["answer"], kept["after"], kept["articles_after"], kept["again"], kept["there"]) == (200, "unlocked-plaintext", 200, 409, False)
+    assert (tmp_path / "data" / "open_omniscience.db").exists(), "keeping erases nothing"
+    wipe_marker.write(tmp_path / "data")
+    asked = _start(tmp_path, "look", **plain)
+    assert asked["state"] == "wipe-unfinished" and (tmp_path / "data" / "open_omniscience.db").exists(), "not answered: nothing is erased, and it is asked again"
+    done = _start(tmp_path, "finish", **plain)
+    assert (done["state"], done["answer"]) == ("wipe-unfinished", 200)
+    assert (done["after"], done["articles_after"]) == ("wipe-unfinished", 503), "the wiped app opens nothing any more"
+    left = [p for p in (tmp_path / "data").rglob("*") if p.is_file()] if (tmp_path / "data").exists() else []
+    assert left == []
+
+
+def test_a_locked_library_is_asked_about_first_and_then_locked_as_before(tmp_path):
+    from tests.test_wipe_while_locked_row1034 import have_driver
+
+    if not have_driver():
+        pytest.skip("sqlcipher3 not installed")
+    (tmp_path / "data").mkdir()
+    assert _start(tmp_path, "look", OO_DB_PASSPHRASE="a long enough one")["state"] == "unlocked-encrypted"
+    wipe_marker.write(tmp_path / "data")
+    tried = _start(tmp_path, "unlock", TRIED="a long enough one")  # a lock page left open from before the start
+    assert (tried["state"], tried["answer"], tried["after"]) == ("wipe-unfinished", 409, "wipe-unfinished")
+    kept = _start(tmp_path, "keep")
+    assert (kept["state"], kept["answer"], kept["after"], kept["articles_after"]) == ("wipe-unfinished", 200, "locked", 503)
+    wipe_marker.write(tmp_path / "data")
+    kept = _start(tmp_path, "keep", OO_DB_PASSPHRASE="a long enough one")  # a start that has the passphrase asks too
+    assert (kept["state"], kept["after"], kept["articles_after"]) == ("wipe-unfinished", "unlocked-encrypted", 200)
+
+
+# -- the stop ---------------------------------------------------------------------------------------------------------
+
+_SERVER = """
+import sys, time
+import uvicorn
+import src.api.main as main, src.safety as safety
+from src.api.database import install_stop_signal_cleanup
+from src.ingest import activate_kill_switch
+activate_kill_switch()
+port, said, lasts = int(sys.argv[1]), sys.argv[2], float(sys.argv[3])
+def say(x):
+    with open(said, "a", encoding="utf-8") as f:
+        f.write(x + "\\n")
+def stand_in(*, confirm):
+    say("began"); time.sleep(lasts); say("ended")
+    return {"files_wiped": 0, "files_seen": 0, "data_dir": "x", "limit": ""}
+safety.panic_wipe = stand_in
+install_stop_signal_cleanup()
+uvicorn.run(main.app, host="127.0.0.1", port=port, timeout_graceful_shutdown=1, loop="asyncio", log_level="critical")
+"""
+
+
+class _Server:
+    script_name, source = "server.py", _SERVER
+
+    def __init__(self, tmp_path: Path, lasts: float) -> None:
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            self.port = s.getsockname()[1]
+        self.said = tmp_path / "said.txt"
+        self.said.touch()
+        script = tmp_path / self.script_name
+        script.write_text(self.source, encoding="utf-8")
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("OO_", "DATABASE_URL"))}
+        env |= {"OO_DATA_DIR": str(tmp_path / "data"), "OO_NO_SCHEDULER": "1", "OO_AUTOSEED": "0", "OO_LLM_AUTOSTART": "0", "OO_DB_PLAINTEXT": "1", "OO_AUDIT_DIR": str(tmp_path / "logs"),
+                "OO_AUDIT_EARLIER_DIR": str(tmp_path / "logs"), "PYTHONPATH": str(_ROOT), "HOME": str(tmp_path)}
+        self.out = (tmp_path / "out.txt").open("w+", encoding="utf-8")
+        self.process = subprocess.Popen([sys.executable, str(script), str(self.port), str(self.said), str(lasts)], env=env, cwd=_ROOT, stdout=self.out, stderr=self.out)
+        deadline = time.monotonic() + 120
+        while True:
+            try:
+                self.token = json.loads(self.ask("GET", "/api/legal/action-token")[1])["token"]
+                return
+            except OSError:
+                assert self.process.poll() is None and time.monotonic() < deadline, (tmp_path / "out.txt").read_text(encoding="utf-8")[-3000:]
+                time.sleep(0.2)
+
+    def ask(self, method: str, path: str, body: dict | None = None) -> tuple[int, bytes]:
+        here = f"http://127.0.0.1:{self.port}"
+        headers = {"Origin": here, "Content-Type": "application/json", "X-OO-Action-Token": getattr(self, "token", "")}
+        req = urllib.request.Request(here + path, method=method, headers=headers, data=None if body is None else json.dumps(body).encode())
+        try:
+            with urllib.request.urlopen(req, timeout=60) as r:  # noqa: S310 - this computer
+                return r.status, r.read()
+        except urllib.error.HTTPError as e:
+            return e.code, e.read()
+
+    def began(self) -> None:
+        deadline = time.monotonic() + 30
+        while "began" not in self.said.read_text(encoding="utf-8"):
+            assert time.monotonic() < deadline
+            time.sleep(0.05)
+
+    def close(self) -> None:
+        if self.process.poll() is None:
+            self.process.kill()
+        self.process.wait(30)
+        self.out.close()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="a stop signal there is a hard kill")
+def test_a_stop_signal_waits_for_the_wipe(tmp_path):
+    import threading
+
+    server = _Server(tmp_path, 4)
+    try:
+        def wipe() -> None:
+            try:
+                server.ask("POST", "/api/safety/panic/confirmed")
+            except OSError:
+                pass  # the answer is lost with the server's grace; the page says so without calling it a failure
+
+        asker = threading.Thread(target=wipe, daemon=True)
+        asker.start()
+        server.began()
+        server.process.send_signal(signal.SIGTERM)
+        server.process.wait(60)
+        asker.join(30)
+        assert server.said.read_text(encoding="utf-8").split() == ["began", "ended"]
+        assert "The emergency wipe is still erasing." in (tmp_path / "out.txt").read_text(encoding="utf-8")
+    finally:
+        server.close()
+
+
+def test_the_power_button_pressed_during_a_wipe_stops_the_app_after_it_and_the_wipe_is_answered(tmp_path):
+    import threading
+
+    server = _Server(tmp_path, 3)
+    got: list[int] = []
+    try:
+        asker = threading.Thread(target=lambda: got.append(server.ask("POST", "/api/safety/panic/confirmed")[0]), daemon=True)
+        asker.start()
+        server.began()
+        status, body = server.ask("POST", "/api/system/shutdown", {"confirm": True})
+        said = json.loads(body)
+        assert status == 200 and said["wiping"] is True and said["detail"] == "The emergency wipe is still erasing. The app closes when it has finished."
+        asker.join(60)
+        assert got == [200]
+        server.process.wait(60)
+        assert server.said.read_text(encoding="utf-8").split() == ["began", "ended"]
+    finally:
+        server.close()
+
+
+def test_without_a_wipe_the_power_button_is_what_it_was(monkeypatch):
+    import src.safety.shutdown as shutdown
+    from src.api.system import ShutdownBody, system_shutdown
+
+    monkeypatch.setattr(shutdown, "request_shutdown", lambda *, confirm: {"ok": confirm})
+    assert not control_lane.wiping()
+    assert system_shutdown(ShutdownBody(confirm=True)) == {"ok": True}
+
+
+# -- the pages --------------------------------------------------------------------------------------------------------
+
+
+def test_the_question_and_its_two_answers_are_on_the_locked_page_and_nothing_presses_them():
+    html = (_ROOT / "src/static/unlock.html").read_text(encoding="utf-8")
+    view = html[html.index('<div id="view-wipe-unfinished"'):html.index('<div id="view-create"')]
+    assert "An emergency wipe did not finish. Finish it?" in view and 'class="hidden"' in view
+    assert 'id="wu-finish"' in view and 'id="wu-keep"' in view
+    js = (_ROOT / "src/static/unlock.js").read_text(encoding="utf-8")
+    assert js.count("wipeFinish(") == 2 and js.count("wipeKeep(") == 2 and js.count("lockPanic(") == 3  # each defined once and called from its own click; the question's goes through the wipe's own confirmations
+    assert js.index('s.state === "wipe-unfinished"') < js.index('s.state === "fresh"')

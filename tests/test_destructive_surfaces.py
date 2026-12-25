@@ -152,7 +152,13 @@ _ONE_RECORD = (
     "confirm for this class is the proposal in audit-0.5.0/inputs/open-items.md (A-023/A-024 addendum 3)"
 )
 
+_CONFIRMED_BY_ADDRESS = (
+    "the emergency wipe under an address of its own, which IS the confirmation: the page asks both questions before it calls it, and it takes no body so that a press "
+    "still counts when its page closes at once (row 1491); same Origin and action-token checks as the wipe that takes confirm"
+)
+
 _EXEMPT_GROUPS: dict[str, tuple[str, ...]] = {
+    _CONFIRMED_BY_ADDRESS: ("safety.panic_confirmed_route",),
     _JOB_CONTROL: (
         "ai.ai_detect_language_cancel", "backup_v2.import_queue_stop", "backup_v2.reindex_backlog_resume_cancel",
         "backup_v2.volume_backup_cancel", "backup_v2.volume_backup_pause", "bulletin.narration_stop",
@@ -202,6 +208,7 @@ _EXEMPT_GROUPS: dict[str, tuple[str, ...]] = {
         # row 1021 (R1062): asking writes a marker only ({"v":1}, consent required); its own ``cancel`` withdraws it, and nothing is
         # encrypted until the next start asks for the passphrase twice
         "unlock.encrypt_at_next_start",
+        "unlock.keep_what_the_wipe_left",  # row 1358: removes only the file that asks "finish the wipe?"; what is left stays, and a wipe can be started again
         "unlock.encrypt_at_start_skip",  # row 1021: removes only that request; the library is unchanged and Settings can ask again
     ),
     _DERIVED: (

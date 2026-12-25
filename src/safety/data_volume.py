@@ -831,9 +831,9 @@ def _pause_writers() -> None:
 
 def _reap() -> None:
     try:
-        from src.safety.shutdown import _reap_worker_processes
+        from src.safety.shutdown import reap_worker_processes_within
 
-        _reap_worker_processes()
+        reap_worker_processes_within()  # row 1361: a restart or a stop comes next, whatever this meets
     except Exception:  # noqa: BLE001
         pass
 

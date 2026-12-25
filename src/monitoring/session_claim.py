@@ -42,6 +42,9 @@ RUNNING = "running"
 #: How long a start waits, in all, for a server on its address to open its port or to end. A stop waits up to 30 s for requests under way and up to 15 s for the store's opening.
 PATIENCE_S = 50.0
 _LOOK_EVERY_S = 0.25
+#: Row 1492: how long a start, or a change of the sentinel, waits for the file's lock. Every holder in this app lets go within milliseconds; past this another program holds
+#: it, or a server that is stopped in the middle, and the session goes on without its record rather than never starting or never ending.
+LOCK_PATIENCE_S = 10.0
 
 #: What :func:`claim` found, until ``record_session_start`` picks it up: ``(folder's sentinel path, the previous sentinel, this server's host, its port)``.
 _PENDING: tuple[str, dict[str, Any] | None, str | None, int | None] | None = None
@@ -160,10 +163,11 @@ def claim(path: Path, *, host: str | None = None, port: int | None = None) -> di
     """Claim the sentinel at ``path`` for this process. Returns the running session that already holds it, or ``None`` when this process has it now.
 
     ``claimed`` marks a sentinel whose other fields still describe the PREVIOUS session (this one has not stamped its own yet), so a second start in between is
-    turned away too, and a crash in between loses nothing the next start needs. Raises ``OSError`` when the mark cannot be written."""
+    turned away too, and a crash in between loses nothing the next start needs. Raises ``OSError`` when the mark cannot be written, or the file stays locked for
+    :data:`LOCK_PATIENCE_S`."""
     global _PENDING, _OTHER, _CLOSING, _ADDRESS, _MINE
     _ADDRESS = (host, port)
-    with file_lock(path):
+    with file_lock(path, patience=LOCK_PATIENCE_S):
         state = _read(path)
         if state is not None and _held(state):
             _PENDING = None

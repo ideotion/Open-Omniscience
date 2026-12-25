@@ -176,14 +176,16 @@ def _sites(name: str) -> list[tuple[str, str, ast.Call]]:
 
 def test_no_caller_in_src_runs_the_holder_check_twice_on_one_report():
     """The proof by reading, held as a test: the check has two call sites, the erase's own (taken only when ``settle or own``) and
-    the panic wipe's; the only caller of the erase is the panic wipe, which passes ``hold_for_rescrub=True`` (so ``own`` is False)
-    and ``settle=False``, so the erase's own site is not taken on that route. Each report therefore gets exactly one check. A new
+    the panic wipe's. The panic wipe calls the erase with ``hold_for_rescrub=True`` (so ``own`` is False) and ``settle=False``, so
+    the erase's own site is not taken on that route; the temporary session's end (row 1392) passes neither and makes no check itself. Each report therefore gets exactly one check. A new
     call site fails here: it must be shown not to make a second check on a report (section 2 below says what one does)."""
     checks = sorted((f, fn) for f, fn, _c in _sites("finish_holder_check"))
     assert checks == [("safety/crypto_erase.py", "quick_crypto_erase"), ("safety/panic.py", "panic_wipe")], checks
     erases = _sites("quick_crypto_erase")
-    assert [(f, fn) for f, fn, _c in erases] == [("safety/panic.py", "panic_wipe")], erases
-    kw = {k.arg: getattr(k.value, "value", None) for k in erases[0][2].keywords}
+    assert sorted((f, fn) for f, fn, _c in erases) == [("safety/ephemeral.py", "erase"), ("safety/panic.py", "panic_wipe")], erases
+    by = {f: {k.arg: getattr(k.value, "value", None) for k in c.keywords} for f, _fn, c in erases}
+    assert set(by["safety/ephemeral.py"]) == {"confirm", "data_dir", "audit_dir"}, by
+    kw = by["safety/panic.py"]
     assert kw.get("hold_for_rescrub") is True and kw.get("settle") is False, kw
     text = (_SRC / "safety" / "crypto_erase.py").read_text(encoding="utf-8")
     body = python_function_source(text, "quick_crypto_erase")
