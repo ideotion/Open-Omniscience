@@ -1926,13 +1926,15 @@ def plan_uninstall(src_dir: Path | None = None, *, remove_folder: bool = False,
     boundary_kept, boundary_checked = _boundary_points(
         scan, skip=[k["path"] for k in kept_inside] + [p for p in (wipe_data_dir,) if p], held=[wipe_data_dir or "", wipe_store_dir or ""],
         tops=[str(venv)] if venv_ok else [], files=store_files)
+    if library and library["what"] == "goes_with_venv" and any(
+            _same_or_under(library["path"], os.path.realpath(b["path"])) for b in boundary_kept):
+        # row 1499: it is in what stays of the .venv, so it does not go with it: erased by its path, or named as left
+        library = _library_plan(data, wiping=wipe_data, broad=bool(data_scope and data_scope.get("broad")), venv=None, app=str(root))
+        wipe_library = bool(library and library["what"] == "erase")
     # a venv itself on another disk or a mount point stays whole: it is named there, and never said to be removed
     venv_boundary = venv_ok and any(b["path"] == str(venv) for b in boundary_kept)
     if venv_boundary:
         venv_ok = False
-        if library and library["what"] == "goes_with_venv":   # row 1499: it does not go after all: erased by its path, or named as left
-            library = _library_plan(data, wiping=wipe_data, broad=bool(data_scope and data_scope.get("broad")), venv=None, app=str(root))
-            wipe_library = bool(library and library["what"] == "erase")
         removable = bool(launchers or (app_folder and root.exists()) or wipe_data_dir or wipe_library)
     venv_in_folder = folder_goes and not venv_ok and venv_link is None and _links_to_folder(venv)
     # row 1289: a .venv link into a folder kept at a device boundary: the link goes, what it points to stays (said as a link)

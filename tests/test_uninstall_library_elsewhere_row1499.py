@@ -22,6 +22,7 @@ from tests._app_install import mark_app_install, with_app_ident
 from tests._watcher_script import watcher_file
 from tests.js_source_helper import function_source, read_static
 from tests.os_scope import scope_os
+from tests.test_uninstall_device_boundary_row1289 import _can_mount, _mount, _umount
 
 ROOT = Path(__file__).resolve().parents[1]
 posix_only = pytest.mark.skipif(os.name != "posix", reason="the detached watcher is stopped with a Windows test runner's job")
@@ -318,21 +319,42 @@ def test_one_inside_the_venv_is_said_to_go_with_it(tmp_path, monkeypatch):
     assert "was inside the virtualenv" in text and "INCOMPLETE" in text, text
 
 
-def test_one_inside_a_venv_that_is_kept_does_not_go_with_it(tmp_path, monkeypatch):
-    """The ``.venv`` on another disk or a mount point stays (row 1289), so the library in it is erased by its path, or named."""
+@pytest.mark.parametrize("kept", [".venv", ".venv/vol"])
+def test_one_inside_what_stays_of_a_venv_does_not_go_with_it(tmp_path, monkeypatch, kept):
+    """The ``.venv``, or a folder in it, on another disk or a mount point stays (row 1289), so the library in it is erased by its path,
+    or named."""
     app = mark_app_install(Path(os.path.realpath(tmp_path)) / "app")
     venv = app / ".venv"
     (venv / "bin").mkdir(parents=True)
     (venv / "pyvenv.cfg").write_text("home = /usr", encoding="utf-8")
-    lib = venv / "library.db"
+    lib = venv / "vol" / "library.db"
+    lib.parent.mkdir()
     lib.write_bytes(WORDS)
     monkeypatch.setenv("OO_DATA_DIR", str(tmp_path / "data"))
     monkeypatch.setattr("src.api.unlock.main_db_path", lambda **_k: lib)
     assert U.plan_uninstall(app, wipe_data=True)["library"]["what"] == "goes_with_venv"
-    monkeypatch.setattr(U, "_boundary_points", lambda *_a, **_k: ([{"path": str(venv), "why": "mount_point"}], True))
+    monkeypatch.setattr(U, "_boundary_points", lambda *_a, **_k: ([{"path": str(app / kept), "why": "mount_point"}], True))
     plan = U.plan_uninstall(app, wipe_data=True)
-    assert (plan["venv"], plan["venv_boundary"]) == (None, str(venv))
+    assert (plan["venv"], plan["venv_boundary"]) == ((None, str(venv)) if kept == ".venv" else (str(venv), None))
     assert (plan["library"]["what"], plan["library"]["why"], plan["library"]["path"]) == ("not_erased", "not_opened", str(lib)), plan["library"]
+
+
+@pytest.mark.skipif(not _can_mount(), reason="needs mount (root on Linux)")
+def test_a_library_on_a_disk_mounted_in_the_venv_is_erased_there(place):
+    top, app, _data = place
+    vol = app / ".venv" / "vol"
+    vol.mkdir(parents=True)
+    (app / ".venv" / "bin").mkdir()
+    (app / ".venv" / "pyvenv.cfg").write_text("home = /usr", encoding="utf-8")
+    if not _mount("-t", "tmpfs", "none", str(vol)):
+        pytest.skip("this system refuses the mount")
+    try:
+        (vol / "mine.txt").write_text("mine", encoding="utf-8")
+        res, text = _uninstall(top, app, vol / "library.db", folder=True)
+        assert res["library"]["what"] == "erase" and "erased the library file" in text, text
+        assert [p.name for p in vol.iterdir()] == ["mine.txt"], text
+    finally:
+        _umount(vol)
 
 
 def test_a_kept_folder_whose_library_is_erased_never_says_your_data_is_kept(tmp_path, monkeypatch):

@@ -181,6 +181,7 @@ class SharedFileMask:
         self._paths = HomePaths()
         self._hosts: dict[str, str] = {}
         self._labels = 0   # the most labels a publisher's host has
+        self._web: set[str] = set()   # hosts read on the web that lie under a publisher's (``www.`` of it): these stay named
         self._names: dict[str, str] = {}
         self._senders: set[str] = set()   # the names senders give themselves, without their address
         self._letters: dict[int, str] = {}   # the id of every imported newsletter -> its subject
@@ -244,6 +245,23 @@ class SharedFileMask:
             if len(called.split()) > 1:
                 self._phrases.add(called, said)
         self._any_script = any(not h.isascii() for h in self._hosts)
+        if self._hosts:
+            self._load_web_hosts()
+
+    def _load_web_hosts(self) -> None:
+        """A newsletter is filed under the registrable domain of its sender, and the app may read a host below it on the web: that
+        source's own name says nothing of the newsletter, and a source report without it is of no use."""
+        from sqlalchemy import or_, select
+
+        from src.database.models import Source
+        from src.ingest.email import _NEWSLETTER_SOURCE_TYPE
+
+        for (domain,) in self._rows(select(Source.domain).where(or_(Source.source_type.is_(None), Source.source_type != _NEWSLETTER_SOURCE_TYPE))):
+            parts = str(domain or "").strip().lower().split(".")
+            if any(".".join(parts[i:]) in self._hosts for i in range(1, len(parts) - 1)):
+                self._web.update(_host_forms(".".join(parts)))
+        self._web -= self._hosts.keys()
+        self._labels = max([self._labels, *(h.count(".") + 1 for h in self._web)])
 
     def _load_letters(self) -> None:
         """One range of the index on ``canonical_url`` (``src/ingest/email.py:EMAIL_CANONICAL_LO``): nothing else is read."""
@@ -272,7 +290,10 @@ class SharedFileMask:
         parts = text.lower().split(".")
         for i in range(len(parts) - 1):
             for j in range(min(len(parts), i + self._labels), i + 1, -1):
-                said = self._hosts.get(".".join(parts[i:j]))
+                host = ".".join(parts[i:j])
+                if host in self._web:
+                    return text
+                said = self._hosts.get(host)
                 if said:   # a label before it is the publisher's own (``news.``); what follows is another name's (``.json``)
                     return ".".join([said, *text.split(".")[j:]])
         return text

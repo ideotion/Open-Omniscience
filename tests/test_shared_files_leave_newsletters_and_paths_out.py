@@ -62,6 +62,17 @@ def _none(text: str) -> None:
     assert not [w for w in SECRETS if w.lower() in text.lower()], text
 
 
+def test_a_source_read_on_the_web_below_a_sender_s_domain_stays_named(library):
+    """A newsletter from ``x@site`` is filed under ``site`` while the app reads ``www.site``: the source report must still name that one."""
+    with library() as s:
+        s.add(Source(id=7, name="Zq site", domain=f"www.{HOST}"))
+        s.commit()
+        mask = sfm.SharedFileMask.of(s)
+    assert mask.text(f"www.{HOST}") == f"www.{HOST}" and mask.text(f"https://WWW.{HOST}/feed.xml") == f"https://WWW.{HOST}/feed.xml"
+    for host in (HOST, f"news.{HOST}", f"xwww.{HOST}"):
+        _none(mask.text(f"read {host} and {SENDER}"))
+
+
 def test_a_newsletter_is_left_out_however_it_reaches_a_value(library):
     with library() as s:
         ids = [i for (i,) in s.query(Article.id).filter(Article.canonical_url.like("imap:%"))]
