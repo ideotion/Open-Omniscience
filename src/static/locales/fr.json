@@ -4817,7 +4817,7 @@
   "Privacy: OpenTimestamps publishes only a hash, but submitting it reveals your IP and timing to the calendar operators. For an anonymous source, route traffic through Tor (HTTPS_PROXY) or stay local-only.": "Confidentialité : OpenTimestamps ne publie qu'un hachage, mais le soumettre révèle votre IP et votre horodatage aux opérateurs des calendriers. Pour une source anonyme, acheminez le trafic via Tor (HTTPS_PROXY) ou restez uniquement en local.",
   "Private (local; corpus encrypted at rest)": "Privé (local ; corpus chiffré au repos)",
   "Process up without a break": "Processus actif sans interruption",
-  "Process {pid} of the app is still erasing. Nothing has been opened here. This page changes when the wipe has ended, or when that copy of the app is closed.": "Le processus {pid} de l’application efface encore. Rien n’a été ouvert ici. Cette page changera quand l’effacement sera terminé, ou quand cette copie de l’application sera fermée.",
+  "Process {pid} of the app is still erasing. Nothing has been opened here. This page changes when the wipe has ended, or when that copy of the app is closed.": "Le processus {pid} de l’application efface encore. Rien n’a été ouvert ici. Cette page changera quand l’effacement sera terminé, ou quand l’autre copie de l’application sera fermée.",
   "Processes": "Processus",
   "Processing": "Traitement",
   "Producers (side by side)": "Producteurs (côte à côte)",

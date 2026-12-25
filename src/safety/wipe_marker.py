@@ -145,7 +145,7 @@ def _taken_away(base: Path) -> bool:
         return False
     if _drive_state(base) not in ("unwatched", "ok") or _OWN_MOUNT and not os.path.ismount(base):
         return False
-    return (here := _device(base.parent)) is not None and here == (_DEVICE or here)  # another one: the drive went and left its empty mount point
+    return (here := _device(Path(os.path.realpath(base)).parent)) is not None and here == (_DEVICE or here)  # another one: the drive went and left its empty mount point
 
 
 def _device(folder: Path) -> int | None:
@@ -171,7 +171,9 @@ def phase() -> str:
 def ended_here() -> None:
     """A wipe of this process has ended, and the file was there when it began: it was in the folder this start asks about."""
     global _ENDED_HERE
-    _ENDED_HERE = not on_disk()
+    from src.paths import data_dir_path
+
+    _ENDED_HERE = _taken_away(data_dir_path())
 
 
 @contextlib.contextmanager
@@ -298,7 +300,7 @@ def asked() -> bool:
                 if found := on_disk():
                     from src.paths import data_dir_path
 
-                    _OWN_MOUNT, _DEVICE = os.path.ismount(data_dir_path()), _device(data_dir_path().parent)
+                    _OWN_MOUNT, _DEVICE = os.path.ismount(data_dir_path()), _device(Path(os.path.realpath(data_dir_path())).parent)
                     elsewhere()  # whether it still runs is seen now: it can end before the page asks
                 _ASKED = found
     return _ASKED

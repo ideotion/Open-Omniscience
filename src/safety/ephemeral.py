@@ -127,7 +127,10 @@ def _say_erasing(root: Path, now: bool) -> None:
         with contextlib.suppress(OSError):
             new = root / (MARK + ".new")
             new.unlink(missing_ok=True)
-            new.write_text(json.dumps(said | {"erasing": now}), encoding="utf-8")
+            with new.open("x", encoding="utf-8") as f:
+                f.write(json.dumps(said | {"erasing": now}))
+                f.flush()
+                os.fsync(f.fileno())
             os.replace(new, root / MARK)  # never a half-written mark: a folder without one is never erased
 
 
@@ -149,8 +152,8 @@ def erase(root: Path) -> list[str]:
     short: list[str] = []
     data, logs_dir = root / "data", root / "logs"
     attached = _attached(root)
-    if links := [p for p in (data, logs_dir) if p.is_symlink()]:
-        short.append(f"{' and '.join(map(str, links))} had been replaced by a link: what is behind it was left as it is")
+    if links := [p for p in (data, logs_dir) if p.is_symlink() or p.is_junction()]:
+        short += [f"{p} had been replaced by a link: what is behind it ({os.path.realpath(p)}) was left as it is" for p in links]
     elsewhere = attached | set(links)  # moved by the person to another place: the erase would enter it, since it enters the folder it is given
     if _mark_of(root).get("erasing") is True:
         short.append("an earlier erase of it was cut: files that one had deleted may not have been overwritten in full")

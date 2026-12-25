@@ -184,7 +184,7 @@ def test_a_folder_of_the_session_that_was_moved_elsewhere_is_not_entered(places,
         (root / name).symlink_to(there, target_is_directory=True)
     except OSError:
         pytest.skip("no links here")
-    assert ephemeral.erase(root) == [f"{root / name} had been replaced by a link: what is behind it was left as it is"] and not root.exists()
+    assert ephemeral.erase(root) == [f"{root / name} had been replaced by a link: what is behind it ({os.path.realpath(there)}) was left as it is"] and not root.exists()
     assert (there / "open_omniscience.db").read_bytes() == b"S" * 9000 and (there / "api.log").read_text(encoding="utf-8") == "a line"
 
 

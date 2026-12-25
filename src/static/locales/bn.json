@@ -2858,7 +2858,7 @@
   "If this copy is not encrypted, its data may remain recoverable on the disk after it is deleted.": "এই কপিটি এনক্রিপ্ট করা না থাকলে, মোছার পরেও এর ডেটা ডিস্ক থেকে পুনরুদ্ধারযোগ্য থাকতে পারে।",
   "If this database was erased, no passphrase will open it.": "এই ডেটাবেসটি মুছে ফেলা হয়ে থাকলে, কোনো পাসফ্রেজ এটি খুলবে না।",
   "If you deleted this folder on purpose, remove the OO_DATA_DIR and OO_DATA_VOLUME_ID lines from {env} to start with a new, empty corpus.": "আপনি ইচ্ছাকৃতভাবে এই ফোল্ডার মুছে থাকলে, নতুন, খালি কর্পাস দিয়ে শুরু করতে {env} থেকে OO_DATA_DIR ও OO_DATA_VOLUME_ID লাইন দুটি সরিয়ে দিন।",
-  "If you keep it, the app starts with what remains and does not ask again. What the wipe already erased does not come back.": "আপনি রাখলে অ্যাপ যা বাকি আছে তা নিয়ে চালু হয় এবং আর জিজ্ঞাসা করে না। যা ইতিমধ্যে মোছা হয়েছে তা ফিরে আসে না।",
+  "If you keep it, the app starts with what remains and does not ask again. What the wipe already erased does not come back.": "যা বাকি আছে তা রেখে দিলে অ্যাপ সেটুকু নিয়েই চালু হয় এবং আর জিজ্ঞাসা করে না। যা ইতিমধ্যে মোছা হয়েছে তা ফিরে আসে না।",
   "Implausible capacity": "অবিশ্বাস্য সক্ষমতা",
   "Import": "আমদানি",
   "Import .eml files": ".eml ফাইল আমদানি করুন",
