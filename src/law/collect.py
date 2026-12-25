@@ -161,7 +161,7 @@ def read_list(fetcher, key: str, *, now: datetime | None = None) -> dict:
     def ended_here() -> dict | None:
         """Airplane mode, turned on since the request began: the reader's own act, never the publisher's failure."""
         if kill_switch_active() or kill_switch_engaged_since(epoch):
-            return {"status": "error", "offline": True, "detail": "airplane mode was turned on while the list was asked for"}
+            return {"status": "error", "offline": True, "released": not kill_switch_active(), "detail": "airplane mode was turned on while the list was asked for"}
         return None
 
     epoch = kill_switch_epoch()
@@ -170,7 +170,7 @@ def read_list(fetcher, key: str, *, now: datetime | None = None) -> dict:
     except CrawlDelayDeferred as exc:
         return {"status": "deferred", "detail": record_text(exc)}  # the host asked us to wait: not a failure, nothing recorded
     except TransportChanged as exc:
-        return {"status": "error", "offline": True, "detail": record_text(exc, limit=250)}  # the reader changed the fetch mode meanwhile
+        return {"status": "error", "offline": True, "fetch_mode_changed": True, "detail": record_text(exc, limit=250)}
     except (RobotsDisallowed, RobotsUnavailable) as exc:
         said = record_text(exc, limit=250)
         return ended_here() or failed(said, pause=_robots_pause(said))

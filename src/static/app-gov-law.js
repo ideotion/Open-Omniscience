@@ -1402,7 +1402,8 @@
         const r = d.result || {};
         ooLive(msg, () => r.status === "read"
           ? _govTf("The list was read: {n} laws, {added} of them new to this list.", { n: fmtNum(r.listed || 0, 0), added: fmtNum(r.added || 0, 0) })
-          : r.offline ? t("Airplane mode is on: nothing was fetched.")
+          : r.fetch_mode_changed ? ooFetchModeStopText()
+          : r.offline ? (r.released ? t("Refused: airplane mode was on.") : t("Airplane mode is on: nothing was fetched."))
           : r.status === "deferred" ? t("The site asks for a pause between two requests. Try again in a while.") : t("The list could not be read. The reason is shown above."));
       } catch (e) { ooLive(msg, () => e.message); }
       finally { btn.disabled = false; }

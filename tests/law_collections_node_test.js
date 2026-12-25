@@ -24,7 +24,7 @@ function sandbox({ agree = true, online = true, answer = () => ({}) } = {}) {
   const els = {}, log = { asked: [], requests: [], toasts: [] };
   const $ = (id) => (els[id] = els[id] || { id, value: "", innerHTML: "", hidden: true });
   const helpers = {
-    $, esc, _govTf: tf, window: {}, fmtNum: (n) => String(n), fmtDateTime: (d) => "D(" + String(d).slice(0, 10) + ")",
+    $, esc, _govTf: tf, ooFetchModeStopText: () => "MODE CHANGED", window: {}, fmtNum: (n) => String(n), fmtDateTime: (d) => "D(" + String(d).slice(0, 10) + ")",
     ooCountryCell: (v) => "CC(" + esc(v) + ")", ooLabelHtml: (a, b) => a + ": " + b, extLink: (u, l) => `<a href="${esc(u)}">${esc(l)}</a>`,
     ooLiveHtml: (el, f) => { el.innerHTML = f(); }, ooLive: (el, f) => { el.textContent = f(); }, toast: (m) => log.toasts.push(m),
     confirm: (m) => { log.asked.push(["confirm", m]); return agree; }, ensureOnline: async (m) => { log.asked.push(["popup", m]); return online; },
@@ -81,6 +81,7 @@ const CAVEAT = "never on its live site";
     if (requests) assert.deepStrictEqual(log.requests[0], ["/api/law/collections/de-gii/start", { scope: "all", consent: true }]);
   }
   for (const [result, words] of [[{ status: "read", listed: 9, added: 2 }, "9 laws, 2 of them new"], [{ status: "error", offline: true }, "Airplane mode is on"],
+    [{ status: "error", offline: true, released: true }, "airplane mode was on"], [{ status: "error", offline: true, fetch_mode_changed: true }, "MODE CHANGED"],
     [{ status: "deferred" }, "asks for a pause"], [{ status: "error", detail: "x" }, "could not be read"]]) {
     const { h, log, $ } = sandbox({ answer: () => ({ collections: [BLOCK], result }) });
     await h.lawListRead("de-gii", {});

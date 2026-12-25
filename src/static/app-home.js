@@ -948,7 +948,12 @@
     // trending yet (Home is never blank-and-silent — the Briefing still renders);
     // "More in Insights →" deep-links to the canonical Trends view. Reuses
     // /api/insights/trending-windows + dashChartSvg; no new backend, no new poll.
-    let _homeTrendTerms = [], _homeTrendCaveat = "";   // stash for enlargeHomeTrend(i)
+    let _homeTrendTerms = [], _homeTrendCaveat = "", _homeTrendLaws = 0;   // stash for enlargeHomeTrend(i)
+    // What the compact row and the enlarged chart say under the figures, worded when it is drawn (the stash is as the server sent it).
+    function homeTrendNote() {
+      const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
+      return [_homeTrendCaveat ? t(_homeTrendCaveat) : "", ooLawsLeftOutText(_homeTrendLaws)].filter(Boolean).join(" ");
+    }
     // The UI language the stash was TRANSLATED for (its rows carry that language's
     // translations), so a re-render never paints it under another language's tags.
     let _homeTrendLang = "";
@@ -998,7 +1003,7 @@
         const terms = ((wk && wk.terms) || []).filter(x =>
           !(typeof growthIsRatio === "function" && growthIsRatio(x) === true && !(Number(x.growth) > 1)));
         if (!terms.length) {
-          _homeTrendTerms = []; _homeTrendCaveat = "";
+          _homeTrendTerms = []; _homeTrendCaveat = ""; _homeTrendLaws = 0;
           if (d.partial && d.caveat) {
             // Not computed is not "nothing is trending": say so where the strip would be (the server's own words).
             _homeTrendCaveat = d.caveat;
@@ -1014,7 +1019,7 @@
         if (panel) panel.hidden = false;
         const _hw = wk && wk.series_window;   // the axis the server sliced these against
         _homeTrendTerms = terms;              // stash so enlargeHomeTrend(i) needs no refetch
-        _homeTrendCaveat = [d.caveat ? t(d.caveat) : "", ooLawsLeftOutText(d.law_texts_left_out)].filter(Boolean).join(" ");
+        _homeTrendCaveat = d.caveat || ""; _homeTrendLaws = d.law_texts_left_out || 0;
         _homeTrendLang = lang;
         // Held (row 367). These rows carry the translations of the language they were read for, so under
         // another language the hold keeps what it drew (M8's guard, as _renderOverviewTrends) and the re-read
@@ -1051,7 +1056,7 @@
           // Row 546 (R879): the note, the not-read line and one button; a read that was not issued (the window open)
           // leaves a block already drawn as it is, so a read its button started is never offered twice.
           if (e.skipped && box.querySelector(".oo-not-read")) return;
-          _homeTrendTerms = []; _homeTrendCaveat = "";
+          _homeTrendTerms = []; _homeTrendCaveat = ""; _homeTrendLaws = 0;
           if (panel) panel.hidden = false;
           ooNotReadPaint(box, e.rebuilding, () => loadHomeTrendsNow());
           _renderOverviewTrends(); _syncHomeSubtabs();
@@ -1078,7 +1083,7 @@
       if (!x || !Array.isArray(x.series)) return;   // defensive: nothing to enlarge
       chartEnlarge(x.term, [{label: x.term, labelIsData: true, unit: t("mentions"),
         points: x.series.map(p => ({t: p.date, v: p.count}))}],
-        [_homeTrendCaveat || "", ooUndatedText(x.undated)].filter(Boolean).join(" "), {titleIsData: true});  // R853
+        [homeTrendNote(), ooUndatedText(x.undated)].filter(Boolean).join(" "), {titleIsData: true});  // R853
     }
     // Home severity alert strip (info / watch / urgent) — GET /api/signals/alerts, LOCAL,
     // no network (reads the cached hazard snapshot; a producer NEVER fetches). Compact +
@@ -1843,7 +1848,7 @@
       // English colon (click-through B16, V13); the chips are the value that follows it.
       host.innerHTML = `<div class="ov-trend"><span class="muted">${ooLabelHtml(esc(t("Trending now")), "").trimEnd()}</span>${chips}`
         + `<a class="ov-more" href="#" data-on-click="showTab('insights');return false">${esc(t("More in Insights"))} →</a></div>`
-        + (_homeTrendCaveat ? `<div class="hint muted" style="font-size:11px">${esc(_homeTrendCaveat)}</div>` : "");
+        + (homeTrendNote() ? `<div class="hint muted" style="font-size:11px">${esc(homeTrendNote())}</div>` : "");
     }
 
     // The query that reproduces a card's article selection in the analysis window

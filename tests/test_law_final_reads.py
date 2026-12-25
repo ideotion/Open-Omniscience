@@ -27,6 +27,7 @@ from src.ingest import (
     clear_kill_switch,
 )
 from src.law import collect
+from src.law.adapters import AdapterRefusal
 from src.law.adapters.gii import parse_gii
 from src.law.corpus import sync_law_to_corpus
 from src.law.lists import ListRefusal, parse_gii_toc
@@ -52,17 +53,31 @@ _MANY = b" ".join(b'a%d CDATA "v"' % i for i in range(1000))
 _ITEM = b"<item><title>Gesetz A</title><link>http://www.gesetze-im-internet.de/a/xml.zip</link></item>"
 
 
-def test_attributes_a_header_declares_are_not_put_on_every_element():
-    root = safe_xml_root(b"<!DOCTYPE r [<!ATTLIST a " + _MANY + b">]><r><a/><a own='1'/></r>")
-    assert [dict(e.attrib) for e in root] == [{}, {"own": "1"}]
+def _act(head: bytes, on: bytes, many: bytes) -> bytes:
+    return _zip(b"<!DOCTYPE dokumente" + head + b"><dokumente" + on + b"><norm><metadaten><langue>T</langue></metadaten></norm><norm><metadaten>"
+                b"<enbez>1</enbez></metadaten><textdaten><text><Content>" + b"word " * 100 + many + b"</Content></text></textdaten></norm></dokumente>")
+
+
+@pytest.mark.parametrize(("head", "on", "many"), [
+    (b" [<!ATTLIST a " + _MANY + b">]", b"", b"<a/>" * 50_000),  # 700 MB and minutes when each element got a thousand attributes
+    (b"", b' xmlns:p="' + b"u" * 1_000_000 + b'"', b"".join(b"<p:a%d/>" % i for i in range(300))),  # 600 MB when each name held the address
+], ids=["declared attributes", "a namespace address of a megabyte"])
+def test_a_small_file_made_to_fill_the_memory_is_refused(head, on, many):
+    from src.law.adapters.clml import parse_clml
+
     began = time.monotonic()
-    act = parse_gii(_zip(
-        b"<!DOCTYPE dokumente [<!ATTLIST a " + _MANY + b">]><dokumente><norm><metadaten><langue>T</langue></metadaten></norm><norm><metadaten>"
-        b"<enbez>1</enbez></metadaten><textdaten><text><Content>" + b"word " * 100 + b"<a/>" * 50_000 + b"</Content></text></textdaten></norm></dokumente>"
-    ))
-    assert "word word" in act.text
-    assert parse_gii_toc(b"<!DOCTYPE items [<!ATTLIST a " + _MANY + b">]><items>" + _ITEM + b"<a/>" * 50_000 + b"</items>").laws
-    assert time.monotonic() - began < 20, "50,000 elements took over 700 MB and minutes when each got a thousand attributes"
+    with pytest.raises(ValueError, match="declares attributes|namespace address"):
+        safe_xml_root(b"<!DOCTYPE r" + head + b"><r" + on + b">" + many + b"</r>")
+    for read, data in ((parse_gii, _act(head, on, many)), (parse_gii_toc, b"<!DOCTYPE items" + head + b"><items" + on + b">" + _ITEM + many + b"</items>"),
+                       (parse_clml, b"<!DOCTYPE Legislation" + head + b"><Legislation" + on + b">" + many + b"</Legislation>")):
+        with pytest.raises((AdapterRefusal, ListRefusal), match="declares attributes|namespace address|could not be read as XML"):
+            read(data)
+    assert time.monotonic() - began < 10
+
+
+def test_the_same_files_without_the_trick_are_read():
+    assert "word word" in parse_gii(_act(b"", b' xmlns:p="http://example.org/n"', b"<p:a/>" * 50)).text
+    assert safe_xml_root(b"<r xmlns='http://www.legislation.gov.uk/namespaces/legislation' own='1'/>").attrib == {"own": "1"}
 
 
 def test_a_list_of_more_tags_than_any_list_has_is_refused_unread():
@@ -127,7 +142,9 @@ def test_the_readers_own_switch_is_not_the_publishers_failure_to_give_its_list(d
         raise FetchFailed("connection reset")
 
     site.fetch = fetch
-    assert collect.read_list(site, KEY, now=T0)["offline"] is True
+    got = collect.read_list(site, KEY, now=T0)
+    # The page names the real cause: a changed mode, or airplane mode that is no longer on (the node test reads the words).
+    assert (got["offline"], got.get("fetch_mode_changed", False), got.get("released", False)) == (True, how == "fetch mode", how != "fetch mode")
     block = _block(db)
     assert (block["list_error"], block["paused_until"], block["pause_reason"]) == (None, None, None)
     site.fetch = real
