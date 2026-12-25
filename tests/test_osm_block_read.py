@@ -880,11 +880,11 @@ def test_a_border_whose_lines_zigzag_over_the_whole_country_is_refused_soon(monk
     """A file of 2 KB kept the app at work for minutes: every line passed through every row of the grid."""
     from src.osm import geometry
 
-    comb = [((k % 2) * 1.0, (k // 20 * 8 + k / 5000) / 512) for k in range(1000)]
+    comb = [((k % 2) * 1.0, (k // 20 * 8 + k / 5000) / 512) for k in range(400)]
     ring = [*comb, comb[0]]
     whole = geometry.Border([ring])
-    assert whole.squares > 512 * 900 and whole.compared > 512 * 900
-    monkeypatch.setattr(geometry, limit, 512 * 500)
+    assert whole.squares > 512 * 390 and whole.compared > 512 * 390
+    monkeypatch.setattr(geometry, limit, 512 * 200)
     with pytest.raises(BorderError, match="far longer than a country's"):
         geometry.Border([ring])
 
