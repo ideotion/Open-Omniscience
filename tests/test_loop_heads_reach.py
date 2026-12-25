@@ -71,12 +71,16 @@ _LISTED: dict[str, tuple[frozenset[str], str]] = {
     "src/ingest/feed_reader.py::_take": (frozenset({"script", "dev-tool"}), "row 1341: reached through read_feed from the collection harnesses and the two feed-checking scripts, which run one pass and exit; the loop skips children that ended while they waited (at most two), and an interrupt that skips the rest leaves them to the exit hook, which ends every child"),
     "src/ingest/pdf.py::_run_child": (frozenset({"script"}), "row 1276: reached from scripts/law_pit_real_run.py through track_document (an operator tool that tracks documents and exits); the loops are the finally block's thread joins and pipe closes, run after the reader child was killed if it was still running and waited on for up to 10 s, so an interrupt that skips them leaves at most open pipes and two daemon threads (the job handle closes in an inner finally), which the exiting script releases anyway"),
     "src/osm/pbf.py::_records": (frozenset({"script"}), "scripts/build_admin_boundaries.py, scripts/osm_history_ingest.py (ingest_history) and scripts/osm_ingest.py (ingest_country) read a .pbf through the reader and exit"),
-    "src/osm/places.py::build_search_index": (frozenset({"script"}), "scripts/osm_ingest.py, an operator tool that ingests one country and exits"),
+    "src/osm/ingest.py::ingest_country.flush": (frozenset({"script"}), "scripts/osm_ingest.py, an operator tool that ingests one country and exits"),
+    "src/osm/places.py::_build_search_index": (frozenset({"script"}), "scripts/osm_ingest.py (as above)"),
+    "src/osm/block_read.py::_commit_piece": (frozenset({"script"}), "scripts/osm_ingest.py (as above), through read_country; inside the app the read is a job on a thread of its own"),
+    "src/osm/lane_work.py::lane_work": (frozenset({"script"}), "scripts/osm_ingest.py (as _commit_piece): the loop asks for the lock every half second; an interrupt ends the wait and the script"),
+    "src/osm/block_read.py::_finish": (frozenset({"script"}), "scripts/osm_ingest.py (as _commit_piece)"),
+    "src/osm/block_read.py::clear": (frozenset({"script"}), "scripts/osm_ingest.py (as _commit_piece)"),
     "src/osm/places_summary.py::_run_builds": (frozenset({"script"}), "scripts/osm_ingest.py (ingest_country ends in build_quietly, which runs the places summary build); the loop is at most _MAX_PASSES rebuilds, one per write that landed during a pass, in an operator tool that cuts one country and exits; the page reaches it only through a POST that starts a thread"),
     "src/osm/places_summary.py::build_summary": (frozenset({"script"}), "scripts/osm_ingest.py (ingest_country builds the current-places summary when a cut finishes), an operator tool that cuts one country and exits; the page reaches it only through a POST that starts a thread, and the daily apply through build_quietly"),
     "src/osm/prior_summary.py::build_summary": (frozenset({"script"}), "scripts/osm_history_ingest.py (ingest_history builds the planet-prior summary when the cut finishes), an operator tool that ingests one history file and exits; the page reaches it only through a POST that starts a thread"),
     "src/osm/reader.py::available_memory_bytes": (frozenset({"script"}), "scripts/osm_ingest.py (as above) and scripts/osm_reference_run.py (the reference-VM run, gate item 8), operator tools that run once and exit"),
-    "src/osm/view.py::build_view_index": (frozenset({"script"}), "scripts/osm_ingest.py (as above)"),
 }
 
 #: scope -> (the entry tokens that reach it by NAME only, the colliding name, and what the collision is). The tokens must ALL vanish when that one name is

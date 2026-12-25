@@ -152,6 +152,7 @@ DAY1_EXPECTED_COUNTS = {
     "ways_not_placed": 1, "geometry_kept": 1, "relations_not_placed": 1, "older_than_stored": 1, "other_country": 0,
     # tag rows (S2): 3 + 9 + 3 + 3 + 2 -- written out in tests/test_osm_tag_rows.py
     "tag_rows": 20, "tags_unchanged": 0, "tags_unknown_before": 0, "version_absent": 0,
+    "left_out": 0,  # row 1365: a country read without its buildings (tests/test_osm_read_job.py)
 }
 
 
@@ -393,6 +394,82 @@ def test_a_country_cut_again_by_hand_after_an_update_publishes_a_budget_gap_on_t
 
 
 # --- the gates ---------------------------------------------------------------------------------------------------------------------
+def _half_read(monkeypatch, tmp_path, stop_at: int) -> Path:
+    """A second read of a newer extract that stopped after ``stop_at`` pieces."""
+    from src.osm import block_read as B
+
+    monkeypatch.setattr(B, "PIECE_BYTES", 1)
+    newer = tmp_path / "newer" / "europe-latest.osm.pbf"
+    newer.parent.mkdir()
+    newer.write_bytes(generator().build_in_blocks(replication=(int(T0.timestamp()) + 86400 * 5, SEQ0 + 5)))
+    seen = [0]
+
+    def progress(phase, *a):
+        seen[0] += phase == "read"
+
+    with pytest.raises(B.ReadStopped):
+        B.read_country(newer, "ZZ", readers=1, stopping=lambda: seen[0] >= stop_at, on_progress=progress)
+    return newer
+
+
+def test_what_a_daily_file_takes_out_is_told_to_the_country_that_counted_it_as_stored_here(cut, osm_lane_dir):
+    """Deleted from OpenStreetMap: nobody misses it. Moved out of this country only: the other one misses it, and reading it again helps."""
+    with store.lane_session("osm") as s:
+        s.add(OsmCountry(alpha2="YY", alpha3="YYY", status="complete",
+                         counts_json=json.dumps({"shared": {"ZZZ": {"n": 2, "w": 0, "r": [], "ids": {"n": [5, 6]}}}})))
+    body = ('<delete><node id="5" version="9" timestamp="2025-01-02T00:00:00Z"/></delete>'
+            '<modify><node id="6" version="9" timestamp="2025-01-02T00:00:00Z" lat="80" lon="80"><tag k="shop" v="bakery"/></node></modify>')
+    assert A.update_country("ZZ", Mirror(SEQ0 + 1, {SEQ0 + 1: _osc(body)}), kill_switch=lambda: False).outcome == "applied"
+    with store.lane_session("osm") as s:
+        counts = json.loads(s.query(OsmCountry).filter_by(alpha3="YYY").one().counts_json)
+    assert counts == {"missing": 1, "missing_ids": ["n6"], "shared": {"ZZZ": {"n": 0, "w": 0, "r": [], "ids": {"n": []}}}}
+
+
+def test_a_missing_object_a_daily_file_brings_or_takes_off_the_country_is_missing_no_longer(cut, osm_lane_dir):
+    """The page asked to read the country again for objects it already held. The file brings the first, deletes the second, moves the third
+    out of the border and takes the fourth's tags. The fifth is not in the file, and the sixth is known by number only."""
+    from src.osm.completeness import countries
+
+    with store.lane_session("osm") as s:
+        row = s.query(OsmCountry).one()
+        row.counts_json = json.dumps({**json.loads(row.counts_json), "missing": 6, "missing_ids": ["n901", "n902", "n903", "n904", "n905"]})
+    body = ('<modify><node id="901" version="9" timestamp="2025-01-02T00:00:00Z" lat="0.15" lon="0.15"><tag k="shop" v="bakery"/></node>'
+            '<node id="903" version="9" timestamp="2025-01-02T00:00:00Z" lat="80" lon="80"><tag k="shop" v="bakery"/></node>'
+            '<node id="904" version="9" timestamp="2025-01-02T00:00:00Z" lat="0.15" lon="0.15"><tag k="note" v="was a shop"/></node></modify>'
+            '<delete><node id="902" version="9" timestamp="2025-01-02T00:00:00Z"/></delete>')
+    assert A.update_country("ZZ", Mirror(SEQ0 + 1, {SEQ0 + 1: _osc(body)}), kill_switch=lambda: False).outcome == "applied"
+    counts = json.loads(_country().counts_json)
+    assert (counts["missing"], counts["missing_ids"]) == (2, ["n905"])
+    said = countries()[0]
+    assert said["missing"] == 2 and "missing_ids" not in said["counts"], "the page is sent the number, not the list"
+
+
+def test_an_update_waits_for_a_second_read_that_stopped_half_way_and_changes_nothing(cut, osm_lane_dir, monkeypatch):
+    from src.osm import block_read as B
+    from src.osm.update_job import OUTCOME_SENTENCES
+
+    _half_read(monkeypatch, osm_lane_dir, 3)
+    before = _snapshot()
+    m = Mirror(101, {101: DAY1})
+    r = A.update_country("ZZ", m, workdir=osm_lane_dir / "w", kill_switch=lambda: False)
+    assert m.calls == [] and r.outcome == "read-unfinished" and r.outcome in OUTCOME_SENTENCES
+    assert _snapshot() == before and _country().diff_sequence is None
+    assert B.unfinished(_country())["at"] > 0, "the update dropped the place the read had reached"
+
+
+def test_a_rebaseline_whose_indexes_do_not_fit_on_the_disk_is_still_published(cut, osm_lane_dir, monkeypatch):
+    from src.osm import block_read as B
+
+    newer = osm_lane_dir / "newer" / "europe-latest.osm.pbf"
+    newer.parent.mkdir()
+    newer.write_bytes(generator().build_in_blocks(replication=(int(T0.timestamp()) + 86400 * 5, SEQ0 + 5)))
+    monkeypatch.setattr(B, "watch_disk", lambda stopping, free: (lambda: True, lambda: B.DiskFull(B.DISK_FULL)))
+    out = A.rebaseline("ZZ", newer, reason="test")
+    assert out["to_sequence"] == SEQ0 + 5 and _country().extract_sequence == SEQ0 + 5
+    with store.lane_session("osm") as s:
+        assert [(g.reason, g.from_token, g.to_token) for g in open_gaps(s, A.feed_name("ZZZ"))] == [("retention", str(SEQ0), str(SEQ0 + 5))]
+
+
 def test_airplane_mode_stops_the_update_before_one_request_and_says_so_by_name(cut, osm_lane_dir):
     m = Mirror(101, {101: DAY1})
     rep = A.update_country("ZZ", m, workdir=osm_lane_dir / "w", kill_switch=lambda: True)

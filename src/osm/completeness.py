@@ -44,6 +44,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+import sqlalchemy as sa
+
 from src.monitoring.secret_scrub import log_failure, record_text
 from src.osm.tags import column_name
 
@@ -221,7 +223,13 @@ def count_admin1(alpha3: str, *, path: Path | None = None) -> dict:
     """
     from sqlalchemy import select
 
-    from src.osm.lane_models import OsmAdmin1Split, OsmCountry, country_basis, country_reference, osm_objects_table
+    from src.osm.lane_models import (
+        OsmAdmin1Split,
+        OsmCountry,
+        country_basis,
+        country_reference,
+        osm_objects_table,
+    )
     from src.versioned import store
 
     doc = load_outlines(path)
@@ -392,15 +400,40 @@ def admin1_state(alpha3: str, *, path: Path | None = None) -> dict:
             "outside": outside, "no_point": no_point}
 
 
+def counts_said(counts_json: str | None) -> dict | None:
+    """The country's counts without the lists of object ids kept beside them: the page and the reports need the numbers only."""
+    if not counts_json:
+        return None
+    counts = json.loads(counts_json)
+    counts.pop("missing_ids", None)
+    for held in (counts.get("shared") or {}).values():
+        held.pop("ids", None)
+    return counts
+
+
 def countries() -> list[dict]:
     """Every country the lane holds, with its recorded measurements. ``[]`` when the lane is absent."""
-    from src.osm.lane_models import OsmCountry, country_data_date
+    from src.osm.block_read import STATE_KEY, left_out, missing, percent_read, tracked, unfinished
+    from src.osm.lane_models import (
+        OsmCountry,
+        OsmSearchIndex,
+        OsmViewIndex,
+        country_basis,
+        country_data_date,
+    )
     from src.versioned import store
 
     if not store.lane_exists("osm"):
         return []
     out = []
     with store.lane_session("osm") as s:
+        there = sa.inspect(s.connection())
+        if not there.has_table(OsmCountry.__tablename__):
+            return []  # row 1365: a first read has just made the file and is still laying its tables
+        built: list[dict[str, str | None]] = [
+            {r.alpha3: r.basis_ingest for r in s.execute(sa.select(m.alpha3, m.basis_ingest))} if there.has_table(m.__tablename__) else {}
+            for m in (OsmSearchIndex, OsmViewIndex)
+        ]
         for r in s.query(OsmCountry).order_by(OsmCountry.alpha3):
             out.append(
                 {
@@ -416,8 +449,18 @@ def countries() -> list[dict]:
                     "started_at": r.started_at.isoformat() if r.started_at else None,
                     "finished_at": r.finished_at.isoformat() if r.finished_at else None,
                     "ingest_seconds": r.ingest_seconds,
-                    "counts": json.loads(r.counts_json) if r.counts_json else None,
-                    "blob": json.loads(r.blob_json) if r.blob_json else None,
+                    "counts": counts_said(r.counts_json),
+                    "blob": {k: v for k, v in json.loads(r.blob_json).items() if k != STATE_KEY} if r.blob_json else None,
+                    # Row 1365: a read that did not finish (how much of the file it has been through), the kinds left out, and the
+                    # objects that went when the country holding them was removed.
+                    "unfinished": unfinished(r) is not None,
+                    "percent_read": percent_read(unfinished(r)),
+                    "unfinished_bytes": (unfinished(r) or {}).get("file", {}).get("bytes"),
+                    "removable": r.status != "complete" and not tracked(s, r.alpha3),
+                    "left_out": list(left_out(r)),
+                    "missing": missing(r),
+                    # The search or the map is not built from the objects as they stand: a stop, or a full disk, while they were built.
+                    "indexes_missing": r.status == "complete" and any(b.get(r.alpha3, "-") != country_basis(r) for b in built),
                     "border": json.loads(r.border_json) if r.border_json else None,
                     "error": r.error,
                     "extract_sequence": r.extract_sequence,

@@ -32,7 +32,7 @@ import logging
 import os
 import threading
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
@@ -193,6 +193,8 @@ class OsmDownloadManager:
         mirror_probe=None,
         fetch_segment=None,
         segment_min_bytes: int | None = None,
+        on_done: Callable[[str], object] | None = None,
+        on_delete: Callable[[str], object] | None = None,
     ):
         from src.paths import data_dir
 
@@ -200,6 +202,9 @@ class OsmDownloadManager:
         self.base_dir.mkdir(parents=True, exist_ok=True)
         self.state_path = self.base_dir / "downloads.json"
         self._http_get = http_get
+        #: Told the region's key when a download finishes (row 1365: the countries a person asked to read after it).
+        self._on_done = on_done
+        self._on_delete = on_delete
         self._http_head = http_head
         # Row 821: the clock and the timer of the automatic retry, injected so a test drives the backoff without waiting it out.
         self._clock = time.time
@@ -362,6 +367,11 @@ class OsmDownloadManager:
             with tw.run(tw.for_launch(mode)) if mode else contextlib.nullcontext():
                 self._download(entry, stop)
             self._pump()  # a finished/paused/errored slot frees the queue
+            if entry.status == "done" and self._on_done is not None:
+                try:
+                    self._on_done(entry.key)
+                except Exception as exc:  # noqa: BLE001 - the file is here whatever follows it
+                    log_failure(_LOG, f"what follows the OSM download {entry.key} did not start", exc, level=logging.WARNING)
 
         t = threading.Thread(target=_run, name=f"oo-osm-{entry.key}", daemon=True)
         with self._lock:
@@ -1040,6 +1050,8 @@ class OsmDownloadManager:
         with contextlib.suppress(OSError):
             Path(entry.dest).unlink(missing_ok=True)
         self._save()
+        if self._on_delete is not None:
+            self._on_delete(key)
         return True
 
 
@@ -1084,10 +1096,23 @@ _manager: OsmDownloadManager | None = None
 _MANAGER_LOCK = threading.Lock()
 
 
+def _read_what_waited(key: str) -> None:
+    from src.osm.read_job import note_download_done
+
+    note_download_done(key)
+
+
+def _forget_what_waited(key: str) -> None:
+    from src.osm.picker import extract_for
+    from src.osm.read_job import drop_wishes
+
+    drop_wishes(lambda cc: extract_for(cc)[0] == key)
+
+
 def get_manager() -> OsmDownloadManager:
     global _manager
     # Row 783: the OSM update worker reads the downloads too, so two first callers can meet; one manager, never an orphaned second.
     with _MANAGER_LOCK:
         if _manager is None:
-            _manager = OsmDownloadManager()
+            _manager = OsmDownloadManager(on_done=_read_what_waited, on_delete=_forget_what_waited)
         return _manager

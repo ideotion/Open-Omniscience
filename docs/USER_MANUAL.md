@@ -1835,18 +1835,19 @@ Official **figures** are not here at all — they are data, so they live under
   transport and is refused under airplane mode.
 - **OpenStreetMap:** pick a map region (with a dated `~GB` estimate) and download
   it as a resumable, pausable task-manager job (gated by the one network-consent popup).
-  **Downloading an extract does not add it to the app's map data.** The app cannot read a
-  country for the first time yet; this is planned for a later version. Until a first country is
-  read, the download can only give a rough preview on the world map. Today the first read is a
-  manual developer step, not a supported feature: with the app stopped, from the app's folder
-  and with its Python environment active,
-  `python scripts/osm_ingest.py --extract PATH --country FR`
-  (downloads are in the `osm_regions` folder of the app's data folder; an encrypted library also
-  needs the passphrase in `OO_DB_PASSPHRASE`). On a first read the script does not check the
-  passphrase: with a mistyped one it writes map data the app cannot open. In that case, delete
-  `osm.db` in the app's data folder and run the command again; your library is untouched. If you
-  chose another folder for your data, set `OO_DATA_DIR` to it for this command too. Once a
-  country has been read, its places, roads and buildings can be shown on the map.
+  - **Read a country into the map:** choose countries under **Countries for the map data**, then press **Read into the
+    map** beside one whose region is already downloaded, or **Download and read** (the download asks for the network
+    consent; the reading itself sends nothing). Nothing is read until you press a button.
+  - Before you start, the row says about how long the reading takes and how much disk it needs. A large country out of a
+    whole continent's file can take hours. You can keep using the app; an import pauses it.
+  - **Stop** keeps what was read, and **Continue reading** goes on from there, also after a restart. **Remove what was
+    read** frees the disk of a first read you do not want to finish.
+  - Untick **Buildings** for smaller map data without building outlines or the addresses kept on buildings.
+  - An object that crosses a border is stored once, with the country read first; the other country's row says how many.
+  - Reading a country again from a newer download changes only what differs, and its map stays usable meanwhile.
+    If that second reading is stopped part way, finish it before the country's next daily update.
+  - Reading does not start, or stops, when the disk has too little free space. If the search and the map were not
+    finished, **Prepare the search and the map** finishes them without reading the file again.
 - **Newsletters:** import newsletters as articles — **anonymised at ingest** (the
   recipient is never stored, recipient echoes are redacted, known tracker parameters are
   stripped (per-recipient tokens can remain in a link) and server-side tracker wrappers are flagged; **nothing is ever fetched**, so importing

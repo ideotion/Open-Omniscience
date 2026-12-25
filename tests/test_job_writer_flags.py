@@ -27,6 +27,7 @@ NOT_CORPUS_WRITERS: dict[str, str] = {
     "card-audit": "reads the corpus to audit briefing cards",
     "keyword-triage": "opens a session and adds nothing (triage_job.py)",
     "model-bench": "benchmarks a model; no corpus write",
+    "read_job:KIND": "row 1365: reads a downloaded OpenStreetMap extract into the maps lane's own file (osm.db); no corpus write",
     "p0-validation": "restores into a scratch copy; never commits the live corpus",
     "release-run-0-4": "starts collection, the wiki lane and the qualification drain through those jobs' own paths; commits nothing itself",
     "source-tags": "opens a session and adds nothing (source_tags_job.py)",

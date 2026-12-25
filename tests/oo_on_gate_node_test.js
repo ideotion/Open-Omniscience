@@ -42,7 +42,7 @@ const ran = [];
 const GESTURE = [
   "_uxPauseResume", "cancelP0Validation", "cancelPull", "disableUnmanagedLanguages", "dumpFtsCancel",
   "excludeKeyword", "familyResetGroup", "familySplit", "jobCancel", "kxHide", "kxRemoveTag", "lawSetWatched",
-  "maintAction", "mbRun", "osmPickRemove", "pauseDump", "pauseOsm", "qualifyBulkCancel", "releaseRunCancel", "removeAnnotation",
+  "maintAction", "mbRun", "osmPickRemove", "osmReadStop", "pauseDump", "pauseOsm", "qualifyBulkCancel", "releaseRunCancel", "removeAnnotation",
   "removeAuthor", "removeDraftItem", "removeUserCalendar", "revertAllCollapse", "runAiCheck", "schedulerStop",
   "secureErase", "sgRemoveMember", "stopVllm", "toggleAiCoordinator", "unattendedStop",
 ];

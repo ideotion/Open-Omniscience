@@ -19,7 +19,9 @@ from __future__ import annotations
 import json
 import logging
 import re
+import threading
 from dataclasses import asdict, dataclass
+from typing import Any
 
 from src.safety.file_lock import atomic_replace
 
@@ -35,6 +37,8 @@ _MODEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$")
 _LANG_CODE_RE = re.compile(r"^[a-z]{2,3}$")
 #: A lowercase ISO 3166-1 alpha-2 code, as the OSM lane's country list stores it.
 _CC_RE = re.compile(r"^[a-z]{2}$")
+#: The settings that are lists of lowercase alpha-2 country codes for the OpenStreetMap lane.
+_OSM_LISTS = ("osm_countries", "osm_no_buildings", "osm_read_after_download")
 # Ollama keep_alive grammar: a Go duration ("30m", "1h", "300ms", "10s"), a plain
 # number of seconds, "0" (unload immediately) or "-1" (keep loaded indefinitely).
 _KEEP_ALIVE_RE = re.compile(r"^(-1|\d+(\.\d+)?(ms|s|m|h)?)$")
@@ -82,6 +86,10 @@ class AppSettings:
     # THE OSM LANE'S COUNTRIES (Q807 = a, S05-04 S3): lowercase ISO 3166-1 alpha-2, in the
     # order chosen. Empty = the lane is off; nothing is downloaded or read for it.
     osm_countries: list = None  # type: ignore[assignment]
+    # ROW 1365 (same codes): the countries read WITHOUT their buildings, and the ones to read as soon as the
+    # download the operator asked for with them ("Download and read") is finished. Both empty by default.
+    osm_no_buildings: list = None  # type: ignore[assignment]
+    osm_read_after_download: list = None  # type: ignore[assignment]
     # Per-producer tunables: {producer_name: {tunable_key: value}}. Only keys the
     # catalog declares survive, always clamped to the declared safe range -- see
     # src/briefing/catalog.py, which owns the ranges and the reasons for them.
@@ -214,6 +222,10 @@ class AppSettings:
             self.perception_languages_off = []
         if self.osm_countries is None:
             self.osm_countries = []
+        if self.osm_no_buildings is None:
+            self.osm_no_buildings = []
+        if self.osm_read_after_download is None:
+            self.osm_read_after_download = []
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -307,12 +319,11 @@ def load_settings(*, strict: bool = False) -> AppSettings:
         if isinstance(raw_pe_off, list)
         else []
     )
-    raw_osm = raw.get("osm_countries")
-    osm_countries = (
-        list(dict.fromkeys(str(x) for x in raw_osm if _CC_RE.match(str(x))))
-        if isinstance(raw_osm, list)
-        else []
-    )
+    osm_lists: dict[str, Any] = {
+        key: list(dict.fromkeys(str(x) for x in got if _CC_RE.match(str(x)))) if isinstance(got, list) else []
+        for key in _OSM_LISTS
+        for got in [raw.get(key)]
+    }
     raw_card_settings = raw.get("card_settings")
     card_settings = raw_card_settings if isinstance(raw_card_settings, dict) else {}
     llm_model = raw.get("llm_model")
@@ -406,7 +417,7 @@ def load_settings(*, strict: bool = False) -> AppSettings:
         recipes_disabled=recipes_disabled,
         cards_disabled=cards_disabled,
         perception_languages_off=perception_languages_off,
-        osm_countries=osm_countries,
+        **osm_lists,
         card_settings=card_settings,
         llm_model=str(llm_model) if llm_model else None,
         llm_keep_alive=keep_alive,
@@ -422,8 +433,30 @@ def load_settings(*, strict: bool = False) -> AppSettings:
     )
 
 
+#: One save at a time: each reads the whole record, changes its part and writes it back, and a download's thread saves too (row 1365).
+_SAVING = threading.RLock()
+
+
+def osm_countries_in(setting: str) -> list[str]:
+    """The countries in one of the map data's lists, by the list's name."""
+    return list(asdict(load_settings())[setting] or [])
+
+
+def set_osm_country(setting: str, cc: str, on: bool) -> None:
+    """Put one country into, or take it out of, one of the map data's lists, whatever another save does at the same moment."""
+    with _SAVING:
+        now = osm_countries_in(setting)
+        if (cc in now) != on:
+            save_settings({setting: [c for c in now if c != cc] + ([cc] if on else [])})
+
+
 def save_settings(updates: dict, *, replace_damaged: bool = False) -> AppSettings:
     """Apply a partial update and persist atomically. Validates before writing."""
+    with _SAVING:
+        return _save_settings(updates, replace_damaged=replace_damaged)
+
+
+def _save_settings(updates: dict, *, replace_damaged: bool) -> AppSettings:
     reset: list[str] = []
     try:
         current = load_settings(strict=True)  # an unreadable store refuses; it does not save the defaults over it
@@ -482,13 +515,13 @@ def save_settings(updates: dict, *, replace_damaged: bool = False) -> AppSetting
                 "perception_languages_off must be a list of language codes"
             )
         current.perception_languages_off = sorted(set(codes))
-    if "osm_countries" in updates and updates["osm_countries"] is not None:
-        codes = updates["osm_countries"]
-        if not isinstance(codes, list) or not all(
-            isinstance(x, str) and _CC_RE.match(x) for x in codes
-        ):
-            raise AppSettingsError("osm_countries must be a list of alpha-2 country codes")
-        current.osm_countries = list(dict.fromkeys(codes))
+    for key in _OSM_LISTS:
+        codes = updates.get(key)
+        if codes is None:
+            continue
+        if not isinstance(codes, list) or not all(isinstance(x, str) and _CC_RE.match(x) for x in codes):
+            raise AppSettingsError(f"{key} must be a list of alpha-2 country codes")
+        setattr(current, key, list(dict.fromkeys(codes)))
     if "card_settings" in updates and updates["card_settings"] is not None:
         raw = updates["card_settings"]
         if not isinstance(raw, dict):

@@ -42,6 +42,7 @@ from bisect import bisect_left
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 from src.monitoring.secret_scrub import log_failure, record_text
 from src.osm import tags as T
@@ -50,6 +51,7 @@ from src.osm.geometry import (
     BorderError,
     encode_coords,
     encode_rings,
+    mostly_open,
     representative_point,
     stitch,
 )
@@ -62,6 +64,9 @@ _LOG = logging.getLogger("osm.ingest")
 #: Rows per INSERT batch and per commit. A commit per batch keeps the WAL bounded on a
 #: country of tens of millions of rows.
 BATCH = 5_000
+
+#: Every column a tag can land in, in the table's own order (``tags.tag_columns`` names the ones an object fills).
+TAG_COLUMNS: tuple[str, ...] = (*T.FAMILIES.values(), *(T.column_name(k) for k in T.SCALAR_KEYS), "other_tags")
 
 #: ISO 3166-1 reserves ZZ for private use; the fixture's country. Its alpha-3 twin ``ZZZ`` is
 #: the law fixture's. Mapped here, by name, because ``catalog.countries`` rightly refuses it.
@@ -92,7 +97,7 @@ class IngestReport:
     alpha3: str
     reader: str
     status: str = "ingesting"
-    counts: dict[str, int] = field(default_factory=dict)
+    counts: dict[str, Any] = field(default_factory=dict)
     blob: dict[str, int] = field(default_factory=dict)
     border: dict = field(default_factory=dict)
     seconds: float | None = None
@@ -159,7 +164,7 @@ def build_border(extract: Extract, alpha2: str) -> tuple[Relation, Border, dict]
             missing += 1
             continue
         rings.append(pts)
-    if not rings:
+    if not rings or mostly_open(ways.values(), rings):
         raise BorderError(
             f"the {alpha2} border relation {rel.id} in {extract.path.name} could not be closed "
             f"into a ring ({len(way_ids)} member ways, {len(ways)} found, {dropped} left open)"
@@ -195,7 +200,6 @@ def build_row(
     The ONE place a row's columns are assembled: the cut (``ingest_country``) and the daily update (``src/osm/apply.py``) both come here,
     because two copies of this assembly are how a tag lands in the blob on one path and in a column on the other.
     """
-    scalars, families, blob = T.split_tags(tags)
     row = {
         "osm_type": osm_type,
         "osm_id": osm_id,
@@ -211,12 +215,9 @@ def build_row(
         "geom": geom,
         "node_count": node_count,
         "members": members,
-        "other_tags": T.dumps(blob),
+        **dict.fromkeys(TAG_COLUMNS),
     }
-    for col in T.FAMILIES.values():
-        row[col] = T.dumps(families.get(col, {}))
-    for k in T.SCALAR_KEYS:
-        row[T.column_name(k)] = scalars.get(k)
+    row.update(T.tag_columns(tags))
     return row
 
 
@@ -242,6 +243,7 @@ def ingest_country(
     """
     from sqlalchemy import delete, insert
 
+    from src.osm.block_read import Work, check_what_others_count
     from src.osm.lane_models import OsmCountry, osm_objects_table
     from src.paths import data_dir
     from src.versioned import store
@@ -254,8 +256,7 @@ def ingest_country(
     started = datetime.now(UTC)
     hdr = extract.header()
 
-    store.create_lane("osm")
-    with store.lane_session("osm") as s:
+    def begin(s) -> None:
         row = s.query(OsmCountry).filter_by(alpha3=alpha3).one_or_none() or OsmCountry(alpha2=alpha2, alpha3=alpha3)
         row.alpha2 = alpha2
         row.status = "ingesting"
@@ -272,7 +273,16 @@ def ingest_country(
         row.ingest_seconds = None
         row.machine_json = json.dumps(machine_kind(), sort_keys=True)
         row.error = None
+        row.blob_json = None  # the place an in-app read reached (row 1365) goes with the objects it stood for
         s.add(row)
+
+    store.create_lane("osm")
+    with store.lane_session("osm") as s:
+        # Row 1365: a country already read stays read until the new file is known to hold it. A bad file used to leave it "failed", all
+        # its objects still there.
+        stands = s.query(OsmCountry.status).filter_by(alpha3=alpha3).scalar() == "complete"
+        if not stands:
+            begin(s)
 
     border_blob: bytes | None = None
     locations = None  # made inside the try: a bad OO_OSM_LOCATION_INDEX or an unwritable work directory must end the row "failed", named
@@ -287,15 +297,29 @@ def ingest_country(
         kept_nodes = _IdSet()
         kept_ways = _IdSet()
         with store.lane_session("osm") as s:
+            begin(s)
+            Work(data_dir() / "osm_work", alpha3).remove()  # of an in-app read that did not finish: its place has just been given up
             _clear_derived(s, alpha3)
             s.execute(delete(osm_objects_table).where(osm_objects_table.c.country_alpha3 == alpha3))
+        stands = False
         batch: list[dict] = []
+        shared: dict[str, dict] = {}
 
         def flush() -> None:
-            if batch:
-                with store.lane_session("osm") as s:
-                    s.execute(insert(osm_objects_table), batch)
-                batch.clear()
+            # Two countries can keep the same object: a border relation, a road that runs through both. The table holds it once, for
+            # the country read first; the other counts it under "shared" (a plain insert ended the whole cut there, 2026-12-24).
+            if not batch:
+                return
+            from src.osm.block_read import count_shared, runner
+
+            with store.lane_session("osm") as s:
+                done = s.execute(insert(osm_objects_table).prefix_with("OR IGNORE"), batch)
+                if done.rowcount != len(batch):  # type: ignore[attr-defined]
+                    for osm_type in "nwr":
+                        kinds = {r["osm_id"]: r["kind"] for r in batch if r["osm_type"] == osm_type}
+                        if kinds:
+                            count_shared(runner(s), osm_type, kinds, alpha3, counts, shared)
+            batch.clear()
 
         lat: float | None
         lon: float | None
@@ -359,7 +383,7 @@ def ingest_country(
             flush()
         flush()
         kept = sum(counts[k] for k in T.KINDS)
-        report.counts = counts
+        report.counts = {**counts, "shared": shared} if shared else counts
         report.id_sets = {"nodes": len(kept_nodes), "ways": len(kept_ways),
                           "out_of_order": kept_nodes.out_of_order + kept_ways.out_of_order}
         report.location_index = locations.describe()
@@ -377,20 +401,24 @@ def ingest_country(
         if locations is not None:
             locations.close()
         report.seconds = round(time.monotonic() - t0, 3)
-        with store.lane_session("osm") as s:
-            row = s.query(OsmCountry).filter_by(alpha3=alpha3).one()
-            row.status = report.status
-            row.finished_at = datetime.now(UTC)
-            row.ingest_seconds = report.seconds
-            row.counts_json = json.dumps(report.counts, sort_keys=True)
-            row.blob_json = json.dumps(report.blob, sort_keys=True)
-            row.border_json = json.dumps(report.border, sort_keys=True)
-            row.relation_id = report.border.get("relation_id")
-            # Kept only for a cut that finished: a daily update places an object by it, and a failed cut is refused by every reader.
-            row.border_rings = border_blob if report.status == "complete" else None
-            row.error = report.error
-            if report.name:
-                row.name = report.name
+        if not stands:  # else the cut never began: the error goes on to the caller, and the country stands as it did
+            with store.lane_session("osm") as s:
+                row = s.query(OsmCountry).filter_by(alpha3=alpha3).one()
+                row.status = report.status
+                row.finished_at = datetime.now(UTC)
+                row.ingest_seconds = report.seconds
+                row.counts_json = json.dumps(report.counts, sort_keys=True)
+                row.blob_json = json.dumps(report.blob, sort_keys=True)
+                row.border_json = json.dumps(report.border, sort_keys=True)
+                row.relation_id = report.border.get("relation_id")
+                # Kept only for a cut that finished: a daily update places an object by it, and a failed cut is refused by every reader.
+                row.border_rings = border_blob if report.status == "complete" else None
+                row.error = report.error
+                if report.name:
+                    row.name = report.name
+                if report.status == "complete":
+                    s.flush()
+                    check_what_others_count(s, alpha3)
     if report.status == "complete":
         # The "Places" facet and the geocoder read an index, never the rows on a keystroke
         # (src/osm/places.py). Built from what was just written; a failure is logged and the

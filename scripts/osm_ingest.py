@@ -10,12 +10,14 @@ file already on disk, and prints the recorded row as JSON -- the numbers the gat
 It makes NO network request. Download the continent extract first (Settings, the offline-map
 downloads, under the online consent); its file sits in the data directory's ``osm_regions``.
 
-    OO_DATA_DIR=... python scripts/osm_ingest.py --extract PATH --country FR [--reader pyosmium|python]
+    python scripts/osm_ingest.py --extract PATH --country FR [--reader pyosmium|python]
+
+It uses the data folder the app uses (the one recorded in ``oo.env`` when the app was set up; ``OO_DATA_DIR`` wins) and prints it.
 
 An encrypted install needs ``OO_DB_PASSPHRASE`` set for the run, because ``osm.db`` is encrypted
-with the corpus passphrase (Q825); without it the script refuses before opening anything. (It does
-not prompt: the app's one passphrase path is the environment or the unlock screen.) Run it with the app STOPPED: the lane is a
-single-writer database.
+with the corpus passphrase (Q825); without it, or with one that does not open the library, the script refuses before writing
+anything (row 1382). (It does not prompt: the app's one passphrase path is the environment or the unlock screen.) Run it with
+the app STOPPED: the lane is a single-writer database. The app reads an extract itself, in Settings (row 1365).
 """
 
 from __future__ import annotations
@@ -35,17 +37,23 @@ def _main() -> int:
     ap.add_argument("--reader", choices=("pyosmium", "python"), default=None)
     args = ap.parse_args()
 
-    from src.database.connect import get_passphrase, is_encrypted_file, plaintext_mode
     from src.monitoring.secret_scrub import exception_text
+    from src.osm.hand_run import HandRunRefused, open_the_library_first, use_the_apps_folder
+
+    try:
+        print(f"data folder: {use_the_apps_folder()}", file=sys.stderr)  # stderr: stdout is the recorded row alone
+        note = open_the_library_first()
+    except HandRunRefused as exc:
+        print(f"refused: {exception_text(exc, typed=False)}")
+        return 2
+    if note:
+        print(f"note: {note}", file=sys.stderr)
+
+    # After the folder is settled: a module that reads it as it loads must read this one.
     from src.osm.ingest import ingest_country
     from src.osm.reader import GeoExtraMissing
-    from src.paths import data_dir
     from src.versioned.store import lane_file_bytes
 
-    corpus = data_dir() / "open_omniscience.db"
-    if not get_passphrase() and not plaintext_mode() and is_encrypted_file(corpus) is not False:
-        print("refused: the corpus is encrypted (or not created yet); set OO_DB_PASSPHRASE for this run")
-        return 2
     try:
         report = ingest_country(args.extract, args.country, reader=args.reader)
     except GeoExtraMissing as exc:

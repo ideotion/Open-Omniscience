@@ -96,8 +96,8 @@ def test_the_swapped_sites_use_the_helper():
     core = (_STATIC / "app-core.js").read_text(encoding="utf-8")
     assert "function ooLtrIsolate(" in core and '"\\u2068" + v + "\\u2069"' in core
     for name, n in (("app-agenda.js", 6), ("app-analysis.js", 5), ("app-core.js", 3), ("app-corpus.js", 2),
-                    ("app-map.js", 5), ("app-ai-tools.js", 1), ("app-settings.js", 3), ("ooversions.js", 1),
-                    ("app-diagnostics.js", 3), ("app-library.js", 1), ("app-markets.js", 3), ("app-backup.js", 2)):  # markets +2: the ripple r and q; corpus +1: the weather-signal window
+                    ("app-map.js", 7), ("app-ai-tools.js", 1), ("app-settings.js", 3), ("ooversions.js", 1),
+                    ("app-diagnostics.js", 3), ("app-library.js", 1), ("app-markets.js", 3), ("app-backup.js", 2)):  # markets +2: the ripple r and q; corpus +1: the weather-signal window; map +2: how far an OpenStreetMap extract was read (row 1365)
         text = (_STATIC / name).read_text(encoding="utf-8")
         got = text.count("ooLtrIsolate(") - text.count("function ooLtrIsolate(")   # app-core.js and ooversions.js each define it
         assert got == n, (name, got, n)
@@ -115,7 +115,7 @@ def test_the_helper_behaves_under_both_directions():
 #: (17 percent, 5 range). A file's count of ``ooLtrPct(`` CALLS is a sentence a translation frame composed; a
 #: ``ooLtrIsolate(`` carrying a percent or a range is a token. Removing one wrap reddens by file name.
 _PERCENT_ISOLATES = {  # token percent sites: "...%" inside ooLtrIsolate(...)
-    "app-analysis.js": 2, "app-core.js": 1, "app-diagnostics.js": 3, "app-library.js": 1, "app-map.js": 4,
+    "app-analysis.js": 2, "app-core.js": 1, "app-diagnostics.js": 3, "app-library.js": 1, "app-map.js": 6,
     "app-settings.js": 2, "app-markets.js": 1,
 }   # counted per WRAP, not per site: diagnostics line 501 carries two, so the 17 ruled sites are 2+1+2+1+5+3+2+1
 _PERCENT_FRAMES = {"app-map.js": 2, "app-settings.js": 1, "app-sources.js": 2}   # ooLtrPct( calls

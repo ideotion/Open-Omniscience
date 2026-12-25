@@ -42,6 +42,7 @@ from typing import Any, Protocol
 from src.osm import pbf
 from src.osm.pbf import Header, Member, Node, Relation, Way
 
+
 class GeoExtraMissing(RuntimeError):
     """``pyosmium`` was asked for (``reader="pyosmium"`` or ``OO_OSM_READER``) and is not installed."""
 

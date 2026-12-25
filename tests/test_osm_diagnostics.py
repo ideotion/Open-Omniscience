@@ -353,6 +353,10 @@ def test_a_finished_cut_reads_back_its_measured_size_reader_seconds_and_objects_
     assert m["extract_bytes"] == cut.stat().st_size and m["reader"] == "python"
     assert isinstance(m["ingest_seconds"], float) and m["ingest_seconds"] >= 0 and m["finished_at"]
     assert m["objects_by_class"] == FIXTURE_CLASSES and m["objects_kept"] == 10
+    with store.lane_session("osm") as s:
+        s.query(OsmCountry).one().reader = "blocks"  # what a read in the app writes (block_read.READER_NAME)
+    (row,) = D.diagnostics_member(20_000)["cuts"]
+    assert row["measured"]["reader"] == "blocks" and "unmeasured" not in row
 
 
 def test_a_cut_that_did_not_finish_reads_not_measured_never_zero(cut):

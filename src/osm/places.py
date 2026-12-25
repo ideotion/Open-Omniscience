@@ -36,6 +36,7 @@ import logging
 import re
 import time
 import unicodedata
+from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
 
@@ -46,7 +47,6 @@ _LOG = logging.getLogger("osm.places")
 #: The kinds named in the "Places" facet (roads and buildings are the map's, not places).
 NAME_KINDS: tuple[str, ...] = ("poi", "place", "admin")
 TYPE_WORDS = {"n": "node", "w": "way", "r": "relation"}
-BATCH = 5000
 #: Rows of ``osm_objects`` read at once while the name and address indexes are built: about 20 MB a page, so the build's
 #: memory is this and not the country's size.
 READ_PAGE = 50_000
@@ -111,11 +111,23 @@ def _address(hn, street, place, postcode, city) -> str | None:
     return " ".join(p for p in ((hn or "").strip(), road, (postcode or "").strip(), (city or "").strip()) if p)
 
 
-def build_search_index(alpha3: str) -> dict:
-    """(Re)build one complete country's rows in both indexes. Reads ``osm.db``; opens nothing else."""
+def build_search_index(alpha3: str, *, stopping: Callable[[], bool] | None = None) -> dict:
+    """(Re)build one complete country's rows in both indexes. Reads ``osm.db``; opens nothing else.
+
+    A page of objects is one transaction (row 1365): a country of tens of millions built in one held ``osm.db`` for its whole
+    length, and an import could not merge its map data meanwhile. The country's index row goes first and comes back last, so an
+    index half built, or left by a stop (``stopping``, :class:`~src.osm.lane_work.LaneStopped`), reads as not built."""
+    from src.osm.lane_work import lane_work
+
+    with lane_work(stopping):
+        return _build_search_index(alpha3, stopping or (lambda: False))
+
+
+def _build_search_index(alpha3: str, stopping: Callable[[], bool]) -> dict:
     from sqlalchemy import literal_column, select, text
 
     from src.osm.lane_models import OsmCountry, OsmSearchIndex, country_basis, osm_objects_table
+    from src.osm.lane_work import LaneStopped
     from src.versioned import store
 
     t0 = time.monotonic()
@@ -135,45 +147,43 @@ def build_search_index(alpha3: str) -> dict:
             raise ValueError("not-ingested")
         basis = country_basis(country)
         _ensure(s)
+        s.query(OsmSearchIndex).filter_by(alpha3=alpha3).delete()
         s.execute(text("DELETE FROM osm_names WHERE alpha3 = :a"), {"a": alpha3})
         s.execute(text("DELETE FROM osm_addresses WHERE alpha3 = :a"), {"a": alpha3})
+
+    # A page at a time, by id: the country's objects are tens of millions on a large country, and reading them all
+    # with ``.all()`` held every row at once (measured 2026-10-15: 0.8 GB of a 2.2 GB peak at 2.9 M objects, growing
+    # with the count, on a VM that has 3.5 GB).
+    last = -1
+    while True:
+        if stopping():
+            raise LaneStopped
         nb: list[dict] = []
         ab: list[dict] = []
-
-        def flush() -> None:
-            if nb:
-                s.execute(text("INSERT INTO osm_names (names, alpha3, object_id) VALUES (:t, :a, :i)"), nb)
-                nb.clear()
-            if ab:
-                s.execute(text("INSERT INTO osm_addresses (address, alpha3, object_id) VALUES (:t, :a, :i)"), ab)
-                ab.clear()
-
-        # A page at a time, by id: the country's objects are tens of millions on a large country, and reading them all
-        # with ``.all()`` held every row at once (measured 2026-10-15: 0.8 GB of a 2.2 GB peak at 2.9 M objects, growing
-        # with the count, on a VM that has 3.5 GB).
-        last = -1
-        while True:
+        with store.lane_session("osm") as s:
             page = s.execute(query.where(t.c.id > last).order_by(t.c.id).limit(READ_PAGE)).all()
-            if not page:
-                break
-            last = page[-1][0]
             for oid, otype, kind, lat, lon, name, names_json, hn, street, place, pc, city in page:
                 if kind in NAME_KINDS and not (kind == "admin" and otype != "r"):
                     label = _names_text(name, names_json)
                     if label:
                         nb.append({"t": label, "a": alpha3, "i": oid})
-                        names += 1
                 addr = _address(hn, street, place, pc, city)
                 if addr:
                     if lat is None or lon is None:
                         no_point += 1
                     else:
                         ab.append({"t": addr, "a": alpha3, "i": oid})
-                        addresses += 1
-                if len(nb) + len(ab) >= BATCH:
-                    flush()
-        flush()
-        row = s.query(OsmSearchIndex).filter_by(alpha3=alpha3).one_or_none() or OsmSearchIndex(alpha3=alpha3)
+            if nb:
+                s.execute(text("INSERT INTO osm_names (names, alpha3, object_id) VALUES (:t, :a, :i)"), nb)
+            if ab:
+                s.execute(text("INSERT INTO osm_addresses (address, alpha3, object_id) VALUES (:t, :a, :i)"), ab)
+        if not page:
+            break
+        last = page[-1][0]
+        names += len(nb)
+        addresses += len(ab)
+    with store.lane_session("osm") as s:
+        row = OsmSearchIndex(alpha3=alpha3)
         row.basis_ingest, row.names, row.addresses, row.addresses_no_point = basis, names, addresses, no_point
         row.built_at = datetime.now(UTC)
         row.seconds = round(time.monotonic() - t0, 3)
@@ -207,7 +217,7 @@ def index_state() -> list[dict]:
     return out
 
 
-def refresh_indexes() -> dict:
+def refresh_indexes(*, stopping: Callable[[], bool] | None = None) -> dict:
     """Build the index of every complete country whose index does not match its ingest.
 
     The map's R*Tree (``src/osm/view.py``) is refreshed on the same call, so the one job that
@@ -218,8 +228,8 @@ def refresh_indexes() -> dict:
     built = {}
     for c in index_state():
         if not c["indexed"]:
-            built[c["alpha3"]] = build_search_index(c["alpha3"])
-    refresh_view_indexes()
+            built[c["alpha3"]] = build_search_index(c["alpha3"], stopping=stopping)
+    refresh_view_indexes(stopping=stopping)
     return built
 
 
@@ -279,7 +289,7 @@ def search_names(q: str, limit: int = 8) -> dict:
         # search: BM25 favours the SHORTEST document, and a town carrying its name in five languages is a long one, so on a
         # real extract (Liechtenstein, 2013) a post office called "Vaduz" outranked the capital, which came 16th of 16.
         ids = [r[0] for r in s.execute(
-            text("SELECT osm_names.object_id FROM osm_names JOIN osm_objects o ON o.id = osm_names.object_id "  # nosec B608 # sc is placeholders built by _scope_sql; values are bound
+            text("SELECT osm_names.object_id FROM osm_names JOIN osm_objects o ON o.id = osm_names.object_id AND o.country_alpha3 = osm_names.alpha3 "  # nosec B608 # sc is placeholders built by _scope_sql; values are bound
                  f"WHERE osm_names MATCH :m AND osm_names.{sc} ORDER BY o.notable DESC, osm_names.rank LIMIT :n"),
             {"m": m, "n": int(limit), **sp},
         )]

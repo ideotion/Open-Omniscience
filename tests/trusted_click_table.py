@@ -52,6 +52,7 @@ _GROUPS: dict[str, tuple[str, ...]] = {
         "kxHide",                     # the same exclusion list as excludeKeyword
         "kxRemoveTag",                # the tag is added again from the same box
         "lawSetWatched",              # the watch toggle; resuming re-adds by URL and asks to go online
+        "osmReadStop",                # a country's reading stops where it is; Continue reading goes on from there
         "osmPickRemove",              # one region leaves the picker's selection; picking it again is one click
         "removeUserCalendar",         # the route says it: reversible, re-import the .ics
         "revertAllCollapse",          # it IS the undo of the integrity collapses

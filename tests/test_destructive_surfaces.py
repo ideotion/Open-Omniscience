@@ -166,6 +166,7 @@ _EXEMPT_GROUPS: dict[str, tuple[str, ...]] = {
         "llm.vllm_stop", "quarantine.quarantine_action", "scheduler.scheduler_stop_route",
         "source_management.qualify_sources_bulk_cancel", "system.unattended_stop", "wiki.dumps_index_cancel",
         "wiki.dumps_pause",
+        "osm_lane.stop_read_route",  # row 1365: what was read is kept and the read goes on from there
     ),
     _ADDITIVE: (
         "backup_v2.legacy_restore", "backup_v2.volume_backup_restore",
@@ -206,6 +207,7 @@ _EXEMPT_GROUPS: dict[str, tuple[str, ...]] = {
     ),
     _DERIVED: (
         "backup_v2.import_queue_clear", "database.vacuum", "llm.bulk_queue_clear_finished", "insights.insights_prune_keywords", "wiki.dumps_index_clear",
+        "osm_lane.clear_read_route",  # row 1365: a first read that did not finish; a country already read is refused, the extract stays
     ),
     _FILES: ("geo.osm_download_delete", "llm.llm_remove", "wiki.dumps_delete"),
     _OWN_LISTS: (

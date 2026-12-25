@@ -1303,20 +1303,29 @@ def _osm_check_inside(conn: Any, alpha3: str) -> None:
     those OpenStreetMap ids here, and that country's own cut would then fail on them. A country
     with no stored border (cut before borders were kept) cannot be checked and is not copied.
     """
+    from src.osm.block_read import STATE_KEY, sound
     from src.osm.geometry import Border, decode_rings
 
     rings = conn.execute("SELECT border_rings FROM inc.osm_countries WHERE alpha3 = ?", (alpha3,)).fetchone()[0]
     if rings is None:
         raise _OsmRefused("not_copied_no_border")
     try:
-        border = Border(decode_rings(bytes(rings)))
+        borders = [Border(decode_rings(bytes(rings)))]
+        blob, counts = conn.execute("SELECT blob_json, counts_json FROM inc.osm_countries WHERE alpha3 = ?", (alpha3,)).fetchone()
+        said = json.loads(blob) if blob else {}
+        if not sound(json.loads(counts) if counts else {}, said):
+            raise _OsmRefused("refused_unreadable")
+        half = said.get(STATE_KEY)
+        if half:
+            # Row 1365: a second read stopped part way (or was running). The rows it wrote stand by the newer file's border.
+            borders.append(Border(decode_rings(bytes.fromhex(half["border"]["rings_hex"]))))
     except Exception:  # noqa: BLE001 - a border that does not build is a refusal
         raise _OsmRefused("refused_unreadable") from None
     cur = conn.execute(
         "SELECT lat, lon FROM inc.osm_objects WHERE country_alpha3 = ? AND osm_type IN ('n', 'w')", (alpha3,)
     )
     for lat, lon in cur:
-        if not border.contains(float(lat), float(lon)):
+        if not any(b.contains(float(lat), float(lon)) for b in borders):
             raise _OsmRefused("refused_outside_border")
 
 
@@ -1424,6 +1433,7 @@ def _osm_copy_country(conn: Any, alpha3: str, with_history: bool, tables: dict[s
         overrides={"started_at": "MIN(i.started_at, :horizon)", "finished_at": "MIN(i.finished_at, :horizon)", "alpha3": ":a"},
         where="i.alpha3 = :a", source_alias="i", params=params,
     )
+    _osm_cut_the_place(conn, alpha3)
     add("osm_objects", "inserted", _insert_select(
         conn, "osm_objects", source_from="inc.osm_objects o", overrides={"country_alpha3": ":a"}, where="o.country_alpha3 = :a",
         source_alias="o", params=params,
@@ -1595,6 +1605,46 @@ def _merge_osm(conn: Any, out: dict[str, Any]) -> None:
             slot = tables.setdefault(table, {})
             for k, v in sub.items():
                 slot[k] = slot.get(k, 0) + v
+    try:
+        _osm_name_what_did_not_come(conn, out["osm_copied"])
+    except (sqlite3.Error, ValueError, TypeError, KeyError, AttributeError) as exc:
+        _osm_rollback(conn)
+        _LOG.warning("what the copied countries share with others could not be checked (%s)", type(exc).__name__)
+        out["owed"] = True
+
+
+def _osm_cut_the_place(conn: Any, alpha3: str) -> None:
+    """Row 1365: a second read stopped part way comes as the mark that the country is half done, with the border its new rows stand by. The
+    place it reached stays behind: it names rows by the ids they had in the other store, and the work files are not in a backup."""
+    from src.osm.block_read import STATE_KEY
+
+    (text,) = conn.execute("SELECT blob_json FROM main.osm_countries WHERE alpha3 = ?", (alpha3,)).fetchone()
+    blob = json.loads(text) if text else {}
+    state = blob.get(STATE_KEY)
+    if isinstance(state, dict):
+        blob[STATE_KEY] = {k: state[k] for k in ("v", "renewal", "border", "leave_out", "at", "half") if k in state} | {"file": {}}
+        conn.execute("UPDATE main.osm_countries SET blob_json = ? WHERE alpha3 = ?", (json.dumps(blob, sort_keys=True), alpha3))
+
+
+def _osm_name_what_did_not_come(conn: Any, copied: list[str]) -> None:
+    """Row 1365: a copied country's row says which objects it shares are stored with which other country. Where that one is not here, whole,
+    those objects did not come, and the row says they are missing, so that the page offers to read the country again. A country copied by an
+    earlier import that ended before this step is settled now: nothing here removes a country without telling the others, so one that names
+    a country with no row at all is such a one."""
+    from src.osm.block_read import all_lost
+
+    rows = conn.execute("SELECT alpha3, status, counts_json FROM main.osm_countries").fetchall()
+    whole, known = {a for a, status, _c in rows if status == "complete"}, {a for a, _s, _c in rows}
+    for alpha3, status, text in rows:
+        if status != "complete":
+            continue
+        here = whole if alpha3 in copied else known
+        counts = json.loads(text) if text else {}
+        gone = [h for h in counts.get("shared") or {} if h not in here]
+        if gone:
+            for holder in gone:
+                all_lost(counts, "missing", holder)
+            conn.execute("UPDATE main.osm_countries SET counts_json = ? WHERE alpha3 = ?", (json.dumps(counts, sort_keys=True), alpha3))
 
 
 def _after_osm(out: dict[str, Any]) -> None:

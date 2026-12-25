@@ -89,6 +89,17 @@ NOT_RECORDS: dict[str, dict[str, int]] = {
     "src/api/conflict.py": {"the caught exception 'exc' is used outside a scrubbing call": 4},
     # row 1149: ``zlib.error`` is the exception CLASS in the tuple of what reading a ZIP member can raise, never a log call
     "src/conflict/files.py": {"zlib.error is kept as a name, a log call the scan cannot read": 1},
+    # row 1365: the same two exception CLASSES in the .osm.pbf reader (what unpacking a damaged blob can raise), never log calls
+    "src/osm/pbf.py": {"zlib.error is kept as a name, a log call the scan cannot read": 1,
+                       "struct.error is kept as a name, a log call the scan cannot read": 1},
+    # row 1365: the reader process imports nothing of the app's but its own four modules, so it cannot scrub: it answers its parent with the
+    # class, and with the words only of the reader's own refusals and a ValueError; the parent raises them as its own class and keeps them
+    # through ``record_text`` (``block_read.read_country``)
+    "src/osm/block_child.py": {"the caught exception 'exc' is used outside a scrubbing call": 1},
+    # row 1365: ``_ask_stoppable`` hands an exception from its thread to the waiting caller, which raises it unchanged (as src/api/llm.py's)
+    "src/osm/block_read.py": {"the caught exception 'exc' is used outside a scrubbing call": 1},
+    # row 1365: ``ReadNotStarted.kind``, one of the module's own fixed words for why a read did not start; never the exception's text
+    "src/osm/read_job.py": {"the caught exception 'exc' is used outside a scrubbing call": 2},
     # R689 (1): ``_await_unless_stopped`` hands a queued generation's exception from its thread to the waiting caller, which
     # raises it unchanged, exactly as a direct call would; it reads no text, stores nothing and logs nothing
     "src/api/llm.py": {"the caught exception 'exc' is used outside a scrubbing call": 1},

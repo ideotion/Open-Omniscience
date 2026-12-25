@@ -179,11 +179,11 @@ class UpdateConsent(BaseModel):
 def update_country_route(code: str, req: UpdateConsent) -> dict:
     """Queue the daily change files for one cut country. The ONE route here that reaches the network (on a thread of its own).
 
-    Refused at once, by name: no consent (400), the kill switch (409). A country that cannot be updated as it stands (no finished cut, no
+    Refused at once, by name: no consent (400), the kill switch or a read of the same country (409). A country that cannot be updated as it stands (no finished cut, no
     replication position) is queued all the same and ENDS with that reason, which the task manager shows: the checks that need the lane run
     in the job, once, so this route never opens the lane on the request thread.
     """
-    from src.osm.update_job import ConsentRefused, KillSwitchRefused, request_update
+    from src.osm.update_job import ConsentRefused, UpdateRefused, request_update
 
     try:
         return request_update(code, consent=req.consent)
@@ -191,8 +191,79 @@ def update_country_route(code: str, req: UpdateConsent) -> dict:
         raise HTTPException(status_code=400, detail=http_detail(exc)) from None
     except ConsentRefused as exc:
         raise HTTPException(status_code=400, detail=http_detail(exc)) from None
-    except KillSwitchRefused as exc:
+    except UpdateRefused as exc:  # the kill switch, or a read of the same country
         raise HTTPException(status_code=409, detail=http_detail(exc)) from None
+
+
+class ReadOptions(BaseModel):
+    """``buildings``: the tick beside the country (None leaves the choice as it is). ``after_download``: note the wish, and read when the
+    download the page has just started ends. ``indexes_only``: the country is read, and only its search and map were not finished."""
+
+    buildings: bool | None = None
+    after_download: bool = False
+    indexes_only: bool = False
+
+
+class BuildingsChoice(BaseModel):
+    buildings: bool
+
+
+def _read_answer(act, *args, **kwargs) -> dict:
+    from src.osm.read_job import ReadNotStarted
+
+    try:
+        return act(*args, **kwargs)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=http_detail(exc)) from None
+    except ReadNotStarted as exc:
+        raise HTTPException(status_code=409, detail=http_detail(exc)) from None
+
+
+@router.post("/countries/{code}/read")
+def read_country_route(code: str, req: ReadOptions) -> dict:
+    """Row 1365: read a country from the extract already on this computer into the map data, as a job. Local work, no request: a download is
+    ``/api/geo/downloads``, behind the online consent, and ``after_download`` only notes that the read follows it."""
+    from src.osm.read_job import request_after_download, request_indexes, request_read
+
+    if req.indexes_only:
+        return _read_answer(request_indexes, code)
+    return _read_answer(request_after_download if req.after_download else request_read, code, buildings=req.buildings)
+
+
+@router.post("/countries/{code}/read/stop")
+def stop_read_route(code: str) -> dict:
+    """Stop a read, or forget one that waits for its download. What was read is kept; reading the country again goes on from there."""
+    from src.osm.read_job import stop
+
+    return {"stopped": _read_answer(stop, code)}
+
+
+@router.post("/countries/{code}/read/clear")
+def clear_read_route(code: str) -> dict:
+    """Remove a first read that did not finish, with the disk it takes. A country already read is refused (409)."""
+    from src.osm.read_job import request_clear
+
+    return _read_answer(request_clear, code)
+
+
+@router.put("/countries/{code}/buildings")
+def buildings_route(code: str, req: BuildingsChoice) -> dict:
+    """The buildings tick of one country: one local setting, used by its next read."""
+    from src.osm.ingest import country_codes
+    from src.osm.read_job import set_buildings
+
+    alpha2, _a3 = _read_answer(country_codes, code)
+    set_buildings(alpha2.lower(), req.buildings)
+    return {"alpha2": alpha2, "buildings": req.buildings}
+
+
+@router.get("/reads")
+def read_jobs() -> dict:
+    """The reads this run has queued, is running or has ended (read-only, nothing persisted), and the countries a daily update runs on."""
+    from src.osm.read_job import jobs
+    from src.osm.update_job import jobs as updates
+
+    return {"jobs": jobs(), "updating": [j["alpha3"] for j in updates() if j["state"] == "running"]}
 
 
 @router.get("/change-files")
