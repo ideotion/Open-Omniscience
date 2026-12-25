@@ -49,6 +49,7 @@ import src.api.diagnostics.keywords as kw_mod
 from src.analytics import keyword_log_export as kle
 from src.api.diagnostics._base import _MAX_KEYWORDS_PER_LANG
 from src.api.diagnostics.keywords import _DIGEST_SAMPLE
+from src.briefing.typed_text import NAME_LEFT_OUT
 from tests.test_keyword_export_bounded import _build, _drain_body, _session, _zip
 
 _ROOT = Path(__file__).resolve().parents[1]
@@ -201,7 +202,7 @@ def test_the_digest_carries_every_summary_the_keyword_log_held_unchanged(name, c
     for key in ("stopword_candidates", "ring_candidates"):
         assert any(v["candidates"] for v in log[key]["by_language"].values()), key
     assert [o["normalized_term"] for o in log["overrides"]] == ["term5", "term6", "term7"]
-    assert log["supergroups"] == [{"name": "A theme of the user", "members": ["term5", "term9"]}]
+    assert log["supergroups"] == [{"name": NAME_LEFT_OUT, "members": [], "members_left_out": 2}]   # their own theme: row 1234
     # The two regimes really are two: where a language exceeds the window the export names it as capped (and
     # so does the digest, being equal), where none does the list is empty.
     assert bool(log["corpus"]["capped_languages"]) is (name == "beyond-the-window")

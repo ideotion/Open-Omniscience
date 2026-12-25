@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-24,api,Row 1508: three folder requests answer the app's own page,shipped,PR #2807,src/api/backup_v2.py; src/api/files.py; tests/test_get_cross_site_refusal.py,"The folder picker, the import checklist and the backup panel answer the app's own page and programs on this computer"

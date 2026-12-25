@@ -159,7 +159,7 @@ def failure_reason(exc: BaseException, origin: str = "fetch") -> str:
         if isinstance(e, RedirectRefused):
             return "redirected"
     names = set().union(*({c.__name__ for c in type(e).__mro__} for e in chain))
-    if names & {"TransportStopped", "TransportUnavailable"}:
+    if names & {"TransportStopped", "TransportChanged", "TransportUnavailable"}:
         return "protected_mode"
     if names & {"ConnectionError", "Timeout", "RequestException", "OSError"}:
         # The SSRF guard's refusals (a name answering with a private address) land here too: a network problem, never a

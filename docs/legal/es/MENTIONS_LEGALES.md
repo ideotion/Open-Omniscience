@@ -12,8 +12,8 @@
 > validado por un profesional del derecho** — se trata de una decisión asumida, y no
 > de una etapa simplemente aplazada.
 
-**Versión:** 1.0
-**Fecha de entrada en vigor:** 2026-07-16
+**Versión:** 1.1
+**Fecha de entrada en vigor:** 2026-12-24
 
 ---
 
@@ -93,8 +93,12 @@ Conforme al diseño **«local-first»** del Software:
 
 - ni **cuenta**, ni **registro**, ni **servidor central**;
 - **sin telemetría** ni **rastreo**; ningún dato de uso se transmite al Editor;
-- las únicas conexiones de red son las que **el propio Usuario desencadena** (recogida
-  de fuentes), a través del componente de obtención «ética» del Software.
+- no se establece ninguna conexión antes de que **el Usuario acepte conectarse** (o,
+  para instalar un modelo de IA local, lo acepte en la ventana prevista para ello); el
+  Software contacta entonces con las fuentes que el Usuario ha activado y con los
+  servicios públicos de información descritos en la sección 2 de la
+  [Política de privacidad](POLITIQUE_DE_CONFIDENTIALITE.md), que también indica qué les
+  envían algunas funciones.
 
 ## 7. Contacto
 

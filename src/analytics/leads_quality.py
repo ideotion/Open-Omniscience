@@ -34,7 +34,9 @@ LEADS_QUALITY_CAVEAT = (
 def _row(c) -> dict:
     """One card's row. ``c`` is a Card, or a cached card dict wrapped so the same leads.py helpers read it."""
     from src.briefing.leads import _distinct_outlets, is_major
+    from src.briefing.typed_text import without_typed_text
 
+    c = without_typed_text(c)  # row 1234: this report is made to be sent; a watch's name and query are the person's words
     return {
         "type": c.type,
         "key": c.key,

@@ -81,7 +81,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File $env:TEMP\oo-install.ps1
 ./install.sh --check        # health report: Python, data dir, database, LLM, launcher
 #   (same as: open-omniscience doctor)
 ./install.sh --uninstall    # remove the virtualenv + launcher; your data is kept
-                            #   (it asks separately, defaulting to NO, before deleting data)
+                            #   (it asks separately, defaulting to NO, before deleting data,
+                            #   and only offers it for a folder the app does not share with you)
 ```
 
 ---
@@ -127,7 +128,9 @@ open-omniscience                   # serve at http://127.0.0.1:8000
 ```
 
 متغيرات بيئة مفيدة: `OO_DATA_DIR` (مكان قاعدة بيانات SQLite + البيانات)، `OO_HOST`/`OO_PORT`،
-`OO_FETCH_MIN_INTERVAL` (مهلة اللباقة لكل مضيف، بالثواني).
+`OO_FETCH_MIN_INTERVAL` (مهلة اللباقة لكل مضيف، بالثواني)، `OO_AUDIT_DIR` (مجلد سجلات التطبيق، وهو افتراضيًا
+`audit/` في مجلد التطبيق؛ ويمحو المحو الطارئ ملفات سجلات التطبيق هناك، وفي `audit/` الخاص بمجلد التطبيق نفسه أيضًا؛
+وفي نسخة git: كل ملف في المستوى الأعلى من مجلد `audit/` هذا).
 
 ### على Tails
 
@@ -249,8 +252,8 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1
 | `-NoPython` | عدم تثبيت Git/Python تلقائيًا أبدًا؛ والفشل مع تعليمات بدلًا من ذلك |
 | `-NoLauncher` | تخطّي اختصارات سطح المكتب / قائمة ابدأ |
 | `-Check` | تقرير الحالة (مثل `open-omniscience doctor`) |
-| `-Uninstall` | إزالة `.venv` + المُشغِّلات؛ وتُحفظ البيانات ما لم يُؤكَّد حذفها بشكل منفصل |
-| `-Yes` | افتراض «نعم» عند الأسئلة (دون تدخّل) |
+| `-Uninstall` | إزالة `.venv` + المُشغِّلات؛ وتُحفظ البيانات ما لم تؤكد حذفها مرتين على لوحة المفاتيح |
+| `-Yes` | افتراض «نعم» عند الأسئلة (دون تدخّل)؛ ولا يسري ذلك أبدًا على حذف البيانات |
 
 لا يُثبت التكامل المستمر (CI) على Windows إلا `analysis`. وإذا فشل تثبيت المجموعة
 الافتراضية الأوسع، **يرجع السكربت إلى `analysis` ويقول ذلك** بدلًا من الفشل
@@ -332,7 +335,7 @@ cd $HOME\Open-Omniscience
   `%LOCALAPPDATA%\Open-Omniscience\python-x64`، دون حاجة إلى رفع الصلاحيات، ولا تغيير في PATH
   ولا إدخال في السجل. وهي تقع **خارج** النسخة المستنسخة عمدًا: فهي مورد
   للجهاز، لذا تبقى بعد حذف مجلد التطبيق (وإلا لتعطّلت `.venv` المبنية عليها)
-  وتعيد نسخةٌ مستنسخة ثانية عبر `-Path` استخدامها. ويزيلها `-Uninstall`. وعند عدم تطابق
+  وتعيد نسخةٌ مستنسخة ثانية عبر `-Path` استخدامها. ويتركها `-Uninstall` ويذكرها بالاسم. وعند عدم تطابق
   البصمة، أو مع إصدار لا يشهد له nuget ببصمة، **يرفض**.
 
   إذا فشلت كل الدرجات، تحصل على توقّف مع حلّ يتطلب تنزيلًا واحدًا، لا على بناء
@@ -471,8 +474,13 @@ curl -X PUT -H "$H" http://127.0.0.1:8000/api/custody/settings \
 curl -X POST -H "$H" http://127.0.0.1:8000/api/custody/log -H 'Content-Type: application/json' \
   -d '{"item_id":"article:1","item_hash":"<sha256>","action":"ingest"}'
 curl -X POST -H "$H" 'http://127.0.0.1:8000/api/custody/export' > custody-bundle.json  # offline-verifiable
-python scripts/verify_custody.py custody-bundle.json                   # exit 0 = verified
+python scripts/verify_custody.py custody-bundle.json                   # exit 0 = verified (3 = older, weaker format)
 ```
+إذا تغيّر مفتاح التوقيع ولم يستطع المفتاح السابق أن يزكّيه (مفاتيح أُعيد إنشاؤها بعد
+استعادة أو فقدان مجلد المفاتيح، أو مفتاح ما بعد كمّي أُعيد إنشاؤه، أو توقيع ما بعد كمّي أُوقف قبل
+0.5.1)، يرفض الفحص إلى أن تضيف `--accept-unendorsed-rotation`. عندئذ يخرج بالرمز 4 ويقول إن
+التغيير غير مُصادَق عليه: فقبوله لا يثبت شيئًا عمّن أجرى ذلك التغيير، لذا لا تستخدمه إلا إذا كنت
+تعرف من مصدر آخر سبب تغيّر المفتاح وأيّ مفتاح يليه.
 النموذج الكامل ونموذج التهديد وتحذيرات الخصوصية: [USER_MANUAL.md](USER_MANUAL.md).
 
 ---

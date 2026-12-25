@@ -11,8 +11,8 @@
 > reviewed, adapted or validated by a legal professional** — this is a deliberate
 > choice, not a step that has merely been postponed.
 
-**Version:** 1.0
-**Effective date:** 2026-07-16
+**Version:** 1.1
+**Effective date:** 2026-12-24
 **Contact:** open-omniscience@ideotion.com
 
 ---

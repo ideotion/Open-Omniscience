@@ -49,6 +49,7 @@ const HARNESS = `
   let _anArtFacetSel = {}, _anFormCountsLast = {}, _anPanelsLast = {}, _anKwData = null, _anKwHost = null;
   let _anArtFacetData = { sources: [], languages: [] };
   const _anTrend = {}, _anRelated = {}, _anCompetitive = {}, _anMM = {};
+  const _anPaintExportShow = () => {};
   const tag = (u) => (/query=(\\w+)/.exec(u) || [])[1] || "?";
   function _anApplyLens(p) { return p; }
   function tgtLangParam() { return ""; }

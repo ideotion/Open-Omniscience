@@ -70,7 +70,7 @@ def test_the_reader_puts_every_part_in_a_landmark(tmp_path, monkeypatch):
     header, rest = page.split("<main>", 1)
     main, after = rest.split("</main>", 1)
     assert "<header>" in header and "class=\"crumb\"" in header.split("<header>", 1)[1], "the crumb is the banner"
-    assert "<h1>" in main and 'class="rtabs"' in main and 'id="rp-read"' in main and 'id="rp-links"' in main
+    assert "<h1 data-i18n-dyn>" in main and 'class="rtabs"' in main and 'id="rp-read"' in main and 'id="rp-links"' in main
     assert after.lstrip().startswith("<footer>"), "the footer is outside main, so it is the page's contentinfo"
 
 

@@ -36,6 +36,7 @@ from src.api import diagnostics_slots as _slots
 from src.api.country_wire import CountryWireResponse as JSONResponse
 from src.api.country_wire import to_wire
 from src.api.cross_site import refuse_cross_site_get
+from src.briefing.typed_text import FILES_STILL_NAME
 from src.database.country_form import order_key
 from src.database.derived_views import KeywordMentionRead
 from src.database.maintenance import (
@@ -505,11 +506,13 @@ def debug_bundle(
             "groups": [
                 {"enabled": None if r[0] is None else bool(r[0]), "status": r[1], "has_feed": bool(r[2]),
                  "last_attempt": r[3] or "never attempted",
-                 "feed_checked": r[4] is not None, "last_http_status": (int(r[4]) or None) if r[4] is not None else None,
+                 "feed_checked": r[4] is not None, "last_http_status": int(r[4]) if r[4] is not None and int(r[4]) > 0 else None,
+                 "answered_not_read": r[4] is not None and int(r[4]) < 0,
                  "sources": int(r[5])}
                 for r in rows
             ],
-            "method": "sources with no stored article (quarantined ones count as stored), grouped; at most 200 groups",
+            "method": "sources with no stored article (quarantined ones count as stored), grouped; at most 200 groups; "
+                      "answered_not_read = the feed answered and the app could not read it or stopped at its own limit",
             # R1046 (row 1090): this count reads the main part of the library only; with several parts a source whose
             # articles all sit in another part is counted here, so the section says which parts it read.
             "covers": "main part only (the library is stored in several parts)" if _library_split() else "whole library",
@@ -3128,6 +3131,7 @@ def _all_diagnostics_manifest(
             "Deliberate exclusions are listed in 'excluded' with reasons. "
             "Generated only on click; nothing is transmitted by the app."
         ),
+        "still_names": FILES_STILL_NAME,
     }
 
 

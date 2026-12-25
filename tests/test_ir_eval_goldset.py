@@ -90,6 +90,25 @@ def _add(s, h, title, content):
     return a.id
 
 
+def test_load_gold_set_reads_a_regular_file_of_a_bounded_size(tmp_path, monkeypatch):
+    from src.analytics import ir_eval
+
+    good = tmp_path / "gold.json"
+    good.write_text(json.dumps({"queries": [{"id": "a", "query": "ü", "relevances": {"1": 2}}]}, ensure_ascii=False), encoding="utf-8")
+    monkeypatch.setattr(ir_eval, "MAX_GOLD_SET_BYTES", good.stat().st_size)
+    assert ir_eval.load_gold_set(good)[0].query == "ü", "a file of exactly the largest size is read"
+    monkeypatch.setattr(ir_eval, "MAX_GOLD_SET_BYTES", good.stat().st_size - 1)
+    with pytest.raises(ir_eval.GoldSetError, match="larger than"):
+        ir_eval.load_gold_set(good)
+    with pytest.raises(ir_eval.GoldSetError, match="not a regular file"):
+        ir_eval.load_gold_set(tmp_path)
+    with pytest.raises(ir_eval.GoldSetError, match="could not be read"):
+        ir_eval.load_gold_set(tmp_path / ("x" * 300))
+    good.write_bytes(b"\xff{}")
+    with pytest.raises(ir_eval.GoldSetError, match="not UTF-8 text"):
+        ir_eval.load_gold_set(good)
+
+
 def test_bm25f_weight_ab_measures_a_ranking_change():
     Session = _corpus()
     with Session() as s:

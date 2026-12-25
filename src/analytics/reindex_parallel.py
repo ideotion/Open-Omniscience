@@ -83,9 +83,11 @@ import time
 from collections.abc import Sequence
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
+from multiprocessing.connection import wait as _wait_ready
 from typing import Any
 
 from src.analytics.extract import ExtractedTerm
+from src.monitoring.parent_watch import end_even_when_busy, end_with_parent
 from src.monitoring.secret_scrub import log_failure, record_text
 
 _LOG = logging.getLogger(__name__)
@@ -266,7 +268,8 @@ def _probe_context(method: str) -> Any:
             ctx.set_forkserver_preload([_FORKSERVER_PRELOAD])
     probe: ProcessPoolExecutor | None = None
     try:
-        probe = ProcessPoolExecutor(max_workers=1, mp_context=ctx)
+        # The probe's worker watches the app too: a server killed during the probe would leave it, and so the forkserver, behind.
+        probe = ProcessPoolExecutor(max_workers=1, mp_context=ctx, initializer=end_with_parent)
         _register_pool(probe)
         if probe.submit(_noop_probe).result(timeout=_PROBE_TIMEOUT_S) is True:
             _unregister_pool(probe)
@@ -342,11 +345,78 @@ def _pool_context() -> Any:
 def _register_pool(pool: ProcessPoolExecutor) -> None:
     with _LIVE_POOLS_LOCK:
         _LIVE_POOLS.add(pool)
+    try:
+        _refuse_after_a_wipe()  # after the registering, so a wipe that comes in between finds it; a pool starts its workers with its first task
+    except PoolUnavailable:
+        _unregister_pool(pool)
+        raise
+
+
+def _refuse_after_a_wipe() -> None:
+    """Row 1337: no worker starts once an emergency wipe was accepted."""
+    from src.safety.children import WIPED, may_start
+
+    if not may_start():
+        raise PoolUnavailable(WIPED)
 
 
 def _unregister_pool(pool: ProcessPoolExecutor) -> None:
     with _LIVE_POOLS_LOCK:
         _LIVE_POOLS.discard(pool)
+
+
+#: How long the workers of a pool that is being ended are waited for, all together, before they are killed outright.
+_END_WORKERS_S = 2.0
+
+
+def _stop_processes(workers: list) -> int:
+    """Terminate these processes, wait :data:`_END_WORKERS_S` at most for all of them, then kill what is left. Returns how many ran."""
+    ended = 0
+    for worker in workers:
+        try:
+            if worker.is_alive():
+                worker.terminate()
+                ended += 1
+        except Exception as exc:  # noqa: BLE001 - best effort, per pool worker
+            log_failure(_LOG, "could not terminate a pool worker", exc, level=logging.DEBUG)
+    deadline = time.monotonic() + _END_WORKERS_S
+    for worker in workers:
+        # The sentinel is waited on, never ``join``: the manager thread reaps these processes, and only one of us may.
+        # A worker forked from this process (the last-resort start method) inherits a handler for SIGTERM, hence the kill.
+        with contextlib.suppress(Exception):
+            if not _wait_ready([worker.sentinel], timeout=max(0.0, deadline - time.monotonic())):
+                worker.kill()
+    return ended
+
+
+def _end_workers(pool: ProcessPoolExecutor) -> int:
+    """End ``pool``'s worker processes and shut it down without joining it. Returns how many were running. Never raises.
+
+    Private attributes by necessity: there is no public API for "stop waiting and kill", and leaving a deadlocked worker alive would
+    keep its share of the memory that most likely caused the deadlock in the first place.
+
+    THE ORDER. Both attributes are read BEFORE ``shutdown``, which sets them to None: a worker list looked up after it is always empty
+    and a wedged worker keeps its memory for as long as the app runs (row 1329). The workers are ended before it too: once one of them
+    has died, the pool's manager thread holds the lock ``shutdown`` needs while it joins the others, so with a worker that outlives
+    SIGTERM the call would never return. Then once more, for a worker another thread's ``submit`` was starting at that moment.
+
+    THE RESULT PIPE. A worker ended while it writes a result leaves half of one in the pipe, and the manager thread, already reading
+    it, waits for the rest: this process holds a write end too, so no end-of-file comes, and ``concurrent.futures`` joins that thread
+    at the interpreter's exit. So once the workers are gone our own write end, which nothing here writes to, is closed."""
+    processes = getattr(pool, "_processes", None) or {}
+    results = getattr(pool, "_result_queue", None)
+    first = list(processes.values())
+    ended = _stop_processes(first)
+    try:
+        pool.shutdown(wait=False, cancel_futures=True)
+    except Exception as exc:  # noqa: BLE001 - teardown must never mask the original failure
+        log_failure(_LOG, "pool shutdown raised while ending its workers", exc, level=logging.DEBUG)
+    ended += _stop_processes([w for w in list(processes.values()) if w not in first])
+    if results is not None:
+        # Under a lock: two threads ending one pool (a Stop and the power button) must not close one descriptor number twice.
+        with contextlib.suppress(Exception), _LIVE_POOLS_LOCK:
+            results._writer.close()
+    return ended
 
 
 def terminate_live_pools() -> int:
@@ -377,17 +447,7 @@ def terminate_live_pools() -> int:
         _LIVE_POOLS.clear()
     killed = 0
     for pool in pools:
-        for worker in list((getattr(pool, "_processes", None) or {}).values()):
-            try:
-                if worker.is_alive():
-                    worker.terminate()
-                    killed += 1
-            except Exception as exc:  # noqa: BLE001 - best effort, per pool worker
-                log_failure(_LOG, "could not terminate a pool worker at shutdown", exc, level=logging.DEBUG)
-        try:
-            pool.shutdown(wait=False, cancel_futures=True)
-        except Exception as exc:  # noqa: BLE001 - teardown must never block a shutdown
-            log_failure(_LOG, "pool shutdown raised at app shutdown", exc, level=logging.DEBUG)
+        killed += _end_workers(pool)
     if killed:
         _LOG.warning("shutdown: terminated %d live precompute worker(s)", killed)
     return killed
@@ -430,19 +490,7 @@ def _abandon_pool(pool: ProcessPoolExecutor) -> None:
     still alive. A leaked worker is strictly better than a hung import.
     """
     _unregister_pool(pool)
-    try:
-        pool.shutdown(wait=False, cancel_futures=True)
-    except Exception as exc:  # noqa: BLE001 - teardown must never mask the original failure
-        log_failure(_LOG, "pool shutdown raised while abandoning", exc, level=logging.DEBUG)
-    # Private attribute by necessity: there is no public API for "stop waiting
-    # and kill", and leaving a deadlocked worker alive would keep its share of
-    # the memory that most likely caused the deadlock in the first place.
-    for worker in list((getattr(pool, "_processes", None) or {}).values()):
-        try:
-            if worker.is_alive():
-                worker.terminate()
-        except Exception as exc:  # noqa: BLE001 - best effort
-            log_failure(_LOG, "could not terminate a pool worker", exc, level=logging.DEBUG)
+    _end_workers(pool)
 
 
 #: How many articles one kept pool computes before it is replaced by a fresh one (row 416). See :class:`DrainPool`.
@@ -523,6 +571,7 @@ class DrainPool:
                 self.shrunk += 1
             if self._pool is not None:
                 self._close_locked(abandon=False)
+            _refuse_after_a_wipe()  # asked before the start method is tried out, which starts a worker too
             ctx = _pool_context()
             pool = ProcessPoolExecutor(
                 max_workers=n_workers,
@@ -613,9 +662,13 @@ def _worker_init(extractor_name: str, gazetteer: dict[str, str] | None) -> None:
     from src.monitoring import core_guard
 
     core_guard.engage()
+    # Then, before anything that takes time or memory: a worker whose server is killed ends too (row 1329).
+    end_with_parent()
     from src.analytics.extract import get_extractor
 
     _worker_extractor = get_extractor(extractor_name, gazetteer=gazetteer)
+    # Last, before the first task: a killed server now ends this worker inside one long expression too (Linux).
+    end_even_when_busy()
 
 
 def _extract_www(content: str, language: str | None, www_ctx) -> dict | None:
@@ -992,6 +1045,7 @@ def precompute_batch(
         if drain_pool is not None:
             pool = drain_pool.acquire(n_workers=n_workers, extractor_name=extractor_name, gazetteer=gazetteer)
         else:
+            _refuse_after_a_wipe()
             ctx = _pool_context()
             pool = ProcessPoolExecutor(
                 max_workers=n_workers,

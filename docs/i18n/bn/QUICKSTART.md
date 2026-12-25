@@ -81,7 +81,8 @@ terminal পছন্দ করেন? `cd ~/open-omniscience && ./scripts/launc
 ./install.sh --check        # health report: Python, data dir, database, LLM, launcher
 #   (same as: open-omniscience doctor)
 ./install.sh --uninstall    # remove the virtualenv + launcher; your data is kept
-                            #   (it asks separately, defaulting to NO, before deleting data)
+                            #   (it asks separately, defaulting to NO, before deleting data,
+                            #   and only offers it for a folder the app does not share with you)
 ```
 
 ---
@@ -127,7 +128,9 @@ open-omniscience                   # serve at http://127.0.0.1:8000
 ```
 
 কাজের env var: `OO_DATA_DIR` (যেখানে SQLite DB + ডেটা থাকে), `OO_HOST`/`OO_PORT`,
-`OO_FETCH_MIN_INTERVAL` (প্রতি-host ভদ্রতা-বিরতি, সেকেন্ডে)।
+`OO_FETCH_MIN_INTERVAL` (প্রতি-host ভদ্রতা-বিরতি, সেকেন্ডে), `OO_AUDIT_DIR` (অ্যাপের লগ ফোল্ডার, ডিফল্টভাবে অ্যাপের
+ফোল্ডারে `audit/`; জরুরি মুছন সেখানে অ্যাপের লগ ফাইলগুলো মুছে ফেলে, এবং অ্যাপের ফোল্ডারের নিজস্ব `audit/`-এও;
+git checkout-এ সেই নিজস্ব `audit/`-এর শীর্ষ স্তরের প্রতিটি ফাইল)।
 
 ### Tails-এ
 
@@ -249,8 +252,8 @@ installer আপনার **ডেস্কটপে** এবং
 | `-NoPython` | কখনো Git/Python স্বয়ংক্রিয়ভাবে ইনস্টল করে না; এর বদলে নির্দেশনাসহ ব্যর্থ হয় |
 | `-NoLauncher` | ডেস্কটপ / Start-মেনু shortcut বাদ দেয় |
 | `-Check` | স্বাস্থ্য-প্রতিবেদন (`open-omniscience doctor`-এর মতোই) |
-| `-Uninstall` | `.venv` + launcher সরায়; আলাদাভাবে নিশ্চিত না করলে ডেটা রেখে দেয় |
-| `-Yes` | প্রশ্নে "হ্যাঁ" ধরে নেয় (তত্ত্বাবধানহীন) |
+| `-Uninstall` | `.venv` + launcher সরায়; কীবোর্ডে দুবার নিশ্চিত না করলে ডেটা রেখে দেয় |
+| `-Yes` | প্রশ্নে "হ্যাঁ" ধরে নেয় (তত্ত্বাবধানহীন); ডেটা মোছার ক্ষেত্রে কখনো নয় |
 
 CI দিয়ে Windows-এ শুধু `analysis` প্রমাণিত। আরও পূর্ণ ডিফল্ট সেট ইনস্টল
 না হলে, স্ক্রিপ্টটি নিঃশব্দে ব্যর্থ হওয়া বা extras এসে গেছে বলে ভান করার বদলে **`analysis`-এ ফিরে যায় এবং তা জানিয়ে দেয়**।
@@ -330,7 +333,7 @@ cd $HOME\Open-Omniscience
   খুলে রাখা হয়, কোনো elevation, PATH পরিবর্তন
   বা registry entry লাগে না। এটি ইচ্ছাকৃতভাবে checkout-এর **বাইরে** থাকে: এটি একটি মেশিন
   রিসোর্স, তাই অ্যাপ ফোল্ডার মুছে ফেললেও এটি টিকে থাকে (নইলে এর ওপর তৈরি `.venv`
-  ভেঙে যেত) এবং দ্বিতীয় একটি `-Path` checkout এটি আবার ব্যবহার করে। `-Uninstall` এটি সরিয়ে দেয়। hash না মিললে, অথবা
+  ভেঙে যেত) এবং দ্বিতীয় একটি `-Path` checkout এটি আবার ব্যবহার করে। `-Uninstall` এটি রেখে দেয় এবং এর নাম জানায়। hash না মিললে, অথবা
   এমন কোনো সংস্করণ হলে যার hash nuget প্রত্যয়ন করে না, এটি **প্রত্যাখ্যান করে**।
 
   প্রতিটি ধাপ ব্যর্থ হলে আপনি এক-ডাউনলোডের সমাধানসহ একটি থামার বার্তা পান, `linker link.exe not found`-এ শেষ হওয়া
@@ -468,8 +471,13 @@ curl -X PUT -H "$H" http://127.0.0.1:8000/api/custody/settings \
 curl -X POST -H "$H" http://127.0.0.1:8000/api/custody/log -H 'Content-Type: application/json' \
   -d '{"item_id":"article:1","item_hash":"<sha256>","action":"ingest"}'
 curl -X POST -H "$H" 'http://127.0.0.1:8000/api/custody/export' > custody-bundle.json  # offline-verifiable
-python scripts/verify_custody.py custody-bundle.json                   # exit 0 = verified
+python scripts/verify_custody.py custody-bundle.json                   # exit 0 = verified (3 = older, weaker format)
 ```
+স্বাক্ষর-চাবি বদলে গেলে এবং আগের চাবি তার পক্ষে সাক্ষ্য দিতে না পারলে (পুনরুদ্ধারের পর বা চাবির ফোল্ডার হারানোর পর
+চাবি নতুন করে তৈরি, একটি post-quantum চাবি নতুন করে তৈরি, অথবা 0.5.1-এর আগে post-quantum স্বাক্ষর বন্ধ করা),
+আপনি `--accept-unendorsed-rotation` যোগ না করা পর্যন্ত যাচাইটি প্রত্যাখ্যান করে। তখন এটি 4 দিয়ে বেরোয় এবং জানায় যে
+পরিবর্তনটি অননুমোদিত ছিল: তা গ্রহণ করা কে সেই পরিবর্তন করেছে সে সম্পর্কে কিছুই প্রমাণ করে না, তাই কেবল তখনই এটি
+ব্যবহার করুন যখন আপনি অন্য সূত্র থেকে জানেন চাবি কেন বদলেছে এবং পরে কোন চাবি আসে।
 পূর্ণ মডেল, হুমকি-মডেল (threat model) এবং গোপনীয়তা-সংক্রান্ত সতর্কতা: [USER_MANUAL.md](USER_MANUAL.md)।
 
 ---

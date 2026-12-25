@@ -20,6 +20,7 @@ from sqlalchemy import func
 
 from src.database.models import Article, Source
 from src.signals.coordination import detect_coordination
+from src.utils.publish_day import order_note
 
 # Bounds — never an unbounded scan (the bounded-crawler discipline).
 _MAX_ARTICLES = 2000
@@ -76,10 +77,12 @@ def corpus_actors(
             }
         )
 
+    dates = {str(a.id): (a.published_at, (a.url, a.canonical_url)) for a, _name, _domain in rows}
     result = detect_coordination(documents, threshold=threshold, window_hours=window_hours)
     # Attach a stable signature to each proposed actor.
     for actor in result.actors:
         actor.signature = actor_signature(actor.sources)  # type: ignore[attr-defined]
+        actor.order_note = order_note([dates[d] for d in actor.documents])
     return result
 
 

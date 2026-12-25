@@ -242,7 +242,12 @@ def test_no_text_says_protected_mode_hides_the_app_from_everyone(path, exception
         text = _flat((_ROOT / path).read_text(encoding="utf-8"))
     assert exception in text, path
     assert "[safety] extra" not in text, path
-    assert "OpenTimestamps anchoring and the local-AI downloads connect directly" in text, path
+    if path == "docs/USER_MANUAL.md":  # it says both halves, in both places: what connects directly, and that these downloads are refused
+        assert "the newsletter mailbox pull and OpenTimestamps anchoring. The local-AI downloads do not go through the proxy either, so the app refuses to start them" in text
+        assert "OpenTimestamps anchoring connect directly; the local-AI downloads are refused while protected mode is on" in text
+        assert "local-AI downloads connect directly" not in text
+    else:
+        assert "OpenTimestamps anchoring and the local-AI downloads connect directly" in text, path
 
 
 def test_the_manuals_other_protected_mode_sentence_names_the_exception_too():

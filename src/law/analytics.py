@@ -33,11 +33,12 @@ from collections import Counter, defaultdict
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from src.database.models import LawDocument, LawRevision
 from src.law.lane_models import LawProvision
-from src.law.versions import is_change
+from src.law.track import REORDER_ONLY_DIFF, law_change_clause, law_reorder_kind
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from collections.abc import Sequence
@@ -158,7 +159,7 @@ def amendment_velocity(
     """
     bucket = period if period in ("month", "year") else "month"
     query = (
-        session.query(LawDocument.jurisdiction, LawRevision.observed_at, is_change())
+        session.query(LawDocument.jurisdiction, LawRevision.observed_at, law_change_clause())
         .join(LawRevision, LawRevision.document_id == LawDocument.id)
         .filter(LawRevision.observed_at.isnot(None))
     )
@@ -302,7 +303,7 @@ def amendment_map(session: Session, *, days: int = 365, now: datetime | None = N
     end = now or datetime.now(UTC)
     start = end - timedelta(days=max(1, int(days)))
     rows = (
-        session.query(LawDocument.jurisdiction, LawRevision.observed_at, is_change())
+        session.query(LawDocument.jurisdiction, LawRevision.observed_at, law_change_clause())
         .join(LawRevision, LawRevision.document_id == LawDocument.id)
         .filter(LawRevision.observed_at.isnot(None))
         .all()
@@ -375,9 +376,11 @@ def changed_this_week(session: Session, *, days: int = 7, now: datetime | None =
     # with its full text and its difference to be thrown away here.
     rows = (
         session.query(LawDocument.id, LawDocument.title, LawDocument.jurisdiction, LawDocument.language,
-                      LawRevision.id.label("rev_id"), LawRevision.observed_at)
+                      LawRevision.id.label("rev_id"), LawRevision.observed_at,
+                      LawRevision.flag_reasons,
+                      (func.coalesce(LawRevision.diff, "") == REORDER_ONLY_DIFF).label("reorder_only"))
         .join(LawRevision, LawRevision.document_id == LawDocument.id)
-        .filter(LawDocument.watched.is_(True), is_change(), LawRevision.observed_at >= start, LawRevision.observed_at <= end)
+        .filter(LawDocument.watched.is_(True), law_change_clause(), LawRevision.observed_at >= start, LawRevision.observed_at <= end)
         .all()
     )
     per: dict[int, dict] = {}
@@ -391,12 +394,15 @@ def changed_this_week(session: Session, *, days: int = 7, now: datetime | None =
                 "jurisdiction": doc.jurisdiction,
                 "language": doc.language,
                 "changes": 0,
+                "reordered": 0,
                 "newest": None,
                 "newest_version": None,
                 "reader_url": f"/api/law/documents/{doc.id}/view",
             },
         )
         item["changes"] += 1
+        if law_reorder_kind(doc.flag_reasons, REORDER_ONLY_DIFF if doc.reorder_only else None):  # R1136: said beside the count, never hidden
+            item["reordered"] += 1
         if item["newest"] is None or stamp.isoformat() > item["newest"]:
             item["newest"] = stamp.isoformat()
             item["newest_version"] = doc.rev_id

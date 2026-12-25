@@ -89,9 +89,9 @@ def test_a_row_older_than_the_basis_column_is_a_change_when_it_has_a_difference(
 def test_the_count_of_changes_does_not_read_through_the_texts():
     from sqlalchemy.dialects import sqlite
 
-    from src.law.versions import is_change
+    from src.law.track import law_change_clause
 
-    said = str(is_change().compile(dialect=sqlite.dialect()))
+    said = str(law_change_clause().compile(dialect=sqlite.dialect()))
     assert "diff IS NOT NULL" in said and "diff_basis" not in said, "a column stored after the texts makes SQLite read them"
 
 

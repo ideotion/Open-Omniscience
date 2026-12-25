@@ -223,7 +223,9 @@ def test_the_fallback_survives_a_metadata_fault_of_its_own(monkeypatch):
     monkeypatch.setattr(trafilatura, "extract_metadata", _boom_meta)
     doc = extract_article(_DATED, url="https://example.org/a")
     assert doc is not None and len(doc.text) > 200
-    assert doc.title is None and doc.published_at is None and doc.author is None
+    assert doc.title is None and doc.author is None
+    # The publication time the page states is read apart from trafilatura (src/ingest/stated_time.py), so it is still found.
+    assert doc.published_at is not None and doc.published_at.date().isoformat() in _DATED
 
 
 def test_the_fallback_still_honours_the_date_bound(monkeypatch):

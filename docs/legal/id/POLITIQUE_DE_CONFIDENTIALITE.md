@@ -11,8 +11,8 @@
 > tanpa anggaran**: dokumen ini **tidak akan ditinjau maupun divalidasi oleh profesional
 > hukum** — ini adalah pilihan yang disadari, bukan sekadar tahap yang ditunda.
 
-**Versi:** 1.0
-**Tanggal berlaku:** 2026-07-16
+**Versi:** 1.1
+**Tanggal berlaku:** 2026-12-24
 **Kontak:** open-omniscience@ideotion.com
 
 ---
@@ -40,10 +40,32 @@ Desain Perangkat Lunak menjamin, **secara konstruksi**:
 - **tanpa telemetri**, tanpa pelacak, tanpa pengenal penggunaan;
 - **mulai tanpa panggilan jaringan apa pun**; sebuah **sakelar jaringan ("mode pesawat")**
   di antarmuka memutus seluruh lalu lintas keluar;
-- **satu-satunya** koneksi jaringan adalah yang **dipicu oleh Pengguna** untuk mengumpulkan
-  sumber (melalui komponen pengambilan "etis") dan, jika berlaku, penggunaan **lokal**
-  sebuah model AI (Ollama) yang **tidak meninggalkan mesin**;
+- **tidak ada koneksi sebelum Pengguna setuju untuk online** (atau, untuk memasang model
+  AI lokal, setuju di jendela yang disediakan untuk itu);
+- penggunaan model AI (Ollama) bersifat **lokal** dan **tidak meninggalkan mesin**;
+- **tidak ada yang dikirim ke Penerbit**;
 - karena kode bersifat **bebas (GPL v3)**, perilaku ini **dapat diaudit oleh siapa pun**.
+
+**Yang dihubungi Perangkat Lunak setelah Pengguna setuju untuk online:**
+
+- **sumber yang telah diaktifkan Pengguna**, situs yang diperiksa Perangkat Lunak
+  sebagai calon sumber baru dan, secara bawaan, **layanan informasi publik**: Wikidata,
+  Wikipedia, penerbit statistik dan data pasar, kalender, peringatan gempa dan bencana,
+  serta penerbit resmi teks hukum. Permintaan ini meminta data publik; seperti koneksi
+  apa pun, permintaan itu memperlihatkan kepada setiap layanan apa yang diminta dan
+  alamat IP Pengguna (atau alamat proksi atau Tor, jika digunakan);
+- **beberapa fungsi yang dijalankan atau diaktifkan Pengguna mengirim lebih dari itu**:
+  ke Crossref, pengenal (DOI) makalah medis yang disimpan; ke DuckDuckGo, topik yang
+  diketik Pengguna; tempat, dibulatkan ke 0,1 derajat, dan tanggal ke Open-Meteo; kata
+  kunci, nama sumber, dan pengenal item ke Wikidata; sidik jari kriptografis ke
+  OpenTimestamps; data masuk Pengguna ke server surelnya sendiri; token masuk Hugging
+  Face yang tersimpan di mesin, jika ada, ke Hugging Face ketika model AI diunduh dari
+  sana. Unduhan lainnya (peta, iklim, makalah medis, data konflik, model AI, pembaruan)
+  meminta berkas publik.
+
+Jendela persetujuan jaringan mencantumkan situs-situs ini sebelum Pengguna setuju;
+[`SECURITY.md`](../../SECURITY.md) memuat daftar lengkapnya, beserta apa yang memicu
+setiap koneksi.
 
 > *Catatan konsistensi:* pernyataan ini mencerminkan keadaan Perangkat Lunak yang
 > terdokumentasi (lihat `README`, [`../../SECURITY.md`](../../SECURITY.md), dan

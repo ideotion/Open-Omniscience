@@ -24,6 +24,8 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import cast
 
+from src.utils.publish_day import possible_firsts, shown_moment
+
 # Major wire agencies (lowercase tokens). Attribution to a wire is a strong signal that a
 # piece is *derivative* of the wire's original reporting.
 _WIRE_AGENCIES = {
@@ -102,7 +104,7 @@ class LineageItem:
         return {
             "doc_id": self.doc_id,
             "source": self.source,
-            "published_at": self.published_at.isoformat() if self.published_at else None,
+            "published_at": shown_moment(self.published_at),
             "wire": self.wire,
             "cites": self.cites,
         }
@@ -111,9 +113,12 @@ class LineageItem:
 @dataclass
 class LineageResult:
     n: int
-    primary: LineageItem | None  # earliest in the corpus (a candidate, not "the truth")
+    # The earliest in the corpus (a candidate, not "the truth"). None when several copies can have been the earliest: a copy
+    # that gives a date but no time cannot be placed within its day (src/utils/publish_day.py); ``firsts`` holds them all.
+    primary: LineageItem | None
     wire_origin: str | None  # a wire agency the chain attributes to, if any
     chain: list[LineageItem] = field(default_factory=list)  # time-ordered
+    firsts: list[LineageItem] = field(default_factory=list)
     method: str = "near-duplicate cluster ordered by publication time + wire/citation detection"
     caveat: str = _CAVEAT
 
@@ -121,6 +126,7 @@ class LineageResult:
         return {
             "n": self.n,
             "primary": self.primary.to_dict() if self.primary else None,
+            "firsts": [i.to_dict() for i in self.firsts],
             "wire_origin": self.wire_origin,
             "chain": [c.to_dict() for c in self.chain],
             "method": self.method,
@@ -133,7 +139,8 @@ def trace_lineage(docs: list[dict]) -> LineageResult:
 
     Each doc: ``{id, source?, text?, published_at?(datetime)}``. The chain is ordered by
     ``published_at`` (documents with no date sort last, after the dated ones). The earliest
-    dated document is the *primary candidate*; an attributed wire agency (if any) is the
+    dated document is the *primary candidate*, unless several can have been the earliest (then
+    ``primary`` is None and ``firsts`` holds them); an attributed wire agency (if any) is the
     likeliest true origin upstream of the corpus.
     """
     items = [
@@ -157,6 +164,7 @@ def trace_lineage(docs: list[dict]) -> LineageResult:
     )
     undated = [i for i in items if not i.published_at]
     chain = dated + undated
-    primary = chain[0] if chain else None
+    firsts = possible_firsts(dated, lambda i: i.published_at)
+    primary = None if len(firsts) > 1 else (chain[0] if chain else None)
     wire_origin = next((i.wire for i in chain if i.wire), None)
-    return LineageResult(n=len(items), primary=primary, wire_origin=wire_origin, chain=chain)
+    return LineageResult(n=len(items), primary=primary, wire_origin=wire_origin, chain=chain, firsts=firsts)

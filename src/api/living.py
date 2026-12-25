@@ -318,7 +318,6 @@ def _wiki_tracked(db: Session, since: datetime) -> dict[str, Any]:
 def _law(db: Session, since: datetime) -> dict[str, Any]:
     """The legal documents the law tracker follows, in the main database."""
     from src.database.models import LawDocument, LawRevision
-    from src.law.versions import is_change
 
     try:
         documents = db.query(func.count(LawDocument.id)).scalar() or 0
@@ -332,8 +331,11 @@ def _law(db: Session, since: datetime) -> dict[str, Any]:
         newest, oldest = db.query(
             func.max(LawDocument.last_checked_at), func.min(LawDocument.last_checked_at)
         ).one()
-        # The same rule /api/law/changes lists by, so the count and the list below it agree.
-        real = is_change()
+        # The same rule /api/law/changes lists by: a first capture is
+        # not a change, a text that was only reordered is (R1136), so the count and the list below it agree.
+        from src.law.track import law_change_clause, law_flagged_clause
+
+        real = law_change_clause()
         changes = (
             db.query(func.count(LawRevision.id))
             .filter(real, LawRevision.observed_at >= since)
@@ -342,7 +344,7 @@ def _law(db: Session, since: datetime) -> dict[str, Any]:
         )
         flagged = (
             db.query(func.count(LawRevision.id))
-            .filter(real, LawRevision.observed_at >= since, LawRevision.flagged.is_(True))
+            .filter(real, LawRevision.observed_at >= since, law_flagged_clause())
             .scalar()
             or 0
         )

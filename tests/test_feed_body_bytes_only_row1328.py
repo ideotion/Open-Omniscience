@@ -1,4 +1,4 @@
-"""Row 1328: the feed parser is always given an in-memory stream.
+"""Row 1328: the feed parser is always given an in-memory stream, in the feed reader's own process (row 1341).
 
 Open Omniscience - Global Intelligence Platform for Investigative Journalism
 Copyright (C) 2026 Ideotion. GPL-3.0-or-later.
@@ -7,7 +7,6 @@ Copyright (C) 2026 Ideotion. GPL-3.0-or-later.
 from __future__ import annotations
 
 import ast
-import io
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
@@ -28,17 +27,13 @@ _RSS = (
 
 
 @pytest.fixture
-def given(monkeypatch) -> list:
-    """What each call handed the parser; the real parser still answers."""
-    seen: list = []
-    real = feedparser.parse
+def not_here(monkeypatch) -> None:
+    """The app's own process never parses a feed (row 1341)."""
 
-    def _parse(source, *a, **k):
-        seen.append(type(source))
-        return real(source, *a, **k)
+    def _parse(*a, **k):
+        raise AssertionError("a feed was parsed in the app's own process")
 
     monkeypatch.setattr(feedparser, "parse", _parse)
-    return seen
 
 
 class _Fetcher:
@@ -59,7 +54,7 @@ class _Fetcher:
         )
 
 
-def test_a_collection_pass_gives_the_parser_a_stream(given):
+def test_a_collection_pass_reads_its_feed_elsewhere(not_here):
     from src.ingest.pipeline import ingest_source
 
     init_db()
@@ -70,19 +65,16 @@ def test_a_collection_pass_gives_the_parser_a_stream(given):
         s.add(src)
         s.commit()
         tally = ingest_source(s, src, fetcher=fetcher)
-    assert given == [io.BytesIO]
     assert tally["entries"] == 1
     assert fetcher.asked[1:] == ["https://example.org/a"]
 
 
-def test_the_scripts_give_the_parser_a_stream(given):
+def test_the_scripts_read_their_feeds_elsewhere(not_here):
     from scripts.analysis.verify_candidate_feeds import parse_feed
     from scripts.stat_news_check import feed_entries
 
-    for body in (_RSS, _RSS.encode("utf-8")):
-        assert [(e["title"], e["link"]) for e in parse_feed(body)] == [("Zürich", "https://example.org/a")]
+    assert [(e["title"], e["link"]) for e in parse_feed(_RSS)] == [("Zürich", "https://example.org/a")]
     assert feed_entries(_RSS) == 1
-    assert given == [io.BytesIO] * 3
 
 
 def _departures(tree: ast.AST) -> tuple[int, list[int]]:
@@ -129,7 +121,7 @@ def test_every_call_to_the_feed_parser_is_given_an_in_memory_stream():
                 calls[rel] = good
             wrong += [f"{rel}:{line}" for line in bad]
     assert wrong == []
-    assert calls.get("src/ingest/pipeline.py") == 1
+    assert calls == {"src/ingest/feed_text.py": 1}  # the one entry point; every other module goes through it
 
 
 @pytest.mark.parametrize(

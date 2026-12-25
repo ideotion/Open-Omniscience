@@ -435,7 +435,11 @@ Les exports lisibles par machine portent un contrat stable et autodescriptif (sc
   la même enveloppe voyage sous forme d'en-têtes HTTP (`X-OO-Export-Schema`, `X-OO-App-Version`,
   `X-OO-Generated-At`, `X-OO-Query`). Les colonnes gardent leur ordre, et une nouvelle colonne n'est jamais
   qu'ajoutée à la fin : `Fetched From Host` (élément 61 de la file), l'hôte depuis lequel la page a été récupérée après
-  ses redirections, vide lorsqu'il n'a pas été enregistré ; l'export JSON le porte sous `fetched_host`.
+  ses redirections, vide lorsqu'il n'a pas été enregistré (l'export JSON le porte sous `fetched_host`) ; puis
+  `Feed Entry Date (no date of its own)` (ligne 457) ; puis `Cap Applied` et `Matches Total`
+  (ligne 1137, R1080 : si le plafond de la recherche ou la borne de l'ensemble d'identifiants s'est appliqué, et le
+  nombre exact de correspondances lorsqu'il a pu être compté ; un fichier plafonné s'appelle `articles-capped.csv` ; les deux valeurs figurent aussi dans les en-têtes
+  `X-OO-Cap-Applied` et `X-OO-Matches-Total`, ligne 1259, si bien qu'un fichier sans aucune ligne les indique aussi).
 - **Graphe de citations** (`/api/links/export.graphml`, `.json`) : le graphe qui-cite-qui
   (articles stockés → domaines enregistrables externes). **Des décomptes uniquement — aucune crédibilité
   inférée, aucun score** ; la mise en garde est intégrée dans le fichier lui-même. Le GraphML s'ouvre dans

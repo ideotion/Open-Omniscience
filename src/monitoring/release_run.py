@@ -134,6 +134,16 @@ _TICK_S = 5.0
 #: The restore child is waited for in turns of this length, and the wait READS its pipes (see
 #: ``_fresh_install_restore``): each turn is also where a cancel lands and the progress line is renewed.
 _RESTORE_POLL_S = 2.0
+#: The restore children running now: each holds the passphrase in its environment, so the emergency wipe ends them (row 1337).
+_RESTORE_CHILDREN: set[subprocess.Popen] = set()
+
+
+def end_children() -> None:
+    from src.safety.children import kill_tree
+
+    for proc in list(_RESTORE_CHILDREN):
+        kill_tree(proc)
+
 
 #: A suspend or a wall-clock change is recorded past this bound between two ticks: the
 #: session ledger's own threshold, so the run and the chronology agree on what one is.
@@ -296,6 +306,12 @@ def _write_state(state: dict[str, Any]) -> None:
         log_failure(_LOG, "could not persist release-run state", exc, level=logging.WARNING)
 
 
+def _kill_switch_epoch() -> int:
+    from src.ingest import kill_switch_epoch
+
+    return kill_switch_epoch()
+
+
 class _Run:
     """One run's mutable record: phases, heartbeats, artifacts. Thread-safe enough for
     a job thread writing and a status route reading the file it persists."""
@@ -325,6 +341,9 @@ class _Run:
         self.clock_adjustments: list[dict[str, Any]] = []
         self.suspends: list[dict[str, Any]] = []
         self._current_mono: float | None = None
+        #: How often airplane mode had been engaged when the person pressed Start or Resume (:func:`_arm_soak` compares it).
+        #: Never persisted: it counts one process's engagements, and a resume is a new press.
+        self.press_epoch = _kill_switch_epoch()
 
     # -- persistence ------------------------------------------------------ #
     def snapshot(self) -> dict[str, Any]:
@@ -443,7 +462,9 @@ class _Run:
         redo = () if soak_complete else _REDONE_ON_RESUME
         kept, dropped = [], []
         for ph in phases:
-            if _phase_done(ph) and ph.get("name") not in redo:
+            # Probes skipped because the run stayed offline are owed again: the resume's press agrees anew.
+            owed = ph.get("name") == "online_probes" and ph.get("detail") == STAYED_OFFLINE and not soak_complete
+            if _phase_done(ph) and ph.get("name") not in redo and not owed:
                 kept.append(ph)
             else:
                 # A restore recorded as done that is not counted as one (its child failed, did not end
@@ -454,7 +475,7 @@ class _Run:
         run.heartbeats = [dict(h) for h in (state.get("heartbeats") or []) if isinstance(h, dict)]
         run.heartbeats_dropped = int(state.get("heartbeats_dropped") or 0)
         run.artifacts = dict(state.get("artifacts") or {})
-        run.warnings = list(state.get("warnings") or [])
+        run.warnings = [w for w in (state.get("warnings") or []) if w != STAYED_OFFLINE]  # said again if this session stays offline too
         run.soak_stretches = [dict(s) for s in (state.get("soak_stretches") or []) if isinstance(s, dict)]
         run.sessions = [dict(s) for s in (state.get("sessions") or []) if isinstance(s, dict)] or run.sessions
         run.clock_adjustments = [dict(c) for c in (state.get("clock_adjustments") or []) if isinstance(c, dict)]
@@ -1193,8 +1214,10 @@ def _fresh_install_restore(
     dest = Path(run.params.dest_dir).expanduser().resolve()
     fresh = dest / f".restore-release-run-{label}-{os.getpid()}-{secrets.token_hex(4)}"
     out_json = fresh.with_suffix(".json")
+    from src.launch_env import without_data_location
+
     env = {
-        **os.environ,
+        **without_data_location(os.environ),  # never this install's database, columnar store or drive id
         "OO_DATA_DIR": str(fresh),
         "OO_DB_PASSPHRASE": run.params.passphrase,
         "OO_NO_SCHEDULER": "1",
@@ -1245,6 +1268,11 @@ def _fresh_install_restore(
         # Raised outside the handler, so that the error has no context: the scrubbing writers withhold any exception that has a
         # ``UnicodeError`` in its chain, and would replace this reason with their fixed note.
         raise RuntimeError(spawn_refused)
+    _RESTORE_CHILDREN.add(proc)
+    from src.safety.children import kill_tree, may_start
+
+    if not may_start():
+        kill_tree(proc)  # a wipe since it was started (row 1337); registered first, so one from here on finds it
     try:
         said: tuple[bytes, bytes] | None = None
         while proc.poll() is None:
@@ -1307,6 +1335,7 @@ def _fresh_install_restore(
                 raise _PhaseError(failure, partial=result)
         return result
     finally:
+        _RESTORE_CHILDREN.discard(proc)
         if proc.poll() is None:
             # An exception got here with the child still running (the progress callback failed, a pipe
             # was held open): it must not go on writing into a directory that is about to be removed or
@@ -1333,14 +1362,34 @@ def _fresh_install_restore(
 # --------------------------------------------------------------------------- #
 
 
-def _arm_soak(run: _Run) -> dict[str, Any]:
-    """The ONE seam in (the network toggle's own function: collector + wiki lane), then
-    the unattended kit (the measured drain decision + the expedition log). Never a
-    second way to go online."""
-    from src.api.system import set_network_mode, unattended_start
+#: Why the soak and the probes of such a run were not done: the words each of their records carries.
+STAYED_OFFLINE = (
+    "airplane mode was turned on after this run was started, so the run stayed offline; "
+    "to do the parts that need the network, start a new run and leave airplane mode off"
+)
 
-    net = set_network_mode({"online": True})
-    armed = unattended_start({"note": run.params.note or f"0.4 release run ({run.params.profile})"})
+
+def _arm_soak(run: _Run) -> dict[str, Any]:
+    """The ONE seam in (the network toggle's own steps: collector + wiki lane), then
+    the unattended kit (the measured drain decision + the expedition log). Never a
+    second way to go online.
+
+    The person agreed to it at the PRESS, and the backup and the restores before this phase can take hours. Airplane mode
+    engaged at any time since the press is the later word: nothing is opened, armed or started, and the phase is refused. Engaged
+    while the arming itself works, it is the later word too: what the arming started is stopped again, the switch is not touched."""
+    from src.api.system import arm_unattended, go_online_unless_stopped_since, stand_down
+    from src.ingest import kill_switch_active, switch_engaged_after
+
+    net = go_online_unless_stopped_since(run.press_epoch)
+    if net is None:
+        raise _PhaseError(STAYED_OFFLINE, partial={}, status="refused")
+    armed: dict[str, Any] = {}
+    try:
+        armed = arm_unattended({"note": run.params.note or f"0.4 release run ({run.params.profile})"}, epoch=run.press_epoch)
+    finally:  # an arming that failed half way is asked the same question
+        if kill_switch_active() or switch_engaged_after(run.press_epoch):  # the switch only, not a changed fetch mode (row 1349)
+            stand_down(STAYED_OFFLINE)
+            raise _PhaseError(STAYED_OFFLINE, partial={}, status="refused")
     return {"network": net, "unattended": armed, "after": _network_state()}
 
 
@@ -1630,7 +1679,9 @@ def _collect(ctx: Any, run: _Run) -> dict[str, Any]:
     with contextlib.suppress(Exception):
         # scrubbed where it enters the report: kernel-log and journal text are in it, and this block is carried verbatim
         out["session_forensics"] = _scrubbed_forensics(run, session_forensics())
-    if run.params.online_probes and not ctx.stopping:
+    if run.params.online_probes and _stayed_offline(run):
+        out["ores_probe"] = {"measured": False, "reason": "stayed-offline", "detail": STAYED_OFFLINE}
+    elif run.params.online_probes and not ctx.stopping:
         ctx.set_progress(detail="collect: scoring endpoint probe")
         try:
             out["ores_probe"] = _ores_probe()
@@ -2059,7 +2110,7 @@ def board_rows(run: _Run) -> list[dict[str, Any]]:  # noqa: C901 - one branch pe
     law = probes.get("law") or {}
     rows.append(_row(
         "Q", "the live checks against the three priority hosts (Q924's verified tier)",
-        "measured" if any((v or {}).get("measured") for v in law.values()) else ("skipped" if not p.online_probes else "not-measurable-here"),
+        "measured" if any((v or {}).get("measured") for v in law.values()) else ("skipped" if not p.online_probes or _stayed_offline(run) else "not-measurable-here"),
         law, "the 44-row vetting board and the adapter ORDER (Q925 ⛔) stay the maintainer's",
     ))
 
@@ -2485,10 +2536,18 @@ def _soak(ctx: Any, run: _Run) -> None:
     _interim(run)
 
 
+def _stayed_offline(run: _Run) -> bool:
+    return _phase(run, "arm_soak").get("status") == "refused"
+
+
 def run_release_run(ctx: Any, **kwargs: Any) -> dict:  # noqa: C901 - the sequence IS the module
     """BackgroundJob worker. Returns ``{path, filename, report}``; the passphrase never
     lands in the returned dict."""
     resume = bool(kwargs.pop("resume", False))
+    # Read by the route at the press, before the job's thread exists; a caller without one is answered from now.
+    press_epoch = kwargs.pop("press_epoch", None)
+    if press_epoch is None:
+        press_epoch = _kill_switch_epoch()
     _COLLECT_NOW.clear()
     if resume:
         plan = resume_preflight(str(kwargs.get("passphrase") or ""))  # ValueError -> the job records it
@@ -2500,6 +2559,7 @@ def run_release_run(ctx: Any, **kwargs: Any) -> dict:  # noqa: C901 - the sequen
         params.validate()
         run = _Run(params)
         _ledger_event("release-run", action="start", run_id=run.run_id, profile=params.profile)
+    run.press_epoch = press_epoch
     params = run.params
     run.persist()
     total_phases = 8
@@ -2563,8 +2623,14 @@ def run_release_run(ctx: Any, **kwargs: Any) -> dict:  # noqa: C901 - the sequen
     if not ctx.stopping:
         if not _kept("arm_soak"):
             _run_phase(run, ctx, "arm_soak", lambda: _arm_soak(run))
+        stayed_offline = _stayed_offline(run)
+        if stayed_offline and STAYED_OFFLINE not in run.warnings:
+            run.warnings.append(STAYED_OFFLINE)  # the page draws the warnings, not the phases
         if _kept("online_probes"):
             pass
+        elif params.online_probes and stayed_offline:
+            run.begin("online_probes")
+            run.end("skipped", STAYED_OFFLINE)
         elif params.online_probes:
             def _probes() -> dict[str, Any]:
                 out: dict[str, Any] = {}
@@ -2587,7 +2653,7 @@ def run_release_run(ctx: Any, **kwargs: Any) -> dict:  # noqa: C901 - the sequen
         _soak(ctx, run)
     else:
         run.begin("soak")
-        run.end("skipped", "the soak was not armed")
+        run.end("skipped", STAYED_OFFLINE if _stayed_offline(run) else "the soak was not armed")
     step("soak")
 
     # 5 -- collect (also after a cancel: whatever the window gave is worth reading)

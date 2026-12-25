@@ -27,7 +27,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from src.database.models import LawDocument, LawRevision, LawRevisionSummary
-from src.law.track import COUNTED_DIFF_NOTE, REORDER_ONLY_DIFF
+from src.law.track import COUNTED_DIFF_NOTE, MOVED_REASON, REORDER_ONLY_DIFF, law_flag_reasons
 from src.llm.ollama import DEFAULT_MODEL, LLMError, LLMUnavailable, OllamaClient
 from src.monitoring.secret_scrub import log_failure, record_text
 from src.wiki.languages import UI_LOCALE_CODES
@@ -84,6 +84,12 @@ def _build_prompt(doc: LawDocument, revision: LawRevision) -> str:
         "does not show where they sit, and a passage that only moved is not included.\n"
         if counted else ""
     )
+    if MOVED_REASON in law_flag_reasons(revision.flag_reasons, revision.diff):
+        # R1136: an aligned move shows each moved line removed and added; said, so the model
+        # does not read it as a repeal and re-enactment.
+        how += ("In this version no line was added or removed: the same lines only moved. A moved "
+                "line is shown removed where it was and added where it now is; the list below may "
+                "be cut, so a line's other half may not appear.\n")
     return (
         f"Document: {title}\n"
         f"Jurisdiction: {(doc.jurisdiction or '').upper()}\n\n"

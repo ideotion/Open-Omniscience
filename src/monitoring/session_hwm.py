@@ -79,6 +79,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from src.monitoring import session_claim
 from src.monitoring.route_frames import route_of
 from src.monitoring.route_frames import templates as route_templates
 from src.monitoring.secret_scrub import log_failure, record_text, scrubbed_name
@@ -843,6 +844,8 @@ def _read_why(path: Path | None = None) -> tuple[dict[str, Any] | None, str | No
 
 
 def _write(state: dict[str, Any], path: Path | None = None) -> None:
+    if session_claim.other_session() is not None:
+        return  # row 1336: the files hold another running server's marks
     target = path or _path()
     try:
         atomic_replace(target, json.dumps(state, indent=1), fsync=False, sweep_every_s=300.0)
@@ -1310,6 +1313,13 @@ def capture_previous() -> dict[str, Any] | None:
     Call once at boot, before anything can observe. Returns the previous marks (or
     None when there are none — a first boot, or a removed file)."""
     global _PREV, _PREV_LOADED, _PREV_WHY, _MARKS, _LAST_WRITE
+    if session_claim.other_session() is not None:
+        with _LOCK:
+            _PREV, _PREV_WHY, _PREV_LOADED = None, "absent", True  # row 1336: what is on disk is a running server's, not a previous session's
+            _MARKS = _session_header()
+            _LAST_WRITE = _NEVER
+            _reset_snapshots()
+        return None
     with _LOCK:
         if not _PREV_LOADED:
             _PREV, _PREV_WHY = _read_record_why()

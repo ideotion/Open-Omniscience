@@ -172,7 +172,7 @@ def _fetcher(tmp_path, calls, *, bodies=None, cut_clear_on=None, raw_clear_on=No
         retry_backoff_s=0, robots_cache_path=pathlib.Path(tmp_path) / "robots.json",
         **({"max_retries": retries} if retries is not None else {}),
     )
-    assert type(f.session).__name__ == "Session", type(f.session)  # a plain requests.Session: the real request path
+    assert type(f.session).__name__ == "NoSavedLoginSession", type(f.session)  # a requests.Session: the real request path
 
     def guard(host, *_a, **_k):  # the first line of ``_guard_target``: no lookup is ever made
         if kill_switch_active():

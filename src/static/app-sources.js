@@ -882,6 +882,39 @@
       } catch (e) { toast(_failMsg("Could not save: {error}", e), "err"); }
     }
 
+    // Row 1487: the one-time notice of settings an earlier version's import may have brought in from a backup. The server names
+    // areas only; nothing is changed here or there.
+    let _adoptedSettingsFiles = [];  // the settings files the notice on screen is about: "Got it" answers for those only
+    async function adoptedSettingsCheck() {
+      let d;
+      try { d = await api("/api/system/adopted-settings"); } catch (e) { return; }  // a locked or older server: nothing to say
+      const areas = (d && Array.isArray(d.areas)) ? d.areas : [];
+      const dlg = $("adopted-settings");
+      if (!areas.length || !dlg || typeof dlg.showModal !== "function") return;
+      const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
+      const say = {
+        network: () => t("Network fetch mode"),
+        discovery: () => t("External topic discovery"),
+        anchoring: () => t("OpenTimestamps anchoring"),
+        custody: () => t("Chain of custody"),
+        collection: () => t("Automatic collection"),
+        ai: () => t("AI"),
+        preferences: () => t("Preferences"),
+      };
+      _adoptedSettingsFiles = d.files;
+      ooLiveHtml($("adopted-settings-list"), () =>
+        areas.filter((a) => Object.hasOwn(say, a)).map((a) => `<li>${esc(say[a]())}</li>`).join(""));
+      dlg.showModal();
+    }
+
+    async function adoptedSettingsDismiss() {
+      try {
+        await api("/api/system/adopted-settings/dismiss", {method: "POST", body: JSON.stringify({files: _adoptedSettingsFiles})});
+        const dlg = $("adopted-settings");
+        if (dlg && dlg.close) dlg.close();
+      } catch (e) { toast(_failMsg("Could not save: {error}", e), "err"); }
+    }
+
     async function importSources() {
       // Its own tf: there is no global one, and a bare call threw after the rows were stored, so a good import read as failed.
       const tf = (window.OOI18N && OOI18N.tf) ? OOI18N.tf : ((s, v) =>
@@ -936,19 +969,25 @@
         non_article: "not an article (menu, index or notice page)",
         errors: "could not be saved",
         off_site_entries: "entries on another site, skipped",
+        feed_not_read: "answered but not read by the app (unreadable, or past its own time, memory or size limit)",
       };
       const label = (k) => Object.prototype.hasOwnProperty.call(words, k) ? tr(words[k]) : k;
       const counts = Object.entries(t || {})
-        .filter(([k,v]) => v > 0 && k !== "skipped_offline" && k !== "stopped_unwalked")
+        .filter(([k,v]) => v > 0 && k !== "skipped_offline" && k !== "stopped_unwalked" && k !== "fetch_mode_changed")
         .map(([k,v]) => `${label(k)}: ${v}`).join(", ");
       const cut = (t && t.stopped_unwalked) || 0;
       if (!(cut > 0)) return counts || tr("nothing new");
+      if (t.fetch_mode_changed) {   // the fetch mode, not the Stop button (row 1349)
+        const said = tf("{n} not fetched (the fetch mode changed or could not be read)", {n: cut});
+        return counts ? counts + " · " + said : said;
+      }
       return counts
         ? tf("{counts} · {n} entries not asked for (you stopped collection)", {counts, n: cut})
         : tf("{n} entries not asked for (you stopped collection)", {n: cut});
     }
     function tallyHover(t) {
       const tr = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
+      if (t && t.stopped_unwalked > 0 && t.fetch_mode_changed) return ooFetchModeStopText();
       return (t && t.stopped_unwalked > 0)
         ? tr("Stop was pressed while this feed was being read: the remaining entries were never requested, and they are not failures. The feed is read again on the next collection pass.")
         : "";
@@ -965,8 +1004,9 @@
       const tf = (window.OOI18N && OOI18N.tf) ? OOI18N.tf : ((s2, v) =>
         String(s2).replace(/\{(\w+)\}/g, (m, k) => (v && v[k] != null) ? v[k] : m));
       el.title = allOff ? "" : tallyHover(r.aggregate);
-      return allOff ? _srcAirplaneNothing()
-        : tf("Done: {fetched} of {requested} fetched", {fetched: r.ingested - off, requested: r.requested}) + (off ? ` · ${tf("{n} not fetched (airplane mode)", {n: off})}` : "") + ` · ${tally(r.aggregate)}`;
+      const changed = !!(r.aggregate && r.aggregate.fetch_mode_changed);
+      return allOff ? (changed ? ooFetchModeStopText() : _srcAirplaneNothing())
+        : tf("Done: {fetched} of {requested} fetched", {fetched: r.ingested - off, requested: r.requested}) + (off ? ` · ${changed ? tf("{n} not fetched (the fetch mode changed or could not be read)", {n: off}) : tf("{n} not fetched (airplane mode)", {n: off})}` : "") + ` · ${tally(r.aggregate)}`;
     }
     // A refusal by airplane mode, in the words of the moment (a held line calls it again at each draw).
     function _srcAirplaneNothing() {
@@ -982,7 +1022,8 @@
       try {
         const r = await api(`/api/sources/${id}/ingest`, {method: "POST"});
         if (r.tally && r.tally.skipped_offline) {   // refused by airplane mode: a clean zero would read as "the feed is quiet"
-          ooLive($("ingest-result"), _srcAirplaneNothing); toast(_srcAirplaneNothing(), "warn"); return;
+          const why = r.tally.fetch_mode_changed ? ooFetchModeStopText : _srcAirplaneNothing;
+          ooLive($("ingest-result"), why); toast(why(), "warn"); return;
         }
         // Held (row 367) as HTML, so the line is marked: the walker then leaves its hover to the render, and both follow
         // a language switch (an unmarked line's title is the walker's, which puts back the first one it saw).
@@ -1009,7 +1050,7 @@
         const r = await api("/api/ingest", {method: "POST",
           body: JSON.stringify({source_id: Number(id), url})});
         $("ingest-result").innerHTML = `Result: <span class="pill ${r.result==='stored'?'ok':'warn'}">${esc(r.result)}</span>` +
-          (r.detail ? ` — ${esc(r.detail)}` : "");
+          (r.detail ? ` — ${esc(ooFetchModeWords(r.detail))}` : "");
         if (r.result === "stored") { urlBox.value = ""; doSearch({refresh: true}); }
       } catch (e) { $("ingest-result").textContent = ""; toast(_failMsg("Ingest failed: {error}", e), "err"); }
     }
@@ -1173,10 +1214,10 @@
           r.results.map(x => { const hov = (x.status === "ok" && x.tally && !x.tally.skipped_offline) ? tallyHover(x.tally) : "";
             return `<tr><td>${esc(x.source || ("#" + x.source_id))}</td>` +
             `<td${hov ? ` title="${esc(hov)}"` : ""}>${x.status === "ok"
-              ? ((x.tally && x.tally.skipped_offline) ? `<span class="pill warn">${esc(t("Not fetched (airplane mode)"))}</span>` : esc(tally(x.tally)))
+              ? ((x.tally && x.tally.skipped_offline) ? `<span class="pill warn">${esc(x.tally.fetch_mode_changed ? t("Not fetched (the fetch mode changed or could not be read)") : t("Not fetched (airplane mode)"))}</span>` : esc(tally(x.tally)))
               : `<span class="pill warn">${esc(batchIngestStatusWords(x.status, t))}</span>${x.detail ? " " + ooLabelHtml(esc(t("Error")), `<code dir="ltr">${esc(x.detail)}</code>`) : ""}`}</td></tr>`; }).join("") +
           `</table>`);
-        if (allOff) { toast(_srcAirplaneNothing(), "warn"); return; }
+        if (allOff) { toast(r.aggregate.fetch_mode_changed ? ooFetchModeStopText() : _srcAirplaneNothing(), "warn"); return; }
         toast("Batch ingest complete."); doSearch({refresh: true});
       } catch (e) { st.textContent = ""; toast(_failMsg("Batch ingest failed: {error}", e), "err"); }
       finally { btn.disabled = false; }
@@ -1404,6 +1445,9 @@
 
     function applySchedConfig(c) {
       $("sch-interval").value = c.interval_minutes;
+      // Row 1312: passes run back to back while collection is continuous (the default), so the minutes between them mean
+      // nothing then: the field is there only when the saved settings turned that off.
+      $("sch-interval-row").hidden = c.continuous !== false;
       if ($("sch-market-rules")) $("sch-market-rules").checked = !!c.auto_run_market_rules;
       if ($("sch-stat-refresh")) $("sch-stat-refresh").checked = !!c.auto_refresh_stat_subscriptions;
       if ($("sch-auto-calendars")) $("sch-auto-calendars").checked = !!c.auto_import_calendars;
@@ -1413,7 +1457,6 @@
       renderSettingsRepair(c);
       $("sch-depth").value = c.crawl_max_depth;
       $("sch-pages").value = c.crawl_max_pages;
-      $("sch-autostart").checked = !!c.autostart;
       $("sch-langs").value = (c.select_languages || []).join(", ");
       $("sch-types").value = (c.select_source_types || []).join(", ");
       $("sch-tags").value = (c.select_tags || []).join(", ");
@@ -2134,8 +2177,10 @@
       btn.setAttribute("data-collect-state", running ? "on" : "off");
     }
     async function collectToggle() {
-      let running = false;
-      try { running = !!(await api("/api/scheduler/status")).running; } catch (e) {}
+      // A button that says "ON, click to turn off" turns off, without asking first: the question could wait behind other requests (row 1337).
+      const btn = $("collect-toggle");
+      let running = !!btn && btn.getAttribute("data-collect-state") === "on";
+      if (!running) try { running = !!(await api("/api/scheduler/status")).running; } catch (e) {}
       if (running) { await schedulerStop(); } else { await schedulerStart(); }
       loadScheduler();
     }
@@ -2205,8 +2250,9 @@
     }
     async function schedulerRunNow() {
       const t9 = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
-      if (!await ensureOnline(t9("Start a collection pass (RSS, crawl, markets, watched Wikipedia pages)"))) return;
+      // The network question is last: a yes, or an app already online, must still hold when the request below is sent.
       if (!await arbitrate(t9("Start a collection pass (RSS, crawl, markets, watched Wikipedia pages)"))) return;
+      if (!await ensureOnline(t9("Start a collection pass (RSS, crawl, markets, watched Wikipedia pages)"))) return;
       try {
         const st = await api("/api/scheduler/run-now", {method: "POST"});
         renderSchedStatus(st);
@@ -2223,7 +2269,7 @@
 
     async function saveScheduler() {
       const body = {
-        interval_minutes: Number($("sch-interval").value),
+        interval_minutes: $("sch-interval-row").hidden ? undefined : Number($("sch-interval").value),
         auto_run_market_rules: $("sch-market-rules") ? $("sch-market-rules").checked : undefined,
         auto_refresh_stat_subscriptions: $("sch-stat-refresh") ? $("sch-stat-refresh").checked : undefined,
         auto_import_calendars: $("sch-auto-calendars") ? $("sch-auto-calendars").checked : undefined,
@@ -2231,7 +2277,6 @@
         auto_track_signals: $("sch-auto-signals") ? $("sch-auto-signals").checked : undefined,
         crawl_max_depth: Number($("sch-depth").value),
         crawl_max_pages: Number($("sch-pages").value),
-        autostart: $("sch-autostart").checked,
         select_languages: _csv("sch-langs"),
         select_source_types: _csv("sch-types"),
         select_tags: _csv("sch-tags"),

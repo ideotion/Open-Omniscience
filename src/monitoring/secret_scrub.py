@@ -106,6 +106,7 @@ import hmac
 import json
 import logging
 import os
+import re
 import shutil
 import sys
 import threading
@@ -223,6 +224,7 @@ def held_passphrases() -> tuple[str, ...] | None:
             session,
             *(v for name in HELD_ENV_VARS for v in (os.environ.get(name), _TAKEN.get(name))),
             *(secret for _token, secret in _JOB_HELD),
+            *_PROXY_HELD,
         )
         found = tuple(dict.fromkeys(p for p in values if p))
         return found if all(isinstance(p, str) for p in found) else None
@@ -235,8 +237,28 @@ def held_passphrases() -> tuple[str, ...] | None:
 #: whole under :data:`_JOB_LOCK` and read without it, so :func:`held_passphrases` (which a handler calls from inside whatever
 #: failed) never waits on a lock and never sees one half-changed.
 _JOB_HELD: tuple[tuple[int, str], ...] = ()
+#: The passwords of the proxy addresses the safety settings hold or held since the app started (:func:`hold_proxy_secrets`), newest
+#: last. Read without a lock, as :data:`_JOB_HELD` is.
+_PROXY_HELD: tuple[str, ...] = ()
+_PROXY_HELD_MAX = 1024
 _JOB_LOCK = threading.Lock()
 _JOB_TOKENS = iter(range(1, 1 << 62))
+
+
+def hold_proxy_secrets(*secrets: str) -> None:
+    """From now until the app ends, every net that reads what the process holds (:func:`held_passphrases`) also takes these out: the
+    password of a proxy address. Called with everything in use by every read of the safety settings, so it costs nothing when nothing
+    is new. Every one of a call is kept, and up to :data:`_PROXY_HELD_MAX` of the ones before it. One under :data:`MIN_SECRET_CHARS`
+    is not held, for the reason :func:`holding` gives. Never raises."""
+    global _PROXY_HELD
+    try:
+        now = tuple(s for s in dict.fromkeys(secrets) if _scrubbable(s))
+        if not set(now).issubset(_PROXY_HELD):
+            with _JOB_LOCK:
+                before = tuple(s for s in _PROXY_HELD if s not in now)
+                _PROXY_HELD = (*before[-_PROXY_HELD_MAX:], *now)
+    except Exception:  # noqa: BLE001 - reading the settings must not depend on this
+        return
 
 
 @contextlib.contextmanager
@@ -545,7 +567,64 @@ def _walk(value: Any, forms: tuple[str, ...]) -> Any:
     return value
 
 
+#: The name and password part of an address in a text. Every repeat is bounded, so a long text costs a time that grows with its length.
+_ADDRESS_USERINFO = re.compile(r"(://)[^\s/?#:@\"'\\]{0,256}:[^\s/?#@\"'\\]{0,2048}@")
+#: The sentences that name an address and nothing else, so what follows one is read as an address whatever shape it has.
+_ADDRESS_SENTENCES = ("Unable to determine SOCKS version from", "Failed to parse:", "not a SOCKS proxy (refused, no downgrade):", "netloc '")
+_ADDRESS_AFTER = re.compile(r"( ?'?(?:[A-Za-z][A-Za-z0-9+.-]{0,31}://)?)((?:[^\n\"\\]|\\(?![n\"])){0,2048})")
+_PORT_ONLY = re.compile(r"[0-9]{0,8}")
+
+
+def _without_userinfo(address: str) -> str:
+    """``address`` (no scheme, and maybe more text after it) with its name and password taken out."""
+    head, at, tail = address.rpartition("@")
+    if at and (":" in head or not re.search(r"[\s/?#]", head)):
+        return f"{REDACTED}@{_without_userinfo(tail)}"
+    authority = re.split(r"[\s'/?#]", address, maxsplit=1)[0]
+    host, colon, after = (authority[authority.rfind("]") + 1 :] if authority.startswith("[") else authority).partition(":")
+    if not colon or _PORT_ONLY.fullmatch(after):
+        return address
+    end = len(authority)
+    return address[: end - len(after)] + REDACTED + address[end:]
+
+
+def _mask_addresses(text: str) -> str:
+    """``text`` with the name and password of every address in it taken out, held or not."""
+    for sentence in _ADDRESS_SENTENCES:
+        at = text.find(sentence)
+        if at < 0:
+            continue
+        out, done = [], 0
+        while at >= 0:
+            m = _ADDRESS_AFTER.match(text, at + len(sentence))
+            assert m is not None  # noqa: S101 - every part of the pattern may be empty
+            out += [text[done : m.end(1)], _without_userinfo(m[2])]
+            done = m.end()
+            at = text.find(sentence, done)
+        text = "".join([*out, text[done:]])
+    if "://" in text and "@" in text:
+        text = _ADDRESS_USERINFO.sub(rf"\1{REDACTED}@", text)
+    return text
+
+
+def without_proxy_secrets() -> Callable[[str], str]:
+    """A function that takes only what a proxy address carries out of a text: what :func:`hold_proxy_secrets` holds now, and what
+    :func:`_mask_addresses` finds. Used where the text must be kept even when the passphrases cannot be read. It may raise."""
+    forms = tuple(dict.fromkeys(form for secret in _PROXY_HELD for form in _forms(secret)))
+    return lambda text: _clean(text, forms, ()) or ""
+
+
 def _clean(text: str, forms: tuple[str, ...], short: tuple[str, ...]) -> str | None:
+    """:func:`_clean_held`, then the name and password of every address left in the text (:func:`_mask_addresses`)."""
+    out = _clean_held(text, forms, short)
+    if out is None:
+        return None
+    masked = _mask_addresses(out)
+    # The mask itself must not give a secret back (:func:`scrubbed`).
+    return "" if masked != out and any(form in masked for form in forms) else masked
+
+
+def _clean_held(text: str, forms: tuple[str, ...], short: tuple[str, ...]) -> str | None:
     """``text`` with the shapes in ``forms`` taken out, as it was when it holds none, or ``None`` when it holds a shape of a
     secret that is under the floor (``short``): that secret cannot be taken out, so the text is not kept."""
     if any(form in text for form in short):

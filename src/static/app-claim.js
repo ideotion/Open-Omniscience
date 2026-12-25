@@ -148,6 +148,7 @@
       rows.forEach((r) => {
         const badges = [];
         if (r.first_in_corpus) badges.push(`<span class="claim-badge">${esc(t("first in your corpus"))}</span>`);
+        if (r.may_be_first) badges.push(`<span class="claim-badge">${esc(t("may be the first in your corpus"))}</span>`);
         if (r.wire) badges.push(`<span class="claim-badge">${esc(tf("attributes {wire}", {wire: r.wire}))}</span>`);
         const said = r.said
           ? `<q class="claim-said">${esc(r.said)}</q>`
@@ -158,6 +159,8 @@
           + `<td><div>${esc(claimRef(posOf[r.id] != null ? posOf[r.id] : "?"))} ${_claimArticleLink(r, t)} ${badges.join(" ")}</div>${said}</td></tr>`;
       });
       body += `</tbody></table></div>`;
+      const note = ws.timeline_order_note;
+      if (note) body += `<p class="hint">${esc(tf(note.template, note.vars))}</p>`;
       return _claimStep("③", t("Who said what, when"), method, body);
     }
 
@@ -332,7 +335,12 @@
         const pub = ((res.identity || {}).ed25519_pub) || "";
         return `<p class="note ok">${esc(tf("Verified: all {n} files match the manifest, and the signature is valid.", {n: res.members}))}</p>`
           + `<p>${esc(t("Signed by the key:"))} <code class="claim-key">${esc(pub)}</code></p>`
-          + `<p class="hint">${esc(t("This proves the file was not changed since that key signed it. It proves who signed it only if that key matches the one the sender gave you some other way."))}</p>`;
+          + `<p class="hint">${esc(t("This proves the file was not changed since that key signed it. It proves who signed it only if that key matches the one the sender gave you some other way."))}</p>`
+          + (res.near_identical === "earlier"
+            ? `<p class="card-caveat">${esc(t("Its near-identical text joins were made with the earlier method, which could join articles that share only a passage and miss real copies, so its path counts may be wrong. The signature shows only that the file has not changed. For a corrected trail, export it again."))}</p>`
+            : res.near_identical === "other"
+              ? `<p class="card-caveat">${esc(t("Its near-identical text joins were made with a method this version does not know, so its path counts may differ from what this version would find."))}</p>`
+              : "");
       }
       const probs = res.problems || (res.issues || []).map((i) => ({code: "", detail: i}));
       return `<p class="note err">${esc(t("Not verified. The problems found:"))}</p>`

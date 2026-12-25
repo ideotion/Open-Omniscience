@@ -70,6 +70,13 @@ _PROBE_CONNECT_S = 0.5
 _proc: subprocess.Popen | None = None
 
 
+def end_children() -> None:
+    """The emergency wipe: kill the daemon THIS process started, without waiting (row 1337). Any other daemon is not ours to stop."""
+    from src.safety.children import kill_tree
+
+    kill_tree(_proc)
+
+
 class OllamaLifecycleError(RuntimeError):
     """A launch could not even be attempted (not installed / already running is NOT
     this -- that is a normal, reported outcome)."""
@@ -274,6 +281,10 @@ def start(*, wait: bool = True, timeout: float = _READY_TIMEOUT_S) -> dict:
     # Nor an inherited OLLAMA_ORIGINS: "*" there would let any web page open in the browser call this daemon and read the
     # answers (models, prompts, pulls, deletes). The app calls it from the server, so Ollama's own default is all it needs.
     env.pop("OLLAMA_ORIGINS", None)
+    from src.safety.children import WIPED, may_start
+
+    if not may_start():
+        raise OllamaLifecycleError(WIPED)
     try:
         popen_kwargs: dict = {
             "stdin": subprocess.DEVNULL,
@@ -287,6 +298,8 @@ def start(*, wait: bool = True, timeout: float = _READY_TIMEOUT_S) -> dict:
             # later stopped the app.
             popen_kwargs["start_new_session"] = True
         _proc = subprocess.Popen([path, "serve"], **popen_kwargs)  # noqa: S603  # nosec B603 # fixed argv, absolute path from shutil.which, no shell
+        if not may_start():
+            end_children()  # a wipe came in between: no job may hand it text any more (row 1337)
     except OSError as exc:
         log_failure(_LOG, "could not launch 'ollama serve'", exc, level=logging.WARNING)
         # A fixed phrase, not the exception's words: it reaches the HTTP 409 detail; the log keeps the detail.

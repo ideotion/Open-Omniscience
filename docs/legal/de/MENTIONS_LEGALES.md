@@ -13,8 +13,8 @@
 > freigegeben** — dies ist eine bewusste Entscheidung und keine lediglich
 > aufgeschobene Etappe.
 
-**Version:** 1.0
-**Datum des Inkrafttretens:** 2026-07-16
+**Version:** 1.1
+**Datum des Inkrafttretens:** 2026-12-24
 
 ---
 
@@ -97,9 +97,12 @@ Im Einklang mit dem **„local-first"**-Konzept der Software:
 - weder **Konto**, noch **Registrierung**, noch **zentraler Server**;
 - **keine Telemetrie** und kein **Tracking**; es werden keine Nutzungsdaten an den
   Herausgeber übermittelt;
-- die einzigen Netzwerkverbindungen sind diejenigen, die die **Nutzerin bzw. der Nutzer
-  selbst auslöst** (Erhebung von Quellen), über die „ethische" Abrufkomponente der
-  Software.
+- es wird keine Verbindung hergestellt, bevor **die Nutzerin bzw. der Nutzer zustimmt,
+  online zu gehen** (oder, um ein lokales KI-Modell zu installieren, im dafür
+  vorgesehenen Fenster zustimmt); danach kontaktiert die Software die von der Nutzerin
+  bzw. dem Nutzer aktivierten Quellen und die öffentlichen Informationsdienste, die in
+  Abschnitt 2 der [Datenschutzerklärung](POLITIQUE_DE_CONFIDENTIALITE.md) beschrieben
+  sind; dort steht auch, was einige Funktionen an sie senden.
 
 ## 7. Kontakt
 

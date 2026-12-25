@@ -22,7 +22,9 @@ hazard one module over. Past ``_MAX_DIFF_LINES`` or ``_MAX_DIFF_CHARS`` the unif
 diff is NOT computed and ``diff_method`` says ``too-large``; ``diff_added`` and
 ``diff_removed`` are then NULL rather than filled from a cheaper comparison, because
 a line count taken a different way is a different measurement under the same field
-name. ``diff_byte_delta`` is exact in every case — it is subtraction.
+name. ``diff_byte_delta`` is exact in every case — it is subtraction. Within those limits
+the alignment also has a TIME bound (row 1280, ``src/versioned/diff_bound.py``): a change
+whose alignment would take too much matcher work is ``too-large`` the same way.
 
 THE POINT-IN-TIME READ ANSWERS WITH WHAT WE HELD, AND SAYS SO. ``version_at``
 returns the newest version whose ``revised_at`` is at or before the asked-for
@@ -33,7 +35,6 @@ its result carries the gap context a caller needs to render that honestly.
 
 from __future__ import annotations
 
-import difflib
 import hashlib
 import logging
 from dataclasses import dataclass
@@ -42,6 +43,7 @@ from datetime import datetime
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from src.versioned.diff_bound import bounded_opcodes, unified_lines
 from src.versioned.models import (
     VersionedBaseline,
     VersionedEntity,
@@ -123,19 +125,20 @@ def compute_diff(previous: str | None, current: str) -> DiffResult:
             method=DIFF_TOO_LARGE, added=None, removed=None, byte_delta=byte_delta, text=None
         )
 
-    lines = list(
-        difflib.unified_diff(old_lines, new_lines, fromfile="previous", tofile="current", n=3)
-    )
-    added = removed = 0
-    for ln in lines:
-        # The +++/--- file headers start with three markers, so they are excluded by
-        # checking the two-character prefix rather than the one-character one. Getting
-        # this wrong inflates every diff by exactly one add and one remove, which is
-        # small enough to look like rounding and never be questioned.
-        if ln.startswith("+") and not ln.startswith("+++"):
-            added += 1
-        elif ln.startswith("-") and not ln.startswith("---"):
-            removed += 1
+    # Row 1280: aligned within a measured time bound (src/versioned/diff_bound.py). A watched
+    # page is fetched with no click and anyone can edit it; on crafted text the plain unified
+    # diff took 197 s here. Past the bound the change is recorded as too large to compare,
+    # the state the long-text limits above already use, never an approximation.
+    opcodes = bounded_opcodes(old_lines, new_lines, autojunk=True)
+    if opcodes is None:
+        return DiffResult(
+            method=DIFF_TOO_LARGE, added=None, removed=None, byte_delta=byte_delta, text=None
+        )
+    lines = unified_lines(old_lines, new_lines, opcodes, n=3, fromfile="previous", tofile="current")
+    # Counted from the opcodes, never from the printed lines: a content line that itself starts
+    # with "++" or "--" prints as "+++…" or "---…" and would be mistaken for a file header.
+    added = sum(j2 - j1 for tag, _i1, _i2, j1, j2 in opcodes if tag in {"replace", "insert"})
+    removed = sum(i2 - i1 for tag, i1, i2, _j1, _j2 in opcodes if tag in {"replace", "delete"})
     return DiffResult(
         method=DIFF_UNIFIED,
         added=added,

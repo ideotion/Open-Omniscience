@@ -3,7 +3,7 @@
 Open Omniscience - Global Intelligence Platform for Investigative Journalism
 Copyright (C) 2026 Ideotion. GPL-3.0-or-later.
 
-It removed ``.venv``, the bundled interpreter and (after a yes) the data folder
+It removed ``.venv``, the bundled interpreter (kept since row 1334) and (after a yes) the data folder
 with ``Remove-Item -Recurse -Force``, which goes through a junction or a volume
 mounted in a folder. Now a junction, a mount point or any other name-surrogate
 reparse point, an entry on another volume, and one whose tag or identity cannot
@@ -191,4 +191,4 @@ def test_no_recursive_remove_item_is_left_in_the_uninstall() -> None:
     start = ps1.index("if ($Uninstall) {")
     block = ps1[start : ps1.index("if ($Check)", start)]
     assert "-Recurse" not in block, "every folder removal in -Uninstall goes through Remove-OoBounded"
-    assert block.count("Remove-OoBounded") >= 3, "the .venv, the bundled interpreter and the data folder"
+    assert block.count("Remove-OoBounded") >= 2, "the .venv and the data folder"

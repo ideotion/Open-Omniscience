@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-24,analytics,Row 1389: runs of joined words are read once,shipped,PR #2807,configs/www_indexer_pin.json; src/timemap/entextract.py; tests/test_entity_runs.py,"Names in joined words are found in one pass, with the same results"

@@ -52,8 +52,8 @@ _FOLLOWED = (
 )
 
 # ``cards.build`` is a common name, so its callers cannot be followed by name: the one file that imports it is pinned instead, and the function there
-# that calls it is a section builder run from the bulletin routes (sync routes)
-_CARDS_IMPORTERS = ("src/bulletin/sections.py",)
+# that calls it is a section builder run from the bulletin routes (sync routes). typed_text (row 1234) takes two pure formatters, never ``build``.
+_CARDS_IMPORTERS = ("src/briefing/typed_text.py", "src/bulletin/sections.py")
 
 
 def _main_thread_callers(graph: Graph, door: str) -> list[str]:

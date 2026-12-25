@@ -233,6 +233,7 @@ def build_field_cards_files(db: Session, *, now: datetime | None = None) -> dict
     from src.briefing.card_audit import check_trigger, non_fabrication_checks
     from src.briefing.card_quality import CHECKS, quality_report, with_producers
     from src.briefing.registry import producers
+    from src.briefing.typed_text import FILES_STILL_NAME, without_typed_text
     from src.monitoring.secret_scrub import scrubbed_value
 
     now = now or datetime.now(UTC)
@@ -245,7 +246,8 @@ def build_field_cards_files(db: Session, *, now: datetime | None = None) -> dict
     except Exception:  # noqa: BLE001 - a count that cannot be read leaves the answer unknown, not false
         stale = None
     registered = [n for n, _p in producers()]
-    cards = with_producers(payload, [c for c in view.get("cards") or [] if isinstance(c, dict)])
+    # Row 1234: these files are made to be sent, so a fired watch's name and query are left out here, before anything reads a card.
+    cards = [without_typed_text(c) for c in with_producers(payload, [c for c in view.get("cards") or [] if isinstance(c, dict)])]
     meta_keys = ("version", "generated_at", "article_count", "incomplete_reason", "kept_reason",
                  "stopped_producers", "producer_deadline_s", "producer_timings", "card_producers")
     meta = {k: payload.get(k) for k in meta_keys if k in payload}
@@ -261,7 +263,8 @@ def build_field_cards_files(db: Session, *, now: datetime | None = None) -> dict
         "dismissed_count": view.get("dismissed_count"),
         "cards": cards,
         "note": ("The cards exactly as the app's cache serves them to Home (full and simple view), dismissed ones "
-                 "included and flagged. Nothing here was recomputed for this file."),
+                 "included and flagged. Nothing here was recomputed for this file. The name and the search text of a "
+                 "watch you saved, and the keyword themes you made, are left out."),
     }
 
     started = time.monotonic()
@@ -352,6 +355,7 @@ def build_field_cards_files(db: Session, *, now: datetime | None = None) -> dict
                 "This file describes what you collected and follow. Read it before you send it; it leaves your "
                 "machine only if you send it."
             ),
+            "still_names": FILES_STILL_NAME,
             "cards": len(cards),
             "card_text": "every card's title and summary, which name the terms, places, sources and stories they are about",
             "articles_shown": len(shown),

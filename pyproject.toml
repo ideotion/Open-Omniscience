@@ -108,7 +108,7 @@ dependencies = [
     "httpx>=0.27",
     "beautifulsoup4>=4.12",
     "lxml>=5.2",
-    "feedparser>=6.0.11",
+    "feedparser>=6.0.11,<6.1",
     # trafilatura: robust article extraction (title/body/date/lang). The floor is 2.1.0, the first release with a body Element per Document
     # (trafilatura issue #840 / PR #856: a mutable Element("body") default shared by every Document across threads; 2.0.x aborted or crashed with
     # 50-100+ threads). It does NOT explain the 2026-10-14 abort, which ran a newer release (docs/ledger/OPEN_QUEUE.md, "THE lxml SIGABRT").

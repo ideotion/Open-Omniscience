@@ -135,8 +135,13 @@
           return tf("{sources} sources tell a near-identical story with {dates} different event dates, {days} days apart",
             {sources: srcCount, dates: it.distinct_dates, days: it.span_days});
         case "story_propagation":
-          return tf("“{keyword}”: reached {sources} sources over {days} days, first in {source} on {date}",
-            {keyword: it.term, sources: srcCount, days: it.span_days, source: it.first_source, date: it.first_seen});
+          return (it.first_source
+            ? tf("“{keyword}”: reached {sources} sources over {days} days, first in {source} on {date}",
+              {keyword: it.term, sources: srcCount, days: it.span_days, source: it.first_source, date: it.first_seen})
+            : tf("“{keyword}”: reached {sources} sources over {days} days. On the first day, {date}, several carried it and their order is not known: {names}",
+              {keyword: it.term, sources: srcCount, days: it.span_days, date: it.first_seen,
+                names: (it.first_sources || []).slice(0, 5).join(", ") + ((it.first_sources || []).length > 5 ? ", …" : "")}))
+            + (it.order_note ? ". " + tf(it.order_note.template, it.order_note.vars) : "");
         default:
           return "";
       }
