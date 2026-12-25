@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import re
 import shutil
 import sqlite3
+import sys
 import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -596,7 +598,12 @@ def test_a_folder_that_only_begins_like_the_app_s_is_counted_and_never_offered(h
     for name in (*((".restore-x\n\nDELETE? it is safe",) if POSIX else ()), ".restore-my photos"):
         (home / name).mkdir()
     if os.name == "posix":
-        os.mkdir(os.fsencode(home) + b"/.restore-\xff")
+        try:
+            os.mkdir(os.fsencode(home) + b"/.restore-\xff")
+        except OSError as exc:
+            # macOS keeps only names that are valid text, so such a folder cannot exist there
+            if sys.platform != "darwin" or exc.errno != errno.EILSEQ:
+                raise
     got = leftovers.find()
     assert got["files"] == [] and got["unread"] == len([n for n in os.listdir(home) if n.startswith(".restore-")])
     json.dumps(got, ensure_ascii=False).encode("utf-8")
