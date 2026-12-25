@@ -318,10 +318,11 @@ COPIES = sorted(["pre-encrypt-20261224T101010Z-library.db", "library.db.enc-2026
                  "library.db.replaced-20261224T101010Z"])
 
 
-@pytest.mark.parametrize("where", ["elsewhere", "app"])
+@pytest.mark.parametrize("where", ["elsewhere", "app", "app, no folder handles"])
 def test_copies_the_app_made_beside_it_are_named_as_left(tmp_path, lib, where):
     """The plaintext copy an encryption keeps is the whole library: never erased in silence, never "erased" while it stays."""
     app = mark_app_install(tmp_path / "app")
+    handles, where = os.name == "posix" and "no folder" not in where, where.split(",")[0]   # Windows never has them
     if where == "app":
         lib.parent.rename(app / "var")
         lib = Path(os.path.realpath(app)) / "var" / "library.db"
@@ -331,10 +332,12 @@ def test_copies_the_app_made_beside_it_are_named_as_left(tmp_path, lib, where):
     assert copies == [str(lib.parent / n) for n in COPIES]
     entry = _entry(lib, copies=copies)
     more = {"app_folder": str(app), "keep_dirs": [["library", str(lib), *entry["ident"]]]} if where == "app" else {}
-    text = _watch(tmp_path, {"library": entry, **more})
+    text = _watch(tmp_path, {"library": entry, **more}, "" if handles else "import os\nos.supports_dir_fd = set()\n")
     assert not lib.exists() and all(WORDS in Path(c).read_bytes() for c in copies), text
     assert "copies of the library" in text and all(n in text for n in COPIES) and "THE ERASE IS NOT COMPLETE" in text, text
-    assert where != "app" or (not (app / "install.sh").exists() and "around the folder(s) kept inside it" in text), text
+    if where == "app":   # without folder handles the rest of the app folder cannot go around what stays
+        assert (app / "install.sh").exists() is not handles, text
+        assert ("around the folder(s) kept inside it" if handles else "app folder KEPT") in text, text
 
 
 def test_a_library_on_another_windows_drive_is_overwritten_first(tmp_path, lib):

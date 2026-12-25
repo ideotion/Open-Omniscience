@@ -31,6 +31,8 @@ from tests.test_erase_r865_rows515_517 import _ev, _watch
 MARK = b"ROW-1610-WITNESS-" * 64
 GUARANTEE = "permanently unrecoverable"
 WHOLE = crypto_erase.plaintext_body_rewrite_supported()
+#: Windows (row 594): with no handle open on the library, whether it was encrypted "could not be determined", and it is not named as destroyed.
+LIBRARY, LIBRARY_HEAD = ("encrypted", ["open_omniscience.db"]) if WHOLE else ("unknown", [])
 sqlcipher_only = pytest.mark.skipif(not have_driver(), reason="sqlcipher3 not installed")
 posix_only = pytest.mark.skipif(not WHOLE, reason="the kept-handle rewrite is POSIX only")
 node_only = pytest.mark.skipif(not shutil.which("node"), reason="node is not installed")
@@ -76,14 +78,14 @@ def test_plaintext_side_stores_are_overwritten_in_full_beside_an_encrypted_libra
     data = _seed(tmp_path)
     size = (tmp_path / "other-wiki.db").stat().st_size
     rep = _erase(data)
-    assert rep["corpus_encryption"] == "encrypted", rep
+    assert rep["corpus_encryption"] == LIBRARY, rep
     for name in ("wiki.db", "custody_log.db"):
         after = (tmp_path / ("other-" + name)).read_bytes()
         assert MARK[:17] not in after, name
         assert _by_name(rep)[name] == {"store": name, "state": "overwritten", "reason": None, "other_names": 1, "deleted": True,
                                        "touched": True, "form": "plain"}
     assert (tmp_path / "other-wiki.db").stat().st_size == size, "rewritten in place, never cut"
-    assert rep["headers_destroyed"] == ["open_omniscience.db"], "a store that was not encrypted had no key page to destroy"
+    assert rep["headers_destroyed"] == LIBRARY_HEAD, "a store that was not encrypted had no key page to destroy"
     assert not data.exists()
     # the library's guarantee is not said beside databases that had no key
     assert GUARANTEE not in rep["limit"] and "were not shown to be encrypted" in rep["limit"], rep["limit"]
@@ -114,7 +116,7 @@ def test_an_encrypted_side_store_stays_a_key_page_erase_and_is_not_listed(tmp_pa
     os.link(data / "wiki.db", tmp_path / "other-wiki.db")
     body = (data / "wiki.db").read_bytes()[4096:]
     rep = _erase(data)
-    assert rep["separate_stores"] == [] and sorted(rep["headers_destroyed"]) == ["open_omniscience.db", "wiki.db"]
+    assert rep["separate_stores"] == [] and sorted(rep["headers_destroyed"]) == [*LIBRARY_HEAD, "wiki.db"]
     after = (tmp_path / "other-wiki.db").read_bytes()
     assert after[4096:] == body, "the encrypted body is never rewritten"
     assert "were not shown to be encrypted" not in rep["limit"]
@@ -210,7 +212,7 @@ def test_the_command_line_says_once_that_the_overwrite_runs(tmp_path, monkeypatc
 @sqlcipher_only
 def test_the_scrub_after_it_never_claims_the_guarantee(tmp_path):
     _erase(_seed(tmp_path))
-    assert crypto_erase._LAST_ERASE_ENCRYPTED is True and crypto_erase._LAST_ERASE_SEPARATE is True
+    assert crypto_erase._LAST_ERASE_ENCRYPTED is (True if WHOLE else None) and crypto_erase._LAST_ERASE_SEPARATE is True
 
 
 @sqlcipher_only
@@ -414,14 +416,17 @@ def test_a_stop_outside_the_writes_ends_them_too_after_an_earlier_fault(tmp_path
 
 @pytest.mark.parametrize("left,code", [({}, 0), ({"state": "partially_overwritten", "reason": "reserve"}, 3), ({"deleted": False}, 3)])
 def test_the_command_line_s_exit_code_says_a_store_left_short(tmp_path, monkeypatch, capsys, left, code):
-    from src.api import main
+    from src.api import _panic_precheck, main
     from src.safety import data_scope, panic
 
     st = {"store": "wiki.db", "state": "overwritten", "reason": None, "other_names": 0, "deleted": True, "touched": True, "form": "plain"}
     rep = {"files_seen": 1, "files_wiped": 1, "removed": True, "encrypted_corpus": True, "corpus_encryption": "encrypted", "limit": "L", "data_dir": "D",
            "other_holder": "none", "scope": "data-folder", "separate_stores": [{**st, **left}]}
     monkeypatch.setenv("OO_DATA_DIR", str(tmp_path / "gone"))
-    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{(tmp_path / 'gone' / 'open_omniscience.db').as_posix()}")
+    monkeypatch.setattr(main, "_main_db_file", lambda: None)  # never the library an earlier test left behind
+    monkeypatch.setattr(_panic_precheck, "target_was_there", True)
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.setattr(crypto_erase, "plain_rewrite_notice", None)  # the command sets it: put back afterwards
     monkeypatch.setattr(panic, "panic_wipe", lambda **kw: rep)
     monkeypatch.setattr("src.safety.panic_wipe", lambda **kw: rep, raising=False)
     monkeypatch.setattr(main, "_library_elsewhere", lambda *a, **kw: ([], []))
