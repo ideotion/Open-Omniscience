@@ -393,14 +393,19 @@ def _corpus_path() -> Path:
 
 
 def _corpus_is_encrypted() -> bool:
-    """Is the corpus ciphertext ON DISK? A header read, never an inference.
+    """Is the corpus ciphertext ON DISK? A header read, never an inference."""
+    return _encrypted_corpus() is not None
 
-    ``False`` when the corpus does not exist yet: a lane created before any corpus is
+
+def _encrypted_corpus() -> Path | None:
+    """The file that says so, of the places the corpus can be.
+
+    ``None`` when the corpus does not exist yet: a lane created before any corpus is
     not beside an encrypted one, and refusing then would block a fresh install.
     """
     from src.database.connect import is_encrypted_file
 
-    return any(is_encrypted_file(p) is True for p in _corpus_paths())
+    return next((p for p in _corpus_paths() if is_encrypted_file(p) is True), None)
 
 
 class LaneAbsentError(FileNotFoundError):
@@ -681,13 +686,13 @@ def create_lane(kind: str) -> Path:
             f"the {spec.kind} lane cannot be created while the store is locked: "
             "its file is encrypted with the same passphrase as the corpus"
         )
-    if fresh and plaintext_mode() and _corpus_is_encrypted():
+    if fresh and plaintext_mode() and (encrypted := _encrypted_corpus()):
         # The factory would honour the flag and write a plaintext lane here — the
         # opt-out outranks the passphrase for a FRESH file, and an already-encrypted
         # corpus never reaches that branch, so nothing else in the app would notice.
         raise PlaintextLaneRefused(
             f"refusing to create the {spec.kind} lane in the clear: the corpus at "
-            f"{_corpus_path().name} is encrypted, and OO_DB_PLAINTEXT is set. A lane "
+            f"{encrypted.name} is encrypted, and OO_DB_PLAINTEXT is set. A lane "
             "holds which sources you track, which is as revealing as the corpus. "
             "Unset OO_DB_PLAINTEXT for this process, or decrypt the corpus deliberately."
         )
