@@ -222,12 +222,12 @@ class _Ctx:
         #: everyone (True), or only from here (False).
         self.gone: dict[bool, list[tuple[str, int, float | None, float | None]]] = {True: [], False: []}
         self._row = s.query(OsmCountry).filter_by(alpha3=alpha3).one_or_none()
-        #: What the country says it misses since another one gave it up, and what of it this file brings here or deletes from the map.
+        #: What the country says it misses since another one gave it up, and what of it this file settles.
         self._missed = missing_ids(self._row) if self._row is not None else frozenset()
         self._found: set[str] = set()
 
     def settle(self, c: OscChange) -> None:
-        """This country holds the object now, or nobody does."""
+        """This country holds the object now, or it is none of this country's any more: deleted, of no kind read here, or outside the border."""
         key = f"{c.osm_type}{c.osm_id}"
         if key in self._missed:
             self._found.add(key)
@@ -357,8 +357,12 @@ def _skip(ctx: _Ctx, stored, c: OscChange, counts: DiffCounts) -> bool:
 
 def _left_out(ctx: _Ctx, c: OscChange, stored, kind: str | None, counts: DiffCounts) -> bool:
     """True for an object of a kind this country is read without. One stored as another kind until now goes, its tag change recorded."""
-    if kind is None or kind not in ctx.leave_out:
+    if kind is None:
+        ctx.settle(c)
         return False
+    if kind not in ctx.leave_out:
+        return False
+    ctx.settle(c)
     if stored is not None:
         ctx.record_tags(c, stored, c.tags, counts)
         _delete(ctx, c, stored, off_the_map=False)
@@ -395,6 +399,7 @@ def _apply_node(ctx: _Ctx, c: OscChange, counts: DiffCounts) -> None:
             counts.left_class += 1 if kind is None else 0
             counts.left_country += 0 if kind is None else 1
         elif kind is not None:
+            ctx.settle(c)
             counts.outside_country += 1
         elif c.tags:
             counts.other_class += 1
@@ -452,6 +457,7 @@ def _apply_way(ctx: _Ctx, c: OscChange, counts: DiffCounts) -> None:
             counts.deleted += 1
             counts.left_country += 1
         else:
+            ctx.settle(c)
             counts.outside_country += 1
         return
     row = build_row(

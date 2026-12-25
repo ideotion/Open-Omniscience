@@ -425,19 +425,21 @@ def test_what_a_daily_file_takes_out_is_told_to_the_country_that_counted_it_as_s
     assert counts == {"missing": 1, "missing_ids": ["n6"], "shared": {"ZZZ": {"n": 0, "w": 0, "r": [], "ids": {"n": []}}}}
 
 
-def test_a_missing_object_a_daily_file_brings_or_deletes_is_missing_no_longer(cut, osm_lane_dir):
-    """The page asked to read the country again for objects it already held. An id nobody knows (the fourth) still counts."""
+def test_a_missing_object_a_daily_file_brings_or_takes_off_the_country_is_missing_no_longer(cut, osm_lane_dir):
+    """The page asked to read the country again for objects it already held. The file brings the first, deletes the second, moves the third
+    out of the border and takes the fourth's tags. The fifth is not in the file, and the sixth is known by number only."""
     from src.osm.completeness import countries
 
     with store.lane_session("osm") as s:
         row = s.query(OsmCountry).one()
-        row.counts_json = json.dumps({**json.loads(row.counts_json), "missing": 4, "missing_ids": ["n901", "n902", "n903"]})
+        row.counts_json = json.dumps({**json.loads(row.counts_json), "missing": 6, "missing_ids": ["n901", "n902", "n903", "n904", "n905"]})
     body = ('<modify><node id="901" version="9" timestamp="2025-01-02T00:00:00Z" lat="0.15" lon="0.15"><tag k="shop" v="bakery"/></node>'
-            '<node id="903" version="9" timestamp="2025-01-02T00:00:00Z" lat="80" lon="80"><tag k="shop" v="bakery"/></node></modify>'
+            '<node id="903" version="9" timestamp="2025-01-02T00:00:00Z" lat="80" lon="80"><tag k="shop" v="bakery"/></node>'
+            '<node id="904" version="9" timestamp="2025-01-02T00:00:00Z" lat="0.15" lon="0.15"><tag k="note" v="was a shop"/></node></modify>'
             '<delete><node id="902" version="9" timestamp="2025-01-02T00:00:00Z"/></delete>')
     assert A.update_country("ZZ", Mirror(SEQ0 + 1, {SEQ0 + 1: _osc(body)}), kill_switch=lambda: False).outcome == "applied"
     counts = json.loads(_country().counts_json)
-    assert (counts["missing"], counts["missing_ids"]) == (2, ["n903"])
+    assert (counts["missing"], counts["missing_ids"]) == (2, ["n905"])
     said = countries()[0]
     assert said["missing"] == 2 and "missing_ids" not in said["counts"], "the page is sent the number, not the list"
 

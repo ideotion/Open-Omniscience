@@ -749,12 +749,15 @@ WAY_9000 = G._primitive_block(all_ways=[(9000, [1, 2], {"highway": "service"})])
         pytest.param(_zipped(G._primitive_block(all_ways=[(1 << 63, [1, 2], {"highway": "service"})])), id="an id no map file has"),
     ],
 )
-def test_a_damaged_block_is_a_damaged_file_and_nothing_else(osm_lane_dir, small_pieces, blob):
+def test_a_damaged_block_is_a_damaged_file_and_nothing_else(osm_lane_dir, small_pieces, monkeypatch, blob):
+    remove, alive = B.Work.remove, []
+    monkeypatch.setattr(B.Work, "remove", lambda self: (alive.append(len(B._LIVE)), remove(self)))
     with pytest.raises(pbf.PbfError):
         B.read_country(_crafted(osm_lane_dir, blob), "ZZ", readers=1)
     with store.lane_session("osm") as s:
         row = s.query(OsmCountry).one_or_none()  # none when the file did not get past the look at its blocks
         assert row is None or (row.status, row.blob_json) == ("failed", None)
+    assert alive and not any(alive), "Windows deletes no file a reader still has open"
     assert list((osm_lane_dir / "osm_work").iterdir()) == []
 
 

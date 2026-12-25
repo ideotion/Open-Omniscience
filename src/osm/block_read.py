@@ -544,7 +544,7 @@ def missing_ids(country) -> frozenset[str]:
 
 
 def come_back(country, found: set[str]) -> None:
-    """These of :func:`missing_ids` are missed no longer: a daily file brought them here, or deleted them from OpenStreetMap."""
+    """These of :func:`missing_ids` are missed no longer: a daily file brought them here, or they are none of this country's any more."""
     counts = _loads(country.counts_json)
     ids = [i for i in counts.get("missing_ids") or () if i not in found]
     counts["missing"] = max(0, counts.get("missing", 0) - (len(counts.get("missing_ids") or ()) - len(ids)))
@@ -1072,6 +1072,8 @@ def read_country(
         useless = isinstance(exc, pbf.PbfError | FileChanged | BorderError)
         _record_failure(alpha3, state, said, useless=useless)
         if useless:
+            if pool is not None:
+                pool.close()  # the readers have the work files open, and Windows deletes no open file
             work.remove()
         raise
     finally:
