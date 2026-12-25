@@ -27,9 +27,24 @@ cd "$DIR"
 if [ -f "$DIR/oo.env" ]; then
     # A file can run and still not say what was meant (a missing export, a space without quotes): scripts/oo_env_check.sh tells.
     if [ "$("$BASH" "$DIR/scripts/oo_env_check.sh" "$DIR/oo.env" 2>/dev/null || true)" = ok ]; then
+        # Row 1554: the start after an in-app update opens the library that was open. The app had not followed the file (another folder
+        # was named to it, or the default one already held a library), so its own places are put back over the file's; the rest of the
+        # file (Tor, proxy, port) counts, and the app reads the file for itself and says again which folder it uses.
+        OO_PLACES=()
+        if [ "${OO_UPDATE_SAME_PLACES:-}" = 1 ]; then
+            for OO_N in OO_DATA_DIR OO_DATA_VOLUME_ID OO_COLUMNAR_DIR DATABASE_URL XDG_DATA_HOME; do
+                if [ -n "${!OO_N:-}" ]; then OO_PLACES+=("$OO_N=${!OO_N}"); fi
+            done
+        fi
         # shellcheck disable=SC1091
         . "$DIR/oo.env" || true
-        export OO_LAUNCH_ENV_READ=shell  # the app takes what this shell read and does not read the file again (src/launch_env.py)
+        if [ "${OO_UPDATE_SAME_PLACES:-}" = 1 ]; then
+            unset OO_DATA_DIR OO_DATA_VOLUME_ID OO_COLUMNAR_DIR DATABASE_URL XDG_DATA_HOME OO_LAUNCH_ENV_READ || true
+            # shellcheck disable=SC2163
+            for OO_N in ${OO_PLACES[@]+"${OO_PLACES[@]}"}; do export "$OO_N" || true; done
+        else
+            export OO_LAUNCH_ENV_READ=shell  # the app takes what this shell read and does not read the file again (src/launch_env.py)
+        fi
     else
         # Not started without it: the default folder would be opened in place of the recorded one, or a Tor or proxy setting in the
         # file would be dropped and the next fetch would show this computer's own address.
@@ -43,6 +58,7 @@ if [ -f "$DIR/oo.env" ]; then
 else
     unset OO_LAUNCH_ENV_READ
 fi
+unset OO_UPDATE_SAME_PLACES OO_PLACES OO_N  # for this one start, never handed on
 
 PORT="${OO_PORT:-8000}"
 BASE="http://127.0.0.1:${PORT}"
