@@ -6407,6 +6407,7 @@
   "The field must begin with the value.": "Поле должно начинаться со значения.",
   "The file could not be checked:": "Не удалось проверить файл:",
   "The file does not say it holds every article its search matched.": "В файле не указано, что он содержит все статьи, найденные его поиском.",
+  "The file gives the same field twice, so two programs could read different content in it. It is refused, whatever its signature says.": "В файле одно и то же поле указано дважды, поэтому две программы могут прочитать в нём разное содержимое. Файл отклонён независимо от того, что показывает его подпись.",
   "The file held no event that could be read. Whatever was held before is unchanged.": "В файле не было ни одного читаемого события. То, что хранилось ранее, не изменилось.",
   "The file holding {what} could not be read, so it was kept as {name} in your data folder. Nothing in it was deleted, and a fresh file was started. Move or delete the copy once you have looked at it; this line goes away then.": "Файл, где хранятся {what}, не удалось прочитать, поэтому он сохранён как {name} в вашей папке данных. Ничего из него не удалено, начат новый файл. Переместите или удалите копию, когда посмотрите её; тогда эта строка исчезнет.",
   "The file is larger than a UCDP release can be here. Nothing was stored.": "Файл больше, чем здесь может быть выпуск UCDP. Ничего не сохранено.",

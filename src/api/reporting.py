@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from src.api.unique_body import BodyRepeatsAField
 from src.database.fts import NEAR_MAX, NEAR_MIN
 from src.database.models import Article
 from src.database.outlet import FEEDS_NOT_OUTLETS
@@ -54,6 +55,7 @@ from src.reporting.evidence_scope import (
     refuse_not_text,
 )
 from src.reporting.methods import METHODS_SCHEMA, build_methods_markdown
+from src.utils.unique_json import REPEATED_FIELD
 
 router = APIRouter(prefix="/api/reports", tags=["reporting"])
 
@@ -268,12 +270,14 @@ class VerifyRequest(BaseModel):
 
 
 @router.post("/evidence/verify")
-def verify_evidence(req: VerifyRequest) -> dict:
+def verify_evidence(req: VerifyRequest, repeated: BodyRepeatsAField = False) -> dict:
     """Verify a previously-exported bundle (convenience; verification needs no DB).
 
     Pass ``trusted_public_key`` (the signer's known key) to prove provenance, not
     just integrity -- otherwise a valid signature only proves "signed by some key".
     """
+    if repeated:  # row 1489: what was read is one of two answers the file gives
+        return {"verified": False, "reason": REPEATED_FIELD}
     try:
         ok, reason = verify_bundle(req.bundle, trusted_public_key=req.trusted_public_key)
     except (AttributeError, KeyError, TypeError, ValueError):

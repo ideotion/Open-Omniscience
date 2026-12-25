@@ -1683,3 +1683,9 @@ Rows already in this docket: the newest owner/status Plan's working log and GitH
 | 1525 | A signed file made from a search while articles change can hold an article that no longer matches | L2 | Known line in 0.7.0; fix planned for 0.7.1 |
 | 1540 | A test of concurrent clicks waits for the clicks instead of a clock | M2 | shipped, PR #2807 |
 | 1552 | A SOUND BACKUP REFUSED FOR ITS STORED SIZES, coordinator-class (crash lane 2, 12-24, found by the whole test run; on main since 12-19, in no release; blocks 0.7.0): the import's check that a table is held in the order of its key asked SQLite for the plan it would choose, which also follows the sizes stored at the last `ANALYZE`. A library measured at its first start, grown about 3 times or more and then given the article list's indexes by an update was refused whole, with nothing written. The check now reads the structure (the row id, or a whole index that starts with the key and that SQLite can walk in order), and the bound of each import window names that order | crash lane 2 | shipped, PR #2807 |
+
+## 2026-12-25 (web lane N1): row 1489, for 0.7.1
+
+| # | Item | Owner | Size |
+|---|---|---|---|
+| 1489 | SIGNED FILES: STRICTER READING OF THE MANIFEST, coordinator-class (R1189). One reader (`src/utils/unique_json.py`) is used wherever a signature is checked over JSON, and says why when it refuses a file. Test: `tests/test_signed_files_repeated_field_row1489.py`, which also holds every `scripts/verify_*.py` to that reader | N1 | in 0.7.1 |

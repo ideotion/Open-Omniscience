@@ -1072,6 +1072,15 @@
       return F(template, { error: typeof ooFetchModeWords === "function" ? ooFetchModeWords(detail) : detail });
     }
 
+    // Row 1489: the request that checks or imports a signed JSON file, holding the file's own text as "bundle". Parsed and
+    // written again it would lose the fact that a field was given twice (JSON.parse keeps the last), which the server
+    // refuses. Throws unless the text is exactly one JSON value, so nothing in it can close "bundle" or add a field beside it.
+    function signedFileBody(text, extra) {
+      JSON.parse(text);
+      const more = Object.entries(extra || {}).map(([k, v]) => "," + JSON.stringify(k) + ":" + JSON.stringify(v)).join("");
+      return '{"bundle":' + text + more + "}";
+    }
+
     function toast(msg, kind="ok", onClick=null) {
       const n = document.createElement("div");
       n.className = "note " + kind; n.textContent = msg;

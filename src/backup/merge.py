@@ -11623,11 +11623,7 @@ def _verify_chain_rows(rows: Iterable[tuple]) -> tuple[bool, list[str], int]:
         nonlocal n
         for r in rows:
             n += 1
-            yield CustodyEntry(
-                seq=r[0], item_id=r[1], item_hash=r[2], action=r[3], actor=r[4],
-                metadata=json.loads(r[5] or "{}"), prev_entry_hash=r[6], entry_hash=r[7],
-                signature=json.loads(r[8] or "{}"), timestamp=json.loads(r[9] or "{}"),
-            )
+            yield CustodyEntry.from_row(r)
 
     ok, problems = verify_entries(_entries(), max_issues=_CUSTODY_MAX_ISSUES)
     return ok, problems, n

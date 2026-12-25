@@ -1705,6 +1705,8 @@ karena Anda memberikan `--accept-unendorsed-rotation`: baris VERIFIED-nya lalu m
 
 **Kode keluar adalah hasilnya.** Setiap pemeriksa luring (`verify_custody.py`, `verify_evidence.py`, `verify_claim_trail.py`) diakhiri dengan baris `RESULT` yang dibuat hanya dari kode keluarnya; baris `VERIFIED` miliknya sendiri menyatakan hal yang sama. Baris lain yang tampak seperti putusan adalah teks yang dikutip dari bundel, dan jika ada apa pun di layar yang berbeda dengan `RESULT`, `RESULT`-lah jawabannya.
 
+**Berkas bertanda tangan yang memuat bidang yang sama dua kali ditolak.** JSON mengizinkannya, tetapi dua program lalu bisa membaca isi yang berbeda dalam berkas yang sama, sehingga tanda tangannya tidak dapat menjaminnya. Pemeriksa luring, pemeriksaan di aplikasi sendiri, impor anotasi, dan pemulihan menolak berkas seperti itu dan menyebutkan alasannya. Tidak ada berkas yang ditulis aplikasi ini yang seperti itu.
+
 Rancangan lengkapnya — dan apa persisnya yang dibuktikan dan **tidak** dibuktikan oleh setiap mekanisme — ada
 di [`docs/USER_MANUAL.md`](USER_MANUAL.md). *(Rencana perombakan untuk membuat
 tab ini sangat mudah dipakai dan sebagian besar otomatis tercatat di

@@ -6407,6 +6407,7 @@
   "The field must begin with the value.": "The field must begin with the value.",
   "The file could not be checked:": "The file could not be checked:",
   "The file does not say it holds every article its search matched.": "The file does not say it holds every article its search matched.",
+  "The file gives the same field twice, so two programs could read different content in it. It is refused, whatever its signature says.": "The file gives the same field twice, so two programs could read different content in it. It is refused, whatever its signature says.",
   "The file held no event that could be read. Whatever was held before is unchanged.": "The file held no event that could be read. Whatever was held before is unchanged.",
   "The file holding {what} could not be read, so it was kept as {name} in your data folder. Nothing in it was deleted, and a fresh file was started. Move or delete the copy once you have looked at it; this line goes away then.": "The file holding {what} could not be read, so it was kept as {name} in your data folder. Nothing in it was deleted, and a fresh file was started. Move or delete the copy once you have looked at it; this line goes away then.",
   "The file is larger than a UCDP release can be here. Nothing was stored.": "The file is larger than a UCDP release can be here. Nothing was stored.",

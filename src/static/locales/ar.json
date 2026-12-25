@@ -6407,6 +6407,7 @@
   "The field must begin with the value.": "يجب أن يبدأ الحقل بالقيمة.",
   "The file could not be checked:": "تعذّر فحص الملف:",
   "The file does not say it holds every article its search matched.": "لا يذكر الملف أنه يضم كل مقالة طابقها بحثه.",
+  "The file gives the same field twice, so two programs could read different content in it. It is refused, whatever its signature says.": "يذكر الملف الحقل نفسه مرتين، لذا قد يقرأ برنامجان محتوى مختلفًا فيه. رُفض الملف مهما كانت نتيجة توقيعه.",
   "The file held no event that could be read. Whatever was held before is unchanged.": "لم يحتوِ الملف على أي حدث يمكن قراءته. ما كان محفوظاً من قبل لم يتغير.",
   "The file holding {what} could not be read, so it was kept as {name} in your data folder. Nothing in it was deleted, and a fresh file was started. Move or delete the copy once you have looked at it; this line goes away then.": "تعذّرت قراءة الملف الذي يحفظ {what}، لذا احتُفظ به باسم {name} في مجلد بياناتك. لم يُحذف شيء مما فيه، وبدأ ملف جديد. انقل النسخة أو احذفها بعد أن تطّلع عليها؛ وعندها يختفي هذا السطر.",
   "The file is larger than a UCDP release can be here. Nothing was stored.": "الملف أكبر مما يمكن أن يكون عليه إصدار UCDP هنا. لم يُحفظ شيء.",

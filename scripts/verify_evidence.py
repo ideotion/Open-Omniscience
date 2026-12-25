@@ -14,7 +14,6 @@ Usage:
 Exit code 0 = verified, 1 = failed.
 """
 
-import json
 import sys
 from pathlib import Path
 
@@ -29,6 +28,7 @@ from src.reporting.console_text import (  # noqa: E402
     use_stream,
 )
 from src.reporting.evidence import verify_bundle  # noqa: E402
+from src.utils.unique_json import RepeatedFieldError, loads_unique  # noqa: E402
 
 #: Row 1214: a value printed alone after a 17-column label is cut to this many terminal columns (wide characters count
 #: 2), so a line of label and value fits 79 columns: no bundle text can begin a row of an 80-column terminal.
@@ -89,7 +89,13 @@ def main(argv: list[str]) -> int:
         return 2
     # The browser saves UTF-8; never the locale's codec (cp1252 on Windows broke non-ASCII bundles, row 198).
     try:
-        bundle = json.loads(Path(argv[1]).read_text(encoding="utf-8-sig"))
+        bundle = loads_unique(Path(argv[1]).read_text(encoding="utf-8-sig"))
+    except RepeatedFieldError as exc:  # row 1489
+        _say("VERIFIED       : False")
+        for line in console_wrap(str(exc), first="  - ", rest="    "):
+            _say(line)
+        _say(result_line(1, "NOT VERIFIED"))
+        return 1
     except (OSError, ValueError, RecursionError) as exc:  # ValueError: JSONDecodeError, UnicodeDecodeError, big ints
         # row 1227 (security read): an unreadable file is refused by name and ends with the RESULT line, never a traceback
         _say("VERIFIED       : False")

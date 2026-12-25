@@ -6407,6 +6407,7 @@
   "The field must begin with the value.": "फ़ील्ड मान से शुरू होना चाहिए।",
   "The file could not be checked:": "फ़ाइल की जाँच नहीं हो सकी:",
   "The file does not say it holds every article its search matched.": "फ़ाइल यह नहीं बताती कि उसमें उसकी खोज से मेल खाने वाला हर लेख है।",
+  "The file gives the same field twice, so two programs could read different content in it. It is refused, whatever its signature says.": "फ़ाइल में एक ही फ़ील्ड दो बार दी गई है, इसलिए दो प्रोग्राम उसमें अलग-अलग सामग्री पढ़ सकते हैं। उसका हस्ताक्षर कुछ भी बताए, फ़ाइल अस्वीकार की जाती है।",
   "The file held no event that could be read. Whatever was held before is unchanged.": "फ़ाइल में पढ़ने योग्य कोई घटना नहीं थी। पहले जो रखा था, वह अपरिवर्तित है।",
   "The file holding {what} could not be read, so it was kept as {name} in your data folder. Nothing in it was deleted, and a fresh file was started. Move or delete the copy once you have looked at it; this line goes away then.": "{what} रखने वाली फ़ाइल पढ़ी नहीं जा सकी, इसलिए उसे आपके डेटा फ़ोल्डर में {name} नाम से रखा गया है। उसमें से कुछ भी मिटाया नहीं गया, और एक नई फ़ाइल शुरू की गई है। देख लेने के बाद प्रति को हटा दें या मिटा दें; तब यह पंक्ति चली जाएगी।",
   "The file is larger than a UCDP release can be here. Nothing was stored.": "फ़ाइल उससे बड़ी है जितना यहाँ कोई UCDP रिलीज़ हो सकता है। कुछ भी सहेजा नहीं गया।",

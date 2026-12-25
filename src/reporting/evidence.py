@@ -36,6 +36,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import (
 from src.crypto.merkle_tree import compute_merkle_root
 from src.custody import keyfile, pem_bounds
 from src.utils.publish_day import shown_moment
+from src.utils.unique_json import REPEATED_FIELD, gives_a_field_twice
 
 BUNDLE_VERSION = "oo-evidence-1"
 
@@ -700,6 +701,8 @@ def verify_bundle(bundle: dict, *, trusted_public_key: str | None = None) -> tup
     requires the bundle's key to match it. Without it, the result note says the key
     is unpinned.
     """
+    if gives_a_field_twice(bundle):  # row 1489: the parts the signature does not cover
+        return False, REPEATED_FIELD
     manifest = bundle.get("manifest")
     if not manifest:
         return False, "no manifest"

@@ -1820,6 +1820,8 @@ simple « verified », puisque l'accepter ne prouve rien sur l'auteur de ce chan
 
 **Le code de sortie est le résultat.** Chaque vérificateur hors ligne (`verify_custody.py`, `verify_evidence.py`, `verify_claim_trail.py`) se termine par une ligne `RESULT` construite à partir de son seul code de sortie ; sa propre ligne `VERIFIED` dit la même chose. Toute autre ligne qui ressemble à un verdict est du texte cité depuis le lot, et si quoi que ce soit à l’écran contredit `RESULT`, c’est `RESULT` qui fait foi.
 
+**Un fichier signé qui donne deux fois le même champ est refusé.** Le format JSON le permet, mais deux programmes peuvent alors lire un contenu différent dans le même fichier : sa signature ne peut donc pas s'en porter garante. Les vérificateurs hors ligne, les vérifications de l'application elle-même, l'import d'annotations et une restauration refusent un tel fichier et disent pourquoi. Aucun fichier écrit par cette application ne fait cela.
+
 La conception complète — et ce que chaque mécanisme prouve et ne prouve **pas** exactement — se trouve
 dans [`docs/USER_MANUAL.md`](USER_MANUAL.md). *(Une refonte prévue pour rendre
 cet onglet utilisable sans connaissances particulières et en grande partie automatique est décrite dans

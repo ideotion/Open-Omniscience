@@ -1695,6 +1695,8 @@ plain "verified", since accepting it proves nothing about who made that change.
 
 **The exit code is the result.** Each offline checker (`verify_custody.py`, `verify_evidence.py`, `verify_claim_trail.py`) ends with a `RESULT` line built from its exit code alone; its own `VERIFIED` line says the same thing. Any other line that looks like a verdict is text quoted from the bundle, and if anything on the screen disagrees with `RESULT`, `RESULT` is the answer.
 
+**A signed file that gives the same field twice is refused.** JSON allows it, but two programs can then read different content in the same file, so its signature cannot vouch for it. The offline checkers, the app's own checks, an annotation import and a restore refuse such a file and say why. No file this app writes does this.
+
 The full design — and exactly what each mechanism does and does **not** prove — is
 in [`docs/USER_MANUAL.md`](USER_MANUAL.md). *(A planned overhaul to make
 this tab dummy-proof and largely automatic is captured in
