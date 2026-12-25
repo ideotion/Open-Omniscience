@@ -5799,7 +5799,11 @@ def _panic_cli(*, force: bool, one_of_both: bool = False) -> None:
         left += not_there
     for line in left:
         print("THE ERASE IS NOT COMPLETE: " + line)
-    doubt = holder == "held" or any(report.get(k) for k in (
+    # row 1610: a database kept apart that was not overwritten in full and deleted (its own line above says why)
+    short = any(st.get("state") != "overwritten" or st.get("reason") or not st.get("deleted") for st in report.get("separate_stores") or [])
+    if short:
+        print("THE ERASE MAY BE INCOMPLETE: a database kept apart from the library, named above, was not overwritten in full and deleted.")
+    doubt = short or holder == "held" or any(report.get(k) for k in (
         "partially_overwritten", "not_overwritten", "unlisted_folders", "mounts_left", "folder_back"))
     if report.get("scope") == "data-folder" and not nothing and not kept_db and stores_in(target) != []:
         doubt = True

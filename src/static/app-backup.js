@@ -5773,8 +5773,8 @@
         // rest of _wipePageStorage's list), so a failed or refused server wipe still removes it.
         _wipePageStorage();
         // Row 1610: the answer comes only once every unencrypted database is overwritten in full, so the page says that it is running.
-        _panicPaint = () => `<span class="hint">${esc(t("The erase is running. It can take several minutes when a database is not encrypted. Closing this page does not stop it; quitting the app does."))}</span>`;
-        ooLiveHtml($("panic-result"), _panicPaint);
+        _panicPaint = null;
+        ooLiveHtml($("panic-result"), () => `<span class="hint">${esc(t("The erase is running. It can take several minutes when a database is not encrypted. Closing this page does not stop it; quitting the app does."))}</span>`);
         // Phase 1 — instant crypto-erase (destroys the SQLCipher salt; fast at any size).
         const r = await api("/api/safety/panic", {method: "POST", headers: await _wipeHeaders(), body: JSON.stringify({confirm: true})});
         _wipePageStorage();   // once more: another open window of the app may have written in between

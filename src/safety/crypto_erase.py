@@ -838,7 +838,8 @@ def _free_space(fd: int, where: str | None) -> int | None:
 
 
 def _rewrite_fd(fd: int, *, zeros: bool = False, capped: bool = True, limit: int | None = None,
-                deadline: float | None = None, where: str | None = None) -> tuple[int, int, str | None]:
+                deadline: float | None = None, where: str | None = None, between: Callable[[], object] | None = None,
+                ) -> tuple[int, int, str | None]:
     """R815 / R797: rewrite in place every byte of the open regular file ``fd`` that holds data, then fsync; every other name of
     the same file is covered by the same write. The regions come from :func:`_data_regions`; where they cannot be read, the logical
     size is rewritten; either way the rewrite stops before the drive's free space would fall under :data:`_DISK_RESERVE`. Returns
@@ -849,7 +850,7 @@ def _rewrite_fd(fd: int, *, zeros: bool = False, capped: bool = True, limit: int
     reserve, though it too skips holes. ``limit`` stops at that many bytes from the start (a held file's size when it was kept);
     ``deadline`` (time.monotonic) stops a held file's rewrite at its bound, said as ``"deadline"``. The first page (a salt page
     wherever the file is an encrypted database) is written before any reserve check, so a nearly full drive never leaves it (security
-    read B). ``where`` is the file's folder, for the free space where ``fstatvfs`` cannot be read. The file is synced before its data
+    read B). ``between`` is called before each chunk (row 1610; it never writes through ``fd``). ``where`` is the file's folder, for the free space where ``fstatvfs`` cannot be read. The file is synced before its data
     regions are read, so data not yet flushed is never taken for a hole."""
     written = total = 0
     stop: str | None = None
@@ -873,6 +874,8 @@ def _rewrite_fd(fd: int, *, zeros: bool = False, capped: bool = True, limit: int
                 if deadline is not None and time.monotonic() >= deadline:
                     stop = "deadline"
                     break
+                if between is not None:
+                    between()
                 n = min(_CHUNK, end - pos)
                 head = pos < _SQLCIPHER_PAGE1
                 if head:
@@ -1582,7 +1585,7 @@ def _drop_record_lock(folder: Path, dfd: int | None = None) -> str:
     return temps
 
 
-def _rewrite_plain(rec: dict, *, may_write: bool) -> None:
+def _rewrite_plain(rec: dict, *, may_write: bool, between: Callable[[], object] | None = None) -> None:
     """R817 (1)/(2)/(3): rewrite in full, through its kept handle, every part of a plaintext store not already rewritten in full by
     :func:`_fast_destroy`, after every key, salt page and unlink of the erase, each handle first checked to be the same regular file
     that was unlinked. The handles stay with this wipe's kept descriptors: never closed here (R789). ``may_write`` False (the drive it
@@ -1611,7 +1614,7 @@ def _rewrite_plain(rec: dict, *, may_write: bool) -> None:
         else:
             try:
                 # R797 (a): its log is never held to the reserve; its body is (final-head security read, row 332)
-                written, _total, why = _rewrite_fd(fd, zeros=kind == "shm", capped=kind != "whole")
+                written, _total, why = _rewrite_fd(fd, zeros=kind == "shm", capped=kind != "whole", between=between)
             except KeyboardInterrupt:  # R818 (a): a stop partway is said, wherever a report is still made
                 stop = stop or "stopped"
                 written_any = True
@@ -1632,16 +1635,18 @@ _PLAIN_PENDING: dict[int, tuple[dict, bool, list[str]]] = {}
 plain_rewrite_notice: Callable[[], object] | None = None
 
 
-#: Row 1610: the same for the separate stores: ``generation -> [(file name, record, may_write, the store's paths)]``.
-_SEPARATE_PENDING: dict[int, list[tuple[str, dict, bool, list[str]]]] = {}
+#: Row 1610: the same for the separate stores: ``generation -> [(file name, record, may_write, the
+#: store's paths, the app's own names for it, which a link leads from)]``.
+_SEPARATE_PENDING: dict[int, list[tuple[str, dict, bool, list[str], set[str]]]] = {}
 
 
-def _separate_public(pending: list[tuple[str, dict, bool, list[str]]]) -> list[dict]:
-    return [{"store": name, **_plain_public(rec)} for name, rec, _may, _parts in pending]
+def _separate_public(pending: list[tuple[str, dict, bool, list[str], set[str]]]) -> list[dict]:
+    return [{"store": name, **_plain_public(rec)} for name, rec, _may, _parts, _called in pending]
 
 
 def _lane_in_use(name: str) -> bool:
-    """Whether this process still has a connection to the lane file ``name`` after its pool was closed. Never raises."""
+    """Whether this process still has a connection to the lane whose own file name is ``name`` after its pool was closed. The custody log is
+    not a lane: each of its writes checks first that its file is still at its name, so none can reach the deleted one. Never raises."""
     try:
         from src.versioned import store as lane_store
         from src.versioned.lanes import all_lanes
@@ -1651,11 +1656,38 @@ def _lane_in_use(name: str) -> bool:
         return True
 
 
-def _separate_rec(fd: int, st: os.stat_result, written: int) -> dict:
-    """The record of a store found not to look encrypted once its page 1 is gone and its name is deleted: its body is still to be rewritten."""
+def _separate_rec(db: Path, fd: int, st: os.stat_result, written: int) -> dict:
+    """The record of a store found not to look encrypted once its page 1 is gone and its name was to be deleted: its body is still to be
+    rewritten."""
+    gone = not os.path.lexists(db)
     rec = _untouched("")
-    rec.update(state=None, reason=None, touched=True, deleted=True, _held=[[fd, "head", (st.st_dev, st.st_ino), written, False]])
+    rec.update(state=None, reason=None, touched=True, deleted=gone, other_names=max(0, st.st_nlink - (0 if gone else 1)),
+               _held=[[fd, "head", (st.st_dev, st.st_ino), written, False]])
     return rec
+
+
+def _is_plaintext_store(db: Path, pin: tuple, generation: int) -> bool:
+    """Whether the pinned file's own first bytes are SQLite's (row 1610). Read through a descriptor of its own, asking nothing about any
+    other (:func:`src.database.connect.store_reader` looks at every one this process has open, and this runs before the keys go). On
+    POSIX the descriptor of a plaintext store is kept with this wipe's own, so closing it drops none of the pool's locks (R789); an
+    encrypted one's page 1 is overwritten next, by a descriptor that is closed too. Never raises."""
+    try:
+        fd = os.open(db, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOCTTY", 0)
+                     | getattr(os, "O_BINARY", 0))
+    except OSError:
+        return False
+    plain = False
+    try:
+        st = os.fstat(fd)
+        plain = (st.st_dev, st.st_ino) == tuple(pin[:2]) and _header_kind(_read_at(fd, len(_SQLITE_MAGIC), 0)) == "sqlite"
+    except Exception:  # noqa: BLE001 - an unread head takes the encrypted path, and the body is looked at after the keys
+        plain = False
+    finally:
+        if plain and os.name == "posix":
+            _HELD.setdefault(generation, []).append((fd, "keep", 0))
+        else:
+            os.close(fd)
+    return plain
 
 
 def _overwrite_separate_by_path(db: Path, pin: tuple, form: str) -> dict:
@@ -1682,7 +1714,43 @@ def _overwrite_separate_by_path(db: Path, pin: tuple, form: str) -> dict:
     return rec
 
 
-def _finish_separate(report: dict, generation: int, *, stopped: bool) -> None:
+#: Row 1610: how often the kept salt pages and logs are written again while a long overwrite runs, as the late pass does once after it.
+_MEANWHILE_S = 10.0
+#: What :func:`_before_long_rewrite` found, for :func:`finish_holder_check`: ``generation -> other_holder``.
+_EARLY_HOLDER: dict[int, str] = {}
+
+
+def _before_long_rewrite(generation: int) -> Callable[[], None] | None:
+    """Row 1610: the overwrite of a store with no key may take minutes, and another store of this erase may be encrypted: its salt page can be
+    written back by a commit already under way. So the holder check (R792) runs once BEFORE that overwrite, its answer kept for the
+    report, and the returned function, called between the chunks, writes the other kept heads and logs again every
+    :data:`_MEANWHILE_S`. It runs under the kept-descriptor lock its caller holds. None when nothing is waiting. Never raises."""
+    main = _PLAIN_PENDING.get(generation)
+    waiting = [rec for rec in [main[0] if main else None, *(p[1] for p in _SEPARATE_PENDING.get(generation, ()))]
+               if rec is not None and rec["state"] is None]
+    if not waiting:
+        return None
+    try:
+        shut_out_held(generation)
+        _EARLY_HOLDER[generation] = settle_other_holders(generation)
+    except Exception:  # noqa: BLE001 - an erase result is never lost to its own bookkeeping
+        _EARLY_HOLDER[generation] = HOLDER_UNKNOWN
+    own = {e[0] for rec in waiting for e in rec.get("_held", [])}  # never the descriptor being written: its place in the file would move
+    due = time.monotonic() + _MEANWHILE_S
+
+    def meanwhile() -> None:
+        nonlocal due
+        if time.monotonic() < due:
+            return
+        others = [e for e in list(_HELD.get(generation, ())) if e[0] not in own]
+        _rewrite_held(others, close=False, deadline=time.monotonic() + _HOLDER_BOUND_S, bodies=set(_WHOLE_HEADS.get(generation, ())),
+                      gen_of={e[0]: generation for e in others})
+        due = time.monotonic() + _MEANWHILE_S
+
+    return meanwhile
+
+
+def _finish_separate(report: dict, generation: int, *, stopped: bool, between: Callable[[], object] | None = None) -> None:
     """Row 1610: rewrite in full, through the kept handles, each separate store that was not shown to be encrypted; after the main database's.
     ``stopped``: the person stopped the erase, so nothing more is written and each store left is said so. Never raises."""
     global plain_notice_now
@@ -1690,7 +1758,7 @@ def _finish_separate(report: dict, generation: int, *, stopped: bool) -> None:
     if not pending:
         return
     said = False
-    for name, rec, may_write, parts in pending:
+    for _name, rec, may_write, parts, own_names in pending:
         try:
             if rec["state"] is None:
                 if stopped:
@@ -1704,9 +1772,9 @@ def _finish_separate(report: dict, generation: int, *, stopped: bool) -> None:
                         with contextlib.suppress(Exception):
                             plain_rewrite_notice()
                     with _HELD_LOCK:
-                        _rewrite_plain(rec, may_write=may_write)
+                        _rewrite_plain(rec, may_write=may_write, between=between)
                     stopped = rec["reason"] == "stopped"
-            if rec["reason"] is None and _lane_in_use(name):
+            if rec["reason"] is None and any(_lane_in_use(n) for n in own_names):
                 rec["reason"] = "pool"  # a connection of this app may write into the deleted file until it is closed
             if rec.get("touched") and not rec["deleted"]:
                 rec["deleted"] = not any(os.path.lexists(p) for p in parts)
@@ -1732,11 +1800,17 @@ def _is_head(entry: list) -> bool:
 
 def finish_plaintext_rewrite(report: dict, generation: int, own_open: int | None) -> None:
     """:func:`_finish_main_rewrite`, then the separate stores that were not shown to be encrypted (row 1610)."""
-    _finish_main_rewrite(report, generation, own_open)
-    _finish_separate(report, generation, stopped=(report.get("plaintext_store") or {}).get("reason") == "stopped")
+    stopped, between = False, None
+    try:
+        between = _before_long_rewrite(generation)
+    except KeyboardInterrupt:  # a stop before the long part: nothing more is written, and each store left is said so
+        stopped = True
+    _finish_main_rewrite(report, generation, own_open, between=between, stopped=stopped)
+    _finish_separate(report, generation, stopped=stopped or (report.get("plaintext_store") or {}).get("reason") == "stopped", between=between)
 
 
-def _finish_main_rewrite(report: dict, generation: int, own_open: int | None) -> None:
+def _finish_main_rewrite(report: dict, generation: int, own_open: int | None, *, between: Callable[[], object] | None = None,
+                         stopped: bool = False) -> None:
     """R817 (2) / R818 (b): rewrite the body of this wipe's plaintext store, only once the app's own pool on it is closed
     (``own_open == 0``); otherwise, or when that cannot be told, the body is left: "had its first page overwritten", "the rest was
     not overwritten" and why. Under the kept-descriptor lock, so no pass closes a handle mid-write (the late pass waits). Sets
@@ -1747,6 +1821,8 @@ def _finish_main_rewrite(report: dict, generation: int, own_open: int | None) ->
         return
     rec, may_write, parts = pending
     try:
+        if stopped:
+            raise KeyboardInterrupt
         if rec["state"] is None and own_open != 0:
             head = kept(rec.get("_held", []), _is_head)
             rec.pop("_held", None)
@@ -1759,7 +1835,7 @@ def _finish_main_rewrite(report: dict, generation: int, own_open: int | None) ->
                 with contextlib.suppress(Exception):
                     plain_rewrite_notice()
             with _HELD_LOCK:
-                _rewrite_plain(rec, may_write=may_write)
+                _rewrite_plain(rec, may_write=may_write, between=between)
         if not rec["deleted"] and rec.get("touched"):
             rec["deleted"] = not any(os.path.lexists(p) for p in parts)  # step 6 may have removed one whose unlink failed
     except KeyboardInterrupt:  # R818 (a): a stop outside the rewrite itself (the notice, a check) is said too, never lost
@@ -4409,6 +4485,10 @@ def finish_holder_check(report: dict, generation: int) -> str:
         state = settle_other_holders(generation)
     except (Exception, KeyboardInterrupt):  # noqa: BLE001 - an erase result is never lost to its own bookkeeping, nor to a Ctrl-C
         state = HOLDER_UNKNOWN
+    # Row 1610: what the check before a long overwrite saw counts too (R796: a holder seen at any point is never "none").
+    early = _EARLY_HOLDER.pop(generation, HOLDER_NONE)
+    if early == HOLDER_HELD or early != HOLDER_NONE and state == HOLDER_NONE:
+        state = early
     _fold_held_shorts(report, generation)  # before the limit below is built from the counts
     if report.get("files_not_kept") and state == HOLDER_NONE:
         state = HOLDER_UNKNOWN  # a file of the store that could not be kept could not be asked either
@@ -5303,7 +5383,12 @@ def _quick_crypto_erase(*, data_dir: Path | None, generation: int, missed: list[
     # -shm heads once more and unlinks them, catching a checkpoint that was already copying page 1 home during pass 2.
     # A database reached through a link (a corpus kept on another drive and linked into place) is erased where it really
     # is: these are the app's own files, the one place a link is followed. Every other file is never written through one.
-    dbs = [_real(db) for db in (main_db, paths["custody_db"], *paths.get("lane_dbs", ())) if db is not None]
+    dbs: list[Path] = []
+    called: dict[Path, set[str]] = {}  # the app's own names for each real file
+    for db in (main_db, paths["custody_db"], *paths.get("lane_dbs", ())):
+        if db is not None:
+            dbs.append(_real(db))
+            called.setdefault(dbs[-1], set()).add(db.name)
     if drive_absent:
         dbs = [db for db in dbs if not _under(db, base)]  # R809: a store reached through a link into the absent drive is not touched
     head_ok: dict[Path, bool] = {}
@@ -5341,7 +5426,7 @@ def _quick_crypto_erase(*, data_dir: Path | None, generation: int, missed: list[
         if db == library or (drive_absent or _off_drive()) and _under(db, base):
             continue
         store_pin = _pin_file(db)
-        if isinstance(store_pin, tuple) and _head_at_verdict(db, store_pin) == "sqlite":
+        if isinstance(store_pin, tuple) and _is_plaintext_store(db, store_pin, generation):
             separate[db] = (store_pin, "plain")
     by_handle = plaintext_body_rewrite_supported()  # Windows unlinks no open file: there the store keeps its name until it is overwritten
     separate_parts = {db.with_name(db.name + suffix) for db in separate for suffix in _STORE_PARTS} if by_handle else set()
@@ -5469,40 +5554,42 @@ def _quick_crypto_erase(*, data_dir: Path | None, generation: int, missed: list[
             if s and overwritten is False:
                 overwrite_failures.append(str(p))
                 failed_writes.append(str(p))
+    def _last_pass(db: Path, p: Path) -> None:
+        """Pass 3 for one file: its head once more, then the unlink."""
+        nonlocal seen, wiped, page1_moved
+        was_kept = _hold(p, whole=False, generation=generation, kind="head" if p == db else "shm", linked_ok=p == db,
+                         pin=page1_pin if p == pinned_main else None)
+        if was_kept is False:
+            missed.append(p.name)
+        elif was_kept and p == db and p != library:
+            head_fds[db] = _HELD[generation][-1][0]
+        try:
+            s, overwritten, w = _shred(p, keyed=p == db, head_bytes=_SQLCIPHER_PAGE1, zeros=p != db, unreached=_unreached,
+                                       pin=page1_pin if p == pinned_main else None)
+        except _NotThePinned:
+            # Row 602 (security read): another file was put at the store's name after its page 1 was written through the pin.
+            # The store itself is crypto-erased; the file now at the name is neither given a head-only write nor counted, and
+            # is left at its name to the full overwrite of any other file (its identity is not the pin's, so not in salt_gone).
+            _LOG.warning("CRYPTO-ERASE: another file was put at the main database's name during the erase; it is overwritten in full")
+            page1_moved = True  # R895: the state is then said as not established, never "encrypted"
+            return
+        overwritten = overwritten and head_ok.get(p, True)
+        seen += s
+        wiped += w
+        if s and overwritten is False:
+            overwrite_failures.append(str(p))
+            failed_writes.append(str(p))  # a salt page whose write failed (Revision 3)
+        if s and overwritten and p == db:
+            headers.append(db.name)
+            head_reals.add(str(db))
+
+    # Where no handle can be kept (Windows), a separate store keeps its name until its body has been looked at, after the keys.
+    later: list[Path] = [] if by_handle else [db for db in dict.fromkeys(dbs) if db != library and db not in separate]
     for db in dbs:
-        if not by_handle and db not in separate and db != library:
-            # No handle can be kept here, so the body is looked at now, before the name goes (row 1610, row 617's test).
-            store_pin = _pin_file(db)
-            if isinstance(store_pin, tuple) and _present(db) and os.lstat(db).st_size > _SQLCIPHER_PAGE1 and not _body_at_verdict(db, store_pin):
-                separate[db] = (store_pin, "unknown")
         for p in (db, db.with_name(db.name + "-shm")):
-            if p in own_path or p in separate:
+            if p in own_path or p in separate or p in later:
                 continue
-            was_kept = _hold(p, whole=False, generation=generation, kind="head" if p == db else "shm", linked_ok=p == db,
-                             pin=page1_pin if p == pinned_main else None)
-            if was_kept is False:
-                missed.append(p.name)
-            elif was_kept and p == db and p != library:
-                head_fds[db] = _HELD[generation][-1][0]
-            try:
-                s, overwritten, w = _shred(p, keyed=p == db, head_bytes=_SQLCIPHER_PAGE1, zeros=p != db, unreached=_unreached,
-                                           pin=page1_pin if p == pinned_main else None)
-            except _NotThePinned:
-                # Row 602 (security read): another file was put at the store's name after its page 1 was written through the pin.
-                # The store itself is crypto-erased; the file now at the name is neither given a head-only write nor counted, and
-                # is left at its name to the full overwrite of any other file (its identity is not the pin's, so not in salt_gone).
-                _LOG.warning("CRYPTO-ERASE: another file was put at the main database's name during the erase; it is overwritten in full")
-                page1_moved = True  # R895: the state is then said as not established, never "encrypted"
-                continue
-            overwritten = overwritten and head_ok.get(p, True)
-            seen += s
-            wiped += w
-            if s and overwritten is False:
-                overwrite_failures.append(str(p))
-                failed_writes.append(str(p))  # a salt page whose write failed (Revision 3)
-            if s and overwritten and p == db:
-                headers.append(db.name)
-                head_reals.add(str(db))
+            _last_pass(db, p)
 
     if by_handle:
         for db, (store_pin, _form) in separate.items():
@@ -5650,9 +5737,17 @@ def _quick_crypto_erase(*, data_dir: Path | None, generation: int, missed: list[
         with contextlib.suppress(OSError):
             st = os.fstat(fd)
             if st.st_size > _SQLCIPHER_PAGE1 and not _body_looks_keyed(fd):
-                separate_recs.append((db, _separate_rec(fd, st, _SQLCIPHER_PAGE1)))
+                separate_recs.append((db, _separate_rec(db, fd, st, _SQLCIPHER_PAGE1)))
                 if db.name in headers:
                     headers.remove(db.name)
+
+    for db in later:
+        store_pin = _pin_file(db)
+        with contextlib.suppress(OSError):
+            if isinstance(store_pin, tuple) and os.lstat(db).st_size > _SQLCIPHER_PAGE1 and not _body_at_verdict(db, store_pin):
+                separate[db] = (store_pin, "unknown")  # overwritten in full below, before step 6
+                continue
+        _last_pass(db, db)
 
     # 5a) Copies of an app database kept beside it under the app's own names (row 29): a retained pre-restore-<ts>.db snapshot,
     #    a repair's salvage and damaged copies, an encryption's in-progress copy. An encrypted one carries its database's salt in
@@ -6024,7 +6119,7 @@ def _quick_crypto_erase(*, data_dir: Path | None, generation: int, missed: list[
                                       sorted(str(p) for p in plain_parts))
     _SEPARATE_PENDING[generation] = [
         (db.name, rec, not (_under(db, base) and (drive_absent or drive_stopped or drive_lost)),
-         [str(db.with_name(db.name + suffix)) for suffix in _STORE_PARTS]) for db, rec in separate_recs]
+         [str(db.with_name(db.name + suffix)) for suffix in _STORE_PARTS], called.get(db, set())) for db, rec in separate_recs]
     _LAST_ERASE_SEPARATE = bool(separate_recs)
     segments = _corpus_report(corpus_sweep)
     segments_short = segments["partially_overwritten"] + segments["not_overwritten"] + segments["left"] + (

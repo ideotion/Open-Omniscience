@@ -180,8 +180,8 @@ def test_a_stop_during_the_library_leaves_the_others_and_says_so(tmp_path, monke
     data = _seed(tmp_path, main="plain")
     real = crypto_erase._finish_main_rewrite
 
-    def stopped(report, generation, own_open):
-        real(report, generation, own_open)
+    def stopped(report, generation, own_open, **kw):
+        real(report, generation, own_open, **kw)
         report["plaintext_store"]["reason"] = "stopped"
 
     monkeypatch.setattr(crypto_erase, "_finish_main_rewrite", stopped)
@@ -226,6 +226,138 @@ def test_the_way_without_kept_handles_overwrites_in_full_too(tmp_path, monkeypat
     assert not {"wiki.db", "custody_log.db"} & set(rep["headers_destroyed"]) and not (data / "wiki.db").exists()
     for name in ("wiki.db", "custody_log.db"):
         assert MARK[:17] not in (tmp_path / ("other-" + name)).read_bytes(), name
+
+
+@posix_only
+@sqlcipher_only
+def test_the_library_s_key_page_is_written_again_while_the_long_overwrite_runs(tmp_path, monkeypatch):
+    """A commit already under way may put the salt page back in the deleted library: it never waits for the other stores to be done."""
+    data = _seed(tmp_path)
+    late = os.open(data / "open_omniscience.db", os.O_RDWR)
+    salt = b"SALT-PUT-BACK-BY-A-LATE-COMMIT!!" * 128
+    monkeypatch.setattr(crypto_erase, "_MEANWHILE_S", 0.0)
+    order = []
+    settle, real = crypto_erase.settle_other_holders, crypto_erase._rewrite_plain
+
+    def settled(generation, **kw):
+        order.append("holders")
+        return settle(generation, **kw)
+
+    def rewrite(rec, *, may_write, between=None):
+        order.append("body")
+
+        def then():
+            if len(order) == 2:
+                order.append("commit")
+                os.pwrite(late, salt, 0)
+            between()
+            if "gone" not in order and os.pread(late, 4096, 0) != salt:
+                order.append("gone")
+
+        return real(rec, may_write=may_write, between=then)
+
+    monkeypatch.setattr(crypto_erase, "settle_other_holders", settled)
+    monkeypatch.setattr(crypto_erase, "_rewrite_plain", rewrite)
+    try:
+        rep = _erase(data)
+    finally:
+        os.close(late)
+    assert order[:4] == ["holders", "body", "commit", "gone"], order
+    assert order[-1] == "holders", "and the check still follows the overwrite"
+    assert {st["state"] for st in rep["separate_stores"]} == {"overwritten"}
+
+
+@posix_only
+@sqlcipher_only
+def test_another_program_seen_before_the_long_overwrite_is_still_said_after_it(tmp_path, monkeypatch):
+    answers = [crypto_erase.HOLDER_HELD, crypto_erase.HOLDER_NONE]
+    monkeypatch.setattr(crypto_erase, "settle_other_holders", lambda generation, **kw: answers.pop(0))
+    assert _erase(_seed(tmp_path))["other_holder"] == crypto_erase.HOLDER_HELD and answers == []
+
+
+@posix_only
+@sqlcipher_only
+def test_an_open_connection_is_matched_by_the_app_s_own_name_for_a_linked_store(tmp_path, monkeypatch):
+    from src.versioned import store as lane_store
+
+    data = _seed(tmp_path)
+    away = tmp_path / "away"
+    away.mkdir()
+    os.replace(data / "wiki.db", away / "mywiki.db")
+    os.symlink(away / "mywiki.db", data / "wiki.db")
+    monkeypatch.setattr(lane_store, "open_anywhere", lambda kind: 1)
+    got = _by_name(_erase(data))
+    assert got["mywiki.db"]["reason"] == "pool" and got["custody_log.db"]["reason"] is None, got
+    assert not (away / "mywiki.db").exists()
+
+
+@posix_only
+@sqlcipher_only
+@pytest.mark.skipif(hasattr(os, "geteuid") and os.geteuid() == 0, reason="a folder's mode does not stop root")
+def test_a_noise_header_store_that_could_not_be_deleted_is_said_as_there(tmp_path):
+    data = _seed(tmp_path)
+    away = tmp_path / "away"
+    away.mkdir()
+    os.replace(data / "wiki.db", away / "wiki.db")
+    os.symlink(away / "wiki.db", data / "wiki.db")
+    with open(away / "wiki.db", "r+b") as f:
+        f.write(os.urandom(4096))
+    away.chmod(0o500)
+    try:
+        st = _by_name(_erase(data))["wiki.db"]
+    finally:
+        away.chmod(0o700)
+    assert st["state"] == "overwritten" and st["deleted"] is False, st
+
+
+@sqlcipher_only
+def test_without_kept_handles_a_store_that_vanishes_stops_nothing(tmp_path, monkeypatch):
+    monkeypatch.setattr(crypto_erase, "plaintext_body_rewrite_supported", lambda: False)
+    data = tmp_path / "OOS data"
+    data.mkdir()
+    _encrypted_db(data / "wiki.db")
+    _encrypted_db(data / "osm.db")
+    keys = data / "keys"
+    keys.mkdir()
+    (keys / "custody_ed25519.pem").write_bytes(b"k" * 200)
+    _forget_evidence()
+    real, seen = crypto_erase._pin_file, []
+
+    def pin(p):
+        got = real(p)
+        if p.name == "wiki.db":
+            seen.append(keys.exists() and any(keys.iterdir()))
+            if len(seen) == 2:
+                p.unlink()
+        return got
+
+    monkeypatch.setattr(crypto_erase, "_pin_file", pin)
+    rep = _erase(data)
+    assert seen == [True, False], "its body is looked at only once the keys are gone"
+    assert "osm.db" in rep["headers_destroyed"] and not data.exists()
+
+
+@pytest.mark.parametrize("left,code", [({}, 0), ({"state": "partially_overwritten", "reason": "reserve"}, 3), ({"deleted": False}, 3)])
+def test_the_command_line_s_exit_code_says_a_store_left_short(tmp_path, monkeypatch, capsys, left, code):
+    from src.api import main
+    from src.safety import data_scope, panic
+
+    st = {"store": "wiki.db", "state": "overwritten", "reason": None, "other_names": 0, "deleted": True, "touched": True, "form": "plain"}
+    rep = {"files_seen": 1, "files_wiped": 1, "removed": True, "encrypted_corpus": True, "corpus_encryption": "encrypted", "limit": "L", "data_dir": "D",
+           "other_holder": "none", "scope": "data-folder", "separate_stores": [{**st, **left}]}
+    monkeypatch.setenv("OO_DATA_DIR", str(tmp_path / "gone"))
+    monkeypatch.setattr(panic, "panic_wipe", lambda **kw: rep)
+    monkeypatch.setattr("src.safety.panic_wipe", lambda **kw: rep, raising=False)
+    monkeypatch.setattr(main, "_library_elsewhere", lambda *a, **kw: ([], []))
+    monkeypatch.setattr(data_scope, "stores_in", lambda folder: [])
+    got = 0
+    try:
+        main._panic_cli(force=True)
+    except SystemExit as exc:
+        got = exc.code or 0
+    out = capsys.readouterr().out
+    assert got == code, out
+    assert ("THE ERASE MAY BE INCOMPLETE: a database kept apart" in out) == (code == 3) and "wiki.db: this database was not encrypted." in out
 
 
 # ---------------------------------------------------------------- the uninstall's log

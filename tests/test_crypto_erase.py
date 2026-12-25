@@ -1072,14 +1072,15 @@ def test_the_watcher_keeps_a_lane_database_header_only(tmp_path):
     data = tmp_path / "OOS data"
     data.mkdir()
     lane = data / "wiki.db"
-    lane.write_bytes(b"H" * 4096 + b"BODY" * 4096)
+    sealed = os.urandom(16384)  # as an encrypted body looks: a readable one is overwritten in full (row 1610)
+    lane.write_bytes(b"H" * 4096 + sealed)
     kept = tmp_path / "kept-lane"
     os.link(lane, kept)
     _run_watcher({"files": [], "venv": None, "app_folder": None, "wipe_data_dir": str(data), "audit_log": str(tmp_path / "a.log"),
                   "enc_names": ["wiki.db"]})
     assert not data.exists()
     body = kept.read_bytes()
-    assert body[:4096] != b"H" * 4096 and body[4096:] == b"BODY" * 4096
+    assert body[:4096] != b"H" * 4096 and body[4096:] == sealed
 
 
 def test_the_watcher_in_a_folder_the_app_does_not_own_wipes_only_the_app_s_files(tmp_path):

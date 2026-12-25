@@ -753,9 +753,9 @@ def overwrite(p, head_only, keyed=False, own_dir=None):   # True once every byte
             if plain: head_only = False   # rewritten whole, as the panic erase does (R815)
             if main_db(p):   # the 16 bytes are only compared here, never kept (R828)
                 db_seen[(fs.st_dev, fs.st_ino)] = "plain" if plain else (("bound" if ev_binds(hd) else "other") if len(hd) == 16 else "short")
-            if not plain and db_seen.get((fs.st_dev, fs.st_ino)) != "bound":   # row 1610: its body says it, never a header alone
+            if not plain and not main_db(p) and os.path.basename(p) != "open_omniscience.db":   # row 1610: a separate store's body says it, never a header alone
                 try: head_only = not body_readable(fd, fs.st_size); os.lseek(fd, 0, os.SEEK_SET)
-                except OSError: head_only = False
+                except OSError: pass   # unread: taken for an encrypted one, as before
             if not head_only and not main_db(p): side_plain.add((fs.st_dev, fs.st_ino))
         if fs.st_nlink != 1:   # R810 (1): a count that cannot be read (0) counts as more than one
             ident = (fs.st_dev, fs.st_ino)
