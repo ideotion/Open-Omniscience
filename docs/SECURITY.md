@@ -1480,7 +1480,7 @@ imply a protection we cannot deliver.
   console on Windows, a power cut, a hard kill). That leaves one small file that says so, with the number and the start of the process that wiped; the next start opens
   nothing and asks whether to finish it (row 1358). While that very process still erases, a start only says so and offers neither answer, and a second wipe or an uninstall
   is refused rather than cutting the first. Cut while an unencrypted library, or an unencrypted database
-  kept apart from it (row 1610), already deleted, was being overwritten, it is asked about too, and its end then says which one was not overwritten in full. An airplane press whose answer never came is kept in the browser as a
+  kept apart from it (row 1610), already deleted, was being overwritten, it is asked about too, and its end then names each one that may not have been overwritten in full. An airplane press whose answer never came is kept in the browser as a
   time only, and the app goes offline when it is next opened (row 1491); nothing of the kind is kept for a wipe.
 - **Protected fetch mode** (`src/safety/settings.py`, `fetcher.py`): routes the app's web
   fetches through a proxy you run (the newsletter mailbox pull, OpenTimestamps anchoring and the

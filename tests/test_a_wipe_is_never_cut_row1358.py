@@ -302,6 +302,31 @@ def test_from_the_deleted_separate_database_to_the_end_of_its_overwrite_the_file
     assert [st["state"] for st in report["separate_stores"]] == ["overwritten"] and not base.exists()
 
 
+@pytest.mark.skipif(os.name == "nt", reason="as above")
+def test_a_separate_database_behind_a_link_is_named_in_the_data_folder_from_its_deletion_on(tmp_path, monkeypatch):
+    base, away, seen = _wiki_beside(tmp_path, monkeypatch, library="none"), tmp_path / "other drive", []
+    away.mkdir()
+    os.replace(base / "wiki.db", away / "pages.db")
+    (base / "wiki.db").symlink_to(away / "pages.db")
+    real = crypto_erase._files_under
+    monkeypatch.setattr(crypto_erase, "_files_under", lambda *a, **k: (seen.append(wipe_marker.says_separate(base)), real(*a, **k))[1])
+    report = panic.panic_wipe(base, confirm=True)
+    assert seen and seen[-1] == {"wiki.db": "plain"}
+    assert [(st["state"], st["deleted"]) for st in report["separate_stores"]] == [("overwritten", True)] and list(away.iterdir()) == []
+
+
+def test_one_that_cannot_be_overwritten_is_named_with_one_that_still_is(monkeypatch):
+    def rec(state, *, deleted=True, form="plain"):
+        return {"state": state, "deleted": deleted, "form": form}
+
+    pending = [("wiki.db", rec(None), True, [], {"wiki.db"}), ("pages.db", rec("not_overwritten", form=None), False, [], {"law.db"}),
+               ("osm.db", rec("overwritten"), True, [], set()), ("medical.db", rec("not_overwritten", deleted=False), False, [], set())]
+    monkeypatch.setitem(crypto_erase._SEPARATE_PENDING, 9001, pending)
+    assert crypto_erase.separate_rewrite_ahead(9001) == {"wiki.db": "plain", "law.db": "unknown"}
+    monkeypatch.setitem(crypto_erase._SEPARATE_PENDING, 9001, pending[1:])
+    assert crypto_erase.separate_rewrite_ahead(9001) == {}, "nothing is overwritten any more: the file is not put back"
+
+
 def test_what_the_file_says_adds_up_and_only_names_the_app_s_own_databases(tmp_path):
     assert wipe_marker.write(tmp_path)
     wipe_marker.separate_deleted(tmp_path, "wiki.db")

@@ -1289,19 +1289,19 @@ def _open_and_unlink_plain(db: Path, pin: tuple[int, int, int, int, str] | str, 
     return rec
 
 
-def _say_deleted(suffix: str, deleted: bool, rec: dict, folder: str, dfd: int, apart: str | None) -> None:
-    """Row 1358: the main file of a library not known to be encrypted, or of the store kept apart from it that the app calls ``apart``, has just lost its name. A function of its own: a condition at the end of a loop's body leaves the
+def _say_deleted(suffix: str, deleted: bool, rec: dict, folder: str, dfd: int, apart: tuple[Path, str] | None) -> None:
+    """Row 1358: the main file of a library not known to be encrypted, or of a store kept apart from it (``apart``: the data folder, where the wipe's own file is, and the app's name for the store), has just lost its name. A function of its own: a condition at the end of a loop's body leaves the
     jump back outside the ``finally`` around it (``src/utils/interrupts.py``), and a temporary session's erase runs on the main thread."""
     if suffix == "" and deleted and not rec["body_keyed"]:
         if apart is not None:
-            wipe_marker.separate_deleted(folder, apart, dfd, unknown=rec["form"] != "plain")
+            wipe_marker.separate_deleted(*apart, unknown=rec["form"] != "plain")
         else:
             wipe_marker.library_deleted(folder, dfd, unknown=rec["form"] != "plain")
 
 
 def _open_and_unlink_plain_at(db: Path, pin: tuple[int, int, int, int, str] | str, generation: int, missed: list[str],
-                              taken: dict, apart: str | None = None) -> dict:
-    """R817 (1): a main database KNOWN to be plaintext (or, row 1610, the store kept apart from it that the app calls ``apart``). Its folder is opened no-follow and checked against ``pin`` (read before the
+                              taken: dict, apart: tuple[Path, str] | None = None) -> dict:
+    """R817 (1): a main database KNOWN to be plaintext (or, row 1610, a store kept apart from it, ``apart`` as in :func:`_say_deleted`). Its folder is opened no-follow and checked against ``pin`` (read before the
     erase opened anything); each part is opened no-follow through that folder handle, checked to be a regular file (the main file
     the very one pinned, a sidecar on the same device), kept, its first page / log destroyed at once (:func:`_fast_destroy`) and
     unlinked through the folder handle at once. Its contents are rewritten in full through the kept handle only at the end of the
@@ -1933,9 +1933,13 @@ def body_rewrite_ahead(generation: int) -> str | None:
 
 
 def separate_rewrite_ahead(generation: int) -> dict[str, str]:
-    """The same for the stores kept apart from the library (row 1610): the app's own name for each that is deleted and still to be overwritten, with its form."""
+    """The same for the stores kept apart from the library (row 1610), when one of them is still to be overwritten: the app's own name for each that is deleted and not
+    overwritten, with its form. One that cannot be overwritten at all is among them, so that the end of a cut wipe names it too."""
+    pending = _SEPARATE_PENDING.get(generation, ())
+    if not any(rec["state"] is None and may_write and rec.get("deleted") for _name, rec, may_write, _parts, _called in pending):
+        return {}
     return {_apps_name(name, called): "plain" if rec.get("form") == "plain" else "unknown"
-            for name, rec, may_write, _parts, called in _SEPARATE_PENDING.get(generation, ()) if rec["state"] is None and may_write and rec.get("deleted")}
+            for name, rec, _may_write, _parts, called in pending if rec["state"] != "overwritten" and rec.get("deleted")}
 
 
 def _apps_name(name: str, called: set[str]) -> str:
@@ -5829,7 +5833,7 @@ def _quick_crypto_erase(*, data_dir: Path | None, generation: int, missed: list[
             # {"state": ...}: the app's record beside the stores was taken above
             off = _under(db, base) and _off_drive()
             rec = _untouched("drive") if off else _open_and_unlink_plain_at(db, store_pin, generation, missed, {"state": record_state},
-                                                                                    apart=_apps_name(db.name, called.get(db, set())))
+                                                                                    apart=(base, _apps_name(db.name, called.get(db, set()))))
             if not rec["touched"]:
                 rec["form"] = _form
                 if not off and _folder_is_pinned(db, store_pin):
