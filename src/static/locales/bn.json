@@ -7042,6 +7042,7 @@
   "This is a level (count/total)": "এটি একটি স্তর (গণনা/মোট)",
   "This is a limit on what is STORED, not on how fast it is fetched. Speed stays with the collection-speed control in the top bar — one place, so two settings can never disagree about it.": "এটি কী সংরক্ষিত হয় তার সীমা, কত দ্রুত আনা হয় তার নয়। গতি টপ-বারের সংগ্রহ-গতি নিয়ন্ত্রণেই থাকে — একটিমাত্র জায়গায়, যাতে দুটি সেটিং এ ব্যাপারে কখনও পরস্পরবিরোধী না হতে পারে।",
   "This is a network action.": "এটি একটি নেটওয়ার্ক ক্রিয়া।",
+  "This is a temporary session, which ends when the app stops. Start the app normally to update it.": "এটি একটি অস্থায়ী সেশন, যা অ্যাপ বন্ধ হলে শেষ হয়ে যায়। আপডেট করতে অ্যাপটি স্বাভাবিকভাবে চালু করুন।",
   "This is how every store made before 0.5 is kept. The app reads and writes it as it always did; nothing is wrong. To move it to alpha-3, close the app and run:": "০.৫-এর আগে তৈরি প্রতিটি স্টোর এভাবেই রাখা হয়। অ্যাপ আগের মতোই এটি পড়ে ও লেখে; কোনো সমস্যা নেই। এটিকে আলফা-৩-এ নিতে অ্যাপ বন্ধ করে চালান:",
   "This is not a ZIP file.": "এটি ZIP ফাইল নয়।",
   "This is not finished: the unencrypted version may still be there, under a second name that the list then shows. If the list also still shows the file under its own name, the unencrypted one may be the only good copy: keep it.": "এটি শেষ হয়নি: এনক্রিপ্ট না করা সংস্করণটি হয়তো এখনও রয়ে গেছে, দ্বিতীয় একটি নামে, যা তখন তালিকায় দেখা যায়। তালিকায় ফাইলটি নিজের নামেও এখনও দেখা গেলে, এনক্রিপ্ট না করা সংস্করণটিই একমাত্র ভালো কপি হতে পারে: সেটি রেখে দিন।",

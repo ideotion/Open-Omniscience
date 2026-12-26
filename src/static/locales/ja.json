@@ -7042,6 +7042,7 @@
   "This is a level (count/total)": "これは水準（件数／合計）です",
   "This is a limit on what is STORED, not on how fast it is fetched. Speed stays with the collection-speed control in the top bar — one place, so two settings can never disagree about it.": "これは保存される量の上限であり、取得速度の上限ではありません。速度は上部バーの収集速度コントロールが一元的に管理します — 1か所だけなので、2つの設定が食い違うことは決してありません。",
   "This is a network action.": "これはネットワーク操作です。",
+  "This is a temporary session, which ends when the app stops. Start the app normally to update it.": "これは一時的なセッションで、アプリが停止すると終了します。更新するには、アプリを通常どおり起動してください。",
   "This is how every store made before 0.5 is kept. The app reads and writes it as it always did; nothing is wrong. To move it to alpha-3, close the app and run:": "0.5 より前に作成されたストアはすべてこの形式です。アプリはこれまでどおり読み書きし、問題はありません。alpha-3 に移すには、アプリを閉じて次を実行してください:",
   "This is not a ZIP file.": "ZIP ファイルではありません。",
   "This is not finished: the unencrypted version may still be there, under a second name that the list then shows. If the list also still shows the file under its own name, the unencrypted one may be the only good copy: keep it.": "完了していません。暗号化されていない版が 2 つ目の名前でまだ残っている可能性があり、その場合は一覧に表示されます。一覧にファイルが元の名前でもまだ表示されている場合、暗号化されていない版が唯一の正常なコピーかもしれません。残してください。",

@@ -1477,7 +1477,8 @@ imply a protection we cannot deliver.
   the database's first page back. Only a process that matches its record and was started as this app is ended, with what it started (an AI engine, for example). One that
   cannot be ended or told (another user's, another computer's or container's) is named in the result, which is then never
   a clean one. **A wipe that was cut**: the app waits for a wipe before it closes, but the system can end it first (logout, shutdown, a closed
-  console on Windows, a power cut, a hard kill). That leaves one small file that says so, with the number and the start of the process that wiped; the next start opens
+  console on Windows, a power cut, a hard kill). That leaves one small file that says so, with the number and the start of the process that wiped and, of the
+  databases not known to be encrypted, the app's own name for each that was already deleted and may not have been overwritten yet; the next start opens
   nothing and asks whether to finish it (row 1358). While that very process still erases, a start only says so and offers neither answer, and a second wipe or an uninstall
   is refused rather than cutting the first. Cut while an unencrypted library, or an unencrypted database
   kept apart from it (row 1610), already deleted, was being overwritten, it is asked about too, and its end then names each one that may not have been overwritten in full. An airplane press whose answer never came is kept in the browser as a

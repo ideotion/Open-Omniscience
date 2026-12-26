@@ -9,7 +9,8 @@ hard kill still ends it in the middle, and what is left (page files, logs, copie
 "An emergency wipe did not finish. Finish it?", with the wipe's own confirmations, or goes on with what is left, which removes the file.
 
 It is a QUESTION and never an order: anyone who can write into the folder, or who hands over a prepared one, can put such a file there. Nothing is ever erased because
-of it alone. It names the process that wipes (its number and its start, :mod:`src.safety.process_owner`), no person and no folder: a start that finds it while that
+of it alone. It names the process that wipes (its number and its start, :mod:`src.safety.process_owner`) and, of the databases that are not known to be encrypted, those that
+are deleted and may not be overwritten yet; no person and no folder. A start that finds it while that
 process still erases asks nothing and waits (:func:`elsewhere`). No backup carries it (backups take named files only).
 
 It is not flushed to the disk by itself: nothing may stand between the press and the first destroyed key. The key overwrites that follow are flushed, and on the usual
@@ -221,24 +222,25 @@ def wiping_here(base: Path) -> Iterator[None]:
 
             if is_this_process(_read(base).get("by")):
                 with erase_owned():  # the latch refuses every other write into the wiped folder
-                    _in_place(base, None, mine=False)
+                    _in_place(base, mine=False)
 
 
-def library_deleted(folder: str | Path, dfd: int | None = None, *, unknown: bool = False) -> None:
-    """The library, not known to be encrypted, that was in ``folder`` has just lost its name there: the file, when this wipe left one beside it, says so from now on, in place. Never raises."""
-    _in_place(folder, dfd, library="unknown" if unknown else "plain")
+def library_deleted(base: Path, *, unknown: bool = False) -> None:
+    """The library, not known to be encrypted, has just lost its name, in ``base`` or outside it: the file, when this wipe left one in ``base``, says so from now on, in
+    place. Never raises."""
+    _in_place(base, library="unknown" if unknown else "plain")
 
 
-def separate_deleted(folder: str | Path, name: str, dfd: int | None = None, *, unknown: bool = False) -> None:
+def separate_deleted(base: Path, name: str, *, unknown: bool = False) -> None:
     """The same for a database kept apart from the library, ``name`` the app's own name for it (row 1610): never said of the library. Never raises."""
-    _in_place(folder, dfd, separate={name: "unknown" if unknown else "plain"})
+    _in_place(base, separate={name: "unknown" if unknown else "plain"})
 
 
-def _in_place(folder: str | Path, dfd: int | None, *, library: str | None = None, separate: Mapping[str, str] | None = None, mine: bool = True) -> None:
+def _in_place(base: Path, *, library: str | None = None, separate: Mapping[str, str] | None = None, mine: bool = True) -> None:
     """Add to what the file says, in the file itself."""
     try:
         flags = os.O_RDWR | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
-        fd = os.open(Path(folder) / MARKER_NAME, flags) if dfd is None else os.open(MARKER_NAME, flags, dir_fd=dfd)
+        fd = os.open(base / MARKER_NAME, flags)
         try:
             st = os.fstat(fd)
             if stat.S_ISREG(st.st_mode) and st.st_nlink == 1 and st.st_size <= _MAX_BYTES:  # anything else is not the one this wipe wrote

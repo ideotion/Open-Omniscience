@@ -1277,11 +1277,11 @@ def plaintext_body_rewrite_supported() -> bool:
     return os.name == "posix" and os.open in os.supports_dir_fd and os.unlink in os.supports_dir_fd
 
 
-def _open_and_unlink_plain(db: Path, pin: tuple[int, int, int, int, str] | str, generation: int, missed: list[str]) -> dict:
+def _open_and_unlink_plain(db: Path, pin: tuple[int, int, int, int, str] | str, generation: int, missed: list[str], base: Path | None = None) -> dict:
     """:func:`_open_and_unlink_plain_at`, with what became of the app's at-rest record (R828 (2)) as ``record_state`` on every
     answer, the untouched ones included."""
     taken: dict = {}
-    rec = _open_and_unlink_plain_at(db, pin, generation, missed, taken)
+    rec = _open_and_unlink_plain_at(db, pin, generation, missed, taken, base=base)
     if "state" in taken:
         rec["record_state"] = taken["state"]
     if taken.get("raw"):
@@ -1289,19 +1289,20 @@ def _open_and_unlink_plain(db: Path, pin: tuple[int, int, int, int, str] | str, 
     return rec
 
 
-def _say_deleted(suffix: str, deleted: bool, rec: dict, folder: str, dfd: int, apart: tuple[Path, str] | None) -> None:
-    """Row 1358: the main file of a library not known to be encrypted, or of a store kept apart from it (``apart``: the data folder, where the wipe's own file is, and the app's name for the store), has just lost its name. A function of its own: a condition at the end of a loop's body leaves the
+def _say_deleted(suffix: str, deleted: bool, rec: dict, base: Path, apart: str | None) -> None:
+    """Row 1358: the main file of a library not known to be encrypted, or of the store kept apart from it that the app calls ``apart``, has just lost its name; said in ``base``, the
+    data folder, where the wipe's own file is. A function of its own: a condition at the end of a loop's body leaves the
     jump back outside the ``finally`` around it (``src/utils/interrupts.py``), and a temporary session's erase runs on the main thread."""
     if suffix == "" and deleted and not rec["body_keyed"]:
         if apart is not None:
-            wipe_marker.separate_deleted(*apart, unknown=rec["form"] != "plain")
+            wipe_marker.separate_deleted(base, apart, unknown=rec["form"] != "plain")
         else:
-            wipe_marker.library_deleted(folder, dfd, unknown=rec["form"] != "plain")
+            wipe_marker.library_deleted(base, unknown=rec["form"] != "plain")
 
 
 def _open_and_unlink_plain_at(db: Path, pin: tuple[int, int, int, int, str] | str, generation: int, missed: list[str],
-                              taken: dict, apart: tuple[Path, str] | None = None) -> dict:
-    """R817 (1): a main database KNOWN to be plaintext (or, row 1610, a store kept apart from it, ``apart`` as in :func:`_say_deleted`). Its folder is opened no-follow and checked against ``pin`` (read before the
+                              taken: dict, *, base: Path | None = None, apart: str | None = None) -> dict:
+    """R817 (1): a main database KNOWN to be plaintext (or, row 1610, a store kept apart from it: ``base`` and ``apart`` as in :func:`_say_deleted`). Its folder is opened no-follow and checked against ``pin`` (read before the
     erase opened anything); each part is opened no-follow through that folder handle, checked to be a regular file (the main file
     the very one pinned, a sidecar on the same device), kept, its first page / log destroyed at once (:func:`_fast_destroy`) and
     unlinked through the folder handle at once. Its contents are rewritten in full through the kept handle only at the end of the
@@ -1314,7 +1315,7 @@ def _open_and_unlink_plain_at(db: Path, pin: tuple[int, int, int, int, str] | st
     if isinstance(pin, str):
         return _untouched(pin)
     if not plaintext_body_rewrite_supported():
-        return _first_page_fallback(db, pin)
+        return _first_page_fallback(db, pin, base)
     dev, ino, fdev, fino, folder = pin
     try:
         dfd = os.open(folder, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0))
@@ -1425,7 +1426,7 @@ def _open_and_unlink_plain_at(db: Path, pin: tuple[int, int, int, int, str] | st
                 deleted = False
                 _note_left(rec, st, name, dfd)  # rewritten through its handle; the walks of the folder only remove the name
                 _LOG.warning("crypto-erase: could not delete a file of an unencrypted store")
-            _say_deleted(suffix, deleted, rec, folder, dfd, apart)  # before its logs, whose overwrite can be long
+            _say_deleted(suffix, deleted, rec, base or db.parent, apart)  # before its logs, whose overwrite can be long
         rec["deleted"] = deleted
         # R820 (3): the app's record beside the store, read once the main file's first page is destroyed (the key is gone), before
         # its logs (above), through the pinned folder's handle, no-follow, a regular file only, size-bounded; overwritten and
@@ -1497,7 +1498,7 @@ def _left_by_erase(rec: dict | None, p: Path, at: _At | None = None) -> bool:
     return (st.st_dev, st.st_ino) in left
 
 
-def _first_page_fallback(db: Path, pin: tuple[int, int, int, int, str]) -> dict:
+def _first_page_fallback(db: Path, pin: tuple[int, int, int, int, str], base: Path | None = None) -> dict:
     """R817 (4): where an open file cannot be unlinked (no share-delete open here), the old order: the first page overwritten (a log
     whole, a log index's head zeroed), then the unlink; said as "had its first page overwritten". Deletion is never traded."""
     if _pin_file(db) != pin:
@@ -1552,7 +1553,7 @@ def _first_page_fallback(db: Path, pin: tuple[int, int, int, int, str]) -> dict:
         except OSError:
             deleted = False
         if suffix == "" and deleted:  # this path reads no evidence of the body, so every form but a plain one is "could not be determined"
-            wipe_marker.library_deleted(db.parent, unknown=rec["form"] != "plain")
+            wipe_marker.library_deleted(base or db.parent, unknown=rec["form"] != "plain")
     rec["state"] = "first_page" if head_ok else "not_overwritten"
     rec["reason"] = None if head_ok and rec["reason"] is None else (rec["reason"] or "write_failed")
     rec["deleted"] = deleted
@@ -5717,7 +5718,7 @@ def _quick_crypto_erase(*, data_dir: Path | None, generation: int, missed: list[
             continue  # R809 / R812: nothing on a drive that is not there, or that changed
         record_state = _worse_record(record_state, _drop_record_beside(m, record_raws))
     if plain_takes and plain_main is not None and plain_pin is not None:  # R812: else untouched
-        plain_rec = _open_and_unlink_plain(plain_main, plain_pin, generation, missed)
+        plain_rec = _open_and_unlink_plain(plain_main, plain_pin, generation, missed, base)
         plain_took = "record_state" in plain_rec
         # R819 (4) / R820 (1): settled now, after the store's first page and log were destroyed through the kept handles. SQLite's
         # own header is "not encrypted", whatever any record says; "encrypted" needs another header AND the app's record naming this
@@ -5833,7 +5834,7 @@ def _quick_crypto_erase(*, data_dir: Path | None, generation: int, missed: list[
             # {"state": ...}: the app's record beside the stores was taken above
             off = _under(db, base) and _off_drive()
             rec = _untouched("drive") if off else _open_and_unlink_plain_at(db, store_pin, generation, missed, {"state": record_state},
-                                                                                    apart=(base, _apps_name(db.name, called.get(db, set()))))
+                                                                                    base=base, apart=_apps_name(db.name, called.get(db, set())))
             if not rec["touched"]:
                 rec["form"] = _form
                 if not off and _folder_is_pinned(db, store_pin):

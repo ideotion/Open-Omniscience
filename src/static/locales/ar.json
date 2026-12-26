@@ -7042,6 +7042,7 @@
   "This is a level (count/total)": "هذا مستوى (عدد/إجمالي)",
   "This is a limit on what is STORED, not on how fast it is fetched. Speed stays with the collection-speed control in the top bar — one place, so two settings can never disagree about it.": "هذا حد لما يُخزَّن، لا لسرعة الجلب. تبقى السرعة عند عنصر تحكم سرعة الجمع في الشريط العلوي — في مكان واحد، بحيث لا يمكن لإعدادين أن يتعارضا حوله أبدًا.",
   "This is a network action.": "هذا إجراء يستخدم الشبكة.",
+  "This is a temporary session, which ends when the app stops. Start the app normally to update it.": "هذه جلسة مؤقتة تنتهي عند توقف التطبيق. شغّل التطبيق بالطريقة العادية لتحديثه.",
   "This is how every store made before 0.5 is kept. The app reads and writes it as it always did; nothing is wrong. To move it to alpha-3, close the app and run:": "هكذا يُحتفظ بكل مخزن أُنشئ قبل الإصدار 0.5. يقرأ التطبيق ويكتب فيه كما كان دائمًا؛ ولا شيء معطّل. للانتقال به إلى ألفا-3، أغلق التطبيق ثم نفّذ:",
   "This is not a ZIP file.": "هذا ليس ملف ZIP.",
   "This is not finished: the unencrypted version may still be there, under a second name that the list then shows. If the list also still shows the file under its own name, the unencrypted one may be the only good copy: keep it.": "لم يكتمل هذا: قد تكون النسخة غير المشفّرة ما زالت موجودة باسم ثانٍ تعرضه القائمة عندئذٍ. إذا ظلّت القائمة تعرض الملف باسمه الأصلي أيضًا، فقد تكون النسخة غير المشفّرة هي النسخة السليمة الوحيدة: احتفظ بها.",

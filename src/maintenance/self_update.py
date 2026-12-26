@@ -173,6 +173,9 @@ def install_status(root: Path | None = None) -> dict[str, Any]:
         "re-run ./install.sh (Windows: install.ps1) so dependencies match, then start the app again",
     ]
     out: dict[str, Any] = {"kind": "other", "can_apply": False, "reason": "", "manual_steps": manual, "root": None}
+    if os.environ.get("OO_EPHEMERAL_ROOT"):  # row 1392: the session, and its folder, end with this process, so there is nothing to start again in it
+        out["reason"] = "temporary_session"
+        return out
     if not (root / ".git").exists():
         out["reason"] = "not_a_git_checkout"
         return out

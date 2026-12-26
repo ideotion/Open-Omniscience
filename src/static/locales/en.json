@@ -7042,6 +7042,7 @@
   "This is a level (count/total)": "This is a level (count/total)",
   "This is a limit on what is STORED, not on how fast it is fetched. Speed stays with the collection-speed control in the top bar — one place, so two settings can never disagree about it.": "This is a limit on what is STORED, not on how fast it is fetched. Speed stays with the collection-speed control in the top bar — one place, so two settings can never disagree about it.",
   "This is a network action.": "This is a network action.",
+  "This is a temporary session, which ends when the app stops. Start the app normally to update it.": "This is a temporary session, which ends when the app stops. Start the app normally to update it.",
   "This is how every store made before 0.5 is kept. The app reads and writes it as it always did; nothing is wrong. To move it to alpha-3, close the app and run:": "This is how every store made before 0.5 is kept. The app reads and writes it as it always did; nothing is wrong. To move it to alpha-3, close the app and run:",
   "This is not a ZIP file.": "This is not a ZIP file.",
   "This is not finished: the unencrypted version may still be there, under a second name that the list then shows. If the list also still shows the file under its own name, the unencrypted one may be the only good copy: keep it.": "This is not finished: the unencrypted version may still be there, under a second name that the list then shows. If the list also still shows the file under its own name, the unencrypted one may be the only good copy: keep it.",

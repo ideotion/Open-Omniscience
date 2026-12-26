@@ -7042,6 +7042,7 @@
   "This is a level (count/total)": "这是一个水平量（计数/总量）",
   "This is a limit on what is STORED, not on how fast it is fetched. Speed stays with the collection-speed control in the top bar — one place, so two settings can never disagree about it.": "这是对存储内容的限制，而不是对抓取速度的限制。速度仍由顶部栏的采集速度控件统一管理——只有一处设置，因此两处设置绝不会在这件事上产生分歧。",
   "This is a network action.": "这是一项网络操作。",
+  "This is a temporary session, which ends when the app stops. Start the app normally to update it.": "这是一个临时会话，应用停止时即结束。请正常启动应用后再更新。",
   "This is how every store made before 0.5 is kept. The app reads and writes it as it always did; nothing is wrong. To move it to alpha-3, close the app and run:": "凡是在 0.5 之前创建的存储都是这样保存的。应用照常读写，并无任何问题。若要改为 alpha-3，请关闭应用并运行：",
   "This is not a ZIP file.": "这不是 ZIP 文件。",
   "This is not finished: the unencrypted version may still be there, under a second name that the list then shows. If the list also still shows the file under its own name, the unencrypted one may be the only good copy: keep it.": "尚未完成：未加密的版本可能仍以第二个名称存在，届时列表会显示它。如果列表中仍同时以原名显示该文件，则未加密的版本可能是唯一完好的副本：请保留它。",

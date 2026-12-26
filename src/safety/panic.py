@@ -175,9 +175,9 @@ def _panic_wipe(base: Path, data_dir: Path | None, off_drive_only: bool) -> dict
                 wipe_marker.overwritten(base, overwriting)
             if cut_before and not report.get("plaintext_store"):
                 report["plaintext_store"] = {"state": "first_page", "reason": "stopped", "other_names": 0, "deleted": True, "touched": True, "form": "unknown" if cut_before == "unknown" else None}
-            if cut_apart:
+            if cut_apart:  # how far each came is not known, and one that could not be written at all is among them: no write is claimed
                 report["separate_stores"] = [*(report.get("separate_stores") or []), *(
-                    {"store": name, "state": "first_page", "reason": "stopped", "other_names": 0, "deleted": True, "touched": True, "form": form}
+                    {"store": name, "state": "not_overwritten", "reason": "stopped", "other_names": 0, "deleted": True, "touched": True, "form": form}
                     for name, form in cut_apart.items())]
             finish_holder_check(report, generation)
             rescrub_linked(generation, close=False)  # row 1613: last, and only while that drive answers

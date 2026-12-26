@@ -274,8 +274,9 @@ def test_a_wipe_cut_while_it_overwrites_a_separate_database_is_asked_about_and_n
     monkeypatch.setattr(crypto_erase, "_finish_separate", real)
     report = panic.panic_wipe(base, confirm=True)  # "Finish the wipe"
     (one,) = report["separate_stores"]
-    assert (one["store"], one["state"], one["reason"], one["deleted"]) == ("wiki.db", "first_page", "stopped", True)
+    assert (one["store"], one["state"], one["reason"], one["deleted"]) == ("wiki.db", "not_overwritten", "stopped", True)
     assert any(line.startswith("wiki.db:") and "overwritten in full" not in line for line in crypto_erase.separate_store_sentences(report))
+    assert not any("first page" in line for line in crypto_erase.separate_store_sentences(report)), "no write is claimed that may never have been made"
     if library == "none":
         assert not report.get("plaintext_store"), "the library was never there: nothing is said of it"
     assert not base.exists()
@@ -313,6 +314,35 @@ def test_a_separate_database_behind_a_link_is_named_in_the_data_folder_from_its_
     report = panic.panic_wipe(base, confirm=True)
     assert seen and seen[-1] == {"wiki.db": "plain"}
     assert [(st["state"], st["deleted"]) for st in report["separate_stores"]] == [("overwritten", True)] and list(away.iterdir()) == []
+
+
+@pytest.mark.skipif(os.name == "nt", reason="as above")
+@pytest.mark.parametrize("by", ["a link", "DATABASE_URL"])
+def test_a_library_outside_the_data_folder_is_said_there_from_its_deletion_on(tmp_path, monkeypatch, by):
+    """The walk over the other files can take hours: a wipe cut in it was asked about, and its end said nothing of the library."""
+    base, away = _plain_library(tmp_path, monkeypatch), tmp_path / "other drive"
+    away.mkdir()
+    db = base / "open_omniscience.db"
+    os.replace(db, away / db.name)
+    if by == "a link":
+        db.symlink_to(away / db.name)
+    else:
+        resolve = crypto_erase._resolve  # given a folder it takes the library in it; the app itself gives none
+        monkeypatch.setattr(crypto_erase, "_resolve", lambda d: {**resolve(d), "main_db": away / db.name})
+    real = crypto_erase._files_under
+
+    def cut(*a, **k):
+        if not (away / db.name).exists():
+            raise SystemExit
+        return real(*a, **k)
+
+    monkeypatch.setattr(crypto_erase, "_files_under", cut)
+    with pytest.raises(SystemExit):
+        panic.panic_wipe(base, confirm=True)
+    assert wipe_marker.says_deleted(base) == "plain" and not (away / NAME).exists()
+    monkeypatch.setattr(crypto_erase, "_files_under", real)
+    report = panic.panic_wipe(base, confirm=True)
+    assert (report["plaintext_store"]["state"], report["plaintext_store"]["deleted"]) == ("first_page", True)
 
 
 def test_one_that_cannot_be_overwritten_is_named_with_one_that_still_is(monkeypatch):

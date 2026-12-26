@@ -540,7 +540,7 @@ def test_a_plaintext_path_that_stops_before_its_record_step_leaves_the_record_to
     real_resolve = crypto_erase._resolve
     monkeypatch.setattr(crypto_erase, "_resolve", lambda d: {**real_resolve(d), "main_db": main})
     monkeypatch.setattr(crypto_erase, "_open_and_unlink_plain_at",
-                        lambda db, pin, generation, missed, taken: crypto_erase._untouched("unidentified"))
+                        lambda db, pin, generation, missed, taken, **_k: crypto_erase._untouched("unidentified"))
     report = crypto_erase.quick_crypto_erase(confirm=True, data_dir=data)
     assert report["at_rest_record"] == "destroyed", "overwritten in the record pass, never left to step 6's unlink alone"
     assert kept.read() != before
