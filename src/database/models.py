@@ -3660,6 +3660,9 @@ class Watch(Base):
     # ``threshold`` is 0 is a SAVED SEARCH: it re-runs this query + these filters on
     # demand and never fires, so it never interrupts the reader with a Lead card.
     filters: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Row 1248 (R1117 option C): JSON {"<article id>": "<stored Article.hash>"} for the articles the last firing kept (at most
+    # 500), so a kept article revised in place counts as new once. NULL = nothing recorded yet, which compares nothing.
+    last_seen_hashes: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     matches = relationship("WatchMatch", back_populates="watch", cascade="all, delete-orphan")
 

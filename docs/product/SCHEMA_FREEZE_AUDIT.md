@@ -217,6 +217,12 @@ third non-additive boot path. Nothing to build.
 **Still the operator's (F8):** a real restore of a pre-audit backup into this schema, `not-measurable-here` in the
 sandbox.
 
+## 2c. Added after the re-audit
+
+| # | path | what landed | class (F2) | data-loss read |
+|---|---|---|---|---|
+| 1 | Alembic #97 `b1248d3e5f7a` (row 1248, R1117 option C) and its boot self-heal (`ensure_watch_filters_column`) | `watches.last_seen_hashes`, a nullable TEXT column: the stored content hash of each article a watch's last firing kept, at most 500 | additive (nullable column, `ADD COLUMN`, no back-fill: NULL compares nothing and the watch pass records it on its own) | none: no UPDATE, DELETE, drop or rename; no row is rewritten, nothing re-extracted or rebuilt, no stage or indexer version moves. A backup and a restore carry it with the database file; a merge writes NULL for a merged watch (the incoming ids mean nothing here); the panic wipe erases it with the file; older versions ignore it |
+
 ## 3. The audited list and its cross-check
 
 The list below is every table and column of the main database and the lane stores as audited on 2026-11-20. It is what
@@ -292,7 +298,7 @@ main stat_figures: id, agency, series_id, ref_area, time_period, value, unit, me
 main stat_snapshots: id, metric, taken_at, value, created_at
 main stat_subscriptions: id, source, indicator, country, dataset, params_json, agency, interval_days, enabled, created_at, last_fetched_at, last_status
 main watch_matches: id, watch_id, matched_at, n_articles, new_articles, article_ids
-main watches: id, name, query, threshold, window_days, enabled, created_at, last_evaluated_at, last_matched_at, last_seen_ids, filters
+main watches: id, name, query, threshold, window_days, enabled, created_at, last_evaluated_at, last_matched_at, last_seen_ids, filters, last_seen_hashes
 main wiki_pages: id, wiki, title, pageid, watched, category, baseline_revid, baseline_text, last_revid, latest_text, latest_text_revid, last_checked_at, missing, wiki_categories, created_at
 main wiki_revisions: id, page_id, revid, parent_revid, timestamp, editor, editor_anon, comment, size, delta_bytes, tags, minor, bot, diff, full_text, ores_damaging, ores_goodfaith, ores_provenance, flagged, flag_reasons, created_at
 main wikidata_items: qid, status, resolved_qid, labels_json, descriptions_json, claims_json, lastrevid, fetched_at
