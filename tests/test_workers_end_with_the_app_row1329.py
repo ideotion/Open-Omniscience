@@ -258,6 +258,104 @@ def test_a_pool_given_up_on_while_results_arrive_leaves_no_thread_waiting():
         assert not manager.is_alive()
 
 
+@pytest.mark.skipif(os.name != "nt", reason="only there does a worker get its end of the pipe as a copy made in this process")
+def test_a_copy_of_the_pipe_left_in_this_process_keeps_no_thread_waiting(monkeypatch):
+    """Row 1651, made certain: a copy of the write end stays here, as a worker ended before it took it over leaves it, and the manager thread starts to read once the
+    workers are gone and nothing is left to read. MUTATION TARGET: the read that is not cancelled (it then waits for ever)."""
+    import _winapi
+    from concurrent.futures import ProcessPoolExecutor
+
+    me = _winapi.GetCurrentProcess()
+    pool = ProcessPoolExecutor(max_workers=1, mp_context=multiprocessing.get_context(_METHODS[0]))
+    pool.submit(int).result(60)
+    reader, (worker,) = pool._result_queue._reader, pool._processes.values()
+    left = _winapi.DuplicateHandle(me, pool._result_queue._writer.fileno(), me, 0, False, _winapi.DUPLICATE_SAME_ACCESS)
+    real, entered, reading = reader.recv, threading.Event(), threading.Event()
+
+    def recv():
+        entered.set()
+        while worker.is_alive() or reader.poll():  # what the worker had begun goes with it
+            if not worker.is_alive():
+                with contextlib.suppress(Exception):
+                    real()
+            time.sleep(0.01)
+        reading.set()
+        return real()
+
+    try:
+        monkeypatch.setattr(reader, "recv", recv, raising=False)
+        pool.submit(large_result)
+        manager = pool._executor_manager_thread
+        assert entered.wait(60), "a result is on its way"
+        R._abandon_pool(pool)
+        manager.join(20)
+        assert reading.is_set()
+        assert not manager.is_alive()
+    finally:
+        _winapi.CloseHandle(left)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="CancelIoEx")
+@pytest.mark.parametrize("how", ["recv", "wait"])
+def test_a_read_of_an_empty_pipe_is_cancelled(how):
+    """Row 1651: the Windows call itself, with nothing else to wake the thread: the write end stays open and sends nothing."""
+    from multiprocessing.connection import wait
+
+    reader, writer = multiprocessing.Pipe(duplex=False)
+    raised = []
+
+    def read():
+        try:
+            if how == "wait":
+                wait([reader])
+            reader.recv()
+        except Exception as exc:  # noqa: BLE001 - what the pool's own thread catches
+            raised.append(exc)
+
+    t = threading.Thread(target=read, daemon=True)
+    t.start()
+    try:
+        time.sleep(0.2)
+        assert t.is_alive() and R._until_it_ends(t, R._cancel_reads(reader)) and len(raised) == 1
+    finally:
+        writer.close()
+        t.join(10)
+        reader.close()
+
+
+@pytest.mark.parametrize("starts_late", [False, True])
+def test_a_read_is_cancelled_until_the_thread_ends(starts_late):
+    """Row 1651, the part that runs anywhere: a cancel just before the read is started cancels nothing, so one is not enough."""
+    reads, cancelled, first = threading.Event(), threading.Event(), threading.Event()
+
+    def manager():
+        if starts_late:
+            first.wait(10)
+        reads.set()
+        cancelled.wait(10)
+
+    def cancel():
+        if reads.is_set():
+            cancelled.set()
+        first.set()
+
+    t = threading.Thread(target=manager, daemon=True)
+    t.start()
+    assert R._until_it_ends(t, cancel) and cancelled.is_set() and not t.is_alive()
+
+
+def test_a_thread_that_does_not_end_is_not_waited_for_without_end(monkeypatch):
+    monkeypatch.setattr(R, "_END_WORKERS_S", 0.1)
+    let_go = threading.Event()
+    t = threading.Thread(target=let_go.wait, args=(30,), daemon=True)
+    t.start()
+    try:
+        began = time.monotonic()
+        assert R._until_it_ends(t, lambda: None) is False and time.monotonic() - began < 5
+    finally:
+        let_go.set()
+
+
 def test_the_app_itself_is_never_watched():
     """The serial path runs in the server: there is no parent to watch, and nothing may end it."""
     before = {t.name for t in threading.enumerate()}
