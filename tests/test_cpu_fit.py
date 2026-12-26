@@ -59,6 +59,8 @@ def test_flags_are_read_from_the_first_processor_and_unknown_is_never_a_block(tm
     info.write_text("processor\t: 0\nflags\t\t:\n", encoding="utf-8")
     assert cpu_fit.cpu_flags(str(info)) is None
     assert cpu_fit.cpu_flags(str(tmp_path / "absent")) is None
+    info.write_text("flags\t\t: sse " + "x" * cpu_fit._CPUINFO_CHARS + "\n", encoding="utf-8")  # cut by the bound: unknown, never half a list
+    assert cpu_fit.cpu_flags(str(info)) is None
     _versions(monkeypatch, duckdb="2.0.1", numpy="2.5.5")
     monkeypatch.setattr(cpu_fit, "cpu_flags", lambda: None)
     assert cpu_fit.unfit() == []

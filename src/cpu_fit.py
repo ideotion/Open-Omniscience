@@ -32,6 +32,9 @@ from dataclasses import dataclass
 from importlib import metadata
 
 CPUINFO = "/proc/cpuinfo"
+#: The first processor's block is about 1,500 characters today and the file repeats it once per core: this holds a much longer one and spares
+#: a machine with many cores the rest.
+_CPUINFO_CHARS = 32768
 
 #: x86-64-v2 and v3 by the names /proc/cpuinfo gives them (``pni`` is SSE3, ``abm`` is LZCNT, ``cx16`` is CMPXCHG16B).
 _V2 = frozenset({"cx16", "lahf_lm", "pni", "popcnt", "sse4_1", "sse4_2", "ssse3"})
@@ -64,7 +67,7 @@ _PROBES = {
     "scipy": "import scipy.stats",
     "sklearn": "import sklearn.feature_extraction.text",
     "statsmodels": "import statsmodels.api",
-    "sqlcipher3": "import sqlcipher3; sqlcipher3.connect(':memory:').execute('select 1').fetchall()",
+    "sqlcipher3": "import sqlcipher3.dbapi2",
     "lxml": "import lxml.etree",
     "cryptography": "from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey as K; K.generate().sign(b'x')",
     "bcrypt": "import bcrypt; bcrypt.hashpw(b'x', bcrypt.gensalt(4))",
@@ -91,12 +94,11 @@ def cpu_flags(path: str | None = None) -> frozenset[str] | None:
         path = CPUINFO
     try:
         with open(path, encoding="utf-8", errors="replace") as fh:
-            for line in fh:  # stops at the first processor: the file repeats itself once per core
-                if line.startswith("flags"):
-                    return frozenset(line.partition(":")[2].split()) or None
+            head = fh.read(_CPUINFO_CHARS)
     except OSError:
-        pass
-    return None
+        return None
+    line = re.search(r"^flags[ \t]*:(.*)\n", head, re.MULTILINE)  # with its line end, so a line cut by the bound is never read as a whole one
+    return frozenset(line[1].split()) or None if line else None
 
 
 def _version(name: str) -> str | None:
