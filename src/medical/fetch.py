@@ -27,8 +27,8 @@ decompressed-size cap, so a compression bomb stops the same way. Each file is ch
 NLM's ``.md5`` before a single record of it is applied. The timeout bounds each read, not the
 whole transfer: a server that drips bytes keeps the call waiting (named, not hidden). Peak memory
 for one file is about twice ``MAX_FILE_BYTES`` (the read buffer and its copy coexist briefly). The
-decompressed cap bounds the bytes parsed, not the size of one record's parse tree: a single record
-of near-cap size served by the host itself would be held whole while it is read (named, not hidden).
+decompressed cap bounds the bytes parsed; one record is held at a time, of at most ``src.xml_read.MAX_RECORD``
+bytes (its parse tree takes more than its bytes do).
 """
 
 from __future__ import annotations

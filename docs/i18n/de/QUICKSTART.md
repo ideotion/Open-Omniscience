@@ -2,8 +2,8 @@
 
 # Schnellstart — die App ausführen
 
-Dies ist der **vertrauenswürdige Kern** (die App ist ein ehrliches **Alpha** — `0.7.0`, der
-`0.7`-Zyklus „Medizinische Fachartikel und subnationales Recht“, Version gesetzt am 2026-12-19; das letzte Tag ist `v0.5.0` (2026-11-02), bis der Maintainer `v0.6.0` und `v0.7.0` taggt; die laufende App meldet ihre genaue
+Dies ist der **vertrauenswürdige Kern** (die App ist ein ehrliches **Alpha** — `0.7.1`, der
+`0.7`-Zyklus „Medizinische Fachartikel und subnationales Recht“, Version gesetzt am 2026-12-25; das letzte Tag ist `v0.5.0` (2026-11-02), bis der Maintainer `v0.6.0`, `v0.7.0` und `v0.7.1` taggt; die laufende App meldet ihre genaue
 Version): eine Quelle hinzufügen → sie ethisch abrufen → mit Herkunftsnachweis speichern →
 boolesche Volltextsuche → exportieren. Lokal zuerst, nur Loopback, keine Konten.
 

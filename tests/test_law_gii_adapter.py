@@ -532,6 +532,18 @@ def test_a_malformed_previous_urls_is_ignored_rather_than_raised(value, expected
     assert _previous_urls({"previous_urls": value}) == expected
 
 
+def test_an_act_has_a_limit_on_its_tags_and_attributes(monkeypatch):
+    act = _doc(_META, _para("§ 1", "Text."))
+    tags = act.count("<") + act.count("=")
+    monkeypatch.setattr(gii, "MAX_TAGS", tags)
+    assert parse_gii(act).provisions
+    monkeypatch.setattr(gii, "MAX_TAGS", tags - 1)
+    for data in (act, act.encode("utf-8")):
+        with pytest.raises(AdapterRefusal) as err:
+            parse_gii(data)
+        assert err.value.reason == "too many tags for one act"
+
+
 def test_nested_footnotes_are_walked_ONCE_not_once_per_level():
     """A crafted file nesting <fussnoten> thousands deep cost time quadratic in the depth
     when every descendant was searched (8,000 levels, 188 KB of XML, 0.6 KB zipped: 25 s).

@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-25,docs,row 1586 the technical guide says to go back with a backup,shipped,PR #2816,docs/ARCHITECTURE.md,The guide no longer recommends alembic downgrade as the way back after an update: install the earlier version with an empty data folder and restore a backup made before the update; in 12 languages.

@@ -1133,6 +1133,19 @@ def pool_checkouts(eng: Engine | None = None) -> dict[str, Any]:
         return {"checked_out": None, "checked_out_why": f"the pool's count could not be read ({type(exc).__name__})"}
 
 
+def _snapshots_out() -> int | None:
+    """Row 1525: the read-only snapshot connections open now (an export's, src/database/read_snapshot.py). They are no pool's, so
+    the pool's own count misses them while they hold the store open; ``None`` when that cannot be told. Never raises."""
+    mod = sys.modules.get("src.database.read_snapshot")
+    if mod is None:
+        return 0  # never imported: none was ever opened
+    try:
+        return int(mod.open_snapshots())
+    except Exception as exc:  # noqa: BLE001 - a count that cannot be read is said so, never turned into zero
+        log_failure(_LOG, "counting the open read snapshots failed", exc, level=logging.DEBUG)
+        return None
+
+
 #: What the reason says when an earlier disposal replaced the pool this one is counting (R202): the count is then not the whole truth.
 EARLIER_DISPOSAL = "an earlier disposal replaced the pool"
 _LEFT_BEHIND_LOCK = threading.Lock()
@@ -1214,7 +1227,7 @@ def dispose_engine() -> dict[str, Any]:
     left connections checked out on the pool it replaced, the count of this one would read the new, nearly empty pool and say ``0`` while
     connections are still open: it says ``None`` and :data:`EARLIER_DISPOSAL` instead (26 Oct 2026, measured: ``checked_out`` 1 before the
     first disposal, 0 after, the returned connection idle in the old pool). A call that follows only disposals that held nothing is
-    counted as before."""
+    counted as before. A read-only snapshot (an export in progress) is counted too (row 1525)."""
     # Row 390: a connection on a data drive that is not the marked one is pinned BEFORE the disposal, checked out or not: one checked
     # out now goes back to the replaced pool and is freed with it, a close no patched close sees (src/database/drive_pin.py). It never
     # raises.
@@ -1242,4 +1255,10 @@ def dispose_engine() -> dict[str, Any]:
         _LEFT_BEHIND = None if earlier is None or n is None else earlier + n
     if earlier is None or earlier > 0:
         return {"checked_out": None, "checked_out_why": EARLIER_DISPOSAL}
-    return seen
+    if n is None:
+        return seen
+    # Row 1525: counted after the disposal and apart from the pools it replaces, as a snapshot belongs to none of them
+    snapshots = _snapshots_out()
+    if snapshots is None:
+        return {"checked_out": None, "checked_out_why": "the open read snapshots could not be counted"}
+    return {"checked_out": n + snapshots}

@@ -331,7 +331,7 @@ def test_the_corpus_swap_and_the_lane_switch_forget_the_entry():
     from src.database import rebuild
 
     swap = inspect.getsource(merge.swap_in_corpus)
-    assert 'at_rest_state.forget("corpus", target)' in swap and swap.index("finally:") < swap.index("at_rest_state.forget")
+    assert 'at_rest_state.forget("corpus", at_rest_state.library_name(target))' in swap and swap.index("finally:") < swap.index("at_rest_state.forget")
     lane = inspect.getsource(rebuild._switch_lane_held)
     assert 'at_rest_state.forget(f"lane:{kind}", target)' in lane
 

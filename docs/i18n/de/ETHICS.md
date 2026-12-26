@@ -2,8 +2,8 @@
 
 # Ethische Leitlinien für Open Omniscience
 
-> **Status (erneut geprüft am 2026-12-19):** Die Software ist eine funktionierende, getestete **Alpha**
-> (`0.7.0` — was heute funktioniert, steht in der README des Repositorys; die Formulierungen aus der Zeit von 0.0.9 weiter unten
+> **Status (erneut geprüft am 2026-12-25):** Die Software ist eine funktionierende, getestete **Alpha**
+> (`0.7.1` — was heute funktioniert, steht in der README des Repositorys; die Formulierungen aus der Zeit von 0.0.9 weiter unten
 > bleiben als historischer Beleg dafür erhalten, wann diese Leitlinien in Kraft traten). Frühe Versionen trugen hier ein
 > Banner „nicht funktionsfähig“; das traf nicht mehr zu und wurde entfernt —
 > diese Leitlinien **gelten jetzt**, sie sind keine Referenz für die Zukunft.

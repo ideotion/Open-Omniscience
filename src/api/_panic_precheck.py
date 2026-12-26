@@ -247,7 +247,7 @@ def precheck(argv: list[str]) -> None:
             print("ERASE FAILED: " + found)
     # row 1238: the log folder is said when it held anything (it is outside the data drive); an empty one is "nothing outside"
     logs_line = crypto_erase.audit_logs_sentence(report)
-    if report.get("files_seen") or report.get("plaintext_store"):
+    if report.get("files_seen") or report.get("plaintext_store") or report.get("separate_stores"):
         print(f"Files erased outside the data drive: {report['files_wiped']} of {report['files_seen']}.")
     elif not logs_line:
         print(NOTHING_OUTSIDE)
@@ -256,6 +256,8 @@ def precheck(argv: list[str]) -> None:
     if report.get("corpus_encryption") in crypto_erase.CORPUS_ENCRYPTION:
         print(crypto_erase.CORPUS_ENCRYPTION[report["corpus_encryption"]])  # R819 (4): only for a main database it reached
     for line in crypto_erase.plaintext_store_sentences(report):  # R815 (2): apart from the count above, never in it
+        print(line)
+    for line in crypto_erase.separate_store_sentences(report):  # row 1610
         print(line)
     if report.get("plaintext_store"):
         print(crypto_erase._plain_sentence(report.get("encrypted_corpus")))  # R815 (3) / R819: plaintext, or not determined

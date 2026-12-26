@@ -38,12 +38,14 @@ WHAT IS EXEMPT, and why it is not an oversight (see :data:`COUNTRY_COLUMNS_EXEMP
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import sqlite3
 from collections.abc import Callable
 from typing import Literal
 
+from src.backup.staged_key import _DEFINITION_UNKNOWN_KIND, StagedSchemaRefused
 from src.catalog.countries import to_iso2, to_iso3
 from src.monitoring import sentence
 from src.monitoring.secret_scrub import record_text
@@ -246,8 +248,42 @@ def _live_corpus_in_target_form(con: sqlite3.Connection, form: Literal["alpha2",
     return out
 
 
+#: A damaged value longer than this many bytes is spelled by its beginning and a hash: a country is a few letters, and a spelling is
+#: up to four times as long as its bytes.
+_SPELLED_BYTES = 64
+
+
+def _spelled(raw: bytes, *, every_byte: bool = False) -> str:
+    """Readable text for a value that is not text: each byte that is no text written out (``f\\xff``), or every byte."""
+    head = raw[:_SPELLED_BYTES]
+    text = "".join(f"\\x{b:02x}" for b in head) if every_byte else head.decode("utf-8", "backslashreplace")
+    return text if len(raw) <= _SPELLED_BYTES else f"{text}...{hashlib.sha256(raw).hexdigest()[:16]}"
+
+
+def _distinct_spellings(con: sqlite3.Connection, schema: str, table: str, column: str) -> list[tuple[str, str, bytes | None]]:
+    """``(spelling, SQL for the stored value, its bytes)`` of every distinct value of the column but NULL and the empty one.
+
+    Read as BYTES (row 1369): a value that is not UTF-8 text raises where the driver decodes it, and stopped the whole import. A value
+    that is text has ``?`` and no bytes, as before. A damaged one is spelled with each byte that is not text written out (``f\\xff``), so
+    that two damaged values stay two (:func:`_spelled`); a value stored as a blob is spelled the same way. ``COLLATE BINARY``: a file
+    that declares the column NOCASE would name one of two damaged values and leave the other as it is."""
+    out: list[tuple[str, str, bytes | None]] = []
+    for kind, raw in con.execute(
+        f'SELECT typeof(v), CAST(v AS BLOB) FROM (SELECT DISTINCT "{column}" COLLATE BINARY AS v FROM {schema}."{table}" '  # noqa: S608  # nosec B608 # both identifiers come from COUNTRY_COLUMNS (or its in-memory copy's fixed name), and `schema` is a module-internal literal
+        f'WHERE "{column}" IS NOT NULL AND "{column}" <> \'\')'
+    ).fetchall():
+        try:
+            if kind != "blob":
+                out.append((raw.decode("utf-8"), "?", None))
+                continue
+        except UnicodeDecodeError:
+            pass
+        out.append((_spelled(raw), "?" if kind == "blob" else "CAST(? AS TEXT)", raw))
+    return out
+
+
 def _convert_row_by_row(
-    con: sqlite3.Connection, schema: str, table: str, column: str, value: str, target: str
+    con: sqlite3.Connection, schema: str, table: str, column: str, value: str | bytes, target: str, stored: str = "?"
 ) -> tuple[int, list[str]]:
     """Retry one spelling row at a time after the bulk UPDATE hit a constraint.
 
@@ -264,7 +300,7 @@ def _convert_row_by_row(
     ids = [
         r[0]
         for r in con.execute(
-            f'SELECT rowid FROM {schema}."{table}" WHERE "{column}" = ?',  # noqa: S608  # nosec B608 # identifiers from the fixed COUNTRY_COLUMNS map; the VALUE is bound
+            f'SELECT rowid FROM {schema}."{table}" WHERE "{column}" = {stored}',  # noqa: S608  # nosec B608 # identifiers from the fixed COUNTRY_COLUMNS map; `stored` is one of two literals; the VALUE is bound
             (value,),
         ).fetchall()
     ]
@@ -410,6 +446,7 @@ def convert_alternate_countries(
 def _convert_spellings(
     con: sqlite3.Connection, schema: str, table: str, column: str, form: Literal["alpha2", "alpha3"], *, key: str,
     before_write: Callable[[], None] | None, converted: dict[str, int], refused: dict[str, list[str]], collisions: list[dict],
+    unreadable: dict[str, list[str]],
 ) -> None:
     """Convert every spelling of ``schema.table.column`` to ``form``, in place, reporting under ``key``.
 
@@ -420,18 +457,17 @@ def _convert_spellings(
     # columns carries an index, and a corpus with a million articles still has
     # at most a couple of hundred distinct country codes. The work is bounded
     # by the CODE SET, never by the corpus.
-    rows = con.execute(
-        f'SELECT DISTINCT "{column}" FROM {schema}."{table}" '  # noqa: S608  # nosec B608 # both identifiers come from COUNTRY_COLUMNS (or its in-memory copy's fixed name), and `schema` is a module-internal literal
-        f'WHERE "{column}" IS NOT NULL AND "{column}" <> \'\''
-    ).fetchall()
-    for (value,) in rows:
+    rows: int | None = None
+    for value, stored, raw in _distinct_spellings(con, schema, table, column):
         target = canonical_country(value, form)
+        if raw is not None:
+            target = target or value  # written as readable text: left as it is, no later step could read the row
         if target is None:
             # The converter refused it: an aggregate, a non-ISO jurisdiction,
             # or junk. LEFT EXACTLY AS IT IS -- see the module docstring.
             refused.setdefault(key, []).append(str(value))
             continue
-        if target == value:
+        if raw is None and target == value:
             continue  # already canonical: the common case in 0.4
         # ONE statement for the whole spelling: the fast, overwhelmingly common
         # path, bounded by the code set rather than the corpus.
@@ -441,8 +477,8 @@ def _convert_spellings(
         try:
             cur = con.execute(
                 f'UPDATE {schema}."{table}" SET "{column}" = ? '  # noqa: S608  # nosec B608 # identifiers from the fixed COUNTRY_COLUMNS map; the VALUES are bound
-                f'WHERE "{column}" = ?',
-                (target, value),
+                f'WHERE "{column}" = {stored}',
+                (target, value if raw is None else raw),
             )
         except Exception as exc:  # noqa: BLE001 - a collision must not abort a restore
             con.execute("ROLLBACK TO oo_country_norm")
@@ -453,12 +489,34 @@ def _convert_spellings(
             # spelling at another, the bulk rollback left C unconverted -- and
             # C then failed its own value-keyed join and landed as a DUPLICATE
             # document. A collision must cost exactly the rows that collide.
-            n_rows, row_collisions = _convert_row_by_row(con, schema, table, column, value, target)
+            n_rows, row_collisions = _convert_row_by_row(con, schema, table, column, value if raw is None else raw, target, stored)
+            if raw is not None:
+                # A damaged value must not stay: its rows that collide are written byte by byte, and numbered where a row has that too.
+                written = [target] if n_rows else []
+                plain = _spelled(raw, every_byte=True)
+                # One number more than the table has rows: one of them is free, unless the file has a rule of its own that refuses them all.
+                if rows is None:
+                    rows = int(con.execute(f'SELECT count(*) FROM {schema}."{table}"').fetchone()[0])  # noqa: S608  # nosec B608 # identifiers from the fixed COUNTRY_COLUMNS map
+                left = row_collisions
+                for n in range(1, rows + 3):
+                    if not left:
+                        break
+                    spelling = plain if n == 1 else f"{plain}~{n}"
+                    n_more, left = _convert_row_by_row(con, schema, table, column, raw, spelling, stored)
+                    n_rows += n_more
+                    if n_more:
+                        written.append(spelling)
+                if left:
+                    raise StagedSchemaRefused(_DEFINITION_UNKNOWN_KIND) from None
+                unreadable.setdefault(key, []).extend(written)
+                target = written[-1] if written else target
             converted[key] = converted.get(key, 0) + n_rows
             for reason in row_collisions or [record_text(exc)]:
                 collisions.append({"column": key, "from": str(value), "to": target, "reason": reason})
             continue
         con.execute("RELEASE oo_country_norm")
+        if raw is not None:
+            unreadable.setdefault(key, []).append(target)
         converted[key] = converted.get(key, 0) + int(cur.rowcount or 0)
 
 
@@ -485,6 +543,7 @@ def normalise_staged_country_codes(
     converted: dict[str, int] = {}
     refused: dict[str, list[str]] = {}
     collisions: list[dict] = []
+    unreadable: dict[str, list[str]] = {}
     scanned = 0
     form = store_form_of(con)  # the store being merged INTO decides; read once, used for the arithmetic AND every sentence about it
 
@@ -498,7 +557,7 @@ def normalise_staged_country_codes(
             scanned += 1
             _convert_spellings(
                 con, schema, table, column, form, key=f"{table}.{column}", before_write=before_write,
-                converted=converted, refused=refused, collisions=collisions,
+                converted=converted, refused=refused, collisions=collisions, unreadable=unreadable,
             )
 
     alternates = convert_alternate_countries(
@@ -506,7 +565,7 @@ def normalise_staged_country_codes(
     )
 
     return _conversion_report(
-        con, form, scanned, alternates, converted, refused, collisions,
+        con, form, scanned, alternates, converted, refused, collisions, unreadable,
     )
 
 
@@ -626,6 +685,9 @@ def _copy_key_columns(
     con.execute(f'INSERT INTO temp."{copy}" (rid, {names}) SELECT rowid, {names} FROM {schema}."{table}"')  # noqa: S608  # nosec B608 # as above
     for n, u in enumerate(uniques):
         con.execute(f'CREATE UNIQUE INDEX temp."{copy}_u{n}" ON "{copy}" ({", ".join(f"{chr(34)}{c}{chr(34)}" for c in u)})')  # noqa: S608  # as above
+    for n, c in enumerate(columns):
+        if not any(u[0] == c for u in uniques):  # each spelling is looked up in its column: a file may hold as many as it has rows
+            con.execute(f'CREATE INDEX temp."{copy}_c{n}" ON "{copy}" ("{c}")')  # noqa: S608  # as above
     return copy
 
 
@@ -677,6 +739,7 @@ def plan_staged_country_codes(con: sqlite3.Connection, *, schema: str = "inc") -
     converted: dict[str, int] = {}
     refused: dict[str, list[str]] = {}
     collisions: list[dict] = []
+    unreadable: dict[str, list[str]] = {}
     scanned = 0
     form = store_form_of(con)
     _refuse_temp_on_disk_for_encrypted(con)
@@ -701,34 +764,38 @@ def plan_staged_country_codes(con: sqlite3.Connection, *, schema: str = "inc") -
                 key = f"{table}.{column}"
                 _convert_spellings(
                     con, "temp", copy, column, form, key=key, before_write=None,
-                    converted=converted, refused=refused, collisions=collisions,
+                    converted=converted, refused=refused, collisions=collisions, unreadable=unreadable,
                 )
                 con.execute(f"INSERT INTO temp.{_PLAN} (col, how) VALUES (?, 'copy')", (key,))  # noqa: S608  # nosec B608 # fixed module names; values are bound
             continue
         for column in columns:
             key = f"{table}.{column}"
-            rows = con.execute(
-                f'SELECT DISTINCT "{column}" FROM {schema}."{table}" '  # noqa: S608  # nosec B608 # identifiers from the fixed COUNTRY_COLUMNS map; `schema` is a module-internal literal
-                f'WHERE "{column}" IS NOT NULL AND "{column}" <> \'\''
-            ).fetchall()
-            changes: list[tuple[str, str]] = []
-            for (value,) in rows:
+            changes: list[tuple[str, str | bytes, str]] = []  # (how the stored value is written in SQL, the stored value, the spelling it takes)
+            for value, stored, raw in _distinct_spellings(con, schema, table, column):
                 target = canonical_country(value, form)
-                if target is None:
-                    refused.setdefault(key, []).append(str(value))
+                if raw is not None:
+                    unreadable.setdefault(key, []).append(target or value)
+                    changes.append((stored, raw, target or value))
+                elif target is None:
+                    refused.setdefault(key, []).append(value)
                 elif target != value:
-                    changes.append((value, target))
+                    changes.append((stored, value, target))
             if not changes:
                 continue
-            con.executemany(f"INSERT INTO temp.{_MAP} (col, f, t) VALUES (?, ?, ?)", [(key, f, t) for f, t in changes])  # noqa: S608  # nosec B608 # fixed module names; values are bound
+            for stored, f, t in changes:
+                con.execute(f"INSERT INTO temp.{_MAP} (col, f, t) VALUES (?, {stored}, ?)", (key, f, t))  # noqa: S608  # nosec B608 # fixed module names, `stored` is one of two literals; values are bound
             con.execute(f"INSERT INTO temp.{_PLAN} (col, how) VALUES (?, 'map')", (key,))  # noqa: S608  # nosec B608 # fixed module names; values are bound
             # The rows each spelling covers: what the in-place UPDATE's row count was. One pass over the column, read only.
-            counts = dict(
-                con.execute(
-                    f'SELECT "{column}", COUNT(*) FROM {schema}."{table}" WHERE "{column}" IS NOT NULL GROUP BY "{column}"'  # noqa: S608  # nosec B608 # as above
-                ).fetchall()
+            counts = {
+                (kind == "blob", raw): int(n)
+                for kind, raw, n in con.execute(
+                    f'SELECT typeof(v), CAST(v AS BLOB), n FROM (SELECT "{column}" AS v, COUNT(*) AS n FROM {schema}."{table}"'  # noqa: S608  # nosec B608 # as above
+                    f' WHERE "{column}" IS NOT NULL GROUP BY "{column}" COLLATE BINARY)'
+                )
+            }
+            converted[key] = converted.get(key, 0) + sum(
+                counts.get((stored == "?" and isinstance(f, bytes), f if isinstance(f, bytes) else f.encode()), 0) for stored, f, _t in changes
             )
-            converted[key] = converted.get(key, 0) + sum(int(counts.get(f, 0)) for f, _t in changes)
 
     alternates: dict = {"converted": 0, "left_unreadable": 0, "left_as_stored": {}}
     if _table_exists(con, schema, "metadata_alternates") and {"id", "table_name", "identity", "fields"} <= _columns_of(
@@ -763,7 +830,7 @@ def plan_staged_country_codes(con: sqlite3.Connection, *, schema: str = "inc") -
         alternates["left_unreadable"] += int(bad_all) - int(bad_copy)
 
     return _conversion_report(
-        con, form, scanned, alternates, converted, refused, collisions,
+        con, form, scanned, alternates, converted, refused, collisions, unreadable,
     )
 
 
@@ -805,7 +872,7 @@ def staged_alternates_sql(con: sqlite3.Connection, alias: str = "i") -> tuple[st
 
 def _conversion_report(
     con: sqlite3.Connection, form: Literal["alpha2", "alpha3"], scanned: int, alternates: dict, converted: dict[str, int],
-    refused: dict[str, list[str]], collisions: list[dict],
+    refused: dict[str, list[str]], collisions: list[dict], unreadable: dict[str, list[str]],
 ) -> dict:
     """The report block both conversions publish (``results["_country_codes"]``): one shape, whichever ran."""
     report: dict = {
@@ -841,6 +908,9 @@ def _conversion_report(
     if refused:
         # Sorted + de-duplicated so the block is a set of CODES, not a row dump.
         report["left_unchanged"] = {k: sorted(set(v)) for k, v in sorted(refused.items())}
+    if unreadable:
+        # Row 1369: values that were not text, as they are written now (a byte that is no text is spelled out, ``\\xff``).
+        report["unreadable_written_as_text"] = {k: sorted(set(v)) for k, v in sorted(unreadable.items())}
     if collisions:
         report["collisions"] = collisions
     return report

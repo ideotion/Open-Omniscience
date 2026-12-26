@@ -80,6 +80,7 @@ def _run_launcher(
     root = tmp_path / "oo"
     (root / "scripts").mkdir(parents=True)
     shutil.copy2(REPO / "scripts" / "launch.sh", root / "scripts" / "launch.sh")
+    shutil.copy2(REPO / "scripts" / "oo_env_check.sh", root / "scripts" / "oo_env_check.sh")
     (root / "pyproject.toml").write_text("[project]\nname = 'fake'\n", encoding="utf-8")
     (root / ".venv" / "bin").mkdir(parents=True)
     (root / ".venv" / "bin" / "activate").write_text("", encoding="utf-8")

@@ -15,6 +15,7 @@ from __future__ import annotations
 import hashlib
 import json
 import random
+import re
 import shutil
 import sqlite3
 from datetime import UTC, datetime, timedelta
@@ -25,7 +26,7 @@ import pytest
 pytest.importorskip("sqlalchemy")
 
 from src.backup import merge as merge_mod  # noqa: E402
-from src.backup.country_codes import normalise_staged_country_codes  # noqa: E402
+from src.backup.country_codes import COUNTRY_COLUMNS, normalise_staged_country_codes  # noqa: E402
 from src.backup.merge import merge_corpus  # noqa: E402
 from src.database import country_form as cf  # noqa: E402
 from src.database.models import Base  # noqa: E402
@@ -254,6 +255,143 @@ def test_a_collision_on_jurisdiction_and_url_is_reported_and_kept_as_before(monk
         ]
     finally:
         con.close()
+
+
+#: Row 1369: values that are not text: a letter and a byte that is none (twice, two values), the same as a blob, and a code as a blob.
+_DAMAGED = {"CAST(X'66FF' AS TEXT)": "f\\xff", "CAST(X'66FE' AS TEXT)": "f\\xfe", "X'66FD'": "f\\xfd", "X'6672'": "FRA"}
+
+
+@pytest.mark.parametrize("column", [f"{t}.{c}" for t, cs in sorted(COUNTRY_COLUMNS.items()) for c in cs])
+def test_a_country_that_is_not_text_does_not_stop_the_import(monkeypatch, tmp_path, template, column):
+    """Every registered column, one at a time: the import ends, every row is there and can be read, and the report lists what was written."""
+    table, col = column.split(".")
+    src, tgt = tmp_path / "src.db", tmp_path / "tgt.db"
+    shutil.copy(template, src)
+    shutil.copy(template, tgt)
+    _fill(src, random.Random(3), "alpha2", n=24, tag="B")
+    con = sqlite3.connect(tgt)
+    cf.write_form(con, "alpha3", by="test")
+    con.commit()
+    con.close()
+    con = sqlite3.connect(src)
+    if table == "article_mentioned_places":
+        aid = con.execute("SELECT min(id) FROM articles").fetchone()[0]
+        for k in range(8):
+            con.execute("INSERT INTO article_mentioned_places (article_id, name, country, mentions) VALUES (?, ?, 'fr', 1)", (aid, f"p{k}"))
+    if table == "keyword_mentions":
+        aid, sid = con.execute("SELECT id, source_id FROM articles ORDER BY id LIMIT 1").fetchone()
+        for k in range(8):
+            kid = con.execute("INSERT INTO keywords (term, normalized_term, language) VALUES (?, ?, 'en')", (f"w{k}", f"w{k}")).lastrowid
+            con.execute("INSERT INTO keyword_mentions (keyword_id, article_id, source_id, country, count) VALUES (?, ?, ?, 'fr', 1)", (kid, aid, sid))
+    rows = [r[0] for r in con.execute(f'SELECT rowid FROM "{table}" ORDER BY rowid')]
+    assert len(rows) >= len(_DAMAGED)
+    for rid, value in zip(rows, _DAMAGED, strict=False):
+        con.execute(f'UPDATE "{table}" SET "{col}" = {value} WHERE rowid = ?', (rid,))
+    con.commit()
+    con.close()
+    before = _digest(src)
+    src_old, tgt_old = tmp_path / "src-old.db", tmp_path / "tgt-old.db"
+    shutil.copy(src, src_old)
+    shutil.copy(tgt, tgt_old)
+
+    counts, _ = merge_corpus(src, tgt, _META)
+    assert _digest(src) == before
+    listed = counts["_country_codes"]["unreadable_written_as_text"]
+    assert list(listed) == [column] and set(listed[column]) - {"FRA", "\\x66\\x72"} == set(_DAMAGED.values()) - {"FRA"} and len(listed[column]) == 4
+    assert counts["_country_codes"]["converted"][column] >= len(_DAMAGED)
+    dumped = _dump(tgt)  # reads every row: a value that is not text would raise here
+    if table not in ("keyword_mentions", "article_mentioned_places"):  # those are made again by the re-index
+        got = {v for row in dumped[table] for v in row if isinstance(v, str)}
+        assert set(listed[column]) <= got  # as written: the code beside another "fr" on one url is spelled byte by byte
+        con = sqlite3.connect(tgt)
+        assert not con.execute(f'SELECT count(*) FROM "{table}" WHERE typeof("{col}") NOT IN (\'text\', \'null\')').fetchone()[0]
+        con.close()
+
+    monkeypatch.setattr(merge_mod, "_normalise_country_codes", _old_step)
+    old_counts, _ = merge_corpus(src_old, tgt_old, _META)
+    assert _dump(tgt_old) == dumped and _report(old_counts) == _report(counts)
+
+
+def _damaged_backup(tmp_path, template, *statements: str) -> tuple[Path, Path]:
+    src, tgt = tmp_path / "src.db", tmp_path / "tgt.db"
+    shutil.copy(template, src)
+    shutil.copy(template, tgt)
+    con = sqlite3.connect(src)
+    for sql in statements:
+        con.execute(sql)
+    con.commit()
+    con.close()
+    return src, tgt
+
+
+def test_a_file_that_ignores_case_in_the_column_hides_no_damaged_value(tmp_path, template):
+    con = sqlite3.connect(template)
+    made = con.execute("SELECT sql FROM sqlite_master WHERE name = 'sources'").fetchone()[0]
+    con.close()
+    nocase = re.sub(r"(\n\s*country VARCHAR\(\d+\))", r"\1 COLLATE NOCASE", made)
+    assert nocase != made
+    src, tgt = _damaged_backup(
+        tmp_path, template, "DROP TABLE sources", nocase,
+        "INSERT INTO sources (name, domain, enabled, country) VALUES ('a', 'a.example', 1, CAST(X'66FF' AS TEXT)), ('b', 'b.example', 1, CAST(X'46FF' AS TEXT))",
+    )
+    counts, _ = merge_corpus(src, tgt, _META)
+    assert counts["_country_codes"]["converted"] == {"sources.country": 2}
+    con = sqlite3.connect(tgt)
+    assert con.execute("SELECT country FROM sources ORDER BY domain").fetchall() == [("f\\xff",), ("F\\xff",)]
+    con.close()
+
+
+def test_a_damaged_jurisdiction_whose_spellings_are_taken_is_numbered(tmp_path, template):
+    rows = ", ".join(f"({v}, 'Loi', 'https://law.example/a', 1)" for v in ("CAST(X'66FF' AS TEXT)", "'f\\xff'", "'\\x66\\xff'"))
+    src, tgt = _damaged_backup(tmp_path, template, f"INSERT INTO law_documents (jurisdiction, title, url, watched) VALUES {rows}")
+    counts, _ = merge_corpus(src, tgt, _META)
+    con = sqlite3.connect(tgt)
+    assert {r[0] for r in con.execute("SELECT jurisdiction FROM law_documents")} == {"f\\xff", "\\x66\\xff", "\\x66\\xff~2"}
+    con.close()
+    report = counts["_country_codes"]
+    assert report["unreadable_written_as_text"] == {"law_documents.jurisdiction": ["\\x66\\xff~2"]}
+    assert [(c["from"], c["to"]) for c in report["collisions"]] == [("f\\xff", "\\x66\\xff~2")]
+
+
+def test_a_damaged_jurisdiction_is_readable_however_many_spellings_are_taken(tmp_path, template):
+    """Two security reads: past 99 taken numbers a blob stayed and the import said it was repaired; a long value cost 400 times its size."""
+    taken = ["'f\\xff'", "'\\x66\\xff'", *(f"'\\x66\\xff~{n}'" for n in range(2, 130))]
+    long = "CAST(replace(hex(zeroblob(100000)), '0', 'a') || X'FF' AS TEXT)"
+    rows = ", ".join(f"({v}, 'Loi', 'https://law.example/a', 1)" for v in ["X'66FF'", long, *taken])
+    src, tgt = _damaged_backup(tmp_path, template, f"INSERT INTO law_documents (jurisdiction, title, url, watched) VALUES {rows}")
+    merge_corpus(src, tgt, _META)
+    con = sqlite3.connect(tgt)
+    got = {r[0] for r in con.execute("SELECT jurisdiction FROM law_documents")}
+    con.close()
+    assert "\\x66\\xff~130" in got and all(isinstance(v, str) for v in got) and len(got) == len(taken) + 2
+    assert max(map(len, got)) == 64 + 3 + 16
+
+
+def test_the_copy_of_a_table_finds_each_spelling_by_an_index():
+    """Without one, each distinct damaged value read the whole copy, so the time grew with the square of their number."""
+    from src.backup import country_codes as cc
+
+    con = sqlite3.connect(":memory:")
+    con.execute("ATTACH ':memory:' AS inc")
+    con.execute("CREATE TABLE inc.law_documents (id INTEGER PRIMARY KEY, jurisdiction, country, url)")
+    copy = cc._copy_key_columns(con, "inc", "law_documents", ["jurisdiction", "country"], [("jurisdiction", "url")], ("url",))
+    for column in ("jurisdiction", "country"):
+        plan = " ".join(str(r[3]) for r in con.execute(f'EXPLAIN QUERY PLAN UPDATE temp."{copy}" SET "{column}" = ? WHERE "{column}" = ?', ("a", "b")))
+        assert "SEARCH" in plan and "SCAN" not in plan, plan
+    con.close()
+
+
+def test_a_table_whose_own_rule_refuses_every_spelling_is_refused():
+    """Only the conversion in place can meet such a rule: the import's copy of a table takes the keys and no rule."""
+    from src.backup.staged_key import StagedSchemaRefused
+
+    con = sqlite3.connect(":memory:")
+    con.execute("ATTACH ':memory:' AS inc")
+    con.execute("CREATE TABLE inc.law_documents (id INTEGER PRIMARY KEY, jurisdiction, url, CHECK (typeof(jurisdiction) = 'blob'))")
+    con.execute("INSERT INTO inc.law_documents (jurisdiction, url) VALUES (X'66FF', 'u')")
+    with pytest.raises(StagedSchemaRefused):
+        normalise_staged_country_codes(con)
+    con.close()
 
 
 def test_a_step_run_without_the_plan_reads_the_column_as_stored(tmp_path, template):

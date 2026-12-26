@@ -472,12 +472,21 @@ def test_repeated_commits_prune_down_to_the_newest_keep_n(client, monkeypatch):
 
     monkeypatch.setattr(merge_mod, "datetime", _AdvancingDatetime)
 
+    # Row 1497: a restore takes none that is not proven encrypted; once a clean check covers them, the idle pass overwrites and
+    # removes those past the newest KEEP.
+    from src.backup import own_net
+
     blob = _build_backup()
+    made = set()
     for _ in range(merge_mod._SNAPSHOT_KEEP + 1):
         resp = _commit(client, blob)
         assert resp.status_code == 200
-    snaps = sorted(data_dir().glob("pre-restore-*.db"))
-    assert len(snaps) == merge_mod._SNAPSHOT_KEEP
+        made.add(Path(resp.json()["pre_restore_snapshot"]).name)
+    assert len(made) == merge_mod._SNAPSHOT_KEEP + 1 and made <= {p.name for p in data_dir().glob("pre-restore-*.db")}
+    own_net.note_run_verified(own_net.current_seq())
+    merge_mod._prune_snapshots(overwrite=True)
+    snaps = sorted(p.name for p in data_dir().glob("pre-restore-*.db"))
+    assert snaps == sorted(made)[1:]
 
 
 def test_a_committed_restore_never_deletes_its_own_fresh_snapshot(client):
@@ -588,9 +597,11 @@ def test_prune_snapshots_never_deletes_a_sibling_restores_active_snapshot(client
     for a fast/deterministic repro): an active snapshot survives being
     pruned even when it is the OLDEST of ``keep + 1`` candidates."""
     import src.backup.merge as merge_mod
+    from src.backup import own_net
     from src.backup.stream_backup import active_staging
     from src.paths import data_dir
 
+    monkeypatch.setattr(own_net, "may_be_swept", lambda _name: True)  # row 1497: a clean check covers them all
     for stale in data_dir().glob("pre-restore-*.db"):
         stale.unlink()
 
@@ -608,11 +619,11 @@ def test_prune_snapshots_never_deletes_a_sibling_restores_active_snapshot(client
     _make(age_hours=1)  # 4 total snapshots -- one MUST be pruned under keep=3
 
     with active_staging(active_and_oldest):
-        removed = merge_mod._prune_snapshots(keep=3)
+        removed = merge_mod._prune_snapshots(keep=3, overwrite=True)
         assert active_and_oldest.name not in removed
         assert active_and_oldest.exists()
     # Released -- now fair game on its own merits, exactly like the age sweep.
-    removed_after = merge_mod._prune_snapshots(keep=3)
+    removed_after = merge_mod._prune_snapshots(keep=3, overwrite=True)
     assert active_and_oldest.name in removed_after
     assert not active_and_oldest.exists()
 

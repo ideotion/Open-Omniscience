@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-25,security,row 1574 one reader with limits for other people's XML,shipped,PR #2816,src/xml_read.py;src/ingest/sitemap.py;src/law/adapters/clml.py;src/law/adapters/gii.py;src/osm/changes.py;src/medical/pubmed_xml.py;src/wiki/dumpread.py;tests/test_xml_read.py,"Sitemaps, law texts, OpenStreetMap change files, PubMed files and Wikipedia dumps are read through src/xml_read.py, which refuses a file past its limits. Change files, PubMed files and dumps are read as a stream, one record at a time."

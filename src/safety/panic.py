@@ -78,6 +78,7 @@ def _panic_wipe(base: Path, data_dir: Path | None, off_drive_only: bool) -> dict
         finish_plaintext_rewrite,
         new_hold_generation,
         quick_crypto_erase,
+        rescrub_linked,
     )
 
     _latch(base)  # R802: from the wipe's first step, not from the erase's
@@ -170,6 +171,7 @@ def _panic_wipe(base: Path, data_dir: Path | None, off_drive_only: bool) -> dict
             if cut_before and not report.get("plaintext_store"):
                 report["plaintext_store"] = {"state": "first_page", "reason": "stopped", "other_names": 0, "deleted": True, "touched": True, "form": "unknown" if cut_before == "unknown" else None}
             finish_holder_check(report, generation)
+            rescrub_linked(generation, close=False)  # row 1613: last, and only while that drive answers
     except BaseException:
         # no report is returned: the names its own handles kept are still removed, and the entry not left behind (row 590)
         with contextlib.suppress(Exception):

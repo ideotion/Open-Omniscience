@@ -195,7 +195,7 @@ def test_the_create_and_update_request_logs_mask_the_login(client, sess_factory,
     assert len(said) == 2, said
     for line in said:
         _needle_free(line)
-        assert "***@" in line
+        assert "fields=" in line and _DOMAIN not in line  # row 1241: a body is said by how many fields it set, never its values
     assert _stored(sess_factory, sid) == f"https://alice:{_NEEDLE}@{_DOMAIN}/feed"
 
 

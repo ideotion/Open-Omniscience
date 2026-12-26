@@ -34,6 +34,7 @@ Non-SQLite backends fall back to the main engine (PostgreSQL MVCC gives read iso
 from __future__ import annotations
 
 import logging
+import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
 
@@ -54,6 +55,9 @@ _LOG = logging.getLogger(__name__)
 # One read engine per DB URL (production has exactly one; tests may point at a temp DB).
 _engines: dict[str, Engine] = {}
 _factories: dict[str, sessionmaker] = {}
+#: The open connections of those engines (row 1525), by their pool record.
+_OPEN: set[int] = set()
+_OPEN_LOCK = threading.RLock()  # re-entrant: a collected connection can close from inside the block
 
 
 def _build_read_engine(url: str) -> Engine:
@@ -130,7 +134,34 @@ def _build_read_engine(url: str) -> Engine:
         # racing write can neither corrupt nor stall the scan).
         conn.exec_driver_sql("BEGIN")
 
+    _count_open(eng)
     return eng
+
+
+def _count_open(eng: Engine) -> None:
+    """Row 1525: count this engine's open connections, from the driver's own connect and close, so a wipe that closes the
+    app's connections knows of an export that still holds the store (``session.dispose_engine``)."""
+
+    @event.listens_for(eng, "connect")
+    def _opened(_dbapi_connection, record) -> None:  # noqa: ANN001
+        with _OPEN_LOCK:
+            _OPEN.add(id(record))
+
+    @event.listens_for(eng, "close")
+    def _closed(_dbapi_connection, record) -> None:  # noqa: ANN001
+        with _OPEN_LOCK:
+            _OPEN.discard(id(record))
+
+    @event.listens_for(eng, "close_detached")
+    def _closed_detached(_dbapi_connection) -> None:  # noqa: ANN001
+        # never used here (nothing detaches); without a record the entry stays, which counts too many, never too few
+        _LOG.debug("a detached snapshot connection was closed")
+
+
+def open_snapshots() -> int:
+    """How many read-snapshot connections are open now, idle or in use (NullPool keeps none idle)."""
+    with _OPEN_LOCK:
+        return len(_OPEN)
 
 
 def holds_snapshot(bind) -> bool:

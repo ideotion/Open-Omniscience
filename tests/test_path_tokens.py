@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+
 import pytest
 
 from src.monitoring.path_tokens import tokenise_paths
@@ -211,3 +213,15 @@ def test_only_roots_with_a_separator_lead_refuse_a_separator_before_them():
     assert _root_pattern("/srv/app").search("x//srv/app/y") is None  # a root never starts inside a run of separators
     assert _root_pattern("D:/Profiles/alice").search(r"\\?\D:\Profiles\alice\x") is not None
     assert _root_pattern("D:/Profiles/alice").search(r"xD:\Profiles\alice\x") is None  # a word character still refuses
+
+
+@pytest.mark.skipif(os.name != "posix", reason="links (POSIX)")
+def test_a_home_that_is_a_link_is_known_under_both_names(tmp_path, monkeypatch):
+    """The app resolves some of its paths, and the resolved home is no profile shape by itself."""
+    real = tmp_path / "disk2" / "people" / "zelda"
+    real.mkdir(parents=True)
+    link = tmp_path / "zelda-home"
+    link.symlink_to(real)
+    monkeypatch.setenv("HOME", str(link))
+    for text in (f"{link}/oo/x.db", f"{real}/oo/x.db", f"cwd {real}"):
+        assert "zelda" not in tokenise_paths(text), text

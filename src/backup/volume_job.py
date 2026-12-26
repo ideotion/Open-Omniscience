@@ -1135,6 +1135,9 @@ class VolumeBackupManager:
                         # counter sweep, so the commit leaves it there behind the durable R22 marker.
                         counters_left_to_drain=defer_reindex(),
                     )
+                    from src.backup import own_net
+
+                    own_net.note_restore_checked(report, stopped=self._stop.is_set())  # row 1497: a queue's item is the queue's to note
                     # S6.2: an artifact that CARRIES the large public files puts them
                     # back once the corpus merge has committed -- after, because a
                     # placement is not undone by the merge aborting, and a restore that
@@ -1483,9 +1486,9 @@ class VolumeBackupManager:
                 self._pause_requested = False
 
     def _cleanup_partial(self, destp: Path) -> None:
-        # A cancelled FIRST build vanishes entirely (never mistakable for a good
-        # backup); a cancelled incremental REFRESH keeps the previous complete,
-        # signed set fully restorable (crash-safe refresh semantics).
+        # The files this build recorded as its own go, and its log with them; whatever else
+        # is in the folder stays, an earlier backup above all. When the record cannot tell
+        # whose the files are, they stay too (never mistakable for a good backup: no manifest).
         from src.backup.stream_backup import cleanup_cancelled_build
 
         cleanup_cancelled_build(destp)

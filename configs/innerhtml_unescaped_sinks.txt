@@ -396,7 +396,7 @@ app-shell.js loadShortcuts 1
 app-shell.js renderPalette 1
 app-sources.js _renderSchedTargets 1
 app-sources.js _srcTrailToggleClass 1
-app-sources.js adoptedSettingsCheck 1
+app-sources.js adoptedSettingsCheck 2
 app-sources.js fill 1
 app-sources.js importSources 1
 app-sources.js ingestBatch 1

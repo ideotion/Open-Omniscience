@@ -1820,6 +1820,8 @@ simple « verified », puisque l'accepter ne prouve rien sur l'auteur de ce chan
 
 **Le code de sortie est le résultat.** Chaque vérificateur hors ligne (`verify_custody.py`, `verify_evidence.py`, `verify_claim_trail.py`) se termine par une ligne `RESULT` construite à partir de son seul code de sortie ; sa propre ligne `VERIFIED` dit la même chose. Toute autre ligne qui ressemble à un verdict est du texte cité depuis le lot, et si quoi que ce soit à l’écran contredit `RESULT`, c’est `RESULT` qui fait foi.
 
+**Un fichier signé qui donne deux fois le même champ est refusé.** Le format JSON le permet, mais deux programmes peuvent alors lire un contenu différent dans le même fichier : sa signature ne peut donc pas s'en porter garante. Les vérificateurs hors ligne, les vérifications de l'application elle-même, l'import d'annotations et une restauration refusent un tel fichier et disent pourquoi. Aucun fichier écrit par cette application ne fait cela.
+
 La conception complète — et ce que chaque mécanisme prouve et ne prouve **pas** exactement — se trouve
 dans [`docs/USER_MANUAL.md`](USER_MANUAL.md). *(Une refonte prévue pour rendre
 cet onglet utilisable sans connaissances particulières et en grande partie automatique est décrite dans
@@ -2198,8 +2200,9 @@ Les **chiffres** officiels ne sont pas du tout ici — ce sont des données, ils
     collecté et déduit de sources publiques. Les corpus existants en clair continuent de
     fonctionner sans changement ; **Paramètres → Avancé → Sécurité → « Chiffrer ce corpus… »** en convertit
     un *sur place* (consentement explicite, vérification complète avant l'échange, et un
-    instantané en clair conservé délibérément comme porte de sortie — supprimez-le une fois que
-    vous avez réussi à déverrouiller). Chiffrer n'efface pas le disque de façon sûre :
+    instantané en clair conservé délibérément comme porte de sortie — le même panneau
+    le montre, avec les autres fichiers non chiffrés que l'application trouve, chacun avec un bouton Effacer lorsque c'est sans
+    danger ; les fichiers à conserver en donnent la raison). Chiffrer n'efface pas le disque de façon sûre :
     l'ancien fichier en clair est écrasé une fois puis supprimé là où le système de fichiers
     le permet (un système qui ne peut pas créer un second lien, comme FAT, se contente de le
     supprimer), mais les SSD et les systèmes de fichiers en copie sur écriture peuvent en garder
@@ -2207,8 +2210,8 @@ Les **chiffres** officiels ne sont pas du tout ici — ce sont des données, ils
     délestage des analyses) sont supprimés, pas écrasés : leur contenu peut donc rester
     récupérable sur le disque jusqu'à ce que l'espace soit réutilisé, de même que celui de
     l'instantané après que vous l'avez supprimé. Un chiffrement intégral du disque actif au moment
-    où ils ont été écrits les protège ; écraser l'espace libre (proposé après un effacement
-    d'urgence) peut aider, mais pas de façon fiable sur les SSD ni sur les systèmes de fichiers
+    où ils ont été écrits les protège ; écraser l'espace libre (l'écrasement de
+    l'application elle-même ne fonctionne pas, dans cette version, après l'effacement d'urgence d'une bibliothèque chiffrée) peut aider, mais pas de façon fiable sur les SSD ni sur les systèmes de fichiers
     en copie sur écriture. Chiffrez depuis ce panneau plutôt qu'avec `scripts/encrypt_db.py`
     pendant que l'application tourne. Le **doctor** (`GET /api/system/doctor`,
     et le même panneau) atteste l'état *réel* de chaque magasin de données en lisant les
@@ -2314,6 +2317,8 @@ Les **chiffres** officiels ne sont pas du tout ici — ce sont des données, ils
     de paquets du Python qui exécute l’application (le propre `.venv` de l’application et le Python
     de son installateur mis à part) ; ou s’il est, ou contient, votre dossier personnel ou la racine
     d’un disque.
+    Si votre bibliothèque ou votre dossier de données se trouve dans ce `.venv` et n’est pas effacé, tout le `.venv`
+    est conservé et la raison vous est indiquée ; `install.sh --uninstall` et `install.ps1 -Uninstall` font de même.
     Un `.venv` qui est un lien n’est supprimé qu’avec le dossier de l’application, et en tant que
     lien. Le virtualenv vers lequel il pointe n’est jamais supprimé à travers lui ; quand ce
     virtualenv se trouve dans le dossier de l’application, et non dans votre dossier de données ou
@@ -3967,7 +3972,7 @@ de contenu, liés par une **racine de Merkle à séparation de domaine** et une 
 Vérifiez hors ligne avec `scripts/verify_evidence.py <bundle.json> [signer_pubkey]`.
 Exposé à `POST /api/reports/evidence` et `/api/reports/evidence/verify`.
 
-Un paquet fait à partir d'une recherche contient **tous** les articles trouvés, jamais seulement les plus pertinents : le manifeste enregistre la requête, le nombre exact de résultats et le fait que l'ensemble est complet, et la vérification compare ce nombre aux éléments. Une recherche qui trouve plus de 100 000 articles (`OO_EVIDENCE_MAX_ARTICLES`) est refusée avant toute écriture, avec le nombre exact, pour que vous puissiez l'affiner ; l'annexe méthodologique suit la même règle et affiche toujours le nombre exact. Avant la 0.7, un paquet fait à partir d'une recherche de plus de 20 000 résultats ne contenait que les 20 000 meilleurs sans le dire : refaites un tel paquet. Il en va de même d'une annexe méthodologique faite alors. La vérification contrôle qu'un paquet est cohérent avec lui-même (la déclaration du signataire face aux éléments qu'il contient) ; elle ne peut pas dire si un paquet fait avant la 0.7, qui n'a pas cet enregistrement, a été tronqué. La limite est lue au démarrage de l'application.
+Un paquet fait à partir d'une recherche contient **tous** les articles trouvés, jamais seulement les plus pertinents : le manifeste enregistre la requête, le nombre exact de résultats et le fait que l'ensemble est complet, et la vérification compare ce nombre aux éléments. Une recherche qui trouve plus de 100 000 articles (`OO_EVIDENCE_MAX_ARTICLES`) est refusée avant toute écriture, avec le nombre exact, pour que vous puissiez l'affiner ; l'annexe méthodologique suit la même règle et affiche toujours le nombre exact. Avant la 0.7, un paquet fait à partir d'une recherche de plus de 20 000 résultats ne contenait que les 20 000 meilleurs sans le dire : refaites un tel paquet. Il en va de même d'une annexe méthodologique faite alors. La vérification contrôle qu'un paquet est cohérent avec lui-même (la déclaration du signataire face aux éléments qu'il contient) ; elle ne peut pas dire si un paquet fait avant la 0.7, qui n'a pas cet enregistrement, a été tronqué. La limite est lue au démarrage de l'application. La lecture de la bibliothèque pour un tel fichier est limitée à 600 secondes (`OO_EVIDENCE_READ_LIMIT_S`, de 10 à 3600) : augmentez cette valeur si une grande sélection sur un disque lent est refusée parce qu'elle prend trop de temps.
 
 La clé de signature se trouve dans `keys/evidence_ed25519.pem` sous votre dossier de données. Sur un
 stockage chiffré, elle est enveloppée sous votre phrase secrète (une clé créée auparavant est enveloppée, telle quelle, la première fois

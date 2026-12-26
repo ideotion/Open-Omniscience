@@ -19,12 +19,9 @@ def test_the_panel_says_what_is_outside_for_every_encrypted_library():
     assert out.returncode == 0, out.stdout + out.stderr
 
 
-def test_the_overstating_words_are_gone_and_the_file_names_survive_every_translation():
-    """A person looks for these names on the disk, so no translation may change one."""
+def test_the_overstating_words_are_gone_in_every_locale():
     for loc in sorted((STATIC / "locales").glob("*.json")):
         words = json.loads(loc.read_text(encoding="utf-8"))
         assert "Every store is encrypted." not in words and "every store is already encrypted" not in words, loc.name
         assert words[unlock.NOTHING_LEFT], loc.name
-        copies = next(v for k, v in words.items() if k.startswith("The app does not look for every older copy."))
-        for name in ("pre-encrypt-….db", "pre-restore-….db", "open_omniscience.db", "anchors.db", "keys"):
-            assert name in copies, f"{loc.name}: {name}"
+        assert not any(k.startswith("The app does not look for every older copy.") for k in words), "it does since row 1497"

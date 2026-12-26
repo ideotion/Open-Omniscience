@@ -300,6 +300,8 @@ def _all_encrypted(data: Path, key: str, lane_key: str | None = None) -> None:
     _encrypt_file(main, key)
     _plain_table(data / "custody_log.db")
     _encrypt_file(data / "custody_log.db", key)
+    _plain_table(data / "anchors.db")
+    _encrypt_file(data / "anchors.db", key)
     for spec in all_lanes():
         lp = data / spec.filename
         _plain_table(lp)

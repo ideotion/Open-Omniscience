@@ -1720,6 +1720,8 @@ schlichtes „verified“, da das Akzeptieren nichts darüber beweist, wer diese
 
 **Der Exit-Code ist das Ergebnis.** Jedes Offline-Prüfprogramm (`verify_custody.py`, `verify_evidence.py`, `verify_claim_trail.py`) endet mit einer `RESULT`-Zeile, die allein aus seinem Exit-Code gebildet wird; seine eigene `VERIFIED`-Zeile sagt dasselbe. Jede andere Zeile, die wie ein Urteil aussieht, ist aus dem Paket zitierter Text, und wenn irgendetwas auf dem Bildschirm `RESULT` widerspricht, gilt `RESULT`.
 
+**Eine signierte Datei, die dasselbe Feld zweimal enthält, wird abgelehnt.** JSON erlaubt das, aber zwei Programme können dann in derselben Datei unterschiedliche Inhalte lesen, sodass ihre Signatur nicht dafür bürgen kann. Die Offline-Prüfprogramme, die Prüfungen der App selbst, ein Import von Anmerkungen und eine Wiederherstellung lehnen eine solche Datei ab und nennen den Grund. Keine Datei, die diese App schreibt, tut das.
+
 Der vollständige Entwurf — und genau, was jeder Mechanismus beweist und was er **nicht** beweist — steht
 in [`docs/USER_MANUAL.md`](USER_MANUAL.md). *(Eine geplante Überarbeitung, die
 diesen Reiter narrensicher und weitgehend automatisch machen soll, ist festgehalten in
@@ -2099,8 +2101,9 @@ Amtliche **Zahlen** stehen hier überhaupt nicht — sie sind Daten und liegen d
     aus öffentlichen Quellen gescrapt und abgeleitet wurde. Bestehende unverschlüsselte Korpora funktionieren
     unverändert weiter; **Einstellungen → Erweitert → Sicherheit → „Diesen Korpus verschlüsseln…“** wandelt
     einen *an Ort und Stelle* um (ausdrückliche Zustimmung, vollständige Prüfung vor dem Austausch und ein
-    bewusst aufbewahrter unverschlüsselter Schnappschuss als Notausgang — löschen Sie ihn, sobald
-    Sie erfolgreich entsperrt haben). Das Verschlüsseln löscht die Festplatte nicht sicher:
+    bewusst aufbewahrter unverschlüsselter Schnappschuss als Notausgang — dasselbe Feld
+    zeigt ihn zusammen mit den anderen unverschlüsselten Dateien, die die App findet, jeweils mit einer Schaltfläche „Löschen“, wo das
+    sicher ist; bei Dateien, die Sie behalten sollen, steht der Grund). Das Verschlüsseln löscht die Festplatte nicht sicher:
     Die frühere unverschlüsselte Datei wird einmal überschrieben und dann gelöscht, wo das
     Dateisystem es zulässt (eines, das keine zweite Verknüpfung anlegen kann, wie FAT,
     löscht sie nur), aber
@@ -2108,8 +2111,8 @@ Amtliche **Zahlen** stehen hier überhaupt nicht — sie sind Daten und liegen d
     Dateien der App (einschließlich der Auslagerungsordner der Analysen) werden gelöscht, nicht
     überschrieben, sodass ihr Inhalt von der Festplatte wiederherstellbar bleiben kann, bis sie
     wiederverwendet wird, und ebenso der des Schnappschusses, nachdem Sie ihn gelöscht haben. Eine Vollverschlüsselung der Festplatte, die
-    beim Schreiben eingeschaltet war, schützt sie; das Überschreiben des freien Speicherplatzes (angeboten nach einer
-    Notfall-Löschung) kann helfen, aber nicht zuverlässig auf SSDs oder Copy-on-Write-Datei-
+    beim Schreiben eingeschaltet war, schützt sie; das Überschreiben des freien Speicherplatzes (das App-eigene
+    Überschreiben läuft in dieser Version nach der Notfall-Löschung einer verschlüsselten Bibliothek nicht) kann helfen, aber nicht zuverlässig auf SSDs oder Copy-on-Write-Datei-
     systemen. Verschlüsseln Sie
     aus diesem Feld heraus statt mit `scripts/encrypt_db.py`, während die App läuft. Der **Doctor** (`GET /api/system/doctor`
     und dasselbe Feld) bestätigt den *tatsächlichen* Zustand jedes Speichers, indem er die
@@ -2215,6 +2218,8 @@ Amtliche **Zahlen** stehen hier überhaupt nicht — sie sind Daten und liegen d
     dem die App läuft (abgesehen vom eigenen `.venv` der App und vom Python ihres
     Installationsprogramms); oder dass er Ihr Benutzerordner oder das Stammverzeichnis eines
     Laufwerks ist oder eines davon enthält.
+    Liegt Ihre Bibliothek oder Ihr Datenordner in diesem `.venv` und wird nicht gelöscht, bleibt das ganze `.venv`
+    erhalten, und Ihnen wird der Grund genannt; `install.sh --uninstall` und `install.ps1 -Uninstall` verhalten sich ebenso.
     Ein `.venv`, das ein Link ist, wird nur zusammen mit dem App-Ordner entfernt, und zwar als Link.
     Die virtuelle Umgebung, auf die er zeigt, wird nie über ihn entfernt; liegt sie innerhalb des
     App-Ordners und nicht in Ihrem Datenordner oder Spaltenspeicher, bleiben der App-Ordner und der
@@ -3876,7 +3881,7 @@ Inhalts-Hash, zusammengebunden durch eine **domänengetrennte Merkle-Wurzel** un
 **Ed25519-Signatur**. Offline prüfen mit `scripts/verify_evidence.py <bundle.json> [signer_pubkey]`.
 Bereitgestellt unter `POST /api/reports/evidence` und `/api/reports/evidence/verify`.
 
-Ein Paket aus einer Suche enthält **jeden** gefundenen Artikel, nie nur die relevantesten: Das Manifest hält die Suchanfrage, die genaue Trefferzahl und die Vollständigkeit der Menge fest, und die Prüfung vergleicht diese Zahl mit den Einträgen. Eine Suche mit mehr als 100.000 Treffern (`OO_EVIDENCE_MAX_ARTICLES`) wird abgelehnt, bevor etwas geschrieben wird, mit der genauen Zahl, damit Sie sie eingrenzen können; der Methodenanhang folgt derselben Regel und nennt immer die genaue Zahl. Vor 0.7 enthielt ein Paket aus einer Suche mit mehr als 20.000 Treffern nur die besten 20.000, ohne es zu sagen: Erstellen Sie ein solches Paket neu. Dasselbe gilt für einen damals erstellten Methodenanhang. Die Prüfung stellt fest, dass ein Paket mit sich selbst übereinstimmt (die Angabe des Unterzeichners gegenüber den enthaltenen Einträgen); sie kann nicht erkennen, ob ein vor 0.7 erstelltes Paket, das diese Angabe nicht hat, gekürzt wurde. Die Grenze wird beim Start der App gelesen.
+Ein Paket aus einer Suche enthält **jeden** gefundenen Artikel, nie nur die relevantesten: Das Manifest hält die Suchanfrage, die genaue Trefferzahl und die Vollständigkeit der Menge fest, und die Prüfung vergleicht diese Zahl mit den Einträgen. Eine Suche mit mehr als 100.000 Treffern (`OO_EVIDENCE_MAX_ARTICLES`) wird abgelehnt, bevor etwas geschrieben wird, mit der genauen Zahl, damit Sie sie eingrenzen können; der Methodenanhang folgt derselben Regel und nennt immer die genaue Zahl. Vor 0.7 enthielt ein Paket aus einer Suche mit mehr als 20.000 Treffern nur die besten 20.000, ohne es zu sagen: Erstellen Sie ein solches Paket neu. Dasselbe gilt für einen damals erstellten Methodenanhang. Die Prüfung stellt fest, dass ein Paket mit sich selbst übereinstimmt (die Angabe des Unterzeichners gegenüber den enthaltenen Einträgen); sie kann nicht erkennen, ob ein vor 0.7 erstelltes Paket, das diese Angabe nicht hat, gekürzt wurde. Die Grenze wird beim Start der App gelesen. Das Lesen der Bibliothek für eine solche Datei ist auf 600 Sekunden begrenzt (`OO_EVIDENCE_READ_LIMIT_S`, 10 bis 3600): Erhöhen Sie den Wert, wenn eine große Auswahl auf einem langsamen Datenträger abgelehnt wird, weil sie zu lange dauert.
 
 Der Signaturschlüssel liegt in `keys/evidence_ed25519.pem` in Ihrem Datenordner. Bei einem
 verschlüsselten Speicher wird er mit Ihrer Passphrase umhüllt (ein zuvor erzeugter Schlüssel wird

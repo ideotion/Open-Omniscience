@@ -752,14 +752,15 @@ def store_provisions(
     stored = 0
     for ordinal, prov in enumerate(provisions):
         address = prov.identifier
-        if address in seen:
+        mark = _hash(address)  # the address holds every heading above the provision; its mark is short
+        if mark in seen:
             _LOG.warning(
                 "law revision %s: duplicate provision address %r dropped",
                 revision_lane_key,
-                address,
+                address[:200],
             )
             continue
-        seen.add(address)
+        seen.add(mark)
         session.add(
             LawProvision(
                 revision_lane_key=revision_lane_key,

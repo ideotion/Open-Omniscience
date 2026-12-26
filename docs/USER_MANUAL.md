@@ -1612,7 +1612,11 @@ The panel has three parts:
   light it can't back up.** Key protection is shown too (`aes256gcm-scrypt` when a passphrase is
   held, from `OO_KEY_PASSPHRASE` or the database passphrase; `plaintext-0600` otherwise; and `pkcs8-pbkdf2`
   or `plaintext-0600` with a passphrase held, for a key from before 0.6 that could not be re-wrapped yet,
-  which says what its file really holds).
+  which says what its file really holds). When the custody key cannot be used, the status says why (it is encrypted
+  and the app holds no passphrase, the passphrase held does not open it, or its file cannot be read as a key), what to
+  do, and how many records are waiting. After an encrypted backup is restored into an installation that holds no
+  passphrase, its signing keys stay encrypted: the import's result says so, and says which passphrase opens
+  each (never the passphrase itself).
 - **View & verify chain.** Enter an item id (e.g. `article:42`) to **View chain**
   (sequence, action, actor, time, signature algorithm), **Verify** (re-checks chain
   links, hashes, signatures, timestamps), or **Export bundle** (an
@@ -1694,6 +1698,8 @@ because you passed `--accept-unendorsed-rotation`: its VERIFIED line then says t
 plain "verified", since accepting it proves nothing about who made that change.
 
 **The exit code is the result.** Each offline checker (`verify_custody.py`, `verify_evidence.py`, `verify_claim_trail.py`) ends with a `RESULT` line built from its exit code alone; its own `VERIFIED` line says the same thing. Any other line that looks like a verdict is text quoted from the bundle, and if anything on the screen disagrees with `RESULT`, `RESULT` is the answer.
+
+**A signed file that gives the same field twice is refused.** JSON allows it, but two programs can then read different content in the same file, so its signature cannot vouch for it. The offline checkers, the app's own checks, an annotation import and a restore refuse such a file and say why. No file this app writes does this.
 
 The full design — and exactly what each mechanism does and does **not** prove — is
 in [`docs/USER_MANUAL.md`](USER_MANUAL.md). *(A planned overhaul to make
@@ -2083,8 +2089,9 @@ Official **figures** are not here at all — they are data, so they live under
     scraped and deduced from public sources. Existing plaintext corpora keep
     working untouched; **Settings → Advanced → Safety → "Encrypt this corpus…"** converts
     one *in place* (explicit consent, full verification before the swap, and a
-    deliberate plaintext snapshot kept as your escape hatch — delete it once
-    you've unlocked successfully). Encrypting does not securely erase the
+    deliberate plaintext snapshot kept as your escape hatch — the same panel lists it
+    with the other unencrypted files the app finds, each with an Erase button where that is safe; a file to
+    keep says why). Encrypting does not securely erase the
     disk: the earlier plaintext file is overwritten once and then deleted where
     the file system allows it (one that cannot make a second link, such as FAT,
     leaves it deleted only), but
@@ -2092,8 +2099,8 @@ Official **figures** are not here at all — they are data, so they live under
     temporary files (including the analytics offload folders) are deleted, not
     overwritten, so their contents may stay recoverable from the disk until it
     is reused, and so may the snapshot's after you delete it. Full-disk encryption that was on when
-    they were written protects them; overwriting free space (offered after a
-    panic wipe) may help, but not reliably on SSDs or copy-on-write file
+    they were written protects them; overwriting free space (the app's
+    own overwrite does not run after a panic wipe of an encrypted library in this version) may help, but not reliably on SSDs or copy-on-write file
     systems. Encrypt
     from this panel rather than `scripts/encrypt_db.py` while the app runs. The **doctor** (`GET /api/system/doctor`,
     and the same panel) attests the *real* state of every store by reading the
@@ -2195,6 +2202,8 @@ Official **figures** are not here at all — they are data, so they live under
     not hold the app's own files; is, or sits inside, a Python packages folder; holds an installed package's
     `.dist-info` at its top; holds the packages folder of the Python running the app (its own `.venv` and its
     installer's Python aside); or is, or holds, your home folder or a drive's root.
+    If your library or data folder is inside that `.venv` and is not being erased, the whole `.venv` is kept and you
+    are told why; `install.sh --uninstall` and `install.ps1 -Uninstall` do the same.
     A `.venv` that is a link goes only with the app folder, as a link. The virtualenv it points to is never removed
     through it; when that virtualenv is inside the app folder, and not in your data folder or columnar store, the app
     folder and the link are both kept.
@@ -3835,7 +3844,7 @@ hash, bound by a **domain‑separated Merkle root** and an **Ed25519 signature**
 Verify offline with `scripts/verify_evidence.py <bundle.json> [signer_pubkey]`.
 Exposed at `POST /api/reports/evidence` and `/api/reports/evidence/verify`.
 
-A bundle made from a search holds **every** article the search matched, never only the most relevant ones: the manifest records the query, the exact number of matches and that the set is complete, and verification checks that number against the items. A search that matches more than 100,000 articles (`OO_EVIDENCE_MAX_ARTICLES`) is refused before anything is written, with the exact count, so you can narrow it; the methods appendix follows the same rule and always prints the exact count. Before 0.7, a bundle made from a search with more than 20,000 matches held only the best 20,000 and did not say so: re-make such a bundle. The same holds for a methods appendix made then. Verification checks that a bundle agrees with itself (the signer's statement against the items it holds); it cannot tell whether a bundle made before 0.7, which has no such record, was cut. The limit is read when the app starts.
+A bundle made from a search holds **every** article the search matched, never only the most relevant ones: the manifest records the query, the exact number of matches and that the set is complete, and verification checks that number against the items. A search that matches more than 100,000 articles (`OO_EVIDENCE_MAX_ARTICLES`) is refused before anything is written, with the exact count, so you can narrow it; the methods appendix follows the same rule and always prints the exact count. Before 0.7, a bundle made from a search with more than 20,000 matches held only the best 20,000 and did not say so: re-make such a bundle. The same holds for a methods appendix made then. Verification checks that a bundle agrees with itself (the signer's statement against the items it holds); it cannot tell whether a bundle made before 0.7, which has no such record, was cut. The limit is read when the app starts. Reading the library for one such file is limited to 600 seconds (`OO_EVIDENCE_READ_LIMIT_S`, from 10 to 3600): raise it when a large selection on a slow disk is refused for taking too long.
 
 The signing key lives in `keys/evidence_ed25519.pem` under your data folder. On an encrypted
 store it is wrapped under your passphrase (a key made before is wrapped, unchanged, the first time

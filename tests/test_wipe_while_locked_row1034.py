@@ -225,7 +225,7 @@ def test_the_lock_screen_offers_both_wipes_with_the_apps_own_confirmations():
 # every report field the app's own panel reads to call an erase clean; the lock screen must read each one too
 _CLEAN_FIELDS = (
     "other_holder", "unlisted_folders", "partially_overwritten", "not_overwritten", "folder_back", "folder_kept_foreign",
-    "scope", "removed", "drive_absent", "drive_lost", "not_removed", "keys_link", "keys_left", "shaped_left", "hf_token_left",
+    "scope", "removed", "drive_absent", "drive_lost", "not_removed", "keys_link", "keys_left", "shaped_left", "hf_token_left", "separate_stores",
     "linked_files", "encrypted_corpus", "corpus_encryption", "at_rest_record", "copies_partially_overwritten",
     "copies_not_overwritten", "corpus_segments", "other_servers",
 )
@@ -256,7 +256,7 @@ def _lines_for(report: dict) -> list:
         "const tfl = (s, v) => s.replace(/\\{(\\w+)\\}/g, (m, k) => (v && v[k] != null) ? String(v[k]) : m);\n"
         + body + "\nprocess.stdout.write(JSON.stringify(_lockPanicLines(JSON.parse(process.argv[1]))));\n"
     )
-    out = subprocess.run(["node", node_file(prog), json.dumps(report)], capture_output=True, text=True, timeout=60, check=True)
+    out = subprocess.run(["node", node_file(prog), json.dumps(report)], capture_output=True, text=True, encoding="utf-8", timeout=60, check=True)
     return json.loads(out.stdout)
 
 

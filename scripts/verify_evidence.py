@@ -14,7 +14,6 @@ Usage:
 Exit code 0 = verified, 1 = failed.
 """
 
-import json
 import sys
 from pathlib import Path
 
@@ -29,6 +28,7 @@ from src.reporting.console_text import (  # noqa: E402
     use_stream,
 )
 from src.reporting.evidence import verify_bundle  # noqa: E402
+from src.utils.unique_json import RepeatedFieldError, loads_unique  # noqa: E402
 
 #: Row 1214: a value printed alone after a 17-column label is cut to this many terminal columns (wide characters count
 #: 2), so a line of label and value fits 79 columns: no bundle text can begin a row of an 80-column terminal.
@@ -48,6 +48,9 @@ def _key(value: object) -> str:
 _READING_TERMS_SHOWN = 50
 #: Row 1223: the most filters printed from a bundle's scope (a bundle this app signs states at most 19).
 _FILTERS_SHOWN = 30
+
+#: Row 1525: the most "read apart" lines printed (this app writes at most three).
+_READ_APART_SHOWN = 10
 
 def _say(line: object, *, file=None) -> None:
     """Every line goes out through console_safe: a bundle's own text can never draw a second verdict (row 199)."""
@@ -89,7 +92,13 @@ def main(argv: list[str]) -> int:
         return 2
     # The browser saves UTF-8; never the locale's codec (cp1252 on Windows broke non-ASCII bundles, row 198).
     try:
-        bundle = json.loads(Path(argv[1]).read_text(encoding="utf-8-sig"))
+        bundle = loads_unique(Path(argv[1]).read_text(encoding="utf-8-sig"))
+    except RepeatedFieldError as exc:  # row 1489
+        _say("VERIFIED       : False")
+        for line in console_wrap(str(exc), first="  - ", rest="    "):
+            _say(line)
+        _say(result_line(1, "NOT VERIFIED"))
+        return 1
     except (OSError, ValueError, RecursionError) as exc:  # ValueError: JSONDecodeError, UnicodeDecodeError, big ints
         # row 1227 (security read): an unreadable file is refused by name and ends with the RESULT line, never a traceback
         _say("VERIFIED       : False")
@@ -174,6 +183,23 @@ def main(argv: list[str]) -> int:
     if "filters" in manifest:  # row 1335: a listed set the "Show" choice narrowed
         _say("listed set     : narrowed before signing, as stated by the signer")
         _say_filters(manifest["filters"])
+    # row 1525: when the signer's library was read, and what beside it; bundle text, so one value a line, cut
+    read = manifest.get("library_read")
+    if isinstance(read, dict):
+        _say("library read   : one state of it, as stated by the signer" if read.get("one_state") is True
+             else "library read   : not stated to be of one state")
+        _say(f"  at           : {_value(read.get('library_as_of'))}")
+        _say(f"  within (s)   : {_value(read['library_as_of_within_s'])}" if "library_as_of_within_s" in read
+             else "  within       : not stated")
+        apart = read.get("read_separately")
+        if apart is not None and not isinstance(apart, list):
+            _say("  read apart   : present but malformed (not a list)")
+        for part in (apart if isinstance(apart, list) else [])[:_READ_APART_SHOWN]:
+            _say(f"  read apart   : {_value(part)}")
+        if isinstance(apart, list) and len(apart) > _READ_APART_SHOWN:
+            _say(f"  read apart   : ... and {len(apart) - _READ_APART_SHOWN} more, not shown")
+    elif "library_read" in manifest:
+        _say("library read   : present but malformed (not an object; not checked)")
     # row 1178: a bundle made from a list of ids or a dossier says how many articles it left out and why
     left_out = manifest.get("left_out")
     well_formed = (isinstance(left_out, dict) and set(left_out) == {"quarantined", "source_being_deleted"}

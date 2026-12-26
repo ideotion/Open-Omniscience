@@ -72,7 +72,14 @@ mit der App installiert (es ist eine Kernabhängigkeit — keine separate Instal
   ```
   und prüfen Sie die erzeugte Datei — Autogenerate übersieht virtuelle FTS-Tabellen (diese befinden sich in
   `src/database/fts.py` und werden beim Start angewendet).
-- **Zurückrollen:** `alembic downgrade -1`.
+- **Zurückrollen:** Führen Sie `alembic downgrade` nicht für eine Bibliothek aus, die Sie
+  behalten möchten. Ein Schritt zurück verwirft, was dieser Schritt hinzugefügt hat, und
+  einige ältere Schritte löschen außerdem Datensätze, die zu der geänderten Tabelle gehören,
+  oder brechen mit einem Fehler ab. Eine Aktualisierung tut das nie. Um zurückzugehen,
+  installieren Sie die frühere Version mit einem leeren Datenordner und stellen dort eine
+  Sicherung wieder her, die vor der Aktualisierung erstellt wurde. Der Befehl ist nur für
+  Mitwirkende gedacht, die eine Migration an einer Datenbank testen, die sie verlieren
+  können.
 
 ---
 

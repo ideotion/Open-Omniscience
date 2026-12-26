@@ -1704,6 +1704,8 @@ simples "verificado", já que aceitá-la não prova nada sobre quem fez essa mud
 
 **O código de saída é o resultado.** Cada verificador offline (`verify_custody.py`, `verify_evidence.py`, `verify_claim_trail.py`) termina com uma linha `RESULT` construída apenas a partir do seu código de saída; a sua própria linha `VERIFIED` diz o mesmo. Qualquer outra linha que pareça um veredito é texto citado do pacote, e se algo na tela contradisser `RESULT`, a resposta é `RESULT`.
 
+**Um arquivo assinado que traz o mesmo campo duas vezes é recusado.** O JSON permite isso, mas dois programas podem então ler conteúdos diferentes no mesmo arquivo, e por isso a assinatura não pode responder por ele. Os verificadores offline, as verificações do próprio aplicativo, a importação de anotações e uma restauração recusam um arquivo assim e dizem por quê. Nenhum arquivo escrito por este aplicativo faz isso.
+
 O projeto completo — e exatamente o que cada mecanismo prova e **não** prova — está
 em [`docs/USER_MANUAL.md`](USER_MANUAL.md). *(Uma reformulação planejada para tornar
 esta aba à prova de leigos e em grande parte automática está registrada em
@@ -2084,8 +2086,9 @@ Os **números** oficiais não ficam aqui de jeito nenhum — eles são dados, po
     raspado e deduzido de fontes públicas. Os corpora em texto simples existentes continuam
     funcionando sem alteração; **Configurações → Avançado → Segurança → "Criptografar este corpus…"** converte
     um deles *no próprio lugar* (consentimento explícito, verificação completa antes da troca e um
-    instantâneo deliberado em texto simples guardado como sua saída de emergência — exclua-o depois
-    de desbloquear com sucesso). Criptografar não apaga o disco de forma segura:
+    instantâneo deliberado em texto simples guardado como sua saída de emergência — o mesmo painel
+    o mostra, com os outros arquivos não criptografados que o aplicativo encontra, cada um com um botão Apagar quando isso é
+    seguro; os arquivos a manter indicam o motivo). Criptografar não apaga o disco de forma segura:
     o arquivo anterior em texto simples é sobrescrito uma vez e depois excluído onde
     o sistema de arquivos permite (um que não consegue criar um segundo link, como o FAT,
     apenas o exclui), mas
@@ -2093,8 +2096,8 @@ Os **números** oficiais não ficam aqui de jeito nenhum — eles são dados, po
     temporários do app (incluindo as pastas de descarga das análises) são excluídos, não
     sobrescritos, então o seu conteúdo pode continuar recuperável do disco até que ele
     seja reutilizado, e o do instantâneo também, depois que você o excluir. Uma criptografia de disco inteiro que estava ativa quando
-    eles foram gravados os protege; sobrescrever o espaço livre (oferecido após um
-    apagamento de emergência) pode ajudar, mas não de forma confiável em SSDs ou sistemas de arquivos com
+    eles foram gravados os protege; sobrescrever o espaço livre (a sobrescrita do
+    próprio app não funciona, nesta versão, após o apagamento de emergência de uma biblioteca criptografada) pode ajudar, mas não de forma confiável em SSDs ou sistemas de arquivos com
     cópia na escrita. Criptografe
     a partir deste painel, e não com `scripts/encrypt_db.py`, enquanto o app estiver rodando. O **doctor** (`GET /api/system/doctor`,
     e o mesmo painel) atesta o estado *real* de cada armazenamento lendo os
@@ -2192,6 +2195,8 @@ Os **números** oficiais não ficam aqui de jeito nenhum — eles são dados, po
     pasta não contém os arquivos do próprio app; é uma pasta de pacotes Python ou fica dentro de uma; contém, no seu nível
     superior, o `.dist-info` de um pacote instalado; contém a pasta de pacotes do Python que executa o app (sem contar o
     `.venv` do próprio app e o Python do instalador dele); ou é, ou contém, a sua pasta pessoal ou a raiz de uma unidade.
+    Se a sua biblioteca ou a sua pasta de dados estiver dentro desse `.venv` e não for apagada, todo o `.venv` é mantido
+    e o motivo é informado; `install.sh --uninstall` e `install.ps1 -Uninstall` fazem o mesmo.
     Um `.venv` que é um link só sai junto com a pasta do app, e como link. O virtualenv para o qual ele aponta nunca é
     removido através dele; quando esse virtualenv está dentro da pasta do app, e não na sua pasta de dados nem no seu
     armazenamento colunar, a pasta do app e o link são ambos mantidos.
@@ -3832,7 +3837,7 @@ do conteúdo, unidos por uma **raiz de Merkle com separação de domínio** e um
 Verifique offline com `scripts/verify_evidence.py <bundle.json> [signer_pubkey]`.
 Exposto em `POST /api/reports/evidence` e `/api/reports/evidence/verify`.
 
-Um pacote feito a partir de uma pesquisa contém **todos** os artigos que ela encontrou, nunca apenas os mais relevantes: o manifesto regista a consulta, o número exato de resultados e que o conjunto está completo, e a verificação compara esse número com os itens. Uma pesquisa que encontra mais de 100 000 artigos (`OO_EVIDENCE_MAX_ARTICLES`) é recusada antes de se escrever o que quer que seja, com o número exato, para que a possa restringir; o anexo metodológico segue a mesma regra e mostra sempre o número exato. Antes da 0.7, um pacote feito a partir de uma pesquisa com mais de 20 000 resultados continha apenas os 20 000 melhores sem o dizer: volte a fazê-lo. O mesmo vale para um anexo metodológico feito então. A verificação confirma que um pacote é coerente consigo mesmo (a declaração do signatário face aos itens que contém); não consegue dizer se um pacote feito antes da 0.7, que não tem esse registo, foi cortado. O limite é lido quando a aplicação arranca.
+Um pacote feito a partir de uma pesquisa contém **todos** os artigos que ela encontrou, nunca apenas os mais relevantes: o manifesto regista a consulta, o número exato de resultados e que o conjunto está completo, e a verificação compara esse número com os itens. Uma pesquisa que encontra mais de 100 000 artigos (`OO_EVIDENCE_MAX_ARTICLES`) é recusada antes de se escrever o que quer que seja, com o número exato, para que a possa restringir; o anexo metodológico segue a mesma regra e mostra sempre o número exato. Antes da 0.7, um pacote feito a partir de uma pesquisa com mais de 20 000 resultados continha apenas os 20 000 melhores sem o dizer: volte a fazê-lo. O mesmo vale para um anexo metodológico feito então. A verificação confirma que um pacote é coerente consigo mesmo (a declaração do signatário face aos itens que contém); não consegue dizer se um pacote feito antes da 0.7, que não tem esse registo, foi cortado. O limite é lido quando a aplicação arranca. A leitura da biblioteca para um arquivo destes está limitada a 600 segundos (`OO_EVIDENCE_READ_LIMIT_S`, de 10 a 3600): aumente o valor se uma seleção grande num disco lento for recusada por demorar demasiado.
 
 A chave de assinatura fica em `keys/evidence_ed25519.pem` na sua pasta de dados. Num armazenamento
 criptografado, ela é envolvida pela sua frase-senha (uma chave criada antes é envolvida, inalterada, na primeira vez

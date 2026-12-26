@@ -182,7 +182,7 @@ Le logiciel est jeune et encore en cours de validation, il reste donc **sous `1.
 
 ```
 0.0.x  pre-alpha    the first, un-public pre-alpha iterations (0.0.4 .. 0.0.9).
-0.x    alpha        ← we are here (0.7.0). Public, working, honestly-labelled — open
+0.x    alpha        ← we are here (0.7.1). Public, working, honestly-labelled — open
                      to feedback, but not yet consolidated (each cycle is still an
                      "honest about every limit, not finished" release, per the README
                      header — see it for the current cycle's exact status).
@@ -211,7 +211,7 @@ zéros de tête étant omis par souci de brièveté :
 | `0.09` | `0.0.9` |
 | `0.1`  | `0.1.0` |  (la branche du cycle `0.09` a été renommée `0.09 → 0.1` au passage en alpha)
 | `0.2`  | `0.2.0` |  (la branche du cycle `0.1` a été renommée `0.1 → 0.2` au passage en 0.2)
-| `main` | `0.2.0` → `0.3.0` → `0.4.0` → `0.5.0` → `0.6.0` → `0.7.0` |  (la branche du cycle `0.2` a été renommée `0.2 → main` le 2026-07-15 — la branche par défaut est désormais définitivement `main`, et le nom de branche et la version sont indépendants ; `v0.2.0` a été étiquetée après la validation à l'échelle sur un corpus réel, `v0.3.0` a clos le cycle mesuré-et-vérifié, `v0.4.0` a clos le cycle des sources vivantes, `v0.5.0` a clos le cycle du bureau de l'enquêteur, `0.6.0` le cycle « élections et climat » (dont le mainteneur pose l'étiquette `v0.6.0` sur `a5dd03dd1`, sa ligne de publication), et `main` indique désormais `0.7.0`, la version « articles médicaux et droit infranational », dont le mainteneur pose l'étiquette `v0.7.0`)
+| `main` | `0.2.0` → `0.3.0` → `0.4.0` → `0.5.0` → `0.6.0` → `0.7.0` → `0.7.1` |  (la branche du cycle `0.2` a été renommée `0.2 → main` le 2026-07-15 — la branche par défaut est désormais définitivement `main`, et le nom de branche et la version sont indépendants ; `v0.2.0` a été étiquetée après la validation à l'échelle sur un corpus réel, `v0.3.0` a clos le cycle mesuré-et-vérifié, `v0.4.0` a clos le cycle des sources vivantes, `v0.5.0` a clos le cycle du bureau de l'enquêteur, `0.6.0` le cycle « élections et climat » (dont le mainteneur pose l'étiquette `v0.6.0` sur `a5dd03dd1`, sa ligne de publication), et `main` indique désormais `0.7.1`, la version « articles médicaux et droit infranational », dont le mainteneur pose l'étiquette `v0.7.1`)
 
 Ainsi, « la couche d'intelligence `0.06` » signifie « le travail livré dans `0.0.6` ». Quand vous
 lisez un raccourci de cycle comme `0.05` dans la documentation, lisez-le comme `0.0.5`. Les PR

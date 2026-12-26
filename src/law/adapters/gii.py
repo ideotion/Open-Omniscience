@@ -85,7 +85,7 @@ accepted; its size is bounded by the header, and the read itself is bounded, bec
 header can lie: a member that inflates past its declared size fails the archive's own CRC
 check and is refused. The text walk is iterative, so a deeply nested document cannot
 exhaust the interpreter's stack. The XML goes
-through ``defusedxml`` like every other adapter's.
+through ``src.xml_read`` like every other adapter's.
 """
 
 from __future__ import annotations
@@ -96,10 +96,10 @@ import zipfile
 from typing import Any
 
 from defusedxml.common import DefusedXmlException
-from defusedxml.ElementTree import fromstring as _safe_fromstring
 
-from src.law.adapters import TEXT_RECOVERY_FLOOR, AdapterRefusal, ParsedLaw, Provision
+from src.law.adapters import TEXT_RECOVERY_FLOOR, AdapterRefusal, ParsedLaw, Provision, checked_path
 from src.monitoring.secret_scrub import record_text
+from src.xml_read import safe_xml_root
 
 FORMAT = "gii"
 
@@ -111,6 +111,9 @@ ZIP_MAGIC = b"PK\x03\x04"
 #: few megabytes of XML; 32 MiB leaves room for any of them and still stops an archive
 #: that inflates a small download into something that would exhaust memory.
 MAX_XML_BYTES = 32 * 1024 * 1024
+
+#: Tags and attributes in one act. The genuine excerpt of the BDSG has one in every 17 bytes, so this is about 17 MB of such an act.
+MAX_TAGS = 1_000_000
 
 #: An act's archive holds its XML plus the images its annexes print. More members than
 #: this is not an act's archive.
@@ -394,9 +397,13 @@ def parse_gii(data: bytes | str, *, retrieved_on: str | None = None) -> ParsedLa
     """
     if isinstance(data, bytes | bytearray) and bytes(data[:4]) == ZIP_MAGIC:
         data = unpack_zip(bytes(data))
+    raw = data.encode("utf-8", "replace") if isinstance(data, str) else bytes(data)
+    tags = raw.count(b"<") + raw.count(b"=")  # an attribute is a node in memory too
+    if tags > MAX_TAGS:
+        raise AdapterRefusal("too many tags for one act", detail=f"{tags} > {MAX_TAGS}")
 
     try:
-        root = _safe_fromstring(data)
+        root = safe_xml_root(data)
     except DefusedXmlException as exc:  # entity expansion / external entity
         raise AdapterRefusal("unsafe xml refused", detail=type(exc).__name__) from exc
     except Exception as exc:  # noqa: BLE001 - any malformed input is one refusal reason
@@ -509,7 +516,7 @@ def parse_gii(data: bytes | str, *, retrieved_on: str | None = None) -> ParsedLa
                 )
             parent = tuple(lbl for _kz, lbl in open_units)
             open_units.append((kennzahl, label))
-            path = (*parent, label)
+            path = checked_path((*parent, label))
             # The unit's heading is part of the act's text: emitted in place, so a renamed
             # Part or Chapter reads as one change, where it happened.
             provisions.append(

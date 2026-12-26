@@ -83,6 +83,7 @@ from src.monitoring import sentence
 from src.monitoring.secret_scrub import log_failure, record_text
 from src.shared_text import said
 from src.utils.drive_flush import drive_flush
+from src.utils.unique_json import REPEATED_FIELD, RepeatedFieldError, gives_a_field_twice
 
 MANIFEST_NAME = "oo-folder-backup.json"
 BACKUP_SCHEMA = "oo-folder-backup-1"
@@ -671,6 +672,19 @@ def _recorded_digests(root: Path) -> dict[tuple[str, str, int], str]:
     return out
 
 
+def folder_manifest_refusal(root: str | os.PathLike) -> str | None:
+    """Why a restore from this folder, or another backup into it, is refused whatever else it holds, or ``None`` (row
+    1489): its manifest gives a field twice. A missing or unreadable manifest is no refusal: its files restore as before
+    and are counted as unverified."""
+    try:
+        m = read_manifest_json(Path(root) / MANIFEST_NAME, name_repeated=True)
+        if isinstance(m, dict) and gives_a_field_twice(m.get("signature")):  # nothing signs the signature's own fields
+            raise RepeatedFieldError
+    except RepeatedFieldError:
+        return sentence.said("the manifest of this folder backup is refused: {why}", why=sentence.judged(REPEATED_FIELD))
+    return None
+
+
 def _manifest_listing(root: Path) -> dict[str, set[str]] | None:
     """``category -> {rel}`` for every file the backup's CURRENT manifest lists, or ``None`` when there
     is no manifest that can be read (R780). Unlike :func:`_recorded_digests` it keeps an entry with no
@@ -713,6 +727,9 @@ def write_folder_backup(
     # hundred gigabytes to recover it (the same reuse discipline the volume writer's
     # pool applies to slices). Keyed on (category, rel, size): a size change means the
     # file is not the one that was hashed.
+    refusal = folder_manifest_refusal(root)
+    if refusal:  # row 1489: before anything is written
+        raise ValueError(refusal)
     prior = _recorded_digests(root)
     digests: dict[tuple[str, str], str] = {}
     root_real = os.path.realpath(root)
@@ -1935,6 +1952,9 @@ def restore_folder_backup(
     cats = set(categories) if categories is not None else set(_CATEGORIES)
     tgt = live_targets(targets)
 
+    refusal = folder_manifest_refusal(src)
+    if refusal:  # row 1489: before anything is placed
+        raise ValueError(refusal)
     # The checksums this backup recorded when it wrote the bytes. Empty for a backup
     # written before they existed, and for one whose manifest is missing or damaged --
     # in which case every file restores as before and is COUNTED as unverifiable, never
@@ -2948,7 +2968,14 @@ def verify_folder_backup(
         "manifest_found": False,
         "ok": False,
     }
-    manifest = read_manifest_json(root / MANIFEST_NAME)  # a link, a pipe, a huge or deeply nested file: none
+    try:
+        manifest = read_manifest_json(root / MANIFEST_NAME, name_repeated=True)  # a link, a pipe, a huge or deeply nested file: none
+        if isinstance(manifest, dict) and gives_a_field_twice(manifest.get("signature")):
+            raise RepeatedFieldError
+    except RepeatedFieldError:  # row 1489
+        out |= said("reason", "The file gives the same field twice, so two programs could read different content in it. "
+                              "It is refused, whatever its signature says.")
+        return out
     if manifest is None:
         try:
             present = os.path.lexists(root / MANIFEST_NAME)

@@ -36,6 +36,7 @@ META = _page(f'<meta property="article:published_time" content="{STATED}">')
 LD = _page(_ld({"@type": "NewsArticle", "datePublished": STATED}))
 TIME = _page(body=f'<time datetime="{STATED}">20 December</time>')
 MARKED = _page(body=f'<time itemprop="datePublished" datetime="{STATED}">20 December</time>')
+TIMES = _page(body=f'<time datetime="{STATED}">20 December</time>') + '<aside><time datetime="2024-02-01T09:00:00Z">1 February</time></aside>'
 DAY = _page('<meta property="article:published_time" content="2026-12-20">')
 MODIFIED = _page('<meta property="article:modified_time" content="2026-12-23T09:00:00+00:00">')
 NOTHING = _page()
@@ -50,6 +51,7 @@ TABLE = [
     ("JSON-LD time, plain address", LD, PLAIN, "2026-12-20 00:00", UTC_TIME),
     ("plain <time>, dated address", TIME, DATED, "2026-12-20 00:00", "2026-12-20 00:00"),
     ("plain <time>, plain address", TIME, PLAIN, "2026-12-20 00:00", "2026-12-20 00:00"),
+    ("plain <time>, then an older related one", TIMES, PLAIN, "2026-12-20 00:00", "2026-12-20 00:00"),
     ("<time datePublished>, dated address", MARKED, DATED, "2026-12-20 00:00", "2026-12-20 00:00"),
     ("<time datePublished>, a date in the slug", MARKED, SLUG, "2024-03-15 00:00", "2024-03-15 00:00"),
     ("only a day stated, dated address", DAY, DATED, "2026-12-20 00:00", "2026-12-20 00:00"),
