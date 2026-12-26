@@ -77,10 +77,11 @@ def _asked_for(name: str) -> list[str]:
     return [re.split(r"\s\d?>", " ".join(f"{before} {after}".split()))[0].strip() for before, after in found]
 
 
-#: What a pip command of these scripts may ask for, at its end: the project (its ranges apply), the lock, or the build tools.
+#: What a pip command of these scripts may ask for, at its end: the project (its ranges apply), the lock, the build tools, or a pin
+#: file of src/cpu_fit.py (one hashed release of duckdb or numpy for an older processor, without dependencies: no range is asked again).
 _PROJECT_OR_LOCK = re.compile(
     r'^(?:(?:--?(?!constraint|requirement|require-hashes)[a-z][a-z-]*(?:=\S+)?|\$pip_opts|\$PIP_OPTS|(?<=--find-links )"[^"]*"|(?<=--dest )"[^"]*"|(?<=--wheel-dir )"[^"]*") )*'
-    r'(?:-e "\$spec"|-e "\." --no-deps|"\$SPEC"|--require-hashes -r "\$lock"|pip setuptools wheel)$')
+    r'(?:-e "\$spec"|-e "\." --no-deps|"\$SPEC"|--require-hashes -r "\$lock"|--no-deps --require-hashes -r "\$SRC_DIR/\$pin" </dev/null|pip setuptools wheel)$')
 
 
 @pytest.mark.parametrize("script,at_least", [("install.sh", 5), ("scripts/build_offline_bundle.sh", 3), ("install-offline.sh", 0)])

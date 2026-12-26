@@ -175,6 +175,10 @@ def _sqlcipher_build() -> dict[str, Any]:
 
 
 def _duckdb_version() -> Any:
+    from src import cpu_fit
+
+    if "duckdb" in cpu_fit.BLOCKED:  # installed, and kept from loading because it would end the process on this processor
+        return {"unavailable": cpu_fit.sentence("duckdb", *cpu_fit.BLOCKED["duckdb"])}
     try:
         import duckdb
 
@@ -212,7 +216,11 @@ def _yaml_loader() -> str | None:
 
 
 def _versions() -> dict[str, Any]:
+    from src import cpu_fit
+
+    kept_off = {name: cpu_fit.sentence(name, *why) for name, why in cpu_fit.BLOCKED.items() if name != "duckdb"}  # duckdb says its own below
     return {
+        **({"kept_off_by_processor": kept_off} if kept_off else {}),
         "python": sys.version.split()[0],
         "sqlite": sqlite3.sqlite_version,
         "sqlcipher": _sqlcipher_version(),

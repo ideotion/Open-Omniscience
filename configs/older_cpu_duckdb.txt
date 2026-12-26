@@ -1,0 +1,6 @@
+# duckdb for an x86-64 Linux processor that lacks AVX2 or BMI1/BMI2.
+# duckdb 2.0 and later are built for a newer processor and end the whole app with exit 132 (SIGILL) there. install.sh installs this
+# file when src/cpu_fit.py names it, and never otherwise. Registry entry older-cpu-pins (configs/external_artifacts.yml).
+duckdb==1.5.6 \
+    --hash=sha256:644f54ce99b3b61844bc9a3fe80e0aecb1ea4084b1fffc4396d1569db6111679 \
+    --hash=sha256:19c5e485e59613b8878d1670bcaa7a010f53c5a4da5ae8e08863e5e529ca6182
