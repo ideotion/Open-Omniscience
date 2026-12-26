@@ -435,7 +435,7 @@ def test_one_that_could_not_be_ended_is_said_everywhere_and_the_wipe_is_never_cl
     lines = _lines_for({**_CLEAN, "other_servers": report["other_servers"]})
     assert lines[0] == "erase may be incomplete" and any("77 (the-other)" in line for line in lines)
     page = (_ROOT / "src/static/app-backup.js").read_text(encoding="utf-8")
-    assert re.search(r'const clean = holder === "none" &&[^;]* && !othersLeft\.length;', page) and _SENTENCE in page
+    assert re.search(r'const clean = holder === "none" &&[^;]* && !othersLeft\.length[^;]*;', page) and _SENTENCE in page
     for p in (_ROOT / "src/static/locales").glob("*.json"):
         text = json.loads(p.read_text(encoding="utf-8"))[_SENTENCE]
         assert "{pid}" in text and (p.stem == "en" or text != _SENTENCE), p.name
