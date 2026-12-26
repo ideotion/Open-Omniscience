@@ -189,8 +189,11 @@ def run_deferred_startup() -> None:
     upkeep in the background (see src/api/unlock._finish_unlock). Called WHOLE and
     synchronously from the lifespan (plaintext / already-unlocked boot), where
     blocking is fine — there is no button to freeze."""
+    from src import cpu_fit
     from src.api.startup_status import set_startup
 
+    for name, (version, missing) in cpu_fit.BLOCKED.items():
+        logger.warning("%s; run ./install.sh again for a version that fits", cpu_fit.sentence(name, version, missing))
     set_startup("running", "opening the database")
     try:
         init_db()

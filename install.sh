@@ -461,6 +461,24 @@ _pip_install_from_lock() {
     return 0
 }
 
+# A LIBRARY BUILT FOR A NEWER PROCESSOR ENDS THE APP WITH EXIT 132 (SIGILL), with no message (2026-12-26: duckdb 2 on a 2012 laptop). pip does
+# not know the processor, so src/cpu_fit.py is asked after the packages are in: it names the pin file (one release, hash-verified) of each
+# library this processor cannot run, and prints nothing on any other machine. Never fatal: when a pin cannot be installed the app starts
+# without that library (src/cpu_fit.py marks it as not importable).
+_fit_libraries_to_processor() {
+    local pip_opts="$1" pip_tmp="$2" pin
+    while IFS= read -r pin; do
+        [ -n "$pin" ] || continue
+        step "Installing a version of a library that runs on this older processor ($pin)"
+        if TMPDIR="$pip_tmp" python -m pip install $pip_opts --no-deps --require-hashes -r "$SRC_DIR/$pin" </dev/null; then
+            ok "Installed the version for this processor"
+        else
+            warn "Could not install it. The app will start without that library, and a few features will be slower or missing. Re-run ./install.sh to try again."
+        fi
+    done < <(python -I "$SRC_DIR/src/cpu_fit.py" --pins 2>/dev/null || true)
+    return 0
+}
+
 pip_install() {
     local extras="$1" spec=".[$extras]"
     [ -n "$extras" ] || spec="."
@@ -490,6 +508,7 @@ pip_install() {
     # requirements.lock first, when it's present and actually covers this install.
     # OO_USE_LOCK=0 opts back into the plain floor-based resolve unconditionally.
     if [ "${OO_USE_LOCK:-1}" != "0" ] && _pip_install_from_lock "$extras" "$pip_opts" "$pip_tmp"; then
+        _fit_libraries_to_processor "$pip_opts" "$pip_tmp"
         return 0
     fi
     step "Installing the app: $spec"
@@ -497,7 +516,9 @@ pip_install() {
     local attempt delay=4
     for attempt in 1 2 3; do
         if TMPDIR="$pip_tmp" python -m pip install $pip_opts -e "$spec" 2>&1 | tee "$log"; then
-            rm -f "$log"; ok "Python packages installed"; return 0
+            rm -f "$log"; ok "Python packages installed"
+            _fit_libraries_to_processor "$pip_opts" "$pip_tmp"
+            return 0
         fi
         # Disk-full will NOT clear by retrying the same install -- diagnose + stop.
         if grep -qiE "No space left on device|Errno 28" "$log" 2>/dev/null; then

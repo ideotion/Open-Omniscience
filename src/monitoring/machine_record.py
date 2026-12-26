@@ -175,6 +175,10 @@ def _sqlcipher_build() -> dict[str, Any]:
 
 
 def _duckdb_version() -> Any:
+    from src import cpu_fit
+
+    if "duckdb" in cpu_fit.BLOCKED:  # installed, and kept from loading because it would end the process on this processor
+        return {"unavailable": cpu_fit.sentence("duckdb", *cpu_fit.BLOCKED["duckdb"])}
     try:
         import duckdb
 

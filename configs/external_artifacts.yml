@@ -1723,3 +1723,26 @@ artifacts:
     refresh: "raise the ceiling in pyproject.toml, run tests/test_feed_text_row1339.py and tests/test_feed_reader_row1341.py, then update last_verified"
     freshness: {policy: on-security}
     last_verified: "2026-12-24"
+
+  - id: older-cpu-pins
+    title: duckdb 1.5.6 and numpy 2.3.5 for older x86-64 processors
+    kind: runtime-coupling
+    description: >-
+      The Linux x86-64 wheels of duckdb 2.0 and later need x86-64-v3 (AVX2, BMI, FMA: processors from about 2013 on) and those of numpy 2.4 and
+      later need x86-64-v2 (SSE4.2). On an older processor either one ends the app with exit 132 (SIGILL). src/cpu_fit.py names the release
+      line where each need begins; configs/older_cpu_duckdb.txt and configs/older_cpu_numpy.txt pin, with hashes, the newest release without
+      it, and install.sh installs a pin only on a processor that needs it. Measured 2026-12-26 with qemu-user: duckdb 2.0.0 and 2.0.1 die on
+      IvyBridge and run on Haswell, 1.4.4, 1.5.0 and 1.5.6 run on qemu64; numpy 2.5.0 and 2.5.5 die on qemu64 and run on Nehalem, 2.3.5
+      runs on qemu64. Every other compiled library of the default install was imported on qemu64 without a fault.
+    upstream: https://pypi.org/project/duckdb/ and https://pypi.org/project/numpy/
+    check_upstream: "pypi.org/pypi/duckdb/json and pypi.org/pypi/numpy/json - a newer 1.5.x or 2.3.x is the next pin; read `vulnerabilities` of the pinned release"
+    license: MIT (duckdb), BSD-3-Clause (numpy)
+    refresh: >-
+      when pyproject.toml raises the duckdb floor past 1.5 or the numpy floor past 2.3, older processors lose that library: say so in the
+      release notes. When a new major release of a compiled dependency is taken over, import it under `qemu-x86_64 -cpu qemu64` and
+      `-cpu IvyBridge` (a uv-managed Python; the distribution's own may need a newer processor itself) and add it to LIMITS if it dies.
+    freshness: {policy: on-security}
+    couplings:
+      - "src/cpu_fit.py LIMITS names both pin files; each pin is below its limit and at or above the pyproject floor (tests/test_cpu_fit.py)"
+      - "ci.yml's columnar job runs the columnar tests on duckdb<2 (1.5.6) as well as on the newest release"
+    last_verified: "2026-12-26"

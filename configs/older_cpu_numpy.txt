@@ -1,0 +1,8 @@
+# numpy for an x86-64 Linux processor that lacks SSE4.2, SSSE3, POPCNT and CMPXCHG16B.
+# numpy 2.4 and later are built for a newer processor and end the whole app with exit 132 (SIGILL) there. install.sh installs this
+# file when src/cpu_fit.py names it, and never otherwise. Registry entry older-cpu-pins (configs/external_artifacts.yml).
+numpy==2.3.5 \
+    --hash=sha256:11e06aa0af8c0f05104d56450d6093ee639e15f24ecf62d417329d06e522e017 \
+    --hash=sha256:51c55fe3451421f3a6ef9a9c1439e82101c57a2c9eab9feb196a62b1a10b58ce \
+    --hash=sha256:fffe29a1ef00883599d1dc2c51aa2e5d80afe49523c261a74933df395c15c520 \
+    --hash=sha256:2e2eb32ddb9ccb817d620ac1d8dae7c3f641c1e5f55f531a33e8ab97960a75b8
