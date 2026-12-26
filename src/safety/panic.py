@@ -79,6 +79,7 @@ def _panic_wipe(base: Path, data_dir: Path | None, off_drive_only: bool) -> dict
         new_hold_generation,
         quick_crypto_erase,
         rescrub_linked,
+        separate_rewrite_ahead,
     )
 
     _latch(base)  # R802: from the wipe's first step, not from the erase's
@@ -88,14 +89,16 @@ def _panic_wipe(base: Path, data_dir: Path | None, off_drive_only: bool) -> dict
     # that one is the window left for this close.
     others: dict | None = None
     cut_before = wipe_marker.says_deleted(base)  # an earlier wipe was cut while it overwrote the deleted library: nothing can reach that file any more
+    cut_apart = wipe_marker.says_separate(base)  # the same of the databases kept apart from it (row 1610)
 
     def take_the_folder() -> None:
         """Before the erase's first step in the folder: at once, or from the erase itself when it finds a drive back that was away at the look below."""
-        nonlocal others, cut_before
+        nonlocal others, cut_before, cut_apart
         cut_before = cut_before or wipe_marker.says_deleted(base)  # a drive that was away at the look above: read before that file is written again
+        cut_apart = cut_apart or wipe_marker.says_separate(base)
         with erase_owned():  # the latch refuses every other write from here on
             # Row 1358: a wipe cut before its end is asked about at the next start; the erase removes the file last.
-            if not wipe_marker.write(base, deleted=bool(cut_before), unknown=cut_before == "unknown") and base.is_dir():
+            if not wipe_marker.write(base, deleted=bool(cut_before), unknown=cut_before == "unknown", separate=cut_apart) and base.is_dir():
                 _LOG.warning("the file that says a wipe is under way could not be written: if this one is cut, the next start does not ask about it")
         # Row 1493: the other servers on this folder end here, before any key is destroyed: what refuses every write from now on is in this process only, and
         # theirs would write the database's first page, key material included, back. A server that starts from here on finds the file above and opens nothing.
@@ -124,7 +127,7 @@ def _panic_wipe(base: Path, data_dir: Path | None, off_drive_only: bool) -> dict
 
             log_failure(_LOG, "panic wipe: the settings cache could not be cleared before the erase", exc, level=logging.WARNING)
         erased = False  # the late pass is armed here only when the wipe stops before its last use of the kept descriptors
-        overwriting: bool | None = None  # not None: an unencrypted library is deleted and its overwrite goes on
+        overwriting: bool | None = None  # not None: an unencrypted database is deleted and its overwrite goes on
         try:
             report = quick_crypto_erase(confirm=True, data_dir=data_dir, hold_for_rescrub=True, hold_generation=generation,
                                         settle=False, off_drive_only=off_drive_only,
@@ -133,9 +136,11 @@ def _panic_wipe(base: Path, data_dir: Path | None, off_drive_only: bool) -> dict
             # outside it. What the ERASE found decides, not the look before the first close: a drive can come or go between the two.
             left_alone = off_drive_only or report.get("drive_absent") or report.get("drive_lost")
             ahead = None if left_alone else body_rewrite_ahead(generation)
-            if not left_alone and (ahead or wipe_marker.still_overwriting()):  # an earlier press still overwrites: this erase has just taken its file away
+            apart = {} if left_alone else separate_rewrite_ahead(generation)
+            if not left_alone and (ahead or apart or wipe_marker.still_overwriting()):  # an earlier press still overwrites: this erase has just taken its file away
                 with erase_owned():
-                    overwriting = wipe_marker.overwriting(base, unknown="unknown" in (ahead, cut_before))  # at once: whatever ends this process from here on, the next start asks
+                    overwriting = wipe_marker.overwriting(base, deleted=bool(ahead or cut_before), unknown="unknown" in (ahead, cut_before),
+                                                          separate={**cut_apart, **apart})  # at once: whatever ends this process from here on, the next start asks
             erased = True
         finally:
             # In a `finally` because a partial wipe still removed the store.
@@ -170,6 +175,10 @@ def _panic_wipe(base: Path, data_dir: Path | None, off_drive_only: bool) -> dict
                 wipe_marker.overwritten(base, overwriting)
             if cut_before and not report.get("plaintext_store"):
                 report["plaintext_store"] = {"state": "first_page", "reason": "stopped", "other_names": 0, "deleted": True, "touched": True, "form": "unknown" if cut_before == "unknown" else None}
+            if cut_apart:
+                report["separate_stores"] = [*(report.get("separate_stores") or []), *(
+                    {"store": name, "state": "first_page", "reason": "stopped", "other_names": 0, "deleted": True, "touched": True, "form": form}
+                    for name, form in cut_apart.items())]
             finish_holder_check(report, generation)
             rescrub_linked(generation, close=False)  # row 1613: last, and only while that drive answers
     except BaseException:

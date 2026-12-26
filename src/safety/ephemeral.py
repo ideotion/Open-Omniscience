@@ -122,6 +122,8 @@ def _launcher_of(root: Path) -> Any:
 
 def _say_erasing(root: Path, now: bool) -> None:
     """The mark says that an erase goes on: one that is cut has deleted files that the next one cannot reach any more. Never raises."""
+    from src.utils.drive_flush import drive_flush
+
     said = _mark_of(root)
     if said and said.get("erasing", False) is not now:
         with contextlib.suppress(OSError):
@@ -131,6 +133,7 @@ def _say_erasing(root: Path, now: bool) -> None:
                 f.write(json.dumps(said | {"erasing": now}))
                 f.flush()
                 os.fsync(f.fileno())
+                drive_flush(f.fileno())
             os.replace(new, root / MARK)  # never a half-written mark: a folder without one is never erased
 
 
@@ -160,8 +163,8 @@ def erase(root: Path) -> list[str]:
     _say_erasing(root, True)
     try:
         if data.is_dir() and data not in elsewhere:
-            if wipe_marker.says_deleted(data):  # an emergency wipe in the session was cut; nothing reaches that file any more
-                short.append("its database was deleted by an emergency wipe that was cut, without being overwritten in full")
+            if wipe_marker.says_deleted(data) or wipe_marker.says_separate(data):  # an emergency wipe in the session was cut; nothing reaches that file any more
+                short.append("a database of it was deleted by an emergency wipe that was cut, without being overwritten in full")
             left = other_servers.end_others(data)["left"]
             if left:
                 short.append(f"another copy of the app may still be running on it (process {', '.join(left)})")
@@ -178,6 +181,9 @@ def erase(root: Path) -> list[str]:
             store = report.get("plaintext_store")
             if store and (store.get("state") != "overwritten" or store.get("deleted") is not True):
                 short.append("its unencrypted database was deleted without being overwritten in full" if store.get("deleted") else "its unencrypted database could not be deleted")
+            for one in report.get("separate_stores") or []:  # row 1610: a database kept apart from it that was not encrypted
+                if one.get("state") != "overwritten" or one.get("reason") or not one.get("deleted"):
+                    short.append(f"{one.get('store')} was deleted without being overwritten in full" if one.get("deleted") else f"{one.get('store')} could not be deleted")
             segments = report.get("corpus_segments") or {}
             others = sum(sum((report.get(k) or {}).values()) for k in ("copies_partially_overwritten", "copies_not_overwritten"))
             others += sum(segments.get(k) or 0 for k in ("partially_overwritten", "not_overwritten", "left"))

@@ -21,6 +21,7 @@ import pytest
 
 from src.safety import ephemeral, other_servers
 from src.safety.process_owner import machine_tag, owner_record
+from tests.os_scope import scope_os_path
 from tests.test_a_wipe_ends_the_other_servers_row1493 import _record_of
 
 _ROOT = Path(__file__).resolve().parents[1]
@@ -142,20 +143,35 @@ def test_what_is_attached_inside_it_is_left_alone(places, monkeypatch, told_by):
     else:  # macOS, Windows
         monkeypatch.setattr(crypto_erase, "_mounts_below", lambda base: frozenset())
         monkeypatch.setattr(crypto_erase, "quick_crypto_erase", lambda **_k: {})  # it tells the drive by its own look at the device number
-        monkeypatch.setattr(ephemeral.os.path, "ismount", lambda p: os.fspath(p) == str(at))
+        scope_os_path(monkeypatch, ephemeral, ismount=lambda p: os.fspath(p) == str(at))
     short = ephemeral.erase(root)
     assert (at / "photo.jpg").read_bytes() == b"not the session's" and [p for p in root.rglob("*") if p.is_file()] == [root / ephemeral.MARK, at / "photo.jpg"]
     assert short == [f"something attached inside its folder was left as it is ({at}): detach it before you remove {root}"]
 
 
-@pytest.mark.parametrize("form", [{"deleted": True}, {"deleted": True, "form": "unknown"}])
+@pytest.mark.parametrize("form", [{"deleted": True}, {"deleted": True, "form": "unknown"}, {"separate": {"wiki.db": "plain"}}])
 def test_a_wipe_that_was_cut_in_the_session_is_said(places, form):
     """The server was killed while its wipe overwrote the deleted library: the last line said "erased"."""
     from src.safety import wipe_marker
 
     root, _ = ephemeral._make()
     (root / "data" / wipe_marker.MARKER_NAME).write_text(json.dumps({"v": 1} | form), encoding="utf-8")
-    assert ephemeral.erase(root) == ["its database was deleted by an emergency wipe that was cut, without being overwritten in full"] and not root.exists()
+    assert ephemeral.erase(root) == ["a database of it was deleted by an emergency wipe that was cut, without being overwritten in full"] and not root.exists()
+
+
+@pytest.mark.parametrize(("state", "reason", "deleted", "said"), [
+    ("overwritten", None, True, []),
+    ("partially_overwritten", "stopped", True, ["wiki.db was deleted without being overwritten in full"]),
+    ("overwritten", "grew", True, ["wiki.db was deleted without being overwritten in full"]),
+    ("not_overwritten", None, False, ["wiki.db could not be deleted"]),
+])
+def test_a_separate_database_that_was_not_overwritten_in_full_is_said(places, monkeypatch, state, reason, deleted, said):
+    """Row 1610: they have a list of their own in the report, and the last line said "erased"."""
+    from src.safety import crypto_erase
+
+    root, _ = ephemeral._make()
+    monkeypatch.setattr(crypto_erase, "quick_crypto_erase", lambda **_k: {"separate_stores": [{"store": "wiki.db", "state": state, "reason": reason, "deleted": deleted}]})
+    assert ephemeral.erase(root) == said and not root.exists()
 
 
 def test_an_erase_that_was_cut_is_said_by_the_next_one(places, monkeypatch):

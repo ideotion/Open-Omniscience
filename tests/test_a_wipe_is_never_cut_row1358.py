@@ -45,7 +45,7 @@ def test_the_file_says_that_a_wipe_began_and_which_process_wipes_and_nothing_els
     assert wipe_marker.write(tmp_path) and wipe_marker.write(tmp_path)
     said = json.loads((tmp_path / NAME).read_text(encoding="utf-8"))
     assert said == {"v": 1, "by": own_mark()} and "host" not in said["by"] and [p.name for p in tmp_path.iterdir()] == [NAME]
-    longest = wipe_marker._content(deleted=True, unknown=True)
+    longest = wipe_marker._content(deleted=True, unknown=True, separate=dict.fromkeys(wipe_marker.SEPARATE, "unknown"))
     assert len(longest) + 40 < wipe_marker._MAX_BYTES, "larger numbers fit too"
     assert wipe_marker.on_disk(tmp_path)
     (tmp_path / NAME).write_bytes(b"")  # cut while it was written
@@ -70,7 +70,7 @@ def test_a_link_a_folder_or_a_large_file_of_that_name_is_not_one(tmp_path):
     (tmp_path / NAME).mkdir()
     assert not wipe_marker.on_disk(tmp_path)
     (tmp_path / NAME).rmdir()
-    (tmp_path / NAME).write_bytes(b"x" * 300)
+    (tmp_path / NAME).write_bytes(b"x" * (wipe_marker._MAX_BYTES + 1))
     assert not wipe_marker.on_disk(tmp_path)
 
 
@@ -186,7 +186,7 @@ def test_a_second_press_while_the_first_still_overwrites_leaves_the_first_ones_f
         monkeypatch.setattr(crypto_erase, "quick_crypto_erase", lambda **kw: (real_erase(**kw), erased.set())[0])
         second[0].start()
         until = time.monotonic() + 20
-        while not (erased.is_set() and wipe_marker._OVERWRITES == 2) and time.monotonic() < until:
+        while not (erased.is_set() and wipe_marker._OVERWRITES == 2 and wipe_marker.says_deleted(base)) and time.monotonic() < until:
             time.sleep(0.02)
         seen.append((erased.is_set(), wipe_marker.says_deleted(base)))
         return real(rec, **k)
@@ -243,6 +243,84 @@ def test_a_library_whose_encryption_cannot_be_told_is_asked_about_too_and_never_
     report = panic.panic_wipe(base, confirm=True)
     said = crypto_erase.plaintext_store_sentences(report)
     assert said[0] == crypto_erase.PLAIN_STORE_STATE_UNKNOWN["first_page"] and not base.exists()
+
+
+def _wiki_beside(tmp_path, monkeypatch, *, library: str):
+    """``library`` "plain", or "none": nothing here needs the encryption driver, and a wipe with no library takes the same steps for the other databases."""
+    base = _plain_library(tmp_path, monkeypatch)
+    shutil.copy(base / "open_omniscience.db", base / "wiki.db")
+    if library == "none":
+        (base / "open_omniscience.db").unlink()
+    return base
+
+
+@pytest.mark.skipif(os.name == "nt", reason="there the overwrite comes before the file is deleted, and before the wipe's own file goes")
+@pytest.mark.parametrize("library", ["none", "plain"])
+def test_a_wipe_cut_while_it_overwrites_a_separate_database_is_asked_about_and_names_that_one(tmp_path, monkeypatch, library):
+    """Row 1610's overwrite comes after everything else, for minutes on a large one; what it says is never said of the library."""
+    base, seen, real = _wiki_beside(tmp_path, monkeypatch, library=library), [], crypto_erase._finish_separate
+
+    def cut(*a, **k):
+        seen.append((wipe_marker.on_disk(base), wipe_marker.says_separate(base)))
+        raise SystemExit
+
+    monkeypatch.setattr(crypto_erase, "_finish_separate", cut)
+    with pytest.raises(SystemExit):
+        panic.panic_wipe(base, confirm=True)
+    assert seen == [(True, {"wiki.db": "plain"})] and wipe_marker.says_separate(base) == {"wiki.db": "plain"}
+    assert wipe_marker.says_deleted(base) == ("plain" if library == "plain" else None)
+    assert "by" not in json.loads((base / NAME).read_bytes())
+
+    monkeypatch.setattr(crypto_erase, "_finish_separate", real)
+    report = panic.panic_wipe(base, confirm=True)  # "Finish the wipe"
+    (one,) = report["separate_stores"]
+    assert (one["store"], one["state"], one["reason"], one["deleted"]) == ("wiki.db", "first_page", "stopped", True)
+    assert any(line.startswith("wiki.db:") and "overwritten in full" not in line for line in crypto_erase.separate_store_sentences(report))
+    if library == "none":
+        assert not report.get("plaintext_store"), "the library was never there: nothing is said of it"
+    assert not base.exists()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="as above")
+def test_from_the_deleted_separate_database_to_the_end_of_its_overwrite_the_file_names_it(tmp_path, monkeypatch):
+    base, seen = _wiki_beside(tmp_path, monkeypatch, library="none"), {}
+
+    def look(module, name):
+        real = getattr(module, name)
+
+        def looked(*a, **k):
+            seen.setdefault(name, wipe_marker.says_separate(base))
+            return real(*a, **k)
+
+        monkeypatch.setattr(module, name, looked)
+
+    look(panic, "_tidy_after_erase")
+    look(panic, "_dispose_after_erase")
+    look(crypto_erase, "_finish_separate")
+    report = panic.panic_wipe(base, confirm=True)
+    assert seen == dict.fromkeys(("_tidy_after_erase", "_dispose_after_erase", "_finish_separate"), {"wiki.db": "plain"})
+    assert [st["state"] for st in report["separate_stores"]] == ["overwritten"] and not base.exists()
+
+
+def test_what_the_file_says_adds_up_and_only_names_the_app_s_own_databases(tmp_path):
+    assert wipe_marker.write(tmp_path)
+    wipe_marker.separate_deleted(tmp_path, "wiki.db")
+    assert wipe_marker.says_deleted(tmp_path) is None and wipe_marker.says_separate(tmp_path) == {"wiki.db": "plain"}
+    wipe_marker.library_deleted(tmp_path, unknown=True)
+    wipe_marker.separate_deleted(tmp_path, "custody_log.db", unknown=True)
+    wipe_marker.separate_deleted(tmp_path, "../notes.db")
+    assert wipe_marker.says_deleted(tmp_path) == "unknown"
+    assert wipe_marker.says_separate(tmp_path) == {"custody_log.db": "unknown", "wiki.db": "plain"}
+    assert json.loads((tmp_path / NAME).read_bytes())["by"] == own_mark()
+    for separate in ({"wiki.db": "gone"}, {"x.db": "plain"}, {"wiki.db": ["plain"]}, ["wiki.db"], "wiki.db", None):
+        (tmp_path / NAME).write_text(json.dumps({"v": 1, "separate": separate}), encoding="utf-8")
+        assert wipe_marker.says_separate(tmp_path) == {}, separate
+
+
+def test_the_names_the_file_may_hold_are_every_database_kept_apart():
+    from src.versioned import lanes
+
+    assert set(wipe_marker.SEPARATE) == {"custody_log.db", *(lane.filename for lane in lanes._SPECS.values())}
 
 
 @pytest.mark.parametrize("planted", ["link", "second name", "pipe"])

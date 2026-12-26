@@ -1436,7 +1436,8 @@ def _no_wipe_left_unfinished():
     with contextlib.suppress(OSError, RuntimeError):  # a test can leave an oo.env the app refuses to read a folder from
         wipe_marker.remove(data_dir_path())
     wipe_marker._ASKED = None
-    wipe_marker._HERE = wipe_marker._OVERWRITES = 0
+    wipe_marker._HERE.clear()
+    wipe_marker._OVERWRITES, wipe_marker._SAID = 0, {}
     wipe_marker._DEVICE = None
     wipe_marker._MADE = wipe_marker._OWN_MOUNT = wipe_marker._SEEN_RUNNING = wipe_marker._ENDED_HERE = False
 

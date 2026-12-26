@@ -243,7 +243,7 @@ def test_a_store_that_cannot_be_opened_for_writing_is_deleted_and_its_log_overwr
     os.link(away / "wiki.db", tmp_path / "third")
     real = crypto_erase._open_and_unlink_plain_at
     monkeypatch.setattr(crypto_erase, "_open_and_unlink_plain_at",
-                        lambda db, *a: crypto_erase._untouched("unidentified") if db.name == "wiki.db" else real(db, *a))
+                        lambda db, *a, **k: crypto_erase._untouched("unidentified") if db.name == "wiki.db" else real(db, *a, **k))
     with open(away / "wiki.db-wal", "rb") as log:
         st = _by_name(_erase(data))["wiki.db"]
         assert MARK[:17] not in log.read()
@@ -264,8 +264,8 @@ def test_a_stop_ends_the_overwrites_even_after_an_earlier_fault(tmp_path, monkey
     monkeypatch.setattr(crypto_erase, "_rewrite_fd", rewrite)
     real = crypto_erase._open_and_unlink_plain_at
 
-    def fault(db, *a):
-        rec = real(db, *a)
+    def fault(db, *a, **k):
+        rec = real(db, *a, **k)
         rec["reason"] = "changed"
         return rec
 
@@ -398,8 +398,8 @@ def test_a_stop_outside_the_writes_ends_them_too_after_an_earlier_fault(tmp_path
     data = _seed(tmp_path, main="plain")
     real, calls = crypto_erase._open_and_unlink_plain_at, []
 
-    def fault(db, *a):
-        rec = real(db, *a)
+    def fault(db, *a, **k):
+        rec = real(db, *a, **k)
         rec["reason"] = rec["reason"] or "changed"
         return rec
 
