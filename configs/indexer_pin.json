@@ -1,6 +1,6 @@
 {
   "version": 3,
-  "digest": "eedc2e0050b1c316ec3c5e7dfdb4c0664e48a3b1fd0f1556674b484f4dab9c00",
+  "digest": "ebba6f93e549dbdeb5a264e159e9cc2cc2928eaed51d0d0d317cfadb30275b2d",
   "log": [
     {
       "version": 1,
@@ -283,6 +283,12 @@
       "digest": "eedc2e0050b1c316ec3c5e7dfdb4c0664e48a3b1fd0f1556674b484f4dab9c00",
       "kind": "same",
       "note": "rows 1329, 1337 and 1401 joined: worker lifecycle and the country copied from the source; what a worker computes for an article is untouched"
+    },
+    {
+      "version": 3,
+      "digest": "ebba6f93e549dbdeb5a264e159e9cc2cc2928eaed51d0d0d317cfadb30275b2d",
+      "kind": "same",
+      "note": "row 1651: on Windows a pool that is given up on has its manager thread's read cancelled (reindex_parallel); what a worker computes for an article is untouched"
     }
   ]
 }
