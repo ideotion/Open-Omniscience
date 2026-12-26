@@ -170,9 +170,14 @@ def wire(app) -> None:
         from src.api.framing import router as framing_router
         from src.api.keyword_analysis import router as keyword_analysis_router
     except ImportError:
+        from src import cpu_fit
+
         _LOG.warning(
             "Commodity, statistical-analysis & article-similarity endpoints disabled: "
-            "install the [analysis] extra (pip install -e '.[analysis]') to enable them."
+            "%s",
+            "numpy cannot run on this processor (./install.sh, run online, installs a version that can)."
+            if "numpy" in cpu_fit.BLOCKED
+            else "install the [analysis] extra (pip install -e '.[analysis]') to enable them.",
         )
     else:
         for router in (

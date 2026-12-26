@@ -1023,6 +1023,10 @@ async def lifespan(app: FastAPI):
         install_airplane_socket_guard()
     except Exception as exc:  # noqa: BLE001 - the gate then refuses every request, which is the fail-closed answer
         log_failure(logger, "could not install the airplane socket guard at start", exc, level=logging.ERROR)
+    from src import cpu_fit
+
+    for _name, (_version, _missing) in cpu_fit.BLOCKED.items():  # here, where every start passes: locked, unlocked or opened in the background
+        logger.warning("%s; ./install.sh, run online, installs a version that fits", cpu_fit.sentence(_name, _version, _missing))
     # A start forgets the job threads an earlier shutdown in this process refused (R689): they ended with it, and a test's next client
     # is a new app, not the one that stopped.
     try:

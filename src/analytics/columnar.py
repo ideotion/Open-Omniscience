@@ -534,6 +534,10 @@ def secure_crypto_reason() -> str | None:
     reading logs. Never fabricates; ``None`` means "secure crypto is available (or not yet
     checked, in which case call secure_crypto_available() first)"."""
     if not duckdb_available():
+        from src import cpu_fit
+
+        if "duckdb" in cpu_fit.BLOCKED:
+            return cpu_fit.sentence("duckdb", *cpu_fit.BLOCKED["duckdb"])
         return "duckdb is not installed (the [columnar] extra)"
     if os.getenv("OO_COLUMNAR") == "0":
         return "OO_COLUMNAR=0 (columnar disabled by environment)"
