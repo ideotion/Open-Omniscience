@@ -366,6 +366,9 @@ _pip_install_offline() {
             --find-links "$OFFLINE_BUNDLE/bootstrap" \
             -e "$spec"; then
         ok "Python packages installed from the bundle"
+        if [ -n "$(python -I "$SRC_DIR/src/cpu_fit.py" --pins 2>/dev/null || true)" ]; then
+            warn "This processor is too old for a library in the bundle. The app starts without it, and a few features are slower or missing. Running ./install.sh once with a network installs a version that fits."
+        fi
         return 0
     fi
     echo ""
@@ -463,7 +466,7 @@ _pip_install_from_lock() {
 
 # A LIBRARY BUILT FOR A NEWER PROCESSOR ENDS THE APP WITH EXIT 132 (SIGILL), with no message (2026-12-26: duckdb 2 on a 2012 laptop). pip does
 # not know the processor, so src/cpu_fit.py is asked after the packages are in: it names the pin file (one release, hash-verified) of each
-# library this processor cannot run, and prints nothing on any other machine. Never fatal: when a pin cannot be installed the app starts
+# library this processor cannot run, and prints nothing when it can run them all. Never fatal: when a pin cannot be installed the app starts
 # without that library (src/cpu_fit.py marks it as not importable).
 _fit_libraries_to_processor() {
     local pip_opts="$1" pip_tmp="$2" pin

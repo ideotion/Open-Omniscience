@@ -38,6 +38,7 @@ def _versions(monkeypatch, **installed):
         (OLDEST, {}, []),
         (OLDEST, {"duckdb": "unreadable"}, []),
         (HASWELL, {"duckdb": "2.0.1", "numpy": "2.5.5"}, []),
+        (HASWELL - {"fma", "f16c", "movbe", "abm"}, {"duckdb": "2.0.1", "numpy": "2.5.5"}, []),  # hidden by a virtual machine, and they still run
     ],
 )
 def test_what_a_processor_cannot_run(monkeypatch, flags, installed, expected):
@@ -48,7 +49,7 @@ def test_what_a_processor_cannot_run(monkeypatch, flags, installed, expected):
 def test_the_missing_flags_are_named(monkeypatch):
     _versions(monkeypatch, duckdb="2.0.1")
     [(_, version, missing)] = cpu_fit.unfit(IVY_BRIDGE)
-    assert version == "2.0.1" and missing == ("abm", "avx2", "bmi1", "bmi2", "fma", "movbe")
+    assert version == "2.0.1" and missing == ("avx2", "bmi1", "bmi2")
     assert "avx2" in cpu_fit.sentence("duckdb", version, missing)
 
 
@@ -90,10 +91,32 @@ for name in fit.BLOCKED:
     raise SystemExit(name + " was imported")
 from src.analytics import columnar
 assert columnar.duckdb_available() is False
-assert "newer processor" in columnar.secure_crypto_reason()
+assert "not used" in columnar.secure_crypto_reason()
 from src.monitoring import machine_record
-assert "avx2" in machine_record._duckdb_version()["unavailable"]
-import src.api.main
+versions = machine_record._versions()
+assert "avx2" in versions["duckdb"]["unavailable"]
+assert set(versions.get("kept_off_by_processor", {{}})) == fit.BLOCKED.keys() - {{"duckdb"}}
+from src.maintenance import registry
+[row] = [r for r in registry.evaluate() if r["id"] == "duckdb-crypto-extension"]
+assert "not used" in row["detail"], row
+from src import diagnostics
+report = diagnostics._Report(); diagnostics._check_components(report)
+import asyncio, src.api.main as main
+said = []
+main.logger.warning = lambda text, *args: said.append(text % args)
+main._event_loop_is_stdlib = lambda loop: True
+class Enough(BaseException): pass
+def stop(): raise Enough
+import src.ingest.airplane as airplane
+airplane.install_airplane_socket_guard = stop  # the next step of every start, right after the line under test
+async def start():
+    async with main.lifespan(main.app): pass
+try:
+    asyncio.run(start())
+except Enough:
+    pass
+for name in fit.BLOCKED:
+    assert any(line.startswith(name + " ") and "not used" in line for line in said), said
 print("app imported")
 """
 
@@ -104,6 +127,9 @@ def test_the_app_imports_without_the_libraries_this_processor_cannot_run(tmp_pat
     env = {**os.environ, "OO_DATA_DIR": str(tmp_path), "PYTHONPATH": str(REPO)}
     done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, cwd=REPO, env=env, timeout=300)
     assert done.returncode == 0 and "app imported" in done.stdout, done.stderr[-3000:]
+    doctor = [line for line in done.stdout.splitlines() if "Processor" in line]
+    assert len(doctor) == len(blocked) and all(any(name in line for line in doctor) for name in blocked)
+    assert ("Analysis tools" in done.stdout) is ("numpy" not in blocked)
 
 
 def test_a_library_already_loaded_is_left_alone(monkeypatch):
@@ -128,15 +154,66 @@ def test_each_pin_is_one_hashed_release_below_its_limit_and_inside_the_declared_
         assert [f for f in floors if f] and all((int(f[1]), int(f[2])) <= (int(major), int(minor)) for f in floors if f)
 
 
-def test_probe_names_only_what_dies_of_an_illegal_instruction():
-    codes = {"import pandas": 1, "import lxml.etree": -4, "import regex": -11}
+def test_the_flags_of_this_machine_are_read():
+    """The path and the machine names are the real ones: a wrong one blocks nothing, anywhere, in silence."""
+    if not (sys.platform.startswith("linux") and cpu_fit.platform.machine() == "x86_64"):
+        pytest.skip("Linux on x86-64 only")
+    assert {"sse", "sse2"} <= cpu_fit.cpu_flags()
 
-    def run(cmd, **_):
-        if cmd[-1] == "import uvloop":
+
+def test_pins_prints_the_file_of_each_library_and_the_installer_asks_with_that_word(monkeypatch, capsys):
+    monkeypatch.setattr(cpu_fit, "cpu_flags", lambda: OLDEST)
+    _versions(monkeypatch, duckdb="2.0.1", numpy="2.5.5")
+    assert cpu_fit.main(["--pins"]) == 0
+    printed = capsys.readouterr().out.split()
+    assert printed == ["configs/older_cpu_duckdb.txt", "configs/older_cpu_numpy.txt"] and all((REPO / p).is_file() for p in printed)
+    asked = re.findall(r'python -I "\$SRC_DIR/(\S+)" (--\w+)', (REPO / "install.sh").read_text(encoding="utf-8"))
+    assert asked == [("src/cpu_fit.py", "--pins")] * 2  # the online step, and the offline route's warning
+    asked = re.findall(r'-I "\$DIR/(\S+)" (--\w+)', (REPO / "scripts" / "launch.sh").read_text(encoding="utf-8"))
+    assert asked == [("src/cpu_fit.py", "--probe")]
+
+
+def _probe(monkeypatch, codes, blocked=()):
+    seen = []
+
+    def run(cmd, **kw):
+        seen.append(kw["env"])
+        name = next(n for n, code in cpu_fit._PROBES.items() if code == cmd[-1])
+        if name == "uvloop":
             raise subprocess.TimeoutExpired(cmd, 1)
-        return subprocess.CompletedProcess(cmd, codes.get(cmd[-1], 0))
+        return subprocess.CompletedProcess(cmd, codes.get(name, 0))
 
-    assert cpu_fit.probe(run) == ["lxml"]
+    monkeypatch.setattr(cpu_fit.subprocess, "run", run)
+    if resource := pytest.importorskip("resource"):
+        monkeypatch.setattr(resource, "setrlimit", lambda *a: limits.append(a))
+    limits: list = []
+    monkeypatch.setattr(cpu_fit, "unfit", lambda: [(limit, "", ()) for limit in cpu_fit.LIMITS if limit.name in blocked])
+    died = cpu_fit.probe()
+    assert limits == [(resource.RLIMIT_CORE, (1, 1))]
+    return died, seen
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the launcher that runs it is POSIX")
+def test_probe_names_only_what_dies_of_an_illegal_instruction(monkeypatch, capsys):
+    from src.monitoring.secret_scrub import HELD_ENV_VARS
+
+    assert cpu_fit.HELD_ENV_VARS == HELD_ENV_VARS
+    for name in HELD_ENV_VARS:
+        monkeypatch.setenv(name, "a made-up passphrase")
+    monkeypatch.setenv("OO_TEST_KEEP", "kept")
+    died, seen = _probe(monkeypatch, {"pandas": 1, "lxml": -4, "regex": -11, "PIL": 132})
+    assert died == ["lxml", "PIL"]
+    assert len(seen) == len(cpu_fit._PROBES) and all("OO_TEST_KEEP" in env and not set(HELD_ENV_VARS) & env.keys() for env in seen)
+    _versions(monkeypatch, pillow="13.0.0")
+    monkeypatch.setattr(cpu_fit, "probe", lambda: died)
+    assert cpu_fit.main(["--probe"]) == 0 and capsys.readouterr().out == "lxml\nPIL 13.0.0\n"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the launcher that runs it is POSIX")
+def test_probe_leaves_out_what_the_app_keeps_off_and_what_only_falls_with_numpy(monkeypatch):
+    every = {**dict.fromkeys(("numpy", "duckdb", *cpu_fit._NEED_NUMPY, "regex"), -4)}
+    assert _probe(monkeypatch, every)[0] == ["numpy", "duckdb", "regex"]
+    assert _probe(monkeypatch, every, blocked=("numpy", "duckdb"))[0] == ["regex"]
 
 
 def _shell_function(name: str) -> str:
@@ -158,7 +235,7 @@ def test_the_installer_installs_a_named_pin_and_never_fails_for_it(tmp_path, pin
     env = {**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}"}
     done = subprocess.run(["bash", "-c", script], capture_output=True, text=True, env=env, timeout=60)
     assert done.returncode == 0 and done.stdout.endswith("DONE\n"), done.stderr
-    assert ("--no-deps --require-hashes -r" in done.stdout) is bool(pins)
+    assert (f"--no-deps --require-hashes -r {REPO}/{pins}\n" in done.stdout) is bool(pins)
     assert ("WARN" in done.stdout) is bool(pip_status)
 
 
@@ -176,9 +253,10 @@ def test_the_launcher_names_the_library_after_exit_132(tmp_path):
     (tmp_path / "src" / "cpu_fit.py").write_text("", encoding="utf-8")
     python = tmp_path / ".venv" / "bin" / "python"
     python.parent.mkdir(parents=True)
-    for output, said in (("duckdb 2.0.1", "duckdb 2.0.1"), ("", "None of the libraries fails on its own")):
-        python.write_text(f'#!/bin/sh\necho "{output}"\n', encoding="utf-8")
+    for output, said in (("duckdb 2.0.1", "duckdb 2.0.1"), ("", "The libraries tried here all run")):
+        python.write_text(f'#!/bin/sh\n[ -z "$OO_DB_PASSPHRASE$OO_KEY_PASSPHRASE" ] || echo LEAKED\necho "{output}"\n', encoding="utf-8")
         python.chmod(0o755)
         script = f'set -euo pipefail\nbold=""; rst=""; status=132; DIR="{tmp_path}"\n{block.group(0)}'
-        done = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=60)
-        assert done.returncode == 0 and said in done.stdout, done.stderr
+        done = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=60,
+                              env={**os.environ, "OO_DB_PASSPHRASE": "made-up", "OO_KEY_PASSPHRASE": "made-up"})
+        assert done.returncode == 0 and said in done.stdout and "LEAKED" not in done.stdout, done.stderr

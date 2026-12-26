@@ -24,6 +24,8 @@ it after an exit 132). Standard library only: this file must run where nothing e
 
 from __future__ import annotations
 
+import contextlib
+import os
 import platform
 import re
 import subprocess
@@ -36,9 +38,12 @@ CPUINFO = "/proc/cpuinfo"
 #: a machine with many cores the rest.
 _CPUINFO_CHARS = 32768
 
-#: x86-64-v2 and v3 by the names /proc/cpuinfo gives them (``pni`` is SSE3, ``abm`` is LZCNT, ``cx16`` is CMPXCHG16B).
-_V2 = frozenset({"cx16", "lahf_lm", "pni", "popcnt", "sse4_1", "sse4_2", "ssse3"})
-_V3 = _V2 | {"abm", "avx", "avx2", "bmi1", "bmi2", "f16c", "fma", "movbe"}
+#: What each library needs, by the names /proc/cpuinfo gives (``pni`` is SSE3, ``cx16`` is CMPXCHG16B). duckdb: each of the three ends it
+#: when an emulated Haswell lacks it. The other flags of its build (FMA, F16C, MOVBE) are left out on purpose: every processor with these
+#: three has them, and a virtual machine can hide one from the list while the instruction still runs, so asking for them would take a
+#: working duckdb away. numpy: all of them, because numpy itself refuses to load (RuntimeError) when the processor does not list one.
+_DUCKDB_NEEDS = frozenset({"avx2", "bmi1", "bmi2"})
+_NUMPY_NEEDS = frozenset({"cx16", "lahf_lm", "pni", "popcnt", "sse4_1", "sse4_2", "ssse3"})
 
 
 @dataclass(frozen=True)
@@ -52,8 +57,8 @@ class Limit:
 
 
 LIMITS = (
-    Limit("duckdb", (2, 0), _V3, "configs/older_cpu_duckdb.txt"),
-    Limit("numpy", (2, 4), _V2, "configs/older_cpu_numpy.txt"),
+    Limit("duckdb", (2, 0), _DUCKDB_NEEDS, "configs/older_cpu_duckdb.txt"),
+    Limit("numpy", (2, 4), _NUMPY_NEEDS, "configs/older_cpu_numpy.txt"),
 )
 
 #: What :func:`install` marked, by library: (installed version, the missing flags). Read by the doctor and the machine record.
@@ -81,7 +86,21 @@ _PROBES = {
     "watchfiles": "import watchfiles",
     "greenlet": "import greenlet",
     "psutil": "import psutil",
+    "yaml": "import yaml._yaml",
+    "charset_normalizer": "import charset_normalizer",
+    "markupsafe": "import markupsafe._speedups",
+    "sqlalchemy": "import sqlalchemy.engine.default",
+    "websockets": "import websockets.speedups",
+    "wrapt": "import wrapt",
+    "cffi": "import _cffi_backend",
 }
+#: Libraries that load numpy: when numpy is the one that fails, they fail with it and naming them says nothing.
+_NEED_NUMPY = ("pandas", "scipy", "sklearn", "statsmodels")
+#: The distribution a module comes from, where the two names differ.
+_DISTRIBUTION = {"PIL": "pillow", "sklearn": "scikit-learn", "yaml": "PyYAML"}
+#: The passphrase variables (``src/monitoring/secret_scrub.py:HELD_ENV_VARS``; a test pins the two equal). No child of the probe gets them:
+#: one of the children is expected to crash, and a core dump holds the environment.
+HELD_ENV_VARS = ("OO_DB_PASSPHRASE", "OO_KEY_PASSPHRASE")
 #: One library's time in ``--probe``: a cold import from a slow disk takes several seconds, and a hang must not hold the launcher's window.
 _PROBE_TIMEOUT_S = 60
 
@@ -137,16 +156,27 @@ def install() -> None:
 
 
 def sentence(name: str, version: str, missing: tuple[str, ...]) -> str:
-    return f"{name} {version} is installed but not used: it needs a newer processor than this one (missing: {', '.join(missing)})"
+    return f"{name} {version} is installed but not used: it needs processor features this computer does not list (missing: {', '.join(missing)})"
 
 
-def probe(run=subprocess.run) -> list[str]:
-    """The installed compiled libraries that end a process of their own with SIGILL on this machine."""
-    died = []
+def probe() -> list[str]:
+    """The compiled libraries that end a process of their own with SIGILL on this machine, without those the app already keeps off."""
+    try:
+        import resource
+
+        with contextlib.suppress(ValueError, OSError):  # 1, not 0: a piped core handler ignores 0 (src/monitoring/core_guard.py)
+            resource.setrlimit(resource.RLIMIT_CORE, (1, 1))
+    except ImportError:  # Windows
+        pass
+    env = {k: v for k, v in os.environ.items() if k not in HELD_ENV_VARS}
+    kept_off = {limit.name for limit, _, _ in unfit()}
+    died: list[str] = []
     for name, code in _PROBES.items():
+        if name in kept_off or (name in _NEED_NUMPY and ("numpy" in died or "numpy" in kept_off)):
+            continue
         try:
-            done = run([sys.executable, "-I", "-c", code], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                       timeout=_PROBE_TIMEOUT_S, check=False)
+            done = subprocess.run([sys.executable, "-I", "-c", code], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                  timeout=_PROBE_TIMEOUT_S, check=False, env=env)
         except (OSError, subprocess.SubprocessError):
             continue
         if done.returncode in (-4, 132):
@@ -160,9 +190,8 @@ def main(argv: list[str]) -> int:
             print(limit.pin)
         return 0
     if argv == ["--probe"]:  # launch.sh, after an exit 132
-        died = probe()
-        for name in died:
-            print(f"{name} {_version('pillow' if name == 'PIL' else 'scikit-learn' if name == 'sklearn' else name) or ''}".strip())
+        for name in probe():
+            print(f"{name} {_version(_DISTRIBUTION.get(name, name)) or ''}".strip())
         return 0
     print("usage: cpu_fit.py --pins | --probe", file=sys.stderr)
     return 2

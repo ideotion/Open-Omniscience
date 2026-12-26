@@ -189,11 +189,8 @@ def run_deferred_startup() -> None:
     upkeep in the background (see src/api/unlock._finish_unlock). Called WHOLE and
     synchronously from the lifespan (plaintext / already-unlocked boot), where
     blocking is fine — there is no button to freeze."""
-    from src import cpu_fit
     from src.api.startup_status import set_startup
 
-    for name, (version, missing) in cpu_fit.BLOCKED.items():
-        logger.warning("%s; run ./install.sh again for a version that fits", cpu_fit.sentence(name, version, missing))
     set_startup("running", "opening the database")
     try:
         init_db()
@@ -1017,6 +1014,10 @@ async def lifespan(app: FastAPI):
         raise RuntimeError(SERVER_EVENT_LOOP_REFUSAL)
     global _serving_loop_checked
     _serving_loop_checked = True
+    from src import cpu_fit
+
+    for _name, (_version, _missing) in cpu_fit.BLOCKED.items():  # here, where every start passes: locked, unlocked or opened in the background
+        logger.warning("%s; ./install.sh, run online, installs a version that fits", cpu_fit.sentence(_name, _version, _missing))
     # The airplane guard is armed HERE, before any request (R644): ``_ServingGate`` answers 503 until it is, and the unlock flow of a
     # locked store is served before ``run_deferred_startup`` (which arms it again, idempotently) ever runs. Transparent while online.
     # Whatever OO_NO_SCHEDULER says (R646): only OO_AIRPLANE_SOCKET_GUARD=0 leaves it out.

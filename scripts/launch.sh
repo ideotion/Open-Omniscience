@@ -898,17 +898,19 @@ if { [ "$STOP_REQUESTED" = 0 ] || [ "$crashed_in_stop" = 1 ]; } && [ "$status" -
                 *)   echo "${bold}Open Omniscience stopped unexpectedly (exit status $status).${rst}"
                      echo "The messages above may say why." ;;
             esac
-            # 132 is SIGILL: a library built for a newer processor than this one. Nothing in the app can catch it, so each library is tried here
-            # in a process of its own, and the one that ends the same way is named (src/cpu_fit.py keeps the app off the ones it knows).
+            # 132 is SIGILL, an instruction this processor does not have: most often a library built for a newer one. Nothing in the app can
+            # catch it, so each library is tried here in a process of its own, and the one that ends the same way is named. Libraries the app
+            # already keeps off this processor (src/cpu_fit.py) are not tried. The passphrases stay here: a process that crashes can leave its
+            # environment in a core dump.
             if [ "$status" = 132 ] && [ -f "$DIR/src/cpu_fit.py" ] && [ -x "$DIR/.venv/bin/python" ]; then
-                echo "A library it uses needs a newer processor than this computer has. Looking for which one..."
-                unfit_libs="$("$DIR/.venv/bin/python" -I "$DIR/src/cpu_fit.py" --probe 2>/dev/null || true)"
+                echo "The usual cause is a library built for a newer processor. Checking the libraries, this can take a minute..."
+                unfit_libs="$(env -u OO_DB_PASSPHRASE -u OO_KEY_PASSPHRASE "$DIR/.venv/bin/python" -I "$DIR/src/cpu_fit.py" --probe 2>/dev/null || true)"
                 if [ -n "$unfit_libs" ]; then
-                    echo "${bold}It is:${rst}"
+                    echo "${bold}This processor cannot run:${rst}"
                     printf '%s\n' "$unfit_libs"
-                    echo "Run ./install.sh again in $DIR to get a version that fits. If that does not help, report the lines above."
+                    echo "Please report the lines above, with the processor's model."
                 else
-                    echo "None of the libraries fails on its own. Please report this, with the processor's model."
+                    echo "The libraries tried here all run. Please report this, with the processor's model."
                 fi
             fi
             [ -n "$EXIT_RECORD" ] && echo "Recorded in $EXIT_RECORD for the app's diagnostics."
