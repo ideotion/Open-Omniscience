@@ -355,6 +355,8 @@ def test_one_that_cannot_be_overwritten_is_named_with_one_that_still_is(monkeypa
     assert crypto_erase.separate_rewrite_ahead(9001) == {"wiki.db": "plain", "law.db": "unknown"}
     monkeypatch.setitem(crypto_erase._SEPARATE_PENDING, 9001, pending[1:])
     assert crypto_erase.separate_rewrite_ahead(9001) == {}, "nothing is overwritten any more: the file is not put back"
+    monkeypatch.setitem(crypto_erase._PLAIN_PENDING, 9001, (rec(None), True))
+    assert crypto_erase.separate_rewrite_ahead(9001) == {"law.db": "unknown"}, "the library still is, and that can take long"
 
 
 def test_what_the_file_says_adds_up_and_only_names_the_app_s_own_databases(tmp_path):

@@ -1934,10 +1934,10 @@ def body_rewrite_ahead(generation: int) -> str | None:
 
 
 def separate_rewrite_ahead(generation: int) -> dict[str, str]:
-    """The same for the stores kept apart from the library (row 1610), when one of them is still to be overwritten: the app's own name for each that is deleted and not
+    """The same for the stores kept apart from the library (row 1610), when one of them or the library is still to be overwritten: the app's own name for each that is deleted and not
     overwritten, with its form. One that cannot be overwritten at all is among them, so that the end of a cut wipe names it too."""
     pending = _SEPARATE_PENDING.get(generation, ())
-    if not any(rec["state"] is None and may_write and rec.get("deleted") for _name, rec, may_write, _parts, _called in pending):
+    if body_rewrite_ahead(generation) is None and not any(rec["state"] is None and may_write and rec.get("deleted") for _name, rec, may_write, _parts, _called in pending):
         return {}
     return {_apps_name(name, called): "plain" if rec.get("form") == "plain" else "unknown"
             for name, rec, _may_write, _parts, called in pending if rec["state"] != "overwritten" and rec.get("deleted")}
