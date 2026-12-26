@@ -367,7 +367,7 @@ _pip_install_offline() {
             -e "$spec"; then
         ok "Python packages installed from the bundle"
         if [ -n "$(python -I "$SRC_DIR/src/cpu_fit.py" --pins 2>/dev/null || true)" ]; then
-            warn "This processor is too old for a library in the bundle. The app starts without it, and a few features are slower or missing. Running ./install.sh once with a network installs a version that fits."
+            warn "This processor cannot run a library in the bundle. The app starts without it, and a few features are slower or missing. Running ./install.sh once with a network installs a version that fits."
         fi
         return 0
     fi

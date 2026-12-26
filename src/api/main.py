@@ -1014,10 +1014,6 @@ async def lifespan(app: FastAPI):
         raise RuntimeError(SERVER_EVENT_LOOP_REFUSAL)
     global _serving_loop_checked
     _serving_loop_checked = True
-    from src import cpu_fit
-
-    for _name, (_version, _missing) in cpu_fit.BLOCKED.items():  # here, where every start passes: locked, unlocked or opened in the background
-        logger.warning("%s; ./install.sh, run online, installs a version that fits", cpu_fit.sentence(_name, _version, _missing))
     # The airplane guard is armed HERE, before any request (R644): ``_ServingGate`` answers 503 until it is, and the unlock flow of a
     # locked store is served before ``run_deferred_startup`` (which arms it again, idempotently) ever runs. Transparent while online.
     # Whatever OO_NO_SCHEDULER says (R646): only OO_AIRPLANE_SOCKET_GUARD=0 leaves it out.
@@ -1027,6 +1023,10 @@ async def lifespan(app: FastAPI):
         install_airplane_socket_guard()
     except Exception as exc:  # noqa: BLE001 - the gate then refuses every request, which is the fail-closed answer
         log_failure(logger, "could not install the airplane socket guard at start", exc, level=logging.ERROR)
+    from src import cpu_fit
+
+    for _name, (_version, _missing) in cpu_fit.BLOCKED.items():  # here, where every start passes: locked, unlocked or opened in the background
+        logger.warning("%s; ./install.sh, run online, installs a version that fits", cpu_fit.sentence(_name, _version, _missing))
     # A start forgets the job threads an earlier shutdown in this process refused (R689): they ended with it, and a test's next client
     # is a new app, not the one that stopped.
     try:

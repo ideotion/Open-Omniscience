@@ -28,10 +28,12 @@ import contextlib
 import os
 import platform
 import re
+import runpy
 import subprocess
 import sys
 from dataclasses import dataclass
 from importlib import metadata
+from pathlib import Path
 
 CPUINFO = "/proc/cpuinfo"
 #: The first processor's block is about 1,500 characters today and the file repeats it once per core: this holds a much longer one and spares
@@ -39,9 +41,9 @@ CPUINFO = "/proc/cpuinfo"
 _CPUINFO_CHARS = 32768
 
 #: What each library needs, by the names /proc/cpuinfo gives (``pni`` is SSE3, ``cx16`` is CMPXCHG16B). duckdb: each of the three ends it
-#: when an emulated Haswell lacks it. The other flags of its build (FMA, F16C, MOVBE) are left out on purpose: every processor with these
-#: three has them, and a virtual machine can hide one from the list while the instruction still runs, so asking for them would take a
-#: working duckdb away. numpy: all of them, because numpy itself refuses to load (RuntimeError) when the processor does not list one.
+#: when an emulated Haswell lacks it. It uses FMA and MOVBE too, left out on purpose: the Intel and AMD processors with these three have
+#: both, and a virtual machine can hide one from the list while the instruction still runs, so asking for them would take a working
+#: duckdb away. numpy: all of them, because numpy itself refuses to load (RuntimeError) when the processor does not list one.
 _DUCKDB_NEEDS = frozenset({"avx2", "bmi1", "bmi2"})
 _NUMPY_NEEDS = frozenset({"cx16", "lahf_lm", "pni", "popcnt", "sse4_1", "sse4_2", "ssse3"})
 
@@ -159,15 +161,15 @@ def sentence(name: str, version: str, missing: tuple[str, ...]) -> str:
     return f"{name} {version} is installed but not used: it needs processor features this computer does not list (missing: {', '.join(missing)})"
 
 
+def _no_core_dumps() -> None:
+    """The app's own guard (``src/monitoring/core_guard.py``, stdlib only), loaded by its path: this file runs as a script, without ``src``."""
+    with contextlib.suppress(Exception):
+        runpy.run_path(str(Path(__file__).with_name("monitoring") / "core_guard.py"))["engage"]()
+
+
 def probe() -> list[str]:
     """The compiled libraries that end a process of their own with SIGILL on this machine, without those the app already keeps off."""
-    try:
-        import resource
-
-        with contextlib.suppress(ValueError, OSError):  # 1, not 0: a piped core handler ignores 0 (src/monitoring/core_guard.py)
-            resource.setrlimit(resource.RLIMIT_CORE, (1, 1))
-    except ImportError:  # Windows
-        pass
+    _no_core_dumps()  # one of the children is expected to crash
     env = {k: v for k, v in os.environ.items() if k not in HELD_ENV_VARS}
     kept_off = {limit.name for limit, _, _ in unfit()}
     died: list[str] = []

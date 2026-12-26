@@ -910,7 +910,7 @@ if { [ "$STOP_REQUESTED" = 0 ] || [ "$crashed_in_stop" = 1 ]; } && [ "$status" -
                     printf '%s\n' "$unfit_libs"
                     echo "Please report the lines above, with the processor's model."
                 else
-                    echo "The libraries tried here all run. Please report this, with the processor's model."
+                    echo "None of the libraries tried here ended that way. Please report this, with the processor's model."
                 fi
             fi
             [ -n "$EXIT_RECORD" ] && echo "Recorded in $EXIT_RECORD for the app's diagnostics."

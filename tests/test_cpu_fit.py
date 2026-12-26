@@ -101,14 +101,19 @@ from src.maintenance import registry
 assert "not used" in row["detail"], row
 from src import diagnostics
 report = diagnostics._Report(); diagnostics._check_components(report)
-import asyncio, src.api.main as main
+import asyncio
+from src.api import _wiring
+wired = []
+_wiring._LOG.warning = lambda text, *args: wired.append(text % args)
+import src.api.main as main
+assert any("numpy cannot run on this processor" in line for line in wired) is ("numpy" in fit.BLOCKED), wired
 said = []
 main.logger.warning = lambda text, *args: said.append(text % args)
 main._event_loop_is_stdlib = lambda loop: True
 class Enough(BaseException): pass
 def stop(): raise Enough
-import src.ingest.airplane as airplane
-airplane.install_airplane_socket_guard = stop  # the next step of every start, right after the line under test
+import src.database.after_shutdown as after_shutdown
+after_shutdown.clear = stop  # the next step of every start, right after the line under test
 async def start():
     async with main.lifespan(main.app): pass
 try:
@@ -184,13 +189,23 @@ def _probe(monkeypatch, codes, blocked=()):
         return subprocess.CompletedProcess(cmd, codes.get(name, 0))
 
     monkeypatch.setattr(cpu_fit.subprocess, "run", run)
-    if resource := pytest.importorskip("resource"):
-        monkeypatch.setattr(resource, "setrlimit", lambda *a: limits.append(a))
-    limits: list = []
+    monkeypatch.setattr(cpu_fit, "_no_core_dumps", lambda: seen.append("guarded"))
     monkeypatch.setattr(cpu_fit, "unfit", lambda: [(limit, "", ()) for limit in cpu_fit.LIMITS if limit.name in blocked])
     died = cpu_fit.probe()
-    assert limits == [(resource.RLIMIT_CORE, (1, 1))]
-    return died, seen
+    assert seen[0] == "guarded"  # before the first child
+    return died, seen[1:]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the launcher that runs it is POSIX")
+def test_the_probe_turns_core_dumps_off_with_the_apps_own_guard():
+    code = (
+        "import resource, runpy\n"
+        "hard = resource.getrlimit(resource.RLIMIT_CORE)[1]\n"
+        f"runpy.run_path({str(REPO / 'src' / 'cpu_fit.py')!r})['_no_core_dumps']()\n"
+        "print(resource.getrlimit(resource.RLIMIT_CORE) == ((1, 1) if hard else (0, 0)))\n"
+    )
+    done = subprocess.run([sys.executable, "-I", "-c", code], capture_output=True, text=True, timeout=60)
+    assert done.stdout == "True\n", done.stderr
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="the launcher that runs it is POSIX")
@@ -239,6 +254,22 @@ def test_the_installer_installs_a_named_pin_and_never_fails_for_it(tmp_path, pin
     assert ("WARN" in done.stdout) is bool(pip_status)
 
 
+@needs_bash
+@pytest.mark.parametrize("pins", ["", "configs/older_cpu_duckdb.txt"])
+def test_the_offline_route_says_when_the_bundle_holds_a_library_this_processor_cannot_run(tmp_path, pins):
+    fake = tmp_path / "python"
+    fake.write_text(f'#!/bin/sh\ncase "$*" in *--pins) [ -z "{pins}" ] || echo "{pins}" ;; esac\n', encoding="utf-8")
+    fake.chmod(0o755)
+    script = (
+        "set -euo pipefail\nBOLD=''; RST=''; DIM=''; say(){ :; }; step(){ :; }; ok(){ :; }; warn(){ echo \"WARN $*\"; }\n"
+        + _shell_function("_pip_install_offline") + f'SRC_DIR="{REPO}"; OFFLINE_BUNDLE="{tmp_path}"; _pip_install_offline "."; echo DONE\n'
+    )
+    env = {**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}", "XDG_CACHE_HOME": str(tmp_path), "OO_SKIP_PIP": "0"}
+    done = subprocess.run(["bash", "-c", script], capture_output=True, text=True, env=env, timeout=60)
+    assert done.returncode == 0 and done.stdout.endswith("DONE\n"), done.stderr
+    assert ("cannot run a library in the bundle" in done.stdout) is bool(pins)
+
+
 def test_both_install_routes_ask_for_the_processor():
     body = _shell_function("pip_install")
     assert body.count('_fit_libraries_to_processor "$pip_opts" "$pip_tmp"') == 2
@@ -253,7 +284,7 @@ def test_the_launcher_names_the_library_after_exit_132(tmp_path):
     (tmp_path / "src" / "cpu_fit.py").write_text("", encoding="utf-8")
     python = tmp_path / ".venv" / "bin" / "python"
     python.parent.mkdir(parents=True)
-    for output, said in (("duckdb 2.0.1", "duckdb 2.0.1"), ("", "The libraries tried here all run")):
+    for output, said in (("duckdb 2.0.1", "duckdb 2.0.1"), ("", "None of the libraries tried here ended that way")):
         python.write_text(f'#!/bin/sh\n[ -z "$OO_DB_PASSPHRASE$OO_KEY_PASSPHRASE" ] || echo LEAKED\necho "{output}"\n', encoding="utf-8")
         python.chmod(0o755)
         script = f'set -euo pipefail\nbold=""; rst=""; status=132; DIR="{tmp_path}"\n{block.group(0)}'
