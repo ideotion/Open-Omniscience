@@ -437,6 +437,8 @@ Ekspor yang dapat dibaca mesin membawa kontrak yang stabil dan menjelaskan dirin
 - **JSON** (`/api/articles/export?format=json`, `/api/links/export.json`): sebuah amplop —
   `{export_schema, kind, app_version, generated_at, query, count, articles|data}`. Objek
   `query` adalah seleksi pembangkit apa adanya; provenans ikut bersama data.
+  Dalam ekspor artikel, `count` berada setelah `articles`: berkas ditulis sambil dibaca, jadi angka itu menyebut
+  berapa yang telah ditulis. Berkas yang berhenti di tengah tidak punya akhir dan bukan JSON yang valid.
 - **CSV** (`/api/articles/export?format=csv`): tanpa baris komentar (itu akan merusak pembaca yang naif);
   amplop yang sama dibawa sebagai header HTTP (`X-OO-Export-Schema`, `X-OO-App-Version`,
   `X-OO-Generated-At`, `X-OO-Query`). Kolom-kolom mempertahankan urutannya, dan kolom baru hanya

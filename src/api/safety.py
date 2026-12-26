@@ -190,6 +190,17 @@ async def panic_route(body: PanicBody) -> dict:
     erase starts, and it stays offline whatever the erase answers. Every child process is ended beside the erase, which waits for none of them."""
     if not body.confirm:
         raise HTTPException(status_code=400, detail=_PANIC_UNCONFIRMED)
+    return await _wipe_now(body)
+
+
+@router.post("/panic/confirmed", dependencies=[Depends(require_this_page)])
+async def panic_confirmed_route() -> dict:
+    """The same wipe, its confirmation said by the address and no body (row 1491): the web server gives up a request that has a body when its page closes before it was
+    read, and a confirmed wipe was lost. The app's pages send this one, after both of their questions."""
+    return await _wipe_now(PanicBody(confirm=True))
+
+
+async def _wipe_now(body: PanicBody) -> dict:
     from src.ingest import end_what_the_switch_stops, engage_kill_switch
     from src.safety.children import end_every_child, start_no_more
 
@@ -228,10 +239,13 @@ def panic(body: PanicBody) -> dict:
     if not body.confirm:
         raise HTTPException(status_code=400, detail=_PANIC_UNCONFIRMED)
     from src.safety import panic_wipe
+    from src.safety.wipe_marker import STILL_RUNNING, WipeRunning
 
     _PANIC_RUNNING.set()
     try:
         report = panic_wipe(confirm=True)
+    except WipeRunning:  # row 1358: another process is erasing this folder already
+        raise HTTPException(status_code=409, detail=STILL_RUNNING) from None
     finally:
         _PANIC_RUNNING.clear()
     from src.ingest import kill_switch_active
@@ -314,5 +328,9 @@ def uninstall(body: UninstallBody) -> dict:
         raise HTTPException(status_code=400, detail="passes must be one of (1, 3, 8)")
     rf, wd = _uninstall_flags(body)
     from src.safety.uninstall import request_uninstall
+    from src.safety.wipe_marker import STILL_RUNNING, WipeRunning
 
-    return request_uninstall(confirm=True, remove_folder=rf, wipe_data=wd, wipe_library=body.wipe_library, passes=body.passes)
+    try:
+        return request_uninstall(confirm=True, remove_folder=rf, wipe_data=wd, wipe_library=body.wipe_library, passes=body.passes)
+    except WipeRunning:
+        raise HTTPException(status_code=409, detail=STILL_RUNNING) from None

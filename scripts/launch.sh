@@ -480,8 +480,14 @@ oo_rec_locked() {
 }
 
 # append ROW to FILE and, when FILE then has more than MAX lines (MAX 0: never), keep its newest KEEP lines
+# An emergency wipe is erasing the data folder, or has: no row is written, and the folder is never made again (row 1493). The folder of the records is made when a
+# launch starts and by the app, never by a row.
+_oo_rec_erased() {
+    [ ! -d "${1%/*}" ] || [ -e "${1%/*}/../oo-wipe-unfinished.json" ]
+}
 _oo_rec_append_trim() {
     local f="$1" row="$2" max="$3" keep="$4"
+    ! _oo_rec_erased "$f" || return 0
     printf '%s\n' "$row" >> "$f" 2>/dev/null || return 1
     _oo_rec_trim "$f" "$max" "$keep"
     return 0
@@ -518,6 +524,7 @@ _oo_rec_defer() {
 # oo_rec_append FILE ROW MAX KEEP: 0 appended or handed on, 1 the append failed
 oo_rec_append() {
     local rc=0
+    ! _oo_rec_erased "$1" || return 0
     oo_rec_locked "$1" _oo_rec_append_trim "$1" "$2" "$3" "$4" || rc=$?
     case "$rc" in
         99) _oo_rec_defer "$1" "$2" "$3" "$4"; return 0 ;;
@@ -536,7 +543,7 @@ oo_rec_append_stdin() {
 }
 # The text of the helpers, for the filter: awk starts the appending shell itself, and a function exported through the environment does not reach it under
 # every awk and sh (measured: the one-true-awk lost every row, silently, with a close status of 0), so the shell is handed the definitions to eval.
-oo_rec_lib() { declare -f oo_pid_alive _oo_rec_claim _oo_rec_take _oo_rec_reap_dir _oo_rec_pidstate _oo_rec_nopid_seen _oo_rec_still_nopid _oo_rec_nopid_cleared oo_rec_locked _oo_rec_append_trim _oo_rec_trim _oo_rec_defer oo_rec_append oo_rec_append_stdin; }
+oo_rec_lib() { declare -f _oo_rec_erased oo_pid_alive _oo_rec_claim _oo_rec_take _oo_rec_reap_dir _oo_rec_pidstate _oo_rec_nopid_seen _oo_rec_still_nopid _oo_rec_nopid_cleared oo_rec_locked _oo_rec_append_trim _oo_rec_trim _oo_rec_defer oo_rec_append oo_rec_append_stdin; }
 # --- end of the evidence file helpers ------------------------------------------------------------------------------------------------------
 
 # How the server ended when this launcher did not stop it (2026-09-26, the daily-crash
@@ -549,6 +556,7 @@ oo_rec_lib() { declare -f oo_pid_alive _oo_rec_claim _oo_rec_take _oo_rec_reap_d
 EXIT_RECORD=""
 record_exit() {
     local status="$1" name="" sig_json="null" boot boot_json="null" dd f
+    [ "${OO_EPHEMERAL:-}" != "1" ] || return 1  # a temporary session: its data folder is not this one, and nothing of it is kept
     if [ "$status" -gt 128 ]; then
         name="$(kill -l "$((status - 128))" 2>/dev/null || true)"
         [ -n "$name" ] && sig_json="\"SIG${name#SIG}\""
@@ -560,7 +568,7 @@ record_exit() {
     esac
     dd="$(oo_data_dir)"
     f="$dd/diagnostics/launcher_exits.jsonl"
-    mkdir -p "$dd/diagnostics" 2>/dev/null || return 1
+    ! _oo_rec_erased "$f" || return 1
     # Bounded: the newest 20 exits are plenty to see a pattern, and a crash loop must
     # never grow this file without limit.
     oo_rec_append "$f" "$(printf '{"schema":"oo-launcher-exit-1","at":"%s","started_at":"%s","pid":%s,"boot_id":%s,"status":%s,"signal":%s}' \
@@ -575,6 +583,7 @@ record_exit() {
 # incomplete" instead of leaving the end unexplained. Never fails the stop: every error is swallowed. Bounded like the exit record.
 record_stop() {
     local name="$1" boot boot_json="null" dd f
+    [ "${OO_EPHEMERAL:-}" != "1" ] || return 0
     boot="$(cat /proc/sys/kernel/random/boot_id 2>/dev/null || true)"
     case "$boot" in
         ""|*[!0-9a-f-]*) ;;
@@ -582,7 +591,7 @@ record_stop() {
     esac
     dd="$(oo_data_dir)" || return 0
     f="$dd/diagnostics/launcher_stops.jsonl"
-    mkdir -p "$dd/diagnostics" 2>/dev/null || return 0
+    ! _oo_rec_erased "$f" || return 0
     oo_rec_append "$f" "$(printf '{"schema":"oo-launcher-stop-1","at":"%s","pid":%s,"boot_id":%s,"signal":"SIG%s"}' \
         "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$SERVER" "$boot_json" "$name")" 40 20 || true
     return 0
@@ -832,13 +841,32 @@ trap 'kill "$SERVER" 2>/dev/null || true; [ -z "$PANEL" ] || kill "$PANEL" 2>/de
 
 # Wait up to ~80 s for the health endpoint: a start right after a stop first waits for the old server, for up to 50 s (row 1336). It ends early when the
 # server has ended (it said "already running", or it failed).
+#
+# A Ctrl-C IN THIS WAIT (row 1496): bash starts a background command of a script with SIGINT ignored, and the server hears one only from the moment uvicorn takes
+# the signal. Before that (it waits for the old server, or prepares the library) a Ctrl-C that landed in the curl below reached nothing, and the window stayed until
+# the start was over; one that landed in the sleep ended the launcher before its server had ended. So a stop asked for here is handed over as a TERM, once, and only while the server still IGNORES SIGINT: one that hears it has it already.
+oo_deaf_to_int() {
+    local ign=""
+    if [ -r "/proc/$SERVER/status" ]; then
+        ign="$(sed -n 's/^SigIgn:[[:space:]]*//p' "/proc/$SERVER/status" 2>/dev/null || true)"
+    else
+        ign="$(ps -o ignored= -p "$SERVER" 2>/dev/null | tr -d ' ' || true)"  # macOS, from its manual page; never run there
+    fi
+    case "$ign" in ""|*[!0-9a-fA-F]*) return 1 ;; esac  # not known: nothing is sent, as before
+    [ $(( 0x$ign & 2 )) -ne 0 ]
+}
+handed_over=0
 for _ in $(seq 1 160); do
     if curl -fsS "${BASE}/api/health" >/dev/null 2>&1; then break; fi
     kill -0 "$SERVER" 2>/dev/null || break
-    sleep 0.5
+    sleep 0.5 || true  # the terminal's Ctrl-C ends it too
+    if [ "$STOP_REQUESTED" = 1 ] && [ "$handed_over" = 0 ] && oo_deaf_to_int; then
+        handed_over=1
+        kill "$SERVER" 2>/dev/null || true
+    fi
 done
 
-open_browser "$URL"
+[ "$STOP_REQUESTED" = 1 ] || open_browser "$URL"
 
 # THE TERMINAL PANEL (R600, 8 Nov; R658, 11 Nov): while the server runs, this window shows src/tui/panel.py -- status, an activity log
 # that grows for as long as the app runs, and Open UI / Pause collection / Stop app, clickable where the terminal sends mouse clicks -- so the browser can be closed on an instance left running
@@ -890,6 +918,8 @@ if { [ "$STOP_REQUESTED" = 0 ] || [ "$crashed_in_stop" = 1 ]; } && [ "$status" -
         # told apart on the next boot, but no alarm: the window closes as it always did.
         129|130|143) ;;
         *)
+            # Rows 1358/1493: an emergency wipe ends every copy of the app on its folder. The person asked for it, so it is no crash and no memory killer.
+            if [ "$status" = 137 ] && _oo_rec_erased "$(oo_data_dir)/diagnostics/x"; then exit "$status"; fi
             echo
             case "$status" in
                 137) echo "${bold}Open Omniscience was ended from outside without warning (SIGKILL).${rst}"

@@ -831,9 +831,9 @@ def _pause_writers() -> None:
 
 def _reap() -> None:
     try:
-        from src.safety.shutdown import _reap_worker_processes
+        from src.safety.shutdown import reap_worker_processes_within
 
-        _reap_worker_processes()
+        reap_worker_processes_within()  # row 1361: a restart or a stop comes next, whatever this meets
     except Exception:  # noqa: BLE001
         pass
 
@@ -866,6 +866,9 @@ def _stop_jobs_before_restart() -> None:
 def _restart_after_reconnect() -> None:
     def _go() -> None:
         time.sleep(1.5)   # let the overlay read "restarting" first
+        from src.api import control_lane
+
+        control_lane.finish_wipes()  # row 1358: the restart replaces this process, and an emergency wipe under way with it
         _stop_jobs_before_restart()
         _reap()
         try:

@@ -126,6 +126,19 @@ def _exits(root: Path) -> list[dict]:
 
 
 @posix_only
+@pytest.mark.parametrize("left", ["the wipe's file", "nothing"])
+def test_a_copy_that_an_emergency_wipe_ended_is_no_crash_and_holds_no_window(tmp_path, left):
+    """Row 1493: the wipe ends the other copies with SIGKILL, and their windows said that a low-memory killer had."""
+    then = 'rm -rf "$OO_DATA_DIR"' if left == "nothing" else ': > "$OO_DATA_DIR/oo-wipe-unfinished.json"'
+    root, env = _launcher_tree(tmp_path, f"sleep 0.3\n{then}\nkill -9 $$\n")
+    env["OO_DATA_DIR"] = str(root / "data")
+    proc = _run_launcher(root, env, tty=True)
+    assert proc.returncode == 137, proc.stderr
+    assert "ended from outside" not in proc.stdout + proc.stderr and "Press Enter" not in proc.stdout + proc.stderr
+    assert _exits(root) == []
+
+
+@posix_only
 def test_a_sigkilled_server_is_recorded_by_its_parent_and_the_window_says_so(tmp_path):
     """MUTATION TARGET. Nothing inside a SIGKILLed process can record its death; the
     launcher is its parent and the only witness. Drop the record and this fails."""

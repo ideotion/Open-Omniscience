@@ -437,6 +437,8 @@ RTL-вёрстку для `ar`/`ur`.
 - **JSON** (`/api/articles/export?format=json`, `/api/links/export.json`): конверт —
   `{export_schema, kind, app_version, generated_at, query, count, articles|data}`. Объект
   `query` — дословная порождающая выборка; происхождение путешествует вместе с данными.
+  В экспорте статей `count` стоит после `articles`: файл записывается по мере чтения, поэтому в нём указано,
+  сколько статей записано. Файл, прерванный на середине, не имеет конца и не является корректным JSON.
 - **CSV** (`/api/articles/export?format=csv`): без строки комментария (она сломала бы наивные читатели);
   тот же конверт передаётся в HTTP-заголовках (`X-OO-Export-Schema`, `X-OO-App-Version`,
   `X-OO-Generated-At`, `X-OO-Query`). Столбцы сохраняют порядок, а новый всегда только

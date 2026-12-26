@@ -29,6 +29,7 @@ _ELSEWHERE = {
     "oo-keyword-parts-": "in the diagnostics folder or the system's temporary folder (src/api/diagnostics/keywords.py)",
     "oo-keyword-log-part-": "in the diagnostics folder or the system's temporary folder (src/analytics/keyword_log_export.py)",
     "oo-keyword-scan-": "in the diagnostics folder or the system's temporary folder (src/analytics/keyword_log_scan.py)",
+    "oo-ephemeral-": "in the memory file system or the system's temporary folder; the folder is a whole temporary session, erased as one (src/safety/ephemeral.py)",
     ".oo-uninstall-": "in the system's temporary folder (src/safety/uninstall.py)",
 }
 

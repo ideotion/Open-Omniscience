@@ -949,6 +949,7 @@
     (function _hydrateFloorCleared() {
       if (typeof floorClearedCheck !== "function") return;
       Promise.resolve(window.OOI18N && OOI18N.ready).then(floorClearedCheck, floorClearedCheck);
+      Promise.resolve(window.OOI18N && OOI18N.ready).then(repeatUnconfirmedOffline, repeatUnconfirmedOffline);  // row 1491
     })();
 
     // Row 1487: the one-time notice of settings an earlier import may have brought in from a backup, once the strings are in.

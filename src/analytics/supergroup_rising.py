@@ -55,9 +55,9 @@ def _corpus_volume(db, lo: date, hi: date) -> int:
     the denormalised ``keyword_mentions.count`` on any miss."""
     from src.analytics import rollup_serve
 
-    served = rollup_serve.windowed_counts(db, lo=lo, hi=hi - timedelta(days=1))
+    served = rollup_serve.windowed_total(db, lo=lo, hi=hi - timedelta(days=1))
     if served is not None:
-        return sum(served.values())
+        return served
     from sqlalchemy import func
 
     from src.analytics.quarantine_scope import not_counted

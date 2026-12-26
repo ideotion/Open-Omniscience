@@ -947,5 +947,5 @@ def test_the_page_names_both_folders_and_the_locked_page_names_neither():
 def test_a_process_on_a_folder_of_its_own_is_given_none_of_this_installs_places():
     env = {"OO_DATA_DIR": "/a", "OO_DATA_VOLUME_ID": "x", "DATABASE_URL": "sqlite:////a.db", "OO_COLUMNAR_DIR": "/c", "PATH": "/p"}
     assert launch_env.without_data_location(env) == {"PATH": "/p"}
-    for file in ("src/api/main.py", "src/monitoring/release_run.py"):
+    for file in ("src/safety/ephemeral.py", "src/monitoring/release_run.py"):
         assert "**without_data_location(os.environ)" in (REPO / file).read_text(encoding="utf-8")

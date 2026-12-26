@@ -430,6 +430,8 @@ layout को निखारना।
 - **JSON** (`/api/articles/export?format=json`, `/api/links/export.json`): एक envelope —
   `{export_schema, kind, app_version, generated_at, query, count, articles|data}`। `query`
   object शब्दशः उत्पन्न करने वाला चयन है; उत्पत्ति डेटा के साथ यात्रा करती है।
+  लेखों के निर्यात में `count`, `articles` के बाद आता है: फ़ाइल पढ़े जाने के साथ-साथ लिखी जाती है, इसलिए वह बताता है
+  कि कितने लिखे गए। बीच में रुक गई फ़ाइल का अंत नहीं होता और वह मान्य JSON नहीं है।
 - **CSV** (`/api/articles/export?format=csv`): कोई टिप्पणी-पंक्ति नहीं (वह सरल readers को तोड़ देगी);
   वही envelope HTTP headers के रूप में चलता है (`X-OO-Export-Schema`, `X-OO-App-Version`,
   `X-OO-Generated-At`, `X-OO-Query`)। कॉलम अपना क्रम बनाए रखते हैं, और नया कॉलम केवल अंत में ही

@@ -548,7 +548,8 @@ async def scheduler_stop_route() -> dict:
     ended = control_lane.at_once(end_what_the_switch_stops)
     done = control_lane.in_order(lambda: scheduler_stop(engaged=True))
     await ended
-    return await control_lane.say_if_an_install_goes_on(await done)
+    late = {"stopped": False, "still_stopping": True, "detail": control_lane.STILL_STOPPING}  # and no status: reading it may meet the same stuck lock (row 1495)
+    return await control_lane.say_if_an_install_goes_on(await control_lane.within(done, late))
 
 
 def scheduler_stop(*, engaged: bool = False) -> dict:

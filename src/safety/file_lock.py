@@ -16,7 +16,8 @@ EXCLUSIVE.
 What it does not do: it does not stop two servers doing the same JOB twice, or fighting over one job's state; the database write gates stay per process (R176).
 Where the filesystem cannot lock (some network and FUSE mounts) the section runs UNLOCKED with a unique temp and ONE warning that names the file and says so.
 Windows (``msvcrt.locking``, exclusive only, polled with ``LK_NBLCK`` because ``LK_LOCK`` has a hidden ten-second give-up) was written from its documentation and
-never run here. There is no fixed timeout: a wait ends when the holder lets go; :func:`stats` reports the longest wait and hold seen per file name so a test can
+never run here. There is no fixed timeout: a wait ends when the holder lets go, unless the caller gives a ``patience`` (row 1492: what a start or a stop of the
+app waits on must end, also when another program holds the file for good); :func:`stats` reports the longest wait and hold seen per file name so a test can
 pin them.
 """
 
@@ -38,7 +39,7 @@ from src.utils.drive_flush import drive_flush
 from src.utils.interrupts import wait as _wait
 
 #: How long a waiter sleeps between two non-blocking attempts at the operating-system lock, in seconds. It is a poll interval, not a limit: a wait has no end
-#: but the holder letting go. 50 ms keeps a waiter's cost under a thousandth of a core.
+#: but the holder letting go, or the caller's own ``patience``. 50 ms keeps a waiter's cost under a thousandth of a core.
 _POLL_S = 0.05
 _SIDECAR = ".lock"
 #: The youngest a temp may be and still be removed by :func:`sweep_dead_temps`, in seconds of its last modification (R287 L1). A pid is judged only inside this
@@ -235,8 +236,28 @@ def stats() -> dict[str, dict[str, float]]:
         return {k: dict(v) for k, v in _STATS.items()}
 
 
+def _take_back(sidecar: Path, fd: int, *, folder: bool) -> int | None:
+    """Row 1359: an erase of the folder began while the sidecar was being made, and may have listed the folder before the file was in it: take the file away again, and
+    with ``folder`` the folder too when it is empty (this lock had just made it: its ``mkdir`` crossed the end of the erase). Only the very file just opened, and only an empty one. The descriptor is closed; ``None``."""
+    from src.paths import erase_owned
+
+    with contextlib.suppress(OSError), erase_owned():
+        mine = os.fstat(fd)
+        os.close(fd)  # before the unlink: Windows removes no open file
+        found = os.lstat(sidecar)
+        if (found.st_dev, found.st_ino, found.st_size) == (mine.st_dev, mine.st_ino, 0):
+            os.unlink(sidecar)
+            if folder:
+                os.rmdir(sidecar.parent)  # refused by the system while anything is in it
+    return None
+
+
+def _out_of_patience(path: Path, patience: float) -> TimeoutError:
+    return TimeoutError(f"{path.name} has been locked by another program for {patience:.0f} s")  # the name only: a path can carry a user name
+
+
 @contextlib.contextmanager
-def file_lock(path: Path, *, shared: bool = False, create_folder: bool = True) -> Iterator[Held]:
+def file_lock(path: Path, *, shared: bool = False, create_folder: bool = True, patience: float | None = None) -> Iterator[Held]:
     """Hold ``<path>.lock`` for the body: exclusive by default, shared with ``shared=True`` (appends). Not re-entrant: taking it again in the same thread raises
     ``RuntimeError`` rather than deadlocking.
 
@@ -247,8 +268,10 @@ def file_lock(path: Path, *, shared: bool = False, create_folder: bool = True) -
     ``RuntimeError`` (audit 0.5.0 A-005). The probe is the claim: re-run it on any new interpreter.
 
     R802: a file in a folder an erase in this process has started on is refused (``DataFolderErased``) before anything is taken or made, and
-    ``create_folder=False`` (the error journal's) never makes a missing folder for the sidecar: the lock is then not taken and the caller's own open fails."""
-    from src.paths import refuse_if_erased
+    ``create_folder=False`` (the error journal's) never makes a missing folder for the sidecar: the lock is then not taken and the caller's own open fails.
+
+    ``patience``: the longest wait, in seconds, after which ``TimeoutError`` (an ``OSError``) is raised and the body does not run. Without it the wait has no end."""
+    from src.paths import DataFolderErased, erased_folder_of, refuse_if_erased
 
     refuse_if_erased(path)
     path = Path(path)
@@ -270,6 +293,8 @@ def file_lock(path: Path, *, shared: bool = False, create_folder: bool = True) -
                     raise RuntimeError("file_lock is not re-entrant: this thread already holds it")
                 if loc.writer is None and (shared or not loc.reader_threads):
                     break
+                if patience is not None and time.perf_counter() - began >= patience:
+                    raise _out_of_patience(path, patience)
                 _wait(loc.cond, loc.lock, _POLL_S)
             entering = True
             if shared:
@@ -277,13 +302,23 @@ def file_lock(path: Path, *, shared: bool = False, create_folder: bool = True) -
                 loc.reader_threads.add(me)
             else:
                 loc.writer = me
+        made = False
         try:
             if create_folder:
+                made = not path.parent.is_dir()
                 path.parent.mkdir(parents=True, exist_ok=True)
             fd = os.open(sidecar, os.O_RDWR | os.O_CREAT | getattr(os, "O_BINARY", 0), 0o600)  # not inheritable (PEP 446)
+        except DataFolderErased:
+            raise  # an erase that began since the look above (row 1359): refused as there, never run without the lock
         except OSError as fault:
             held = Held(locked=False, reason=f"the lock file could not be opened ({type(fault).__name__})")
             _warn_unlocked(path, held.reason or "")
+        if fd is not None and erased_folder_of(path):
+            try:
+                refuse_if_erased(path)  # row 1359: once more, now that the sidecar is there. The erase says it began BEFORE it lists the folder, so it or this sees the file.
+            except DataFolderErased:
+                fd = _take_back(sidecar, fd, folder=made)
+                raise
         if fd is not None:
             while True:
                 try:
@@ -295,6 +330,8 @@ def file_lock(path: Path, *, shared: bool = False, create_folder: bool = True) -
                         held = Held(locked=False, reason=f"the filesystem could not lock ({type(fault).__name__})")
                         _warn_unlocked(path, held.reason or "")
                         break
+                if patience is not None and time.perf_counter() - began >= patience:
+                    raise _out_of_patience(path, patience)
                 time.sleep(_POLL_S)
         got_at = time.perf_counter()
         _note(path.name, "max_wait_s", got_at - began)

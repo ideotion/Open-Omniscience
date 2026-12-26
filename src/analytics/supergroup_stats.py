@@ -238,14 +238,13 @@ def _language_breakdown(db, keyword_ids, per_id_mentions: dict[int, int]) -> dic
 def _windowed_sum(db, keyword_ids, lo: date, hi: date) -> int:
     """The summed mention count over ``keyword_ids`` for the half-open window
     ``[lo, hi)``. Prefers the opt-in ``keyword_daily`` rollup serve (the SAME
-    windowed machinery ``queries.trending`` uses — never rebuilt here), which
-    returns a whole-corpus per-keyword dict we subset to the ids we need;
-    falls back to a direct denormalised ``keyword_mentions`` scan on ANY miss
+    windowed machinery ``queries.trending`` uses — never rebuilt here), asked for
+    these ids alone (row 1484: the whole corpus's dict was built per group and window); falls back to a direct denormalised ``keyword_mentions`` scan on ANY miss
     (not opted in, not built yet, a bind mismatch, or any error)."""
     if keyword_ids:
         from src.analytics import rollup_serve
 
-        served = rollup_serve.windowed_counts(db, lo=lo, hi=hi - timedelta(days=1))
+        served = rollup_serve.windowed_counts(db, lo=lo, hi=hi - timedelta(days=1), only=keyword_ids)
         if served is not None:
             return sum(served.get(kid, 0) for kid in keyword_ids)
     return sum(_per_id_mentions(db, keyword_ids, lo, hi).values())
@@ -473,8 +472,8 @@ def rates_and_series(
     hi = today + timedelta(days=1)
     every = sorted({i for ids in id_sets for i in ids})
     served = bool(every) and (
-        rollup_serve.windowed_counts(db, lo=w_start, hi=today) is not None
-        or rollup_serve.windowed_counts(db, lo=b_start, hi=w_start - timedelta(days=1)) is not None
+        rollup_serve.windowed_total(db, lo=w_start, hi=today) is not None
+        or rollup_serve.windowed_total(db, lo=b_start, hi=w_start - timedelta(days=1)) is not None
     )
     if served:
         return [

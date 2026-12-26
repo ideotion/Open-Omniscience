@@ -212,6 +212,7 @@ class Snapshot:
     reachable: bool = False
     version: str = ""
     lock_state: str = ""
+    wipe: str = ""  # row 1358: with the state "wipe-unfinished", whether it is asked about, still runs, has ended, or is out of reach
     at_rest_claim: str = ""  # R821: what may be said at rest ("encrypted" only with evidence); lock_state is the gate's word
     locked: bool = False
     encrypting: bool = False  # row 1021: the encryption asked for at this start is running
@@ -253,6 +254,7 @@ def take_snapshot(port: int, fetch: Fetch = api) -> Snapshot:
     lock = fetch(port, "GET", "/api/system/lock-state")
     if isinstance(lock, dict) and "_error" not in lock:
         snap.lock_state = str(lock.get("state") or "")
+        snap.wipe = str(lock.get("wipe") or "")
         snap.at_rest_claim = str(lock.get("at_rest_claim") or "")
         snap.locked = bool(lock.get("locked"))
         snap.encrypting = bool(lock.get("encrypting"))
@@ -368,6 +370,8 @@ def _lock_key(snap: Snapshot) -> str:
     """The lock state as a word of its own, so a change of LANGUAGE is never read as a change of state (it compares keys, not text)."""
     if snap.lock_state == "encrypt-at-start":
         return "at-start-running" if snap.encrypting else "at-start"  # row 1021: a plaintext library waits for the answer in the UI (encrypt now, or start without)
+    if snap.lock_state == "wipe-unfinished":
+        return f"wipe-{snap.wipe}" if snap.wipe in ("running", "ended", "gone") else "wipe-unfinished"  # row 1358
     if snap.locked:
         return "locked"
     if snap.lock_state == "unlocked-plaintext":
@@ -386,6 +390,14 @@ def _lock_text(snap: Snapshot) -> tuple[str, str] | None:
         return _t("Encrypting the library at this start; the app is unavailable until this ends."), "warn"
     if key == "at-start":
         return _t("Waiting for an answer in the UI: encrypt the library now, or start without encrypting. Nothing is open until then."), "warn"
+    if key == "wipe-running":
+        return _t("An emergency wipe is still running."), "warn"
+    if key == "wipe-gone":
+        return _t("The data folder is not there any more."), "warn"
+    if key == "wipe-ended":
+        return _t("The emergency wipe has ended.") + " " + _t("Close this app and start it again to use it."), "warn"
+    if key == "wipe-unfinished":
+        return _t("Waiting for an answer in the UI: an emergency wipe did not finish. Nothing is open until then."), "warn"
     if key == "plain":
         return _t("Unlocked (the database is not encrypted)."), "ok"
     if key == "encrypted":
@@ -699,7 +711,11 @@ def do_action(action: str, state: PanelState, snap: Snapshot, port: int, url: st
                                                                               url=url))
     elif action == "pause":
         r = fetch(port, "POST", "/api/scheduler/stop", {})
-        if isinstance(r, dict) and "_error" not in r:
+        # The answer of a stop that is stuck comes later than this waits for one; the press counted at once, and the status says so.
+        now_offline = r is None and isinstance(sch := fetch(port, "GET", "/api/scheduler/status"), dict) and sch.get("online") is False
+        if now_offline or isinstance(r, dict) and r.get("still_stopping"):
+            say(_t("Offline for this app, but the collection has not finished stopping yet. Check the task manager."), "warn")  # row 1495: offline, the loop not ended yet
+        elif isinstance(r, dict) and "_error" not in r:
             say(_t("Collection paused and the app is offline. To resume, open the UI (it asks before going online)."))
         else:
             say(_t("Pause did not go through. Try again, or use the UI."), "warn")

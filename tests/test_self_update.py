@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import importlib.util
 import os
+import re
 import subprocess
 import sys
 import time
@@ -319,6 +320,26 @@ def test_helper_never_touches_the_install_when_the_app_does_not_exit():
 def test_install_status_reports_a_non_checkout_with_manual_steps(tmp_path):
     st = su.install_status(tmp_path)
     assert st["can_apply"] is False and st["reason"] == "not_a_git_checkout" and st["manual_steps"]
+
+
+def test_a_temporary_session_is_never_updated_from_inside(repos, monkeypatch):
+    """Row 1392: its folder goes when the app stops, so the helper started the app again on a session that is over, took that for a new version that does not
+    start, and undid the update."""
+    inst, _work, tag_sha = repos
+    assert su.install_status(inst)["reason"] != "temporary_session"
+    monkeypatch.setenv("OO_EPHEMERAL_ROOT", "/somewhere/oo-ephemeral-1")
+    st = su.install_status(inst)
+    assert st["can_apply"] is False and st["reason"] == "temporary_session"
+    monkeypatch.setattr(su, "_LAST_CHECK", {"ref": "v0.6.0", "sha": tag_sha, "kind": "tag", "update_available": True, "checked_at": 100.0})
+    with pytest.raises(su.UpdateError, match="temporary_session"):
+        su.validate_apply("v0.6.0", tag_sha, now=101.0, root=inst)
+
+
+def test_every_reason_an_install_cannot_be_updated_has_its_words_on_the_page():
+    root = Path(su.__file__).resolve().parents[2]
+    given = set(re.findall(r'out\["reason"\] = "(\w+)"', (root / "src/maintenance/self_update.py").read_text(encoding="utf-8")))
+    page = (root / "src/static/app-settings.js").read_text(encoding="utf-8")
+    assert "temporary_session" in given and not {r for r in given if f'reason === "{r}"' not in page}
 
 
 def test_check_says_up_to_date_when_the_checkout_is_ahead_of_the_tag(repos, monkeypatch):

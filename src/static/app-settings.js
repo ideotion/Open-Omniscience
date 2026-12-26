@@ -2701,6 +2701,7 @@
       if (reason === "origin_not_this_repository") return t("This checkout's origin is not the project's repository.");
       if (reason === "not_on_main") return t("This checkout is not on the main branch.");
       if (reason === "local_changes") return t("This checkout has local changes.");
+      if (reason === "temporary_session") return t("This is a temporary session, which ends when the app stops. Start the app normally to update it.");
       if (reason === "git_unavailable") return t("git is not available on this computer.");
       return "";
     }

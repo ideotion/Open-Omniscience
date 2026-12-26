@@ -1014,7 +1014,9 @@
       // No third state is needed HERE, unlike the offline branch above: the
       // AI-install egress window only exists while the kill switch is ENGAGED, so
       // the online title can never be painted while that exemption is open.
-      b.title = t("Online — click to go offline (airplane mode); every new network request will be refused.");
+      b.title = b.classList.contains("asking")
+        ? t("Going offline — cutting new network requests…")
+        : t("Online — click to go offline (airplane mode); every new network request will be refused.");
     }
   }
   // The airplane hover is PAINTED, not markup, so the i18n DOM walker cannot reach
@@ -1067,13 +1069,26 @@
     var b = $("net-toggle"); if (!b) return;
     b.addEventListener("click", async function () {
       if (_tmOnline === false) { location.href = "/"; return; }   // go online → the app's consent popup
+      b.classList.add("asking"); b.setAttribute("aria-busy", "true");   // not yet confirmed (row 1491): paintAir says so in the title
+      paintAir();
+      var waiting = true;
+      // Row 1495: the answer also waits for the collector to stop, the switch does not: ask for the state itself meanwhile.
+      (async function () {
+        while (waiting) {
+          await new Promise(function (r) { setTimeout(r, 400); });
+          if (!waiting) return;
+          try { var nm = await api("/api/system/network", { ooNow: true }); if (waiting && nm && !nm.online) confirmed(); } catch (_e) { /* asked again */ }
+        }
+      })();
       try {
         await api("/api/system/network", { method: "POST", body: JSON.stringify({ online: false }) });
-        _tmOnline = false; paintAir(); flashNet(false);
+        if (waiting) confirmed();
         toast(t("Offline — every new network request is refused. One in-flight request may finish."), "err");
         refresh();
       }
-      catch (e) { toast(e.message, "err"); }
+      catch (e) { asked(); toast(e.message, "err"); }
+      function confirmed() { _tmOnline = false; asked(); flashNet(false); }
+      function asked() { waiting = false; b.classList.remove("asking"); b.setAttribute("aria-busy", "false"); paintAir(); }
     });
   })();
   // The health + AI pills mirror the app's (the AI pill reads just "AI", no model

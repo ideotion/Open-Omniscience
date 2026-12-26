@@ -112,7 +112,7 @@ def test_ids_only_gives_the_same_ids_in_the_same_order_and_the_same_total(
             sort_dir=sort_dir,
             shared_only=True,
         )
-        assert got == want and got_total == want_total, (limit, offset)
+        assert list(got) == want and got_total == want_total, (limit, offset)
         assert all(isinstance(i, int) for i in got)
 
 

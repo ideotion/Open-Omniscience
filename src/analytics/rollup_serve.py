@@ -65,6 +65,8 @@ import os
 import threading
 import time
 import uuid
+from collections.abc import Callable, Collection
+from typing import Any
 
 from sqlalchemy.orm import Session
 
@@ -1994,15 +1996,32 @@ def windowed_rows(
         return None
 
 
-def windowed_counts(_session: Session, *, lo, hi) -> dict[int, int] | None:
+def windowed_counts(_session: Session, *, lo, hi, only: Collection[int] | None = None) -> dict[int, int] | None:
     """Per-keyword windowed mention SUM for the INCLUSIVE day range ``[lo, hi]`` from the
-    rollup, or ``None`` to fall back to the live query. Used by ``trending`` (its recent /
-    prior windows) — which is why wiring it also accelerates ``trending_windows`` (the Home
-    poll), since that calls ``trending`` per window. Same safety as :func:`windowed_rows`:
+    rollup, or ``None`` to fall back to the live query. Same safety as :func:`windowed_rows`:
     opted-in only, background (re)build, serves the current build meanwhile. ``None`` on the
     engine's out-of-memory error (R194), on a fatal instance, or on an escaped error; an
     ordinary engine error inside the query answers ``{}`` (empty on error, live only on OOM
-    or a fatal instance)."""
+    or a fatal instance). Without ``only`` it holds EVERY keyword of the range (row 1484): a
+    caller that reads some keywords names them, one that reads the sum asks :func:`windowed_total`."""
+    counts = _ask(_session, "windowed counts", lambda columnar, con: columnar.windowed_term_counts(con, start_day=lo, end_day=hi, only=only))
+    return None if counts is None else {kid: mv[0] for kid, mv in counts.items()}  # mentions only (exact)
+
+
+def windowed_total(_session: Session, *, lo, hi) -> int | None:
+    """The mentions of every keyword in ``[lo, hi]``, summed; ``None`` = read live, exactly when :func:`windowed_counts` would say so."""
+    return _ask(_session, "window total", lambda columnar, con: columnar.windowed_total(con, start_day=lo, end_day=hi))
+
+
+def growth_counts(_session: Session, *, lo, hi, base_lo, base_hi, min_recent: int) -> tuple[dict[int, int], dict[int, int], int] | None:
+    """``(recent, prior, keywords)`` for ``trending`` (and so the Home poll, which calls it per window), both inclusive ranges read in one statement:
+    see :func:`src.analytics.columnar.windowed_growth_counts` (row 1484). ``None`` = read live, exactly when :func:`windowed_counts` would say so."""
+    return _ask(_session, "growth counts", lambda columnar, con: columnar.windowed_growth_counts(
+        con, lo=lo, hi=hi, base_lo=base_lo, base_hi=base_hi, min_recent=min_recent))
+
+
+def _ask(session: Session, what: str, read: Callable[[Any, Any], Any]) -> Any:
+    """``read(columnar, con)`` on the serving rollup, or ``None`` where the caller must read live."""
     if not serve_enabled():
         return None
     from src.analytics import columnar
@@ -2013,21 +2032,19 @@ def windowed_counts(_session: Session, *, lo, hi) -> dict[int, int] | None:
     if not have:
         _trigger_build_from_serve()
         return None
-    if not _same_bind(_session, built_bind):
+    if not _same_bind(session, built_bind):
         return None  # rollup reflects a DIFFERENT database than this caller -> live fallback
-    _maybe_refresh(_session)  # change-gated background rebuild; serves the current build
+    _maybe_refresh(session)  # change-gated background rebuild; serves the current build
     try:
         with _LOCK:
             con = _STATE["con"]
             if con is None:
                 return None
-            counts = columnar.windowed_term_counts(con, start_day=lo, end_day=hi)
-        dropped = _drop_if_unusable(con)  # always asked: it takes the fatal the query left, if any
-        if dropped or counts is None:  # None = the engine's out-of-memory error (R194): the live scan answers
-            return None
-        return {kid: mv[0] for kid, mv in counts.items()}  # mentions only (exact)
+            answer = read(columnar, con)
+        # always asked: it takes the fatal the query left, if any. An answer of None is the engine's out-of-memory error (R194): live.
+        return None if _drop_if_unusable(con) else answer
     except Exception as exc:  # noqa: BLE001 - any serve failure -> live fallback
-        log_failure(_LOG, "rollup serve: windowed counts failed; falling back to live", exc, level=logging.WARNING)
+        log_failure(_LOG, f"rollup serve: {what} failed; falling back to live", exc, level=logging.WARNING)
         return None
 
 

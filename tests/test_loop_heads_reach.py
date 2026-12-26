@@ -87,6 +87,11 @@ _DISMISSED: dict[str, tuple[frozenset[str], str, str]] = {
         "read_header",
         "forensics.pages_state_before_open calls read_header of monitoring/page_reading.py; osm/pbf.py defines a read_header too, and the graph cannot tell them apart",
     ),
+    "src/safety/leftovers.py::_repair_needs": (
+        frozenset({"main:src/api/_panic_precheck.py::temporary_session", "main:src/api/main.py::main"}),
+        "erase",
+        "the launcher of a temporary session calls erase of safety/ephemeral.py; safety/leftovers.py, which only the Settings page's routes call, defines an erase too",
+    ),
     "src/wiki/dump_index.py::build_index": (
         frozenset({"script", "dev-tool", "event-loop", "main:src/monitoring/release_run_fresh_restore.py::main"}),
         "build_index",

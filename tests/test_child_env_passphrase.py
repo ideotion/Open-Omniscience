@@ -266,7 +266,7 @@ def test_every_process_the_app_starts_is_given_an_environment_or_inherits_one_fo
             if not has_env:
                 without.setdefault(rel, []).append(f"{what}, line {line}")
     assert {"llm/ollama_lifecycle.py", "llm/vllm_lifecycle.py", "llm/installer.py", "monitoring/release_run.py", "osm/reference_run.py",
-            "safety/uninstall.py", "api/main.py"} <= given, f"the walk must find them, not nothing: {sorted(given)}"
+            "safety/uninstall.py", "safety/ephemeral.py"} <= given, f"the walk must find them, not nothing: {sorted(given)}"
     assert set(without) == set(_INHERITS), (
         f"start a process with no env and no reason: { {k: v for k, v in without.items() if k not in _INHERITS} }; "
         f"listed but no longer doing so (take them out): {sorted(set(_INHERITS) - set(without))}"

@@ -2941,9 +2941,10 @@ def manufactured_emergence(session) -> list[Card]:
     leaves a datable trace); the innocent twin + the false-negative caveat are stated.
     """
     try:
+        from src.analytics import kept_answers
         from src.analytics.emergence import EMERGENCE_CAVEAT, find_manufactured_emergence
 
-        found = find_manufactured_emergence(session)
+        found = kept_answers.for_a_card(session, "emergence", items=12) or find_manufactured_emergence(session)
     except Exception as exc:  # noqa: BLE001 - a scan problem must never blank the feed
         log_failure(_LOG, "manufactured-emergence scan failed", exc, level=logging.WARNING)
         return []
@@ -3009,18 +3010,13 @@ def flooded_topic(session) -> list[Card]:
     flag; the innocent twin (volume is not importance) is stated; no score.
     """
     try:
+        from src.analytics import kept_answers
         from src.analytics.concentration import FLOOD_CAVEAT, find_flooded_topics
         from src.briefing.catalog import settings_for
 
         cfg = settings_for("flooded_topic")
-        found = find_flooded_topics(
-            session,
-            recent_days=cfg["recent_days"],
-            baseline_days=cfg["baseline_days"],
-            min_recent_articles=cfg["min_recent_articles"],
-            min_share=cfg["min_share"],
-            z_min=cfg["z_min"],
-        )
+        measured = {k: cfg[k] for k in ("recent_days", "baseline_days", "min_recent_articles", "min_share", "z_min")}
+        found = kept_answers.for_a_card(session, "flood", items=12, **measured) or find_flooded_topics(session, **measured)
     except Exception as exc:  # noqa: BLE001 - a scan problem must never blank the feed
         log_failure(_LOG, "flood scan failed", exc, level=logging.WARNING)
         return []
@@ -3177,9 +3173,10 @@ def buried_topic(session) -> list[Card]:
     is stated; no score.
     """
     try:
+        from src.analytics import kept_answers
         from src.analytics.concentration import BURY_CAVEAT, find_buried_topics
 
-        found = find_buried_topics(session)
+        found = kept_answers.for_a_card(session, "bury", items=12) or find_buried_topics(session)
     except Exception as exc:  # noqa: BLE001 - a scan problem must never blank the feed
         log_failure(_LOG, "bury scan failed", exc, level=logging.WARNING)
         return []
@@ -3466,12 +3463,13 @@ def story_propagation(session) -> list[Card]:
     a cause (a shared wire or independent coverage look identical). Efficient: reads the
     denormalised keyword_mentions only. No score."""
     try:
+        from src.analytics import kept_answers
         from src.analytics.story_propagation import (
             STORY_PROPAGATION_CAVEAT,
             find_story_propagation,
         )
 
-        found = find_story_propagation(session)
+        found = kept_answers.for_a_card(session, "propagation", items=8) or find_story_propagation(session)
     except Exception as exc:  # noqa: BLE001 - a scan problem must never blank the feed
         log_failure(_LOG, "story-propagation scan failed", exc, level=logging.WARNING)
         return []

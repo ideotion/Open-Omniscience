@@ -161,7 +161,7 @@ may persist.
 **Workflow.**
 1. Install once with the Qubes-aware installer (the menu offers Template/AppVM modes — still
    just the installer, no manual commands) **[works today]**.
-2. Launch in **ephemeral mode** from the launcher (RAM-only data, wiped on exit) — exposed as
+2. Launch in **ephemeral mode** from the launcher (a temporary session on a folder of its own, in memory when there is room, erased when it ends) — exposed as
    a launcher option, no terminal flag needed for trainees **[works today; today the flag is
    set once by the trainer — a one-click "ephemeral session" launcher entry is RM-09]**.
 3. Trainees **Collect** from a workshop fixture site; the trainer flips its robots to
@@ -169,7 +169,7 @@ may persist.
 4. **Settings → Safety** → demonstrate **Protected fetch** (proxy + generic UA, the app's own
    Wikimedia requests excepted, with its honest "you must run and trust the proxy" note) and **Panic wipe** (with its honest SSD
    limit) — all toggles, no commands **[works today]**.
-5. Session ends by disposing the VM; nothing was written outside the ephemeral dir.
+5. Session ends by disposing the VM; the app kept its data and its logs in the session's own folder.
 
 **Gap:** a one-file offline installer for air-gapped rooms **[needs RM-08]**; the one-click
 ephemeral launcher **[needs RM-09]**.

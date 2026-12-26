@@ -130,4 +130,9 @@ def post_decline(body: DeclineBody) -> dict:
             status_code=400,
             detail=f"declining requires confirm=true and word={DECLINE_CONFIRM_WORD!r}",
         )
-    return perform_decline_uninstall()
+    from src.safety.wipe_marker import STILL_RUNNING, WipeRunning
+
+    try:
+        return perform_decline_uninstall()
+    except WipeRunning:
+        raise HTTPException(status_code=409, detail=STILL_RUNNING) from None

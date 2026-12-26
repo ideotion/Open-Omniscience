@@ -435,6 +435,8 @@ Alembic مُعدّ في **جذر المستودع** (`alembic.ini`، `migrations
 - **JSON** (`/api/articles/export?format=json`، `/api/links/export.json`): غلاف —
   `{export_schema, kind, app_version, generated_at, query, count, articles|data}`. والكائن
   `query` هو الاختيار المولِّد حرفيًا؛ فينتقل المنشأ مع البيانات.
+  في تصدير المقالات يأتي `count` بعد `articles`: فالملف يُكتب أثناء قراءته، ولذلك يذكر
+  عدد ما كُتب. والملف الذي يتوقف في منتصفه لا نهاية له وليس JSON صالحًا.
 - **CSV** (`/api/articles/export?format=csv`): بلا سطر تعليق (فهو سيعطّل القارئات البسيطة)؛
   ويُنقل الغلاف نفسه في ترويسات HTTP (`X-OO-Export-Schema`، `X-OO-App-Version`،
   `X-OO-Generated-At`، `X-OO-Query`). تحتفظ الأعمدة بترتيبها، ولا يُضاف أي عمود جديد إلا

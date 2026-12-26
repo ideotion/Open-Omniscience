@@ -25,8 +25,12 @@ HONESTY (enforced in code):
 from __future__ import annotations
 
 from datetime import date, timedelta
+from typing import TYPE_CHECKING
 
 from sqlalchemy import func
+
+if TYPE_CHECKING:
+    from src.analytics.window_pass import Tallies
 
 EMERGENCE_CAVEAT = (
     "A term with almost no prior history appeared suddenly across many distinct sources, "
@@ -49,6 +53,7 @@ def find_manufactured_emergence(
     anchor_lookback_days: int = 30,
     max_candidates: int = 80,
     max_items: int = 12,
+    tallies: Tallies | None = None,
 ) -> dict:
     """New keywords that appeared wide-and-sudden with NO datable anchor.
 
@@ -57,6 +62,9 @@ def find_manufactured_emergence(
     >= ``min_sources`` distinct sources (born wide). It FIRES only if its recent
     articles cite no datable anchor (no ArticleMentionedDate within ``anchor_lookback_days``
     of the onset). Read-only; counts only; no score.
+
+    ``tallies``: the five weeks as ``src.analytics.window_pass`` counted them for several pages at once (row 1535); without
+    it this function counts for itself. Same answer either way.
     """
     from src.analytics.quarantine_scope import not_counted
     from src.database.derived_views import KeywordMentionRead
@@ -97,11 +105,13 @@ def find_manufactured_emergence(
     # Only what the candidate filter below reads: a keyword under the recent floor is
     # never a candidate, and a prior count is read only for a keyword over it. Both
     # windows used to come back whole, every keyword of the last five weeks at once.
-    recent = _article_counts(
+    if tallies is not None:
+        tallies.must_cover(today, recent_days=recent_days, prior_days=prior_days, emergence_min_recent=min_recent_articles)
+    recent = tallies.emergence_recent if tallies is not None else _article_counts(
         r_start, today + timedelta(days=1),
         lambda _kid, rc: int(rc or 0) >= min_recent_articles,
     )
-    prior = _article_counts(p_start, r_start, lambda kid, _pc: kid in recent)
+    prior = tallies.emergence_prior if tallies is not None else _article_counts(p_start, r_start, lambda kid, _pc: kid in recent)
 
     # Candidate = new (prior ~0) AND frequent-now, ordered by recent volume, bounded.
     cands = sorted(
@@ -110,7 +120,7 @@ def find_manufactured_emergence(
             for kid, rc in recent.items()
             if int(rc or 0) >= min_recent_articles and int(prior.get(kid, 0) or 0) <= max_prior
         ),
-        key=lambda t: -t[1],
+        key=lambda t: (-t[1], t[0]),
     )[:max_candidates]
 
     from src.analytics.queries import _hidden_predicate

@@ -29,6 +29,7 @@ _STATIC = _ROOT / "src" / "static"
 #: Everything on the server that opens the network, by the function it sits in.
 _SERVER = {
     ("src/api/system.py", "set_network_mode_route"), ("src/api/system.py", "set_network_mode"),
+    ("src/api/system.py", "go_offline_route"),  # row 1491: the same switch, only ever turned off
     ("src/api/system.py", "unattended_start"), ("src/api/system.py", "go_online_unless_stopped_since"),
     ("src/api/scheduler.py", "_start_opening_the_network"), ("src/api/scheduler.py", "scheduler_start"),
     ("src/api/scheduler.py", "scheduler_run_now"), ("src/monitoring/release_run.py", "_arm_soak"),
@@ -51,8 +52,10 @@ _PAGE = {
     ("app-core.js", "_openEgressWindow", "system/egress-window"): "step",
     ("app-core.js", "toggleNetwork", "system/network"): "goes offline",
     ("app-core.js", "closeEgressWindow", "system/egress-window"): "goes offline",
-    ("taskmanager.js", "wireAir", "system/network"): "goes offline",
+    ("app-core.js", "repeatUnconfirmedOffline", "system/network"): "reads and goes offline",  # row 1491: an airplane press nobody confirmed, at the next page load
+    ("taskmanager.js", "wireAir", "system/network"): "reads and goes offline",
     ("app-core.js", "_resolveNetState", "system/network"): "reads",
+    ("app-core.js", "_whenOffline", "system/network"): "reads",
     ("app-core.js", "_ensureOnlineAsk", "system/network"): "reads",
     ("app-core.js", "_askFirstNetState", "system/network"): "reads",
     ("app-core.js", "_ensureAiEgressAsk", "system/network"): "reads",
@@ -124,13 +127,15 @@ def test_every_page_function_that_reaches_the_network_switch_is_known():
     for (rel, name, address), kind in _PAGE.items():
         for call in sites[(rel, name, address)]:
             sends = re.match(r"""[^"']*["'],\s*\{\s*method\s*:""", call)
-            if kind == "reads":
-                assert re.match(r"""[^"']*["'](?:\)|, \{ polled: true \}\)|, \{ooNow: true\}\))""", call), f"{name} names {address} with options of its own: {call}"
+            read = re.match(r"""[^"']*["'](?:\)|, \{ polled: true \}\)|, \{ ?ooNow: true ?\}\))""", call)
+            if kind == "reads" or read and kind == "reads and goes offline":
+                assert read, f"{name} names {address} with options of its own: {call}"
             else:
                 assert sends, f"{name}: the call's options are written where this test can read them: {call}"
                 opens = re.search(r"(?:online|open)\s*:\s*true", call)
-                assert not opens if kind == "goes offline" else True, call
-                if kind == "goes offline":
+                offline = kind.endswith("goes offline")
+                assert not opens if offline else True, call
+                if offline:
                     assert re.search(r"(?:online|open)\s*:\s*false", call), call
         if kind == "asks":
             body = strip_comments(function_body((_STATIC / rel).read_text(encoding="utf-8"), name))

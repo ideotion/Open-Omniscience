@@ -103,6 +103,21 @@ def test_bury_flags_the_under_covering_source(db):
     assert out["tests"] >= 1                   # the correction ran over the family
 
 
+def test_a_hidden_word_takes_no_place_in_the_list(db, monkeypatch):
+    from src.analytics import queries
+
+    _seed_bury(db)
+    _keyword(db, 3, "hidden word")
+    for aid in range(1, 121):  # in every article of the six broad sources, as "climate" is
+        db.add(KeywordMention(keyword_id=3, article_id=aid, source_id=(aid - 1) // 20 + 1, observed_on=WHEN, count=1))
+    db.commit()
+    both = {i["term"] for i in find_buried_topics(db)["items"]}
+    assert both == {"climate", "hidden word"}
+    first = find_buried_topics(db, max_items=1)["items"][0]["term"]
+    monkeypatch.setattr(queries, "_hidden_predicate", lambda *a, **k: lambda term: term == first)
+    assert [i["term"] for i in find_buried_topics(db, max_items=1)["items"]] == [*(both - {first})]
+
+
 def test_a_proportional_source_is_not_buried(db):
     _seed_bury(db)
     # A source that covers the big topic ~proportionally must NOT be flagged.

@@ -3543,7 +3543,7 @@
       const params = _articleQuery(p || searchParams());
       params.set("format", fmt);
       // Row 1557: asked first, because a page cannot see why a download was refused. The file itself is the browser's to save, never read into the
-      // page: it can be larger than the memory.
+      // page: it can be larger than the memory. One that stops half-way is a failed download there.
       const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
       const q = params.get("query");
       try {

@@ -3645,7 +3645,7 @@ local-first, no-server, no-telemetry posture. See [`GOVERNANCE.md`](GOVERNANCE.m
   (honest about the SSD/copy-on-write limit — only full-disk encryption guarantees a true
   wipe); and a **Protected fetch mode** that sends a generic User-Agent through a proxy you
   run (e.g. Tor), labelled with its honest limit — *we cannot guarantee anonymity*. Also a
-  `panic` CLI and an `--ephemeral` run mode (RAM-only data dir, wiped on exit).
+  `panic` CLI and an `--ephemeral` run mode (RAM-only data dir, wiped on exit; corrected in row 1392: it was a temporary folder, on the disk of most systems, and not wiped when its launcher was stopped).
 - **Story lineage — "trace to the primal source" (`src/signals/lineage.py`).** For a
   near-duplicate cluster echoed across many outlets, reconstruct the **primary → first
   report → echoes** chain by publication time, detect **wire attribution** ("according to

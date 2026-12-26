@@ -197,7 +197,7 @@ def test_cli_rewrites_a_plaintext_store_inside_the_data_folder_through_every_nam
     _witnessed(link)
     assert crypto_erase.PLAIN_STORE_STATE["overwritten"] in out and crypto_erase.PLAIN_STORE_DELETED in out, out
     assert crypto_erase.PLAIN_STORE_OTHER_NAMES_OVERWRITTEN.format(n=1) in out, out
-    assert crypto_erase.PLAIN_STORE_NOTICE in out, "R818 (a): said as the rewrite starts"
+    assert crypto_erase.PLAIN_STORE_NOTICE_COMMAND in out, "R818 (a): said as the rewrite starts"
     assert GUARANTEE not in out and crypto_erase._PLAINTEXT_SENTENCE in out, out
 
 
@@ -501,7 +501,7 @@ def test_the_panic_late_pass_is_armed_only_after_the_last_use_of_the_kept_descri
 
     from src.safety import panic
 
-    src = inspect.getsource(panic.panic_wipe)
+    src = inspect.getsource(panic._panic_wipe)
     assert "_dispose_after_erase(generation, arm_late=not erased)" in src
     assert src.index("finish_plaintext_rewrite(report, generation, own_open)") < src.index("finish_holder_check(report, generation)") \
         < src.rindex("_arm_late_rescrub(generation")

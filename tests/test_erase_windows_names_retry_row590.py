@@ -182,7 +182,7 @@ def test_the_panic_wipe_retries_only_after_its_report_is_measured():
     settle_removed, never before (the only earlier one is on the failure path, where no report is returned)."""
     import inspect
 
-    src = inspect.getsource(panic.panic_wipe)
+    src = inspect.getsource(panic._panic_wipe)
     settle = src.index("settle_removed(report)  # R802 (5)")
     assert "retry_names_left(generation, last=True)" in src[settle:src.index("return report", settle)]
     wipe = src[src.rindex("finish_holder_check(report, generation)", 0, settle):settle]

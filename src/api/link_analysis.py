@@ -17,8 +17,13 @@ are ingested.
 
 from __future__ import annotations
 
-from collections import defaultdict
+import heapq
+import re
+from collections import Counter, defaultdict
+from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
+from functools import lru_cache
+from itertools import groupby
 from typing import Any, cast
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -652,10 +657,9 @@ _GRAPH_CAVEAT = (
 def _citation_graph(db, *, min_citations: int = 1, max_nodes: int = 2000) -> dict:
     """Build the article->domain citation graph from stored links (counts only).
 
-    S2.4 guard: the first line materializes the WHOLE ArticleLink table into Python
-    (``.distinct().all()``) — an OOM risk at scale. guarded_read's statement deadline
-    interrupts a runaway scan mid-query (never a full materialization past the
-    deadline), and the cap/single-flight stops concurrent exports from stacking."""
+    S2.4 guard: it reads the WHOLE ArticleLink table, twice (row 1485: never all of it in
+    memory). guarded_read's statement deadline interrupts a runaway scan mid-query, and the
+    cap/single-flight stops concurrent exports from stacking."""
     from src.api.heavy import guarded_read
 
     key = f"citation-graph|{min_citations}|{max_nodes}"
@@ -664,25 +668,58 @@ def _citation_graph(db, *, min_citations: int = 1, max_nodes: int = 2000) -> dic
     ))
 
 
+@lru_cache(maxsize=65_536)
+def _domain_of(start: str) -> str | None:
+    return registrable_domain(start)
+
+
+#: The part of an address its domain is read from: up to the first ``/``, ``?``, ``#`` or ``\\`` after the ``//``.
+_ADDRESS_START = re.compile(r"https?://[^/?#\\\s\[\]]+(?=[/?#]|$)")
+
+
+def _cited_domain(url: str) -> str | None:
+    """:func:`registrable_domain`, read once per site instead of once per link: a large library has millions of links, to thousands of sites."""
+    start = _ADDRESS_START.match(url) if url else None
+    return _domain_of(start.group()) if start else registrable_domain(url)
+
+
+def _domains_by_article(db) -> Iterator[tuple[int, set[str]]]:
+    """``(article, the domains it links to)``, by article id. The links are read in that order from the index on ``article_id``, a few thousand at a time."""
+    q = (
+        db.query(ArticleLink.article_id, ArticleLink.normalized_url)
+        .filter(not_a_stand_in_article_id(ArticleLink.article_id))
+        .order_by(ArticleLink.article_id)
+        .yield_per(5000)
+    )
+    for aid, links in groupby(q, key=lambda r: r[0]):
+        cited = {d for d in (_cited_domain(url) for _a, url in links) if d}
+        if cited:
+            yield aid, cited
+
+
 def _citation_graph_compute(db, *, min_citations: int = 1, max_nodes: int = 2000) -> dict:
     # The links kept for a lost article stay in the table; the condition is on the child row (a join to ``articles`` would read whole article
-    # rows), BEFORE the per-domain sets and both caps, so a stand-in neither takes a node nor counts toward ``min_citations``.
-    pairs = (
-        db.query(ArticleLink.normalized_url, ArticleLink.article_id)
-        .filter(not_a_stand_in_article_id(ArticleLink.article_id))
-        .distinct()
-        .all()
+    # rows), so a stand-in neither takes a node nor counts toward ``min_citations``.
+    # Row 1485: read twice, one article at a time, and only what is asked for is kept: a count per domain, then the links of the articles the
+    # graph holds. Every (address, article) pair at once took more memory than a large library leaves.
+    per_domain: Counter[str] = Counter()
+    for _aid, cited in _domains_by_article(db):
+        per_domain.update(cited)
+    # bound the export: keep the most-cited domains first (equal counts by name, so the same library gives the same file)
+    keep = heapq.nsmallest(
+        max_nodes, (d for d, n in per_domain.items() if n >= min_citations), key=lambda d: (-per_domain[d], d)
     )
-    by_domain: dict[str, set[int]] = defaultdict(set)
-    for nu, aid in pairs:
-        dom = registrable_domain(nu)
-        if dom:
-            by_domain[dom].add(aid)
-    domains = {d: ids for d, ids in by_domain.items() if len(ids) >= min_citations}
-    # bound the export: keep the most-cited domains first
-    keep = sorted(domains, key=lambda d: -len(domains[d]))[:max_nodes]
-    article_ids = sorted({aid for d in keep for aid in domains[d]})[:max_nodes]
-    kept_articles = set(article_ids)
+    per_domain.clear()
+    domains: dict[str, list[int]] = {d: [] for d in keep}
+    article_ids: list[int] = []  # ascending, as the articles are read
+    for aid, cited in _domains_by_article(db):
+        if len(article_ids) >= max_nodes:
+            break
+        kept = [d for d in cited if d in domains]
+        if kept:
+            article_ids.append(aid)
+            for d in kept:
+                domains[d].append(aid)
     titles = dict(
         db.query(Article.id, Article.title).filter(Article.id.in_(article_ids)).all()
     )
@@ -693,8 +730,7 @@ def _citation_graph_compute(db, *, min_citations: int = 1, max_nodes: int = 2000
     edges = [
         {"source": f"a:{aid}", "target": f"d:{d}"}
         for d in keep
-        for aid in sorted(domains[d])
-        if aid in kept_articles
+        for aid in domains[d]
     ]
     return {"caveat": _GRAPH_CAVEAT, "nodes": nodes, "edges": edges}
 

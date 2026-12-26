@@ -24,11 +24,14 @@ import os
 import random
 import re
 import sqlite3
+import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 from typing import Any
 
+import psutil
 import pytest
 
 from src.database import damage, verify
@@ -508,6 +511,62 @@ def test_a_check_left_unfinished_is_tried_again_after_a_clean_end_and_counts_its
     plan = verify.plan_boot(previous_end=CLEAN)
     assert plan and plan["trigger"] == verify.TRIGGER_UNFINISHED
     assert plan["files"] == [(FILE_CORPUS, healthy, 1)]
+
+
+def _of_a_running_server(tmp_path, **entry) -> None:
+    """The record of a check that belongs to a server running NOW on this folder: this test's own parent process stands for it."""
+    owner = {"pid": os.getppid(), "started": psutil.Process(os.getppid()).create_time()}
+    (tmp_path / "database-damage.json").write_text(
+        json.dumps(
+            {
+                "schema": damage.SCHEMA,
+                "files": {},
+                "incidents": [],
+                "verification": {FILE_CORPUS: {"file": FILE_CORPUS, "process": "another-process", "attempts": 1, "owner": owner, **entry}},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+
+@pytest.mark.parametrize("state", ["running", "owed"])
+def test_the_check_of_a_server_that_is_running_now_is_not_one_a_crash_left(tmp_path, healthy, files, state):
+    """Row 1360: a second server on the data folder (R176) read the first one's running check as unfinished, checked the whole file again and counted a failed attempt."""
+    files[FILE_CORPUS] = healthy
+    _of_a_running_server(tmp_path, state=state)
+    assert verify.plan_boot(previous_end=None) is None
+
+
+def test_and_it_is_one_again_when_that_server_has_ended(tmp_path, healthy, files):
+    files[FILE_CORPUS] = healthy
+    with subprocess.Popen([sys.executable, "-c", "pass"]) as gone:
+        owner = {"pid": gone.pid, "started": time.time()}
+    _of_a_running_server(tmp_path, state="running", owner=owner)
+    plan = verify.plan_boot(previous_end=None)
+    assert plan and plan["trigger"] == verify.TRIGGER_UNFINISHED and plan["files"] == [(FILE_CORPUS, healthy, 1)]
+
+
+def test_an_earlier_finding_is_still_a_reason_while_another_server_checks(tmp_path, healthy, files):
+    files[FILE_CORPUS] = healthy
+    _of_a_running_server(tmp_path, state="running", earlier_damaged=["articles"])
+    plan = verify.plan_boot(previous_end=None)
+    assert plan and plan["trigger"] == verify.TRIGGER_DAMAGE_FOUND and plan["files"] == [(FILE_CORPUS, healthy, 0)]
+
+
+def test_the_record_says_whose_check_and_whose_repair_it_is(tmp_path, healthy, files):
+    from src.safety.process_owner import own_mark
+
+    files[FILE_CORPUS] = healthy
+    reg = damage.registry
+    reg.verification_file_started(FILE_CORPUS, path=healthy, trigger=verify.TRIGGER_UNCLEAN_END, tables_total=1, attempts=1)
+    assert reg._verification[FILE_CORPUS]["owner"]["pid"] == own_mark()["pid"] == os.getpid()
+    reg.repair_upsert("one", state="running")
+    reg._repairs[-1].update(process="another-process", owner={"pid": os.getppid(), "started": psutil.Process(os.getppid()).create_time()})
+    reg.settle_interrupted_repairs()
+    assert reg._repairs[-1]["state"] == "running", "a repair another server is doing now was not interrupted"
+    reg._repairs[-1]["owner"] = None
+    reg.settle_interrupted_repairs()
+    assert reg._repairs[-1]["state"] == "interrupted"
 
 
 def _incident_left(tmp_path, *, key=FILE_CORPUS, process="another-process", at="2026-10-06T01:00:00+00:00", verification=None):

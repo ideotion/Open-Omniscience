@@ -437,6 +437,8 @@ Las exportaciones legibles por máquina llevan un contrato estable y autodescrip
 - **JSON** (`/api/articles/export?format=json`, `/api/links/export.json`): un sobre:
   `{export_schema, kind, app_version, generated_at, query, count, articles|data}`. El objeto
   `query` es la selección generadora literal; la procedencia viaja con los datos.
+  En la exportación de artículos, `count` va después de `articles`: el archivo se escribe a medida que se lee, así que
+  dice cuántos se escribieron. Un archivo que se corta a mitad no tiene final y no es JSON válido.
 - **CSV** (`/api/articles/export?format=csv`): sin línea de comentario (rompería a los lectores ingenuos);
   el mismo sobre viaja como cabeceras HTTP (`X-OO-Export-Schema`, `X-OO-App-Version`,
   `X-OO-Generated-At`, `X-OO-Query`). Las columnas conservan su orden, y una columna nueva solo se

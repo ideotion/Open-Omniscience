@@ -250,15 +250,16 @@ def test_a_value_set_in_the_environment_later_hides_neither_it_nor_the_taken_one
 
 
 def test_the_ephemeral_child_is_handed_what_was_taken(taken, monkeypatch):
-    """MUTATION TARGET: ``**taken_environment()`` in ``_run_ephemeral`` (``src/api/main.py``), which starts a process that is this
+    """MUTATION TARGET: ``taken_environment()`` in ``_environment`` (``src/safety/ephemeral.py``), which starts a process that is this
     program again, as the data-volume restart does. A no-op today (nothing imports the store before it), and pinned for the day
     something does."""
-    import subprocess as sp
-
     from src.api import main
+    from src.safety import ephemeral
 
+    for name in ("OO_DATA_DIR", "OO_AUDIT_DIR", "OO_AUDIT_EARLIER_DIR"):  # the launcher's part sets these for its own process: the next tests get them back
+        monkeypatch.setenv(name, os.environ[name])
     seen: dict = {}
-    monkeypatch.setattr(sp, "run", lambda *a, **k: seen.update(env=k["env"]))
+    monkeypatch.setattr(ephemeral._Child, "run", lambda self, argv, env: seen.update(env=env))
     main._run_ephemeral(["serve"])
     assert seen["env"]["OO_DB_PASSPHRASE"] == PASS and seen["env"]["OO_KEY_PASSPHRASE"] == KEY_PASS
     assert seen["env"]["OO_EPHEMERAL"] == "0"

@@ -2981,6 +2981,10 @@
       }
     }
     function _insMapTables(d) {
+      const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : (x => x);
+      // Row 1535: figures kept from Home's last refresh say their date; the ones counted for this page show no chip.
+      $("map-kept").innerHTML = d.kept ? basisChip(null, {as_of: d.computed_at,
+        note: t("Counted at Home's last refresh: on a library this size, counting for each visit takes too long.")}) : "";
       // A COUNTRY row carries `code` (the stored alpha-2 the index keys on) and a CITY
       // row carries `name` + `country`, so `code` must go through the country cell --
       // printing it raw put `br`/`de` in the first column with no hover (L2).

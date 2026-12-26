@@ -53,6 +53,8 @@ from pathlib import Path
 from typing import Any, NamedTuple
 
 from src.monitoring.secret_scrub import log_failure
+from src.safety import wipe_marker
+from src.safety.data_volume import MARKER_NAME as VOLUME_MARKER
 from src.utils.interrupts import kept
 
 _LOG = logging.getLogger(__name__)
@@ -279,15 +281,18 @@ PLAIN_STORE_REASON = {
 }
 #: R818 (b): after "had its first page overwritten", always (row 610: the first-page fallback on Windows never rewrites the rest either).
 PLAIN_STORE_REST = "The rest was not overwritten."
-#: R818 (a): information only, as the body rewrite starts (the CLI prints it; the page shows it before the request).
-PLAIN_STORE_NOTICE = ("Overwriting the unencrypted main database may take several minutes. Closing this page does not stop it; "
-                      "quitting the app does, and by then the file is already deleted.")
+#: R818 (a): information only, shown by the page before the request (row 1358: the app no longer closes in the middle of it).
+PLAIN_STORE_NOTICE = ("Overwriting the unencrypted main database may take several minutes. Closing this page does not stop it, and the "
+                      "app waits for it before it closes.")
+#: The same for the command line, printed as the body rewrite starts.
+PLAIN_STORE_NOTICE_COMMAND = ("Overwriting the unencrypted main database may take several minutes. Stopping this command stops it; the "
+                              "file is already deleted.")
 #: R819 (4): the same notice for a main database whose encryption could not be determined.
 #: CLI only (the page cannot know before the erase), so it names the command, never "this page" (Plan, row 396).
 PLAIN_STORE_NOTICE_UNKNOWN = ("Overwriting the main database may take several minutes. Stopping this command stops it; the file is "
                               "already deleted.")
 #: The notice for the body rewrite that is starting now (set just before :data:`plain_rewrite_notice` is called).
-plain_notice_now: str = PLAIN_STORE_NOTICE
+plain_notice_now: str = PLAIN_STORE_NOTICE_COMMAND
 #: R818 (c): for the overwritten state.
 PLAIN_STORE_OTHER_NAMES_OVERWRITTEN = ("Other names for it remain on the disk and now lead to the overwritten content, so a copy "
                                        "kept under another name is no longer usable (count: {n}).")
@@ -1272,11 +1277,11 @@ def plaintext_body_rewrite_supported() -> bool:
     return os.name == "posix" and os.open in os.supports_dir_fd and os.unlink in os.supports_dir_fd
 
 
-def _open_and_unlink_plain(db: Path, pin: tuple[int, int, int, int, str] | str, generation: int, missed: list[str]) -> dict:
+def _open_and_unlink_plain(db: Path, pin: tuple[int, int, int, int, str] | str, generation: int, missed: list[str], base: Path | None = None) -> dict:
     """:func:`_open_and_unlink_plain_at`, with what became of the app's at-rest record (R828 (2)) as ``record_state`` on every
     answer, the untouched ones included."""
     taken: dict = {}
-    rec = _open_and_unlink_plain_at(db, pin, generation, missed, taken)
+    rec = _open_and_unlink_plain_at(db, pin, generation, missed, taken, base=base)
     if "state" in taken:
         rec["record_state"] = taken["state"]
     if taken.get("raw"):
@@ -1284,9 +1289,20 @@ def _open_and_unlink_plain(db: Path, pin: tuple[int, int, int, int, str] | str, 
     return rec
 
 
+def _say_deleted(suffix: str, deleted: bool, rec: dict, base: Path, apart: str | None) -> None:
+    """Row 1358: the main file of a library not known to be encrypted, or of the store kept apart from it that the app calls ``apart``, has just lost its name; said in ``base``, the
+    data folder, where the wipe's own file is. A function of its own: a condition at the end of a loop's body leaves the
+    jump back outside the ``finally`` around it (``src/utils/interrupts.py``), and a temporary session's erase runs on the main thread."""
+    if suffix == "" and deleted and not rec["body_keyed"]:
+        if apart is not None:
+            wipe_marker.separate_deleted(base, apart, unknown=rec["form"] != "plain")
+        else:
+            wipe_marker.library_deleted(base, unknown=rec["form"] != "plain")
+
+
 def _open_and_unlink_plain_at(db: Path, pin: tuple[int, int, int, int, str] | str, generation: int, missed: list[str],
-                              taken: dict) -> dict:
-    """R817 (1): a main database KNOWN to be plaintext. Its folder is opened no-follow and checked against ``pin`` (read before the
+                              taken: dict, *, base: Path | None = None, apart: str | None = None) -> dict:
+    """R817 (1): a main database KNOWN to be plaintext (or, row 1610, a store kept apart from it: ``base`` and ``apart`` as in :func:`_say_deleted`). Its folder is opened no-follow and checked against ``pin`` (read before the
     erase opened anything); each part is opened no-follow through that folder handle, checked to be a regular file (the main file
     the very one pinned, a sidecar on the same device), kept, its first page / log destroyed at once (:func:`_fast_destroy`) and
     unlinked through the folder handle at once. Its contents are rewritten in full through the kept handle only at the end of the
@@ -1299,7 +1315,7 @@ def _open_and_unlink_plain_at(db: Path, pin: tuple[int, int, int, int, str] | st
     if isinstance(pin, str):
         return _untouched(pin)
     if not plaintext_body_rewrite_supported():
-        return _first_page_fallback(db, pin)
+        return _first_page_fallback(db, pin, base)
     dev, ino, fdev, fino, folder = pin
     try:
         dfd = os.open(folder, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0))
@@ -1410,6 +1426,7 @@ def _open_and_unlink_plain_at(db: Path, pin: tuple[int, int, int, int, str] | st
                 deleted = False
                 _note_left(rec, st, name, dfd)  # rewritten through its handle; the walks of the folder only remove the name
                 _LOG.warning("crypto-erase: could not delete a file of an unencrypted store")
+            _say_deleted(suffix, deleted, rec, base or db.parent, apart)  # before its logs, whose overwrite can be long
         rec["deleted"] = deleted
         # R820 (3): the app's record beside the store, read once the main file's first page is destroyed (the key is gone), before
         # its logs (above), through the pinned folder's handle, no-follow, a regular file only, size-bounded; overwritten and
@@ -1481,7 +1498,7 @@ def _left_by_erase(rec: dict | None, p: Path, at: _At | None = None) -> bool:
     return (st.st_dev, st.st_ino) in left
 
 
-def _first_page_fallback(db: Path, pin: tuple[int, int, int, int, str]) -> dict:
+def _first_page_fallback(db: Path, pin: tuple[int, int, int, int, str], base: Path | None = None) -> dict:
     """R817 (4): where an open file cannot be unlinked (no share-delete open here), the old order: the first page overwritten (a log
     whole, a log index's head zeroed), then the unlink; said as "had its first page overwritten". Deletion is never traded."""
     if _pin_file(db) != pin:
@@ -1535,6 +1552,8 @@ def _first_page_fallback(db: Path, pin: tuple[int, int, int, int, str]) -> dict:
             pass
         except OSError:
             deleted = False
+        if suffix == "" and deleted:  # this path reads no evidence of the body, so every form but a plain one is "could not be determined"
+            wipe_marker.library_deleted(base or db.parent, unknown=rec["form"] != "plain")
     rec["state"] = "first_page" if head_ok else "not_overwritten"
     rec["reason"] = None if head_ok and rec["reason"] is None else (rec["reason"] or "write_failed")
     rec["deleted"] = deleted
@@ -1716,7 +1735,7 @@ def _rewrite_plain(rec: dict, *, may_write: bool, between: Callable[[], object] 
 #: R818 (b): a plaintext store whose files were opened, destroyed at the head and unlinked, waiting for its body rewrite until the
 #: app's own pool on it is closed: ``generation -> (record, may_write, the store's paths)``.
 _PLAIN_PENDING: dict[int, tuple[dict, bool, list[str]]] = {}
-#: R818 (a): called (no argument) as a body rewrite starts; the CLI sets it to print :data:`PLAIN_STORE_NOTICE`.
+#: R818 (a): called (no argument) as a body rewrite starts; the CLI sets it to print :data:`plain_notice_now`.
 plain_rewrite_notice: Callable[[], object] | None = None
 
 
@@ -1905,6 +1924,30 @@ def _is_head(entry: list) -> bool:
     return entry[1] == "head"
 
 
+def body_rewrite_ahead(generation: int) -> str | None:
+    """``"plain"`` or ``"unknown"`` (its encryption could not be told) when :func:`finish_plaintext_rewrite` has a deleted library of this wipe to overwrite, else ``None``
+    (row 1358: what a cut would then leave)."""
+    pending = _PLAIN_PENDING.get(generation)
+    if pending is None or pending[0]["state"] is not None or not pending[1] or not pending[0].get("deleted"):
+        return None
+    return "plain" if pending[0].get("form") == "plain" else "unknown"
+
+
+def separate_rewrite_ahead(generation: int) -> dict[str, str]:
+    """The same for the stores kept apart from the library (row 1610), when one of them or the library is still to be overwritten: the app's own name for each that is deleted and not
+    overwritten, with its form. One that cannot be overwritten at all is among them, so that the end of a cut wipe names it too."""
+    pending = _SEPARATE_PENDING.get(generation, ())
+    if body_rewrite_ahead(generation) is None and not any(rec["state"] is None and may_write and rec.get("deleted") for _name, rec, may_write, _parts, _called in pending):
+        return {}
+    return {_apps_name(name, called): "plain" if rec.get("form") == "plain" else "unknown"
+            for name, rec, _may_write, _parts, called in pending if rec["state"] != "overwritten" and rec.get("deleted")}
+
+
+def _apps_name(name: str, called: set[str]) -> str:
+    """What the app calls the store whose file is named ``name``: a link of the app's name can lead to a file of another."""
+    return min(called, default=name)
+
+
 def finish_plaintext_rewrite(report: dict, generation: int, own_open: int | None) -> None:
     """:func:`_finish_main_rewrite`, then the separate stores that were not shown to be encrypted (row 1610)."""
     stopped, between = False, None
@@ -1938,7 +1981,7 @@ def _finish_main_rewrite(report: dict, generation: int, own_open: int | None, *,
         else:
             # The notice says the file is already deleted: said only when it is (security read).
             if rec["state"] is None and may_write and rec["deleted"] and callable(plain_rewrite_notice):
-                plain_notice_now = PLAIN_STORE_NOTICE_UNKNOWN if rec.get("form") == "unknown" else PLAIN_STORE_NOTICE
+                plain_notice_now = PLAIN_STORE_NOTICE_UNKNOWN if rec.get("form") == "unknown" else PLAIN_STORE_NOTICE_COMMAND
                 with contextlib.suppress(Exception):
                     plain_rewrite_notice()
             with _HELD_LOCK:
@@ -4533,7 +4576,9 @@ def _remove_base(base: Path, dfd: int | None) -> bool:
         return not _present(base)
     if _kind(base) == "link" and _same_folder(base, dfd):
         return False  # the data folder is a link to the held folder: left, as rmtree left it
-    _remove_app_folders([base / e.name for e in _listing(base, None, dfd)], dfd, files=True)
+    # row 1358: the file that says "a wipe is not finished" goes after everything else
+    names = sorted((e.name for e in _listing(base, None, dfd)), key=lambda n: n == wipe_marker.MARKER_NAME)
+    _remove_app_folders([base / n for n in names], dfd, files=True)
     try:
         held, now = os.fstat(dfd), os.lstat(base)
         if (held.st_dev, held.st_ino) != (now.st_dev, now.st_ino):
@@ -4563,6 +4608,7 @@ def _left_entries(base: Path, dfd: int | None = None, *, shaped: set[str] | None
 def quick_crypto_erase(
     confirm: bool = False, *, data_dir: Path | None = None, hold_for_rescrub: bool = False, hold_generation: int = 0,
     settle: bool = True, off_drive_only: bool = False, audit_dir: Path | None = None,
+    drive_is_back: Callable[[], None] | None = None,
 ) -> dict:
     """Instant crypto-erase then remove the data dir. Requires ``confirm=True``.
 
@@ -4577,6 +4623,9 @@ def quick_crypto_erase(
     its key is gone). ``data_dir`` overrides the target (tests/tools). (5c) The app's log folder (row 1238), after the
     passphrase and before step 6: every file in it overwritten whole and removed, the real one for the default store, ``audit_dir``
     when given (tests/tools); none for an explicit ``data_dir`` without it. Reported apart (``audit_logs``), never in the counts.
+
+    ``drive_is_back`` (the panic wipe that found its data drive away): called once, before anything in the data folder is
+    touched, when the erase finds the drive there after all; what the wipe does first in a folder it takes was not done yet.
 
     ``hold_for_rescrub`` (the panic wipe, POSIX only) keeps a descriptor on every main file, -wal and -journal before
     it is unlinked, so :func:`rescrub_held` can destroy what a transaction already under way writes into the unlinked
@@ -4605,7 +4654,7 @@ def quick_crypto_erase(
         # R802: the erase latches its folder before it touches a byte; its own overwrites, on this thread, are the writes let through.
         with erase_owned():
             report = _quick_crypto_erase(data_dir=data_dir, generation=generation, missed=missed, close_own_pool=own,
-                                         drive_fds=drive_fds, off_drive_only=off_drive_only, audit_dir=audit_dir)
+                                         drive_fds=drive_fds, off_drive_only=off_drive_only, audit_dir=audit_dir, drive_is_back=drive_is_back)
             report["files_not_kept"] = len(missed)  # a count: the names are never reported
             if own:
                 # R818 (b): the pool was closed before the erase (close_own_pool); its count says whether it really was.
@@ -4674,6 +4723,8 @@ def finish_holder_check(report: dict, generation: int) -> str:
     _fold_held_shorts(report, generation)  # before the limit below is built from the counts
     if report.get("files_not_kept") and state == HOLDER_NONE:
         state = HOLDER_UNKNOWN  # a file of the store that could not be kept could not be asked either
+    if (report.get("other_servers") or {}).get("left") and state == HOLDER_NONE:
+        state = HOLDER_UNKNOWN  # row 1493: another server of the app on this folder that the wipe could not end; it holds nothing now and may open it again
     # R805 (a): this process's own connections that the erase could not close count as a holder too: a lock the process holds
     # itself is never seen by the probe above (POSIX locks of one process do not conflict), so it is counted, not probed.
     own_open = report.get("own_connections_open", 0)
@@ -4931,6 +4982,8 @@ def _close_own_pool() -> int | None:
     pool on the store when that store is in the folder being erased (latched by now), before a byte is overwritten. Returns the
     connections still open after it (checked out by a thread: ``Engine.dispose`` cannot close those), ``None`` when that cannot be
     told, ``0`` when the store is elsewhere. Never raises."""
+    if "src.database.session" not in sys.modules:
+        return 0  # never loaded here (row 1392: the launcher of a temporary session), so no pool; loading it now is refused with the folder, and would read as "unknown"
     try:
         from src.database import session
         from src.paths import erased_folder_of
@@ -5332,7 +5385,8 @@ def audit_logs_sentence(report: dict) -> str | None:
 
 
 def _quick_crypto_erase(*, data_dir: Path | None, generation: int, missed: list[str], close_own_pool: bool = False,
-                        drive_fds: list[int] | None = None, off_drive_only: bool = False, audit_dir: Path | None = None) -> dict:
+                        drive_fds: list[int] | None = None, off_drive_only: bool = False, audit_dir: Path | None = None,
+                        drive_is_back: Callable[[], None] | None = None) -> dict:
     """The erase itself (see :func:`quick_crypto_erase`); keeps its descriptors under ``generation`` and names in ``missed``
     each file of a store that existed but could not be kept."""
 
@@ -5501,6 +5555,8 @@ def _quick_crypto_erase(*, data_dir: Path | None, generation: int, missed: list[
         paths = _off_drive_paths(paths, base)
         scope, app_only, keys_state, keys_foreign = {"broad": False, "reason": "drive_absent"}, False, "absent", False
         _LOG.error("CRYPTO-ERASE: the data drive changed before the erase wrote on it; nothing on it was erased")
+    elif drive_is_back is not None and not drive_absent:
+        drive_is_back()
     # The columnar serves are the same kind of thing: a PERSISTED one keeps the cache's derived key inside DuckDB for the life of
     # the process and goes on answering from a file step 3 is about to overwrite. Closed here, before a byte is touched and
     # without waiting (an erase is not held up behind a refresh): a serve in use is named and closed as soon as it is free.
@@ -5662,7 +5718,7 @@ def _quick_crypto_erase(*, data_dir: Path | None, generation: int, missed: list[
             continue  # R809 / R812: nothing on a drive that is not there, or that changed
         record_state = _worse_record(record_state, _drop_record_beside(m, record_raws))
     if plain_takes and plain_main is not None and plain_pin is not None:  # R812: else untouched
-        plain_rec = _open_and_unlink_plain(plain_main, plain_pin, generation, missed)
+        plain_rec = _open_and_unlink_plain(plain_main, plain_pin, generation, missed, base)
         plain_took = "record_state" in plain_rec
         # R819 (4) / R820 (1): settled now, after the store's first page and log were destroyed through the kept handles. SQLite's
         # own header is "not encrypted", whatever any record says; "encrypted" needs another header AND the app's record naming this
@@ -5777,7 +5833,8 @@ def _quick_crypto_erase(*, data_dir: Path | None, generation: int, missed: list[
         for db, (store_pin, _form) in separate.items():
             # {"state": ...}: the app's record beside the stores was taken above
             off = _under(db, base) and _off_drive()
-            rec = _untouched("drive") if off else _open_and_unlink_plain_at(db, store_pin, generation, missed, {"state": record_state})
+            rec = _untouched("drive") if off else _open_and_unlink_plain_at(db, store_pin, generation, missed, {"state": record_state},
+                                                                                    base=base, apart=_apps_name(db.name, called.get(db, set())))
             if not rec["touched"]:
                 rec["form"] = _form
                 if not off and _folder_is_pinned(db, store_pin):
@@ -5792,6 +5849,8 @@ def _quick_crypto_erase(*, data_dir: Path | None, generation: int, missed: list[
                             overwrite_failures.append(str(p))
                             failed_writes.append(str(p))
                     _unlink_unwritable(db, store_pin, rec)
+                    if rec["deleted"]:
+                        wipe_marker.separate_deleted(base, _apps_name(db.name, called.get(db, set())))
             separate_recs.append((db, rec))
 
     # Only for a store known to be encrypted: a plaintext body has no salt to lose, and is rewritten whole by step 6.
@@ -5934,6 +5993,8 @@ def _quick_crypto_erase(*, data_dir: Path | None, generation: int, missed: list[
             st = os.fstat(fd)
             if st.st_size > _SQLCIPHER_PAGE1 and not _body_looks_keyed(fd):
                 separate_recs.append((db, _separate_rec(db, fd, st, _SQLCIPHER_PAGE1)))
+                if separate_recs[-1][1]["deleted"]:
+                    wipe_marker.separate_deleted(base, _apps_name(db.name, called.get(db, set())), unknown=True)
                 if db.name in headers:
                     headers.remove(db.name)
 
@@ -6069,8 +6130,8 @@ def _quick_crypto_erase(*, data_dir: Path | None, generation: int, missed: list[
     #    are destroyed only by step 6's full rewrite. A folder that cannot be listed is named as a
     #    failure. In a folder the app does not own, only the app's entries are reached.
     heads_elsewhere = 0
-    # The marker is read once more here: 5b overwrites every file's head, the marker's too, so later re-checks compare the folder's
-    # device, inode and file-system id only.
+    # The marker is read once more here; later re-checks compare the folder's device, inode and file-system id only. 5b leaves it alone: until step 6 forgets the drive's
+    # id, a wipe cut after the marker went would read at the next start as a drive that is not connected, and nothing would ask to finish it (row 1358).
     roots = [] if _off_drive(marker=True) else _erase_roots(base, app_only=app_only, unlisted=_unlisted, unreached=_unreached,
                                                              dfd=walk_fd)
     # R826: a corpus folder holding items that are not the app's is left out of both walks (its segments went in the sweep).
@@ -6078,7 +6139,7 @@ def _quick_crypto_erase(*, data_dir: Path | None, generation: int, missed: list[
     # Security reads (row 402): a segment the sweep refused to write (a link, a second name) keeps the folder out of the walks too,
     # or 5b and step 6 would write through it by path.
     corpus_kept = corpus_sweep.get("foreign", 0) > 0 or corpus_sweep.get("left", 0) > 0
-    for p, at in _files_under(roots, base, _unlisted, skip={paths["keys_dir"], *([corpus_dir] if corpus_kept else []), *_shaped_skip(base, walk_fd)},
+    for p, at in _files_under(roots, base, _unlisted, skip={paths["keys_dir"], base / wipe_marker.MARKER_NAME, base / VOLUME_MARKER, *([corpus_dir] if corpus_kept else []), *_shaped_skip(base, walk_fd)},
                               unreached=_unreached, base_fd=walk_fd):
         if _kind(p, _unreached, at) != "file":
             continue
@@ -6206,7 +6267,7 @@ def _quick_crypto_erase(*, data_dir: Path | None, generation: int, missed: list[
     # R806: a foreign keys folder is left out of the walk (its app key files went in step 2), never followed when it is a link.
     # Row 378: a shaped folder is never walked whole (its entries that fit the app's shapes are roots of their own).
     for p, at in _files_under(roots, base, _unlisted, skip={*([keys_dir] if keys_foreign else []), *([corpus_dir] if corpus_kept else []),
-                                                         *_shaped_skip(base, walk_fd)},
+                                                         base / wipe_marker.MARKER_NAME, *_shaped_skip(base, walk_fd)},
                               unreached=_unreached, base_fd=walk_fd):  # never follows a symlinked folder or a junction
         kind = _kind(p, _unreached, at)
         if kind in ("absent", "unreached"):
@@ -6291,6 +6352,7 @@ def _quick_crypto_erase(*, data_dir: Path | None, generation: int, missed: list[
         pass  # R809 / R812: nothing on the absent drive is removed, nor on one that changed during the erase
     elif app_only:
         _remove_app_folders([r for r in roots if r.parent == base], walk_fd)
+        wipe_marker.remove(base, walk_fd)  # row 1358: last, so a wipe cut before here is asked about at the next start
         left = _left_entries(base, walk_fd, shaped=set(shaped_left))
         left["not_removed"] = sorted({*left["not_removed"], *shaped_failed})
         kept_items = len(left["others"]) + shaped_items
@@ -6299,6 +6361,7 @@ def _quick_crypto_erase(*, data_dir: Path | None, generation: int, missed: list[
         # in a shaped folder); every other entry of it goes.
         keep = {d for d, held in ((keys_dir, keys_foreign and _kind(keys_dir) != "absent"), (corpus_dir, corpus_kept)) if held} | shaped_keep
         _remove_app_folders([Path(e.path) for e in _listing(base, _unlisted, walk_fd) if Path(e.path) not in keep], walk_fd)
+        wipe_marker.remove(base, walk_fd)  # row 1358, as above
         kept_items = (_kept_in_keys(keys_dir) if keys_dir in keep else 0) + (corpus_sweep["foreign"] + corpus_sweep["left"] if corpus_kept else 0) + shaped_items
         # Kept ON PURPOSE for those only: anything else still there is a removal that failed, said as that (never hidden by "kept").
         left["not_removed"] = sorted({*(e.name for e in _listing(base, None, walk_fd) if Path(e.path) not in keep), *shaped_failed})

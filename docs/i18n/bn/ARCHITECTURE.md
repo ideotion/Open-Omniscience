@@ -435,6 +435,8 @@ RTL লেআউট পরিমার্জন করা।
 - **JSON** (`/api/articles/export?format=json`, `/api/links/export.json`): একটি খাম (envelope) —
   `{export_schema, kind, app_version, generated_at, query, count, articles|data}`। 
   `query` অবজেক্টটি হুবহু সেই নির্বাচন যা এক্সপোর্টটি তৈরি করেছে; উৎস-বিবরণ ডেটার সঙ্গেই যায়।
+  নিবন্ধ এক্সপোর্টে `count` আসে `articles`-এর পরে: ফাইলটি পড়তে পড়তেই লেখা হয়, তাই এতে থাকে
+  কতগুলো লেখা হয়েছে। মাঝপথে থেমে যাওয়া ফাইলের শেষ অংশ থাকে না এবং সেটি বৈধ JSON নয়।
 - **CSV** (`/api/articles/export?format=csv`): কোনো মন্তব্য-লাইন নেই (তা সরল পাঠকদের ভেঙে দিত);
   একই খাম HTTP হেডার হিসেবে যায় (`X-OO-Export-Schema`, `X-OO-App-Version`,
   `X-OO-Generated-At`, `X-OO-Query`)। কলামগুলোর ক্রম অপরিবর্তিত থাকে, এবং নতুন কলাম কেবল

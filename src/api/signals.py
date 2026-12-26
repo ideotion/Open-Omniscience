@@ -78,8 +78,11 @@ def signals_bury(
     is NOT absence of manipulation" rides the result. Distinct SOURCES measure a topic's
     breadth. Reads the denormalised ``source_id`` only (no content decrypt). Counts +
     statistics only, never a score."""
+    from src.analytics import kept_answers
     from src.analytics.concentration import find_buried_topics
 
+    if (kept := kept_answers.answer(db, "bury", items=max_items, window_days=window_days, fdr_q=fdr_q, z_min=z_min)) is not None:
+        return kept
     # Heaviest of the manipulation scans (FDR family over ALL source×topic pairs, corpus-wide,
     # measured 27-111 s) with no cache — the cap + deadline stop it thrashing the one
     # connection during the Home poll storm (field test 2026-07-08, Item 8).
@@ -112,8 +115,12 @@ def signals_flood(
     topic, far above its own norm", never a claim it was deliberate — stated in the caveat.
     Reads the denormalised ``source_id`` only (no content decrypt). Counts + statistics
     only, never a score."""
+    from src.analytics import kept_answers
     from src.analytics.concentration import find_flooded_topics
 
+    if (kept := kept_answers.answer(db, "flood", items=max_items, recent_days=recent_days, baseline_days=baseline_days, z_min=z_min,
+                                    min_share=min_share)) is not None:
+        return kept
     key = f"flood|rd={recent_days}|bd={baseline_days}|z={z_min}|ms={min_share}|n={max_items}"
     return guarded_read(
         db,
@@ -311,9 +318,13 @@ def signals_story_propagation(
     with day-gaps). Names a SHAPE, never a cause or an origin claim (a shared wire or
     independent coverage look identical). Reads the denormalised keyword_mentions only. No
     score."""
+    from src.analytics import kept_answers
     from src.analytics.story_propagation import find_story_propagation
     from src.api.insights import _computed  # R685: the list says when it was computed
 
+    if (kept := kept_answers.answer(db, "propagation", items=8, lookback_days=lookback_days, min_sources=min_sources,
+                                    min_span_days=min_span_days)) is not None:
+        return kept
     key = f"story-propagation|lb={lookback_days}|ms={min_sources}|span={min_span_days}"
     return guarded_read(
         db,

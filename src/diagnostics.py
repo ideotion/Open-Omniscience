@@ -231,15 +231,28 @@ def _check_launcher(r: _Report) -> None:
         r.line(WARN, "Launcher", "not installed -- re-run ./install.sh to create it")
 
 
+def _wipe_left() -> str | None:
+    """The sentence for an emergency wipe that still runs or was cut; ``None`` when there is none."""
+    from src.safety import wipe_marker
+
+    if (pid := wipe_marker.under_way()) is not None:
+        return f"an emergency wipe is still running (process {pid})"
+    return wipe_marker.NOT_FINISHED if wipe_marker.on_disk() else None
+
+
 def run_doctor() -> int:
     """Print the report; return 0 if healthy, 1 if any critical check failed."""
     print(f"\n{_B}Open Omniscience -- doctor{_RST}  (v{_app_version()})\n")
     r = _Report()
     _check_python(r)
-    _check_data_dir(r)
-    _check_database(r)
+    if (wipe := _wipe_left()):  # row 1358: nothing is opened or made in a folder that is being erased
+        r.line(FAIL, "Data directory", wipe)
+    else:
+        _check_data_dir(r)
+        _check_database(r)
     _check_components(r)
-    _check_ollama(r)
+    if not wipe:  # a connection leaves its own small record in the data folder
+        _check_ollama(r)
     _check_launcher(r)
     print()
     if r.failed:

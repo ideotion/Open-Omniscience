@@ -438,6 +438,8 @@ Maschinenlesbare Exporte tragen einen stabilen, selbstbeschreibenden Vertrag (Sc
 - **JSON** (`/api/articles/export?format=json`, `/api/links/export.json`): eine Hülle —
   `{export_schema, kind, app_version, generated_at, query, count, articles|data}`. Das
   `query`-Objekt ist die wortgetreue erzeugende Auswahl; die Herkunft reist mit den Daten.
+  Im Artikel-Export steht `count` nach `articles`: Die Datei wird geschrieben, während gelesen wird, und nennt
+  daher, wie viele geschrieben wurden. Eine Datei, die mittendrin abbricht, hat kein Ende und ist kein gültiges JSON.
 - **CSV** (`/api/articles/export?format=csv`): keine Kommentarzeile (sie würde einfache Leseprogramme stören);
   dieselbe Hülle wird als HTTP-Header mitgeführt (`X-OO-Export-Schema`, `X-OO-App-Version`,
   `X-OO-Generated-At`, `X-OO-Query`). Die Spalten behalten ihre Reihenfolge, und eine neue wird immer nur

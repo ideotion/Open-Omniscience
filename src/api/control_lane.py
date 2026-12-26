@@ -10,7 +10,8 @@ wipe each waited for one of them to end: 25 to 73 seconds measured on a small li
 So those four routes are ``async``: what must happen at once (the kill switch's flag) is done on the event loop the moment the request has passed its checks, and what
 takes time runs here, on threads no other route can take:
 
-* :func:`in_order` -- one thread, for the network toggle and Stop: they start and stop the collector, so they run one after the other, in the order they arrived.
+* :func:`in_order` -- one thread, for the network toggle and Stop: they start and stop the collector, so they run one after the other, in the order they arrived. An
+  answer waits for that within a limit (:func:`within`, :func:`in_turn`): a collector that hangs holds up nothing but itself.
 * :func:`at_once` -- a few threads, for what ends work under way. Nothing here waits for the collector.
 * :func:`power_off` -- the power button's own.
 * :func:`wipe` -- the emergency wipe's own, so nothing above can hold it up. A wipe still erasing when the app is closed is finished first (:func:`finish_wipes`).
@@ -18,7 +19,7 @@ takes time runs here, on threads no other route can take:
 
 A job handed over always runs, also when the page that asked has gone: the wait is shielded, so a closed tab never takes an accepted wipe or Stop back.
 
-Going ONLINE is only ever as new as its request: see ``src.ingest.arrival_epoch``, and :func:`asker_has_gone` for a request whose page has dropped it.
+Going ONLINE is only ever as new as its request: see ``src.ingest.arrival_epoch``, and :func:`while_asked` for a request whose page has dropped it.
 """
 
 from __future__ import annotations
@@ -32,7 +33,7 @@ import queue
 import sys
 import threading
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from concurrent.futures import Future
 
 import anyio
@@ -84,6 +85,8 @@ class _Lane:
     def _work(self) -> None:
         while True:
             done, fn = self._jobs.get()
+            if not done.set_running_or_notify_cancel():
+                continue  # taken back while it waited for its turn (:func:`in_turn`)
             try:
                 done.set_result(fn())
             except BaseException as exc:  # noqa: BLE001 - the caller's to see, as from any thread
@@ -117,6 +120,56 @@ def _hand_over[T](lane: _Lane, fn: Callable[[], T]) -> Awaitable[T]:
 def in_order[T](fn: Callable[[], T]) -> Awaitable[T]:
     """Run ``fn`` after every earlier :func:`in_order` job. Handed over now; awaiting it waits for its answer."""
     return _hand_over(_IN_ORDER, fn)
+
+
+#: Row 1495: how long an answer waits for the collector, in seconds. A stop waits up to 10 s for the loop's thread (``Scheduler.stop``), then the Wikipedia lane's: that is
+#: the ordinary slow case and is waited for. Past this something is stuck, and what the person asked for has happened already or will not.
+ANSWER_WITHIN_S = 15.0
+
+#: What an answer says when a stop went that far without finishing: the network half is done.
+STILL_STOPPING = "Offline for this app, but the collection has not finished stopping yet. Check the task manager."
+#: What a press to go online is told when its turn did not come.
+NOT_OPENED = "The app is still starting or stopping its collection, so nothing was opened to the network. Try again in a moment."
+
+
+async def within[T](done: Awaitable[T], late: T) -> T:
+    """The answer of a job handed over, or ``late`` when it takes longer than :data:`ANSWER_WITHIN_S` (row 1495: a collector that hangs held the answer of every later
+    press). The job goes on; what goes wrong in it then is logged, since nobody waits for it any more."""
+    job = asyncio.ensure_future(done)
+    await asyncio.wait({job}, timeout=ANSWER_WITHIN_S)
+    if job.done():
+        return job.result()
+    _LOG.warning("a control's job has not finished after %.0f s: it is answered without it", ANSWER_WITHIN_S)
+    job.add_done_callback(_say_what_went_wrong)
+    return late
+
+
+def _say_what_went_wrong(job: asyncio.Future) -> None:
+    if job.cancelled():
+        return
+    try:
+        job.result()
+    except Exception as exc:  # noqa: BLE001 - said, whatever it is
+        log_failure(_LOG, "a control's job failed after it had been answered", exc, level=logging.WARNING)
+
+
+async def in_turn[T](fn: Callable[[], T], late: Callable[[], T]) -> T:
+    """:func:`in_order` for a press that OPENS something: when its turn has not come after :data:`ANSWER_WITHIN_S` it is taken back, for good, and refused (503), so a
+    person told "nothing was opened" is never contradicted later. Once its turn has come it runs to its end, and an answer it is late for is ``late()``."""
+    context = contextvars.copy_context()
+    try:
+        handed = _IN_ORDER.submit(lambda: context.run(fn))
+    except RuntimeError:
+        return await in_order(fn)  # which takes a shared thread, and says so
+    job = asyncio.wrap_future(handed)
+    await asyncio.wait({job}, timeout=ANSWER_WITHIN_S)
+    if job.done():
+        return job.result()
+    if handed.cancel():
+        _LOG.warning("a request to go online was dropped: its turn did not come within %.0f s", ANSWER_WITHIN_S)
+        raise HTTPException(status_code=503, detail=NOT_OPENED)
+    job.add_done_callback(_say_what_went_wrong)
+    return late()
 
 
 def at_once[T](fn: Callable[[], T]) -> Awaitable[T]:
@@ -157,7 +210,7 @@ async def say_if_an_install_goes_on(out: dict, **also: object) -> dict:
 
 #: How long a request to go online waits, in seconds, to be told that its page has dropped it, and how many turns of the event loop it then still gives the message.
 #: A closed connection is noticed on the next turn, and the message takes a few more through each http middleware, so on a loop that is slow or has just stalled the time
-#: alone is over before the message is here. Six middlewares need 19 at most. Turns, not timers: a timer takes 15 ms on Windows.
+#: alone is over before the message is here. Six middlewares need up to 26 (about 4 each, after a stall). Turns, not timers: a timer takes 15 ms on Windows.
 _GONE_WAIT_S = 0.05
 _GONE_TURNS = 50
 
@@ -171,14 +224,18 @@ async def _look(watch: asyncio.Future) -> None:
         await asyncio.sleep(0)
 
 
-async def asker_has_gone(request: Request) -> bool:
-    """Whether the page that sent this request has closed the connection. The routes that open the network ask, and then open nothing.
+@contextlib.asynccontextmanager
+async def while_asked(request: Request) -> AsyncIterator[None]:
+    """Around what opens the network for ``request``: 499, to nobody, when the page that sent it has closed the connection already, and nothing is opened when it closes
+    it before the opening's turn has come (``src.ingest.watch_the_asker``).
 
     A press to go offline makes every open page drop its unanswered requests to go online (``src/static/oo-token.js``). While the event loop is stalled the server can
     read the offline press FIRST, on a connection already open, and the older request after it, on a new one; that one would then look like a new, deliberate act.
     Its connection is closed by then, and that is what is looked at here. Read with a wait, not ``is_disconnected``, which loses the message under the app's http
     middlewares. A connection that cannot be read counts as closed: the doubt opens nothing."""
-    gone = asyncio.Event()
+    from src.ingest import watch_the_asker
+
+    left = threading.Event()
 
     async def closed() -> None:
         try:
@@ -186,27 +243,47 @@ async def asker_has_gone(request: Request) -> bool:
                 pass  # what is left of a body the route does not read
         except Exception as exc:  # noqa: BLE001 - whatever it was, nobody is known to be there
             log_failure(_LOG, "the connection of a request to go online could not be read", exc, level=logging.WARNING)
-        gone.set()
+        left.set()
 
     watch = asyncio.ensure_future(closed())
     try:
         await _look(watch)
+        if left.is_set():
+            _LOG.warning("a request to go online was dropped: its page had closed the connection")
+            raise HTTPException(status_code=499, detail="The page that asked for this has closed the connection: nothing was opened to the network.")
+        watch_the_asker(left)
+        yield
     finally:
-        await end(watch)  # not ``wait_for``: its one cancel can be swallowed, and the press would then wait for ever
-    return gone.is_set()  # read last: the message can arrive while the watch is being ended
+        await end(watch)  # not one cancel: it can be swallowed, and the press would then wait for ever
 
 
-async def refuse_if_gone(request: Request) -> None:
-    """The FastAPI dependency of such a route: 499, to nobody, as for an export whose reader has left."""
-    if await asker_has_gone(request):
-        _LOG.warning("a request to go online was dropped: its page had closed the connection")
-        raise HTTPException(status_code=499, detail="The page that asked for this has closed the connection: nothing was opened to the network.")
+async def refuse_if_gone(request: Request) -> AsyncIterator[None]:
+    """:func:`while_asked` as the FastAPI dependency of such a route."""
+    async with while_asked(request):
+        yield
 
 
-def finish_wipes(say: Callable[[str], None]) -> None:
-    """Called once the server has ended: let an emergency wipe that is still erasing finish, however long it takes, as it did when it ran on a shared thread. A
-    stop signal ends the wait, and so does another Ctrl-C where the program hears it: started by the launcher, in the background of a script, it does so only while
-    uvicorn runs."""
+def erase_first(fn: Callable[[], object]) -> None:
+    """:func:`wipe` from a thread, which waits for it: the app's end waits for it too. Raises what ``fn`` raises."""
+    _WIPE.submit(fn).result()
+
+
+def wiping() -> bool:
+    """Whether an emergency wipe is under way or handed over."""
+    return _WIPE.busy()
+
+
+def _say(text: str) -> None:
+    sys.stdout.write(text + "\n")
+    sys.stdout.flush()
+
+
+def finish_wipes(say: Callable[[str], None] = _say) -> None:
+    """Let an emergency wipe that is still erasing finish, however long it takes. Called first by the app's own shutdown step, on a thread, which has no time limit and
+    runs before uvicorn sends itself the stop signal again (row 1358: with a stop signal the process ended there, 30 s after it, with the wipe in the middle), and
+    once more when the server has ended, for one that began meanwhile. In that second wait a stop signal ends it, and so does another Ctrl-C where the program hears it:
+    started by the launcher, in the background of a script, it does so only while uvicorn runs. What cuts it all the same (a hard kill, a power cut) is asked about at
+    the next start (:mod:`src.safety.wipe_marker`)."""
     if not _WIPE.busy():
         return
     _WAITED.set()
@@ -223,10 +300,5 @@ _WAITED = threading.Event()
 @atexit.register
 def _finish_wipes_at_exit() -> None:
     """For a server started another way than ``src.api.main``'s own ``serve`` (``python -m uvicorn``): Python ends the lanes' daemon threads right after this."""
-
-    def say(text: str) -> None:
-        sys.stdout.write(text + "\n")
-        sys.stdout.flush()
-
     if not _WAITED.is_set():
-        finish_wipes(say)
+        finish_wipes()

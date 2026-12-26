@@ -2178,8 +2178,9 @@ Official **figures** are not here at all — they are data, so they live under
     let its cache keep the articles you read. Clear them in the browser itself (*Clear
     browsing data*: browsing history and cached files). **Limit:** overwrite-in-place does *not* guarantee
     unrecoverability on SSD/flash — for that, use full-disk encryption (LUKS/Qubes/Tails)
-    and destroy the key. There is also a `panic` CLI and an `--ephemeral` run mode
-    (RAM-only data, wiped on exit).
+    and destroy the key. There is also a `panic` CLI and an `--ephemeral` run mode:
+    a temporary session on a folder of its own, erased when it ends. Its first line says whether that folder is
+    in memory (Linux, when there is room) or on the disk. If the computer uses swap, parts of its memory can still be written to the disk.
     **The erase is complete only when no other program has the database open.** A program that still has it open (a second copy of the app, a database tool) can write the database's key material back to the disk while the erase runs. On Linux and macOS the erase looks for one, keeps overwriting for up to two seconds while it is there, and if it is still there at the end the result says the erase may be incomplete. A program that has the database open but holds no lock on it at that moment cannot be seen, so the check can miss it. On Windows, and wherever that check fails, the erase cannot tell, and the result says so.
   - **Uninstall the app** — removes the app's **virtualenv** and **desktop launchers**,
     then stops the server (type-confirmed). In the default **Minimal** mode your **data is kept** (use Panic wipe first to

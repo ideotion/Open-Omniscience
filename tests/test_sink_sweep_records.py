@@ -898,7 +898,8 @@ _API_NOT_RECORDS: dict[str, dict[str, int]] = {
         # CODE (9) to tell a superseded count from a real failure, which is raised again; it reads no text, stores and logs nothing.
         # Row 1025 (R1020): ``_unhandled_exception_no_store`` hands the exception unchanged to ``unhandled_exception_handler``
         # (which scrubs it) and only adds the no-store header to the answer that handler made
-        "the caught exception 'exc' is used outside a scrubbing call": 3,
+        # Row 1358: the ``panic`` command prints ``WipeRunning.pid``, an integer; no words are read
+        "the caught exception 'exc' is used outside a scrubbing call": 4,
     },
     'src/api/search_filters.py': {'getattr reaches name, a way round the scan of the log calls': 1},  # a model field name
     'src/api/source_io.py': {'getattr reaches sort_key, a way round the scan of the log calls': 1},  # a model column name
@@ -1144,6 +1145,8 @@ _S5_CLASSIFIED: dict[str, dict[tuple[str, str], int]] = {
         # R160 follow-on: the same ONE phrase, read once in each serve handler to tell the memory wall from any other fatal; only a
         # word ("allocation" / "other") leaves the handler, and the canary keeps only an outcome word and the class name
         ('windowed_term_counts', '_ALLOCATION_FATAL_PHRASE in str(exc))), con)'): 1,
+        ('windowed_total', '_ALLOCATION_FATAL_PHRASE in str(exc))), con)'): 1,
+        ('windowed_growth_counts', '_ALLOCATION_FATAL_PHRASE in str(exc))), con)'): 1,
         ('windowed_top_terms_raw', '_ALLOCATION_FATAL_PHRASE in str(exc))), con)'): 1,
         ('serve_canary', 'out["outcome"] = "out-of-memory" if _ALLOCATION_FATAL_PHRASE in str(exc) else "fatal"'): 1,
         ('_checkpoint', 'out["outcome"] = "out-of-memory" if _ALLOCATION_FATAL_PHRASE in str(exc) else "fatal"'): 1,

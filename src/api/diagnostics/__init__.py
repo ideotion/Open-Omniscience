@@ -123,6 +123,7 @@ from .evals import (
     search_timing_selftest,
 )
 from .corpus import (
+    KEYWORD_GROWTH_DEADLINE_S,
     CardAuditRunBody,
     _CARD_AUDIT_JOB,
     _card_audit_worker,
@@ -765,6 +766,7 @@ __all__ = [
     "_BUNDLE_PROFILES",
     "_DAMAGE_HEADLINE",
     "_DAMAGE_MEMBER",
+    "KEYWORD_GROWTH_DEADLINE_S",
     "_CARD_AUDIT_JOB",
     "_DIAG_COVERAGE_EXEMPT",
     "_DIAG_REPORT_POSTS",
