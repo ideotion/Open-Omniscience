@@ -108,6 +108,7 @@ KEY_QUIET_S = 0.3
 KEY_REPEAT_S = 1.2  # the first repeat of a held key comes later than the others: the same key sooner than this is not a second "speed" or "open"
 SAME_AGAIN_S = 3.0  # the same control on the same job sooner than this is not sent twice
 STOP_MIN_GAP_S = 1.1  # longer than the wait before a held key repeats (0.25 to 1 s): a confirming press sooner than this after the question is ignored
+CLICK_MIN_GAP_S = 0.6  # the same for a click, which does not repeat by itself: longer than a double click
 #: ONLY when the server's identity cannot be pinned (a pid given but psutil missing or refused): a pid can be REUSED by another process
 #: once the server has ended, so a long silence still ends the panel there. With the identity pinned, silence never ends it (R658).
 GONE_WITH_PID_S = 300.0
@@ -978,14 +979,14 @@ def _notice(snap: Snapshot, state: PanelState, now: float, width: int, room: int
         def stop(cols: int) -> str:
             what = ", ".join(short(n, cols) for n in names[:3]) + (" " + _tf("and {n} more", n=len(names) - 3) if len(names) > 3 else "")
             return " ".join([_t("Stop the app?"), _tf("These jobs end: {jobs}.", jobs=what) if names else _t("No job is running."),
-                             _t("Press s again (or click Stop again) to confirm. Any other key cancels.")])
+                             _t("Wait a second, then press s again (or click Stop again) to confirm. Any other key cancels.")])
 
         return question(stop)
     if state.ask and state.ask_until > now and picked is not None:
         label = picked.label
         if state.ask == "cancel":
-            return question(lambda cols: _tf("Cancel {job}? Press x again to confirm. Any other key keeps it.", job=short(label, cols)))
-        return question(lambda cols: _tf("Stop {job}? Press x again to confirm. Any other key keeps it.", job=short(label, cols)))
+            return question(lambda cols: _tf("Cancel {job}? Wait a second, then press x again to confirm. Any other key keeps it.", job=short(label, cols)))
+        return question(lambda cols: _tf("Stop {job}? Wait a second, then press x again to confirm. Any other key keeps it.", job=short(label, cols)))
     if state.notice and state.notice_until > now:
         lines = _wrap(state.notice, width)
         if len(lines) > room:
@@ -1127,7 +1128,7 @@ def open_ui(url: str) -> bool:
 
 
 def do_control(control: str, state: PanelState, snap: Snapshot, port: int, url: str, now: float, *, fetch: Fetch, opener: Callable[[str], bool],
-               say: Callable[..., None]) -> None:
+               say: Callable[..., None], gap: float = STOP_MIN_GAP_S) -> None:
     """Apply one control to the chosen job, through the route its row uses in the task manager. The job is read again first: a control is
     applied to what the job is now, not to the row drawn seconds ago."""
     from urllib.parse import quote, urljoin
@@ -1139,7 +1140,7 @@ def do_control(control: str, state: PanelState, snap: Snapshot, port: int, url: 
         if not (state.ask == control and state.ask_until > now):
             state.ask, state.ask_until, state.asked_at = control, now + STOP_CONFIRM_S, now
             return
-        if now - state.asked_at < STOP_MIN_GAP_S:  # a held key, or two presses queued behind a slow read: still a question
+        if now - state.asked_at < gap:  # a held key, or two presses queued behind a slow read: still a question
             state.asked_at = now
             return
         state.ask_until = 0.0
@@ -1232,7 +1233,8 @@ def do_speed(port: int, fetch: Fetch, say: Callable[..., None]) -> None:
 
 
 def do_action(action: str, state: PanelState, snap: Snapshot, port: int, url: str, now: float,
-              *, fetch: Fetch = api, opener: Callable[[str], bool] = open_ui, log: ActivityLog | None = None) -> str | None:
+              *, fetch: Fetch = api, opener: Callable[[str], bool] = open_ui, log: ActivityLog | None = None,
+              gap: float = STOP_MIN_GAP_S) -> str | None:
     """Apply one action. Returns "log" to show the server's messages, else None. Pure apart from fetch/opener. What an action did is
     both the notice above the buttons and a line in the activity log."""
     began = time.monotonic()
@@ -1256,7 +1258,7 @@ def do_action(action: str, state: PanelState, snap: Snapshot, port: int, url: st
         else:
             say(_t("Pause did not go through. Try again, or use the UI."), "warn")
     elif action == "stop":
-        if state.stop_confirm_until > now and now - state.stop_armed_at < STOP_MIN_GAP_S:  # a negative gap (the clock moved back) too
+        if state.stop_confirm_until > now and now - state.stop_armed_at < gap:  # a negative gap (the clock moved back) too
             # A press too soon after the last one (a held key repeats every few ms, two presses queued behind a frozen screen): it stays a
             # question, and the gap restarts, so only a press after a real pause answers it.
             state.stop_armed_at = now
@@ -1277,7 +1279,7 @@ def do_action(action: str, state: PanelState, snap: Snapshot, port: int, url: st
     elif action == "speed":
         do_speed(port, fetch, say)
     else:
-        do_control(action, state, snap, port, url, now, fetch=fetch, opener=opener, say=say)
+        do_control(action, state, snap, port, url, now, fetch=fetch, opener=opener, say=say, gap=gap)
     return None
 
 
@@ -1714,7 +1716,8 @@ def run(scr: Any, session: Session) -> int:
                     with contextlib.suppress(CursesError):  # an unknown key arrives as Esc and letters: not controls
                         curses.flushinp()
                 continue
-        result = do_action(action, state, session.snap, session.port, session.url, pressed, log=session.activity)
+        result = do_action(action, state, session.snap, session.port, session.url, pressed, log=session.activity,
+                           gap=STOP_MIN_GAP_S if click is None else CLICK_MIN_GAP_S)
         if action == "stop" and state.stop_confirm_until:
             state.scroll = 0  # the question is at the bottom, beside the newest lines
         with contextlib.suppress(CursesError):

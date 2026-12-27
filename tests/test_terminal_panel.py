@@ -1742,7 +1742,7 @@ def test_the_job_lists_say_whether_a_resume_is_on_the_approved_transport(tmp_pat
     now = {"id": W.DIRECT}
     monkeypatch.setattr(W, "_id_now", lambda: now["id"])
     dumps, maps = DumpDownloadManager(base_dir=tmp_path / "d"), OsmDownloadManager(base_dir=tmp_path / "m")
-    dumps._entries["enwiki:pages"] = DownloadEntry(key="enwiki:pages", wiki="enwiki", kind="pages", url="https://example.org/x", dest="x",
+    dumps._entries["enwiki:pages-articles"] = DownloadEntry(key="enwiki:pages-articles", wiki="enwiki", kind="pages-articles", url="https://example.org/x", dest="x",
                                                   status="paused", queued_mode=W.DIRECT)
     maps._entries["be"] = OsmDownloadEntry(key="be", code="be", name="Belgium", url="https://example.org/y", dest="y",
                                            status="paused", queued_mode=W.DIRECT)
@@ -1750,6 +1750,15 @@ def test_the_job_lists_say_whether_a_resume_is_on_the_approved_transport(tmp_pat
         now["id"] = transport
         assert dumps.list()[0]["resume_as_approved"] is approved, transport
         assert maps.list()[0]["resume_as_approved"] is approved, transport
+    # and the Resume itself says what became of it, which is what "Resumed." rests on
+    from src.api import jobs as J
+
+    monkeypatch.setattr("src.wiki.dumps.get_manager", lambda: dumps)
+    monkeypatch.setattr("src.geo.osm_downloads.get_manager", lambda: maps)
+    now["id"] = "protected:abc"
+    for job in ("dump:enwiki:pages-articles", "osm:be"):
+        answer = J.resume_job(job)
+        assert answer["status"] == "queued" and answer["held_by"], (job, answer)
     src = (REPO / "src" / "api" / "jobs.py").read_text(encoding="utf-8")
     assert src.count('"resume_as_approved": bool(e.get("resume_as_approved"))') == 2, "both job lists pass it on"
 
@@ -1898,6 +1907,15 @@ def test_a_click_meant_for_the_screen_before_is_dropped(monkeypatch):
     assert len(sent[1]) == 1, "clicked once it could be seen"
 
 
+def test_two_separate_clicks_confirm_and_a_double_click_does_not(monkeypatch):
+    built, build = [], P.build_screen
+    monkeypatch.setattr(P, "build_screen", lambda *a, **kw: built.append(build(*a, **kw)) or built[-1])
+    _LoopScreen(monkeypatch, [], [], until=5.0)
+    stop = next((b.row, b.col + 1) for b in built[-1][1] if b.action == "stop")
+    for gap, sent in ((0.1, []), (0.5, []), (0.7, ["/api/system/shutdown"]), (1.0, ["/api/system/shutdown"])):
+        assert _LoopScreen(monkeypatch, [], [(8.0, stop), (8.0 + gap, stop)]).sent == sent, gap
+
+
 def test_keys_typed_for_the_list_before_do_not_act_on_another_job(monkeypatch):
     first, second = {**_DUMP, "state": "running"}, {**_OSM, "state": "running"}
     frames = _LoopScreen(monkeypatch, [first, second], [], slow=0.1, until=15.0, becomes=(9.0, [second])).frames
@@ -1996,7 +2014,7 @@ def test_a_chosen_job_is_on_the_screen_or_nothing_is_offered_on_it_and_the_quest
                 if height >= 18:
                     assert len(lines) == height and offered, (width, height)
                     asked = " ".join(t for t, s in lines if s == "warn")
-                    tail = P._t("Cancel {job}? Press x again to confirm. Any other key keeps it.").split("{job}")[1][-12:]
+                    tail = P._t("Cancel {job}? Wait a second, then press x again to confirm. Any other key keeps it.").split("{job}")[1][-12:]
                     assert "".join(tail.split()) in "".join(asked.split()), (width, height, asked)
                 for b in btns:
                     assert b.row < len(lines), (width, height, b.action)
