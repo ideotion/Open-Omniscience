@@ -559,7 +559,10 @@ def _run_installer(path: str) -> Iterator[str]:
             # The page was closed in the middle of the download or the unpacking. Said before the wait below too, which can last as long as
             # the rest of the download: until the script ends, what is on the disk may be part of a program.
             cut = not read_out and unpacked.started and not unpacked.done
-            from src.llm.install_transport import clear_ollama_install_interrupted, mark_ollama_install_interrupted
+            from src.llm.install_transport import (
+                clear_ollama_install_interrupted,
+                mark_ollama_install_interrupted,
+            )
 
             if cut:
                 mark_ollama_install_interrupted("failed")
