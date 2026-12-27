@@ -540,6 +540,13 @@ def run_installer(path: str) -> Iterator[str]:
             read_out = True
         finally:
             proc.stdout.close()
+            # The page was closed in the middle of the download or the unpacking. Said before the wait below too, which can last as long as
+            # the rest of the download: until the script ends, what is on the disk may be part of a program.
+            cut = not read_out and unpacked.started and not unpacked.done
+            from src.llm.install_transport import clear_ollama_install_interrupted, mark_ollama_install_interrupted
+
+            if cut:
+                mark_ollama_install_interrupted("failed")
             if stopped and (ended_first is None or (root and ended_first < 0)):
                 # Row 1026 (Opus read): a script killed by a signal may leave its group running (curl under it): the group
                 # is ended too. One that exited on its own keeps what it started (the Ollama server it may have launched).
@@ -551,11 +558,10 @@ def run_installer(path: str) -> Iterator[str]:
             code = wait_child(proc)
             # Row 1026: unregistered only once it has ended, so the offline answer that waits for it cannot come first.
             unregister_child(proc)
-            if not read_out and code != 0 and unpacked.started and not unpacked.done:
-                # The page was closed in the middle of the download or the unpacking, and the script ended with its pipe.
-                from src.llm.install_transport import mark_ollama_install_interrupted
-
-                mark_ollama_install_interrupted("failed")
+            if cut and code == 0:
+                clear_ollama_install_interrupted()  # it finished without its reader
+            elif cut:
+                mark_ollama_install_interrupted("failed")  # again: what it unpacked after the first mark is newer than it
         # A script that exited 0 finished before the switch reached it, and is reported as the finished install it is; one that
         # had already failed on its own (an exit code, not a signal) reports its own failure.
         own_end = ended_first is not None and ended_first >= 0
@@ -563,8 +569,6 @@ def run_installer(path: str) -> Iterator[str]:
         if code != 0 and not own_end and (stopped or reason is not None):
             # What it unpacked may be cut short, so the binary is not reported as installed until a run finishes (R765).
             # Stopped in a later step, Ollama itself is whole.
-            from src.llm.install_transport import clear_ollama_install_interrupted, mark_ollama_install_interrupted
-
             if unpacked.done:
                 clear_ollama_install_interrupted()
             else:
@@ -573,13 +577,9 @@ def run_installer(path: str) -> Iterator[str]:
         if code == 0 or unpacked.done:
             # Past the unpacking the script calls every step optional, and one of them can still end it with an error (an NVIDIA card on
             # a system NVIDIA does not list), with Ollama installed and running.
-            from src.llm.install_transport import clear_ollama_install_interrupted
-
             clear_ollama_install_interrupted()
         elif unpacked.started:
             # The download or the unpacking failed on its own: what is on the disk may be part of a program.
-            from src.llm.install_transport import mark_ollama_install_interrupted
-
             mark_ollama_install_interrupted("failed")
         yield f"__exit__ {code}"
 

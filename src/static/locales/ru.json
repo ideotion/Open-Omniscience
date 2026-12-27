@@ -501,7 +501,7 @@
   "After a restart the app starts offline and the lane waits. Go online with the airplane button to resume it: your place and your counts are kept.": "После перезапуска приложение стартует офлайн, и поток ждёт. Выйдите в сеть кнопкой самолёта, чтобы возобновить его: ваша позиция и счётчики сохраняются.",
   "After adding, use Test in the table to fetch the page once and see the exact value found — or the exact reason it didn't match — before relying on it.": "После добавления используйте «Тест» в таблице, чтобы один раз загрузить страницу и увидеть точное найденное значение — либо точную причину, по которой совпадения не нашлось — прежде чем полагаться на него.",
   "After an update, the first unlock may run one-time migrations and rebuild indexes — this can take several minutes on a large corpus, and happens only once.": "После обновления первая разблокировка может выполнить разовые миграции и перестроить индексы — на большом корпусе это может занять несколько минут и происходит только один раз.",
-  "After installing, click Recheck below.": "После установки нажмите «Проверить снова» ниже.",
+  "After installing, click Recheck below.": "После установки нажмите «Перепроверить» ниже.",
   "After the vintage": "После даты среза",
   "Agency": "Ведомство",
   "Agenda": "Повестка",

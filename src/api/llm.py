@@ -25,6 +25,7 @@ import logging
 import re
 import threading
 import time
+from collections.abc import AsyncIterator, Generator
 from datetime import UTC, datetime
 from typing import Any
 
@@ -32,6 +33,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
+from starlette.concurrency import iterate_in_threadpool
 
 from src.analytics.quarantine_scope import deleting_ids_select
 from src.api.search_refusal import search_query_http_error
@@ -975,9 +977,24 @@ def llm_install_run(req: InstallRunRequest):
                 else:
                     yield _json.dumps({"event": "line", "text": line[:500]}, separators=(",", ":")) + "\n"
         except InstallerError as exc:
-            yield _json.dumps({"event": "error", "error": http_detail(exc, limit=500)}, separators=(",", ":")) + "\n"
+            # Stopped in a later, optional step, Ollama itself is there and the page's box closes: the page says the reason elsewhere.
+            yield _json.dumps(
+                {"event": "error", "error": http_detail(exc, limit=500), "ollama_present": ollama_present()}, separators=(",", ":")
+            ) + "\n"
 
-    return StreamingResponse(_stream(), media_type="application/x-ndjson")
+    return StreamingResponse(_closed_off_the_loop(_stream()), media_type="application/x-ndjson")
+
+
+async def _closed_off_the_loop(gen: Generator[str]) -> AsyncIterator[str]:
+    """The lines of ``gen``, which is closed on a thread of its own as soon as the response ends.
+
+    A plain generator is only closed when Python collects it after the page has gone, at no set time and on the server's own thread,
+    where the installer's wait for its script would hold up every other request."""
+    try:
+        async for line in iterate_in_threadpool(gen):
+            yield line
+    finally:
+        threading.Thread(target=gen.close, name="oo-ollama-install-close", daemon=True).start()
 
 
 @router.post("/remove")

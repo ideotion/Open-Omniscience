@@ -290,6 +290,15 @@ const stream = (lines) => {
     assert.strictEqual(h.$("llm-install-log").textContent, "######## 100.0%\nERROR: driver\n\n" + said + "\nInstaller exited with code 1.\n");
     assert.deepStrictEqual(h.calls.toasts, [[said, "ok"]]);
   }
+  // Stopped in such a step by airplane mode: Ollama is there, the box closes over its log, and the reason is said where it stays.
+  for (const present of [true, false]) {
+    const h = harness({ "/api/llm/install/status": { ollama_present: false, platform: { scripted: true } } },
+      { fetch: stream([{ event: "line", text: ">>> Installing CUDA driver..." }, { event: "error", error: "Stopped: offline", ollama_present: present }]) });
+    await h.fns.loadOllamaInstall();
+    await h.fns.runOllamaInstall("/tmp/i.sh");
+    assert.ok(h.$("llm-install-log").textContent.includes("Error: Stopped: offline"));
+    assert.deepStrictEqual(h.calls.toasts, present ? [["Stopped: offline", "err"]] : []);
+  }
   {
     const h = harness({ "/api/llm/install/status": { ollama_present: false, platform: { scripted: true } } },
       { fetch: async () => ({ ok: false, status: 409, json: async () => ({ detail: "protected" }) }) });

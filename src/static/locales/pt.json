@@ -501,7 +501,7 @@
   "After a restart the app starts offline and the lane waits. Go online with the airplane button to resume it: your place and your counts are kept.": "Depois de um reinício, a aplicação arranca offline e o fluxo espera. Ligue-se com o botão do avião para o retomar: a sua posição e os seus contadores são mantidos.",
   "After adding, use Test in the table to fetch the page once and see the exact value found — or the exact reason it didn't match — before relying on it.": "Depois de adicionar, use Testar na tabela para buscar a página uma vez e ver o valor exato encontrado — ou o motivo exato pelo qual não correspondeu — antes de confiar nele.",
   "After an update, the first unlock may run one-time migrations and rebuild indexes — this can take several minutes on a large corpus, and happens only once.": "Após uma atualização, o primeiro desbloqueio pode executar migrações únicas e reconstruir os índices — isso pode levar vários minutos em um corpus grande e acontece apenas uma vez.",
-  "After installing, click Recheck below.": "Depois de instalar, clique em Verificar novamente abaixo.",
+  "After installing, click Recheck below.": "Depois de instalar, clique em Reverificar abaixo.",
   "After the vintage": "Depois da data de referência",
   "Agency": "Agência",
   "Agenda": "Agenda",

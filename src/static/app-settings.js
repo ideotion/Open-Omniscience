@@ -486,7 +486,10 @@
               else entries.push({kind: "line", text: o.text});
               draw();
             }
-            else if (o.event === "error") { entries.push({kind: "error", error: o.error}); draw(); }
+            else if (o.event === "error") {
+              entries.push({kind: "error", error: o.error}); draw();
+              if (o.ollama_present) toast(typeof ooServerText === "function" ? ooServerText(o.error) : o.error, "err");  // the box closes over the log
+            }
             else if (o.event === "done") { exitCode = o.exit_code; present = !!o.ollama_present; }
           }
         }

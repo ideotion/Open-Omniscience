@@ -250,7 +250,7 @@ def test_a_failed_run_is_half_unpacked_only_when_it_stopped_there(monkeypatch, b
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="the scripted Ollama install runs on Linux only (installer.platform_support)")
-@pytest.mark.parametrize("unpacked, marked", [(False, ["failed"]), (True, [])])
+@pytest.mark.parametrize("unpacked, marked", [(False, ["failed", "failed"]), (True, [])])
 def test_a_page_closed_in_the_middle_leaves_the_mark(monkeypatch, unpacked, marked):
     from src.llm import install_transport as it
 
@@ -265,6 +265,75 @@ def test_a_page_closed_in_the_middle_leaves_the_mark(monkeypatch, unpacked, mark
             break
     run.close()
     assert marks == marked
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the scripted Ollama install runs on Linux only (installer.platform_support)")
+def test_a_run_that_finishes_after_its_page_closed_is_an_install(monkeypatch):
+    from src.llm import install_transport as it
+
+    marks: list = []
+    monkeypatch.setattr(it, "mark_ollama_install_interrupted", lambda reason=None: marks.append(reason))
+    monkeypatch.setattr(it, "clear_ollama_install_interrupted", lambda: marks.append("cleared"))
+    p = _prepared(monkeypatch, b"#!/bin/sh\necho '>>> Downloading ollama-linux-amd64.tar.zst'\nsleep 0.3\nexit 0\n")
+    run = installer.run_installer(p.path)
+    next(run)
+    run.close()
+    assert marks == ["failed", "cleared"]
+
+
+def test_a_closed_page_ends_the_run_at_once_and_off_the_servers_own_thread(monkeypatch):
+    """The run's close waits for its script, which can take as long as the download: on the server's own thread it held up every request."""
+    import asyncio
+    import threading
+    import time
+
+    from src.api import llm
+
+    closed: list = []
+    release = threading.Event()
+
+    def run(_path):
+        try:
+            while True:
+                time.sleep(0.01)
+                yield "part"
+        finally:
+            closed.append(threading.current_thread() is loop_thread)
+            release.wait(20)
+            closed.append("ended")
+
+    monkeypatch.setattr(installer, "run_installer", run)
+    monkeypatch.setattr(llm, "_refuse_protected_ai_install", lambda: None)
+    loop_thread = threading.current_thread()
+
+    async def drive() -> float:
+        sent = 0
+
+        async def receive():
+            while sent < 3:
+                await asyncio.sleep(0.01)
+            return {"type": "http.disconnect"}
+
+        async def send(_message):
+            nonlocal sent
+            sent += 1
+
+        response = llm.llm_install_run(llm.InstallRunRequest(path="x"))
+        await asyncio.wait_for(response({"type": "http", "asgi": {"spec_version": "2.3"}}, receive, send), 10)
+        for _ in range(200):
+            if closed:
+                break
+            await asyncio.sleep(0.01)
+        before = time.monotonic()
+        await asyncio.sleep(0.01)
+        return time.monotonic() - before
+
+    try:
+        pause = asyncio.run(drive())
+        assert closed == [False], closed  # closed, by another thread, and still waiting while the server answers
+        assert pause < 5
+    finally:
+        release.set()
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="the scripted Ollama install runs on Linux only (installer.platform_support)")
