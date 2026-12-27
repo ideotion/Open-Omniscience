@@ -93,7 +93,7 @@ dependencies = [
     # it with the installed release's source. The ceiling is the first release NOT read; lift it only by that qualification
     # (docs/maintenance/EXTERNAL_DEPENDENCIES.md), never by loosening a test. The floor is 2.8.0 since Audit 17 row 373: 2.7.0 carries
     # three published advisories that 2.8.0 fixes, so no install may resolve it.
-    "urllib3>=2.8.0,<2.8.1",
+    "urllib3>=2.8.0,<2.8.2",
     "requests>=2.31",
     # PySocks is the SOCKS client requests and urllib3 use. Without it, protected mode over Tor (``socks5h://127.0.0.1:9050``, the
     # recommended proxy) cannot make a single request (requests raises InvalidSchema "Missing dependencies for SOCKS support"), and the
