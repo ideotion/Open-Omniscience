@@ -861,6 +861,7 @@ class PanelState:
     ask_job: tuple[str, str] = ("", "")  # the key (its id) and the name of the job the question is about: a yes acts on that job or on none
     ask_until: float = 0.0
     asked_at: float = 0.0  # when the open question was asked, whichever it is
+    question_shown: bool = False  # the open question was drawn whole in the last frame: only then can it be answered
     sent: tuple[str, str] = ("", "")  # the last control sent and its job
     sent_at: float = 0.0
     job_lines: dict[int, str] = field(default_factory=dict)  # the job drawn on each line of the screen
@@ -960,17 +961,22 @@ def _status_line(snap: Snapshot) -> str:
 
 
 def _notice(snap: Snapshot, state: PanelState, now: float, width: int, room: int, picked: Job | None) -> list[Line]:
-    """The line above the buttons, over at most ``room`` lines: an open question first, whose names are shortened until its last sentence
-    (which key answers it) is on the screen."""
+    """The line above the buttons, over at most ``room`` lines: an open question first, whose names are shortened until it fits whole
+    (``state.question_shown``). One that does not fit shows its beginning, not the key that would answer it: it cannot be answered."""
+    state.question_shown = False
+
     def question(ask: Callable[[int], str]) -> list[Line]:
         lines: list[str] = []
-        for cols in (60, 30, 15, 6):
-            lines = _wrap(ask(cols), width)
-            if len(lines) <= room:
-                break
-        return [(ln, "warn") for ln in (lines if len(lines) <= room else lines[-room:])]
+        for cols in (60, 30, 15, 6, 0):
+            text = ask(cols)
+            lines = _wrap(text, width)
+            if len(lines) <= room and "".join("".join(lines).split()) == "".join(text.split()):
+                state.question_shown = True
+                return [(ln, "warn") for ln in lines]
+        return [(ln, "warn") for ln in lines[:1]]
 
     def short(label: str, cols: int) -> str:
+        cols = max(cols, 6)
         return label if L.cols(label) <= cols else L.clip(label, cols - 1) + "…"
 
     if state.stop_confirm_until > now:
@@ -978,7 +984,8 @@ def _notice(snap: Snapshot, state: PanelState, now: float, width: int, room: int
 
         def stop(cols: int) -> str:
             what = ", ".join(short(n, cols) for n in names[:3]) + (" " + _tf("and {n} more", n=len(names) - 3) if len(names) > 3 else "")
-            return " ".join([_t("Stop the app?"), _tf("These jobs end: {jobs}.", jobs=what) if names else _t("No job is running."),
+            jobs = [] if cols == 0 else [_tf("These jobs end: {jobs}.", jobs=what) if names else _t("No job is running.")]  # the list is above
+            return " ".join([_t("Stop the app?"), *jobs,
                              _t("Type y to confirm. Any other key cancels.")])
 
         return question(stop)
@@ -1086,6 +1093,7 @@ def build_screen(snap: Snapshot, width: int, state: PanelState, url: str, now: f
     lines.append((_rule("", width), "dim"))
     lines.extend(notices)
     first_button_row = len(lines)
+    state.question_shown = state.question_shown and first_button_row <= height
     for b in btns:
         b.row += first_button_row
     lines.extend([("", "button")] * button_rows)
@@ -1576,10 +1584,9 @@ def _tell_window(session: Session, word: str) -> None:
     api(session.port, "GET", "/api/health", timeout=1.0)
 
 
-def _question(state: PanelState, buttons: list[Button], now: float) -> bool:
-    """Whether a question is open and on the screen: a control's is drawn only beside its own button."""
-    return state.stop_confirm_until > now or (state.ask_until > now and state.chosen == state.ask_job[0]
-                                               and state.ask in {b.action for b in buttons})
+def _question(state: PanelState, now: float) -> bool:
+    """Whether a question is open and on the screen, whole."""
+    return state.question_shown and max(state.stop_confirm_until, state.ask_until) > now
 
 
 def run(scr: Any, session: Session) -> int:
@@ -1680,10 +1687,11 @@ def run(scr: Any, session: Session) -> int:
             if step is not None:  # scrolling is reading, not answering: it leaves a question as it is
                 state.scroll = max(0, state.scroll + step)
                 continue
-        if _question(state, buttons, pressed):
-            if 0 <= pressed - state.asked_at < KEY_QUIET_S or (click is None and same and since < KEY_QUIET_S):
+        if _question(state, pressed):
+            yes = click is None and 0 <= ch < 256 and chr(ch).lower() == CONFIRM_KEY
+            if 0 <= pressed - state.asked_at < KEY_QUIET_S or (click is None and same and since < (KEY_REPEAT_S if yes else KEY_QUIET_S)):
                 pass  # sooner than it could be read (a double click), or a key held down: it stays open
-            elif click is None and 0 <= ch < 256 and chr(ch).lower() == CONFIRM_KEY:
+            elif yes:
                 do_action("confirm", state, session.snap, session.port, session.url, pressed, log=session.activity)
                 next_fetch = time.monotonic() + 0.5
             else:  # anything else withdraws it and does nothing more

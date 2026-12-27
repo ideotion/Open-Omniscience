@@ -1916,16 +1916,47 @@ def test_any_other_key_the_same_one_a_click_and_esc_withdraw_the_question_and_do
         assert len(kept.sent) == 1, "an arrow scrolls the log: the question stays"
 
 
-def test_a_question_that_is_not_on_the_screen_cannot_be_answered():
-    snap = P.Snapshot(reachable=True, jobs_known=True, jobs=P.read_jobs({"jobs": [_WAITING]}))
+def test_a_question_is_answered_only_while_it_is_whole_on_the_screen(monkeypatch):
+    """In a window too small for it, s then y stopped the app with nothing said (security read of 0eb9624c)."""
+    asks = {"cancel": [(6.0, "\t"), (8.0, "x"), (9.0, "y")], "stop": [(8.0, "s"), (9.0, "y")]}
     seen = set()
-    for height in range(4, 30):
-        st = P.PanelState(chosen="osm:be", ask="cancel", ask_job=("osm:be", "Belgium"), ask_until=200.0)
-        lines, buttons = P.build_screen(snap, 60, st, "u", 100.0, height=height)
-        drawn = any("Type y to confirm" in t or "keeps it." in t for t, _s in lines)
-        assert P._question(st, buttons, 100.0) == drawn, height
-        seen.add(drawn)
-    assert seen == {True, False}
+    for control, keys in asks.items():
+        for height in (3, 5, 6, 7, 8, 9, 10, 12, 16, 24):
+            for width in (12, 24, 40, 80):
+                s = _LoopScreen(monkeypatch, [_WAITING], keys, until=12.0, size=(height, width))
+                asked, answer = ("CancelBelgium?", "keepsit.") if control == "cancel" else ("Stoptheapp?", "keycancels.")
+                on_screen = ["".join("".join(f[:height]).split()) for t, f in s.frames if 1008.0 < t <= 1009.0]
+                drawn = any(asked in f and "Typeytoconfirm." in f and answer in f for f in on_screen)
+                assert bool(s.sent) == drawn, (control, height, width, s.sent)
+                seen.add((control, drawn))
+    assert len(seen) == 4
+
+
+@pytest.mark.parametrize("code", CODES)
+def test_the_stop_question_is_whole_in_an_ordinary_window(code):
+    P.set_language(P.L.choose(code)[0])
+    try:
+        jobs = [P.Job(f"k{n}", f"A job with a rather long name, number {n}", "running", percent=4.0, id=f"k{n}") for n in range(5)]
+        for size in ((24, 80), (20, 60), (24, 50)):
+            st = P.PanelState(stop_confirm_until=200.0)
+            P.build_screen(_snap(jobs=jobs), size[1], st, "http://127.0.0.1:8000/", 100.0, height=size[0], windows=False)
+            assert st.question_shown, size
+    finally:
+        P.set_language(P.L.choose("en")[0])
+
+
+def test_a_yes_typed_too_early_and_held_does_not_confirm(monkeypatch):
+    for delay in (0.25, 0.5, 1.0):
+        s = _LoopScreen(monkeypatch, [_WAITING], [(8.0, "s"), *_hold("y", 8.1, 5.0, delay)], until=13.0)
+        assert s.sent == [], delay
+
+
+def test_a_key_held_past_its_question_leaves_it_open_and_an_unknown_key_does_nothing(monkeypatch):
+    s = _LoopScreen(monkeypatch, [_WAITING], _hold("s", 8.0, 2.0, 0.25), until=11.0)
+    assert s.sent == [] and s.session.state.stop_confirm_until > s.at
+    for letter in "op":  # a key this terminal does not know arrives as Esc and letters: Esc withdraws the question, the letters are not controls
+        s = _LoopScreen(monkeypatch, [_WAITING], [(8.0, "s"), (9.0, 27), (9.0, "["), (9.0, letter)])
+        assert s.sent == [] and s.session.state.stop_confirm_until == 0.0
 
 
 def test_tab_a_click_and_esc_choose_and_let_go_in_the_real_loop(monkeypatch):
