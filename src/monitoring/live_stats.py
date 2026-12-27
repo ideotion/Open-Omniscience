@@ -17,8 +17,8 @@ THE RULES (R1256).
 
 WHAT THE THREE FIGURES MEAN.
   * ``now``  the last 60 seconds: a count per minute, or bytes per second averaged over them.
-  * ``avg``  the average over the time in which something was counted: whole minutes with at least one.
-    Idle minutes are left out. ``None`` until one such minute is complete.
+  * ``avg``  the average over the time in which something was counted: whole minutes with at least one, or readings that
+    were not zero. Idle time is left out. ``None`` until there is some. Processor and memory: the average of every reading.
   * ``max``  the highest 60-second figure since the app started.
 A backup import inserts in batches that can each take minutes, so its two rows are read differently: see :class:`Batches`.
 """
@@ -38,6 +38,7 @@ _LOG = logging.getLogger("monitoring.live_stats")
 WINDOW_S = 60
 TREND_S = 900
 TREND_STEP_S = 10
+FRESH_S = 30  # a reading is taken every 5 seconds
 _SLOTS = TREND_S + WINDOW_S  # the oldest trend point still needs the 60 s before it
 _PENDING = "oo_live_stats"
 
@@ -102,9 +103,12 @@ def _trend(slots: array, sec: int, born: int) -> list[int]:
 
 
 class Gauge:
-    """A reading taken every few seconds by :func:`tick` (memory, processor). ``now`` is the mean of the last 60 seconds."""
+    """A reading taken every few seconds by :func:`tick` (memory, processor). ``now`` is the mean of the last 60 seconds.
+    ``idle_zero``: a zero means nothing was going on, so the average leaves it out."""
 
-    def __init__(self) -> None:
+    def __init__(self, idle_zero: bool = False) -> None:
+        self._idle_zero = idle_zero
+        self._born = _clock()
         self._lock = threading.Lock()
         self._seen: deque[tuple[float, float]] = deque(maxlen=400)
         self._n = 0
@@ -116,9 +120,20 @@ class Gauge:
             return
         with self._lock:
             self._seen.append((_clock(), float(value)))
-            self._n += 1
-            self._sum += value
+            if value or not self._idle_zero:
+                self._n += 1
+                self._sum += value
             self._max = value if self._max is None else max(self._max, value)
+
+    def last(self) -> float | None:
+        """The newest reading, or ``None`` when it is too old to be called now."""
+        with self._lock:
+            return self._seen[-1][1] if self._seen and _clock() - self._seen[-1][0] <= FRESH_S else None
+
+    def why(self) -> str:
+        """Why there is no reading: it was read before or has not had its first turns yet, or this computer never gives it."""
+        with self._lock:
+            return WHY_NO_READING if self._seen or _clock() - self._born < FRESH_S else WHY_SYSTEM
 
     def read(self) -> dict[str, Any]:
         with self._lock:
@@ -138,15 +153,22 @@ class Batches:
     """Rows a backup import inserted, one finished batch at a time.
 
     SQLite says how many rows a statement inserted only when it ends, and one statement can run for minutes on a slow disk, so
-    "the last 60 seconds" would read zero during it and a spike after it. ``now`` is therefore the rows of the batches that
-    ended in the last 60 seconds (at least the last one, while the import goes on) over the time those batches took."""
+    "the last 60 seconds" would read zero during it and a spike after it. ``now`` is therefore the rows of the batches of the
+    copy in progress that ended in the last 60 seconds (at least the last one) over the time those batches took, once they add
+    up to a second: a few milliseconds of tiny batches are no speed. The rows count what was copied, whether or not the import
+    was finished after it. No trend: a batch is not a point in time."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
-        self._done: deque[tuple[float, int, float]] = deque(maxlen=400)  # (ended at, rows, seconds)
+        self._done: deque[tuple[float, int, float]] = deque(maxlen=400)  # (ended at, rows, seconds), of the copy in progress
         self._rows = 0
         self._secs = 0.0
         self._max: float | None = None
+
+    def begin(self) -> None:
+        """A new copy of this table begins: the last one's speed is not its speed."""
+        with self._lock:
+            self._done.clear()
 
     def add(self, rows: int, seconds: float) -> None:
         seconds = max(float(seconds), 1e-3)
@@ -155,12 +177,10 @@ class Batches:
             self._rows += rows
             self._secs += seconds
             now = self._now_locked()
-            if now is not None and self._secs >= 1.0:  # a few milliseconds of tiny batches are no speed
+            if now is not None:
                 self._max = now if self._max is None else max(self._max, now)
 
     def _now_locked(self) -> float | None:
-        if not self._done:
-            return None
         cut = _clock() - WINDOW_S
         rows, secs = 0, 0.0
         for ended, n, s in reversed(self._done):
@@ -168,7 +188,7 @@ class Batches:
                 break
             rows += n
             secs += s
-        return rows * 60.0 / secs
+        return rows * 60.0 / secs if secs >= 1.0 else None
 
     def read(self, running: bool) -> dict[str, Any]:
         with self._lock:
@@ -177,7 +197,7 @@ class Batches:
                 "avg": self._rows * 60.0 / self._secs if self._max is not None else None,
                 "max": self._max,
                 "total": self._rows,
-                "trend": [n * 60.0 / s for _, n, s in list(self._done)[-90:]],
+                "trend": [],
             }
 
 
@@ -196,7 +216,7 @@ def _reset() -> None:
                  "bytes_map", "bytes_wiki", "bytes_model", "bytes_collected"):
         _RATES[name] = Rate()
     for name in ("cpu_app", "cpu_all", "mem_app", "disk_read", "disk_write", "sources_reading", "writes_waiting"):
-        _GAUGES[name] = Gauge()
+        _GAUGES[name] = Gauge(idle_zero=name not in ("cpu_app", "cpu_all", "mem_app"))
     for name in ("articles", "keywords"):
         _BATCHES[name] = Batches()
     _CPU_LAST = _IO_LAST = _STEP = _PULL = None
@@ -212,20 +232,30 @@ def bump(name: str, n: int = 1) -> None:
 
 
 def stage(session: Any, **counts: int) -> None:
-    """Hold these counts until ``session`` commits; a rollback drops them. Never raises."""
+    """Hold these counts until ``session`` commits; a rollback drops them, a rolled back SAVEPOINT its own. Never raises."""
     try:
-        held = session.info.setdefault(_PENDING, {})
-        for name, n in counts.items():
-            held[name] = held.get(name, 0) + int(n)
+        inside = session.get_nested_transaction() or session.get_transaction()
+        _add(session.info.setdefault(_PENDING, {}).setdefault(inside, {}), counts)
     except Exception:  # noqa: BLE001 - see bump
         _LOG.debug("live statistics: a staged count was dropped", exc_info=False)
 
 
+def _add(held: dict[str, int], counts: dict[str, int]) -> None:
+    for name, n in counts.items():
+        held[name] = held.get(name, 0) + int(n)
+
+
 def _on_commit(session: Any) -> None:
-    held = session.info.get(_PENDING)
-    # SQLAlchemy fires after_commit for a released SAVEPOINT too: the counts wait for the real commit.
-    if held and not session.in_nested_transaction():
-        del session.info[_PENDING]
+    pending = session.info.get(_PENDING)
+    if not pending:
+        return
+    # SQLAlchemy fires after_commit for a released SAVEPOINT too: its counts then go to the transaction around it.
+    inside = session.get_nested_transaction()
+    if inside is not None:
+        _add(pending.setdefault(inside.parent, {}), pending.pop(inside, {}))
+        return
+    del session.info[_PENDING]
+    for held in pending.values():
         for name, n in held.items():
             bump(name, n)
 
@@ -233,6 +263,8 @@ def _on_commit(session: Any) -> None:
 def _on_transaction_end(session: Any, transaction: Any) -> None:
     if transaction.parent is None:
         session.info.pop(_PENDING, None)
+    elif session.info.get(_PENDING):
+        session.info[_PENDING].pop(transaction, None)
 
 
 def register(session_factory: Any) -> None:
@@ -269,15 +301,22 @@ def import_batch(table: str, rows: int, seconds: float) -> None:
         _LOG.debug("live statistics: an import batch was not counted", exc_info=False)
 
 
-def import_step(table: str | None, done: int = 0, total: int = 0) -> None:
-    """Where the import's current table is: ``done`` of ``total`` record numbers read. ``None`` when the table is finished."""
+def import_step(table: str | None, done: int = 0, total: int = 0, batch: int = 0) -> None:
+    """Where the import's current table is: ``done`` of ``total`` record numbers read. ``None`` when the table is finished.
+
+    ``batch`` is how many records one batch reads. Record numbers with large gaps (deleted rows) go by faster than records do,
+    so once a batch has skipped more than half of them there is no time left to give."""
     global _STEP
     with _STEP_LOCK:
         if table is None or done >= total:
             _STEP = None
         elif _STEP is None or _STEP["table"] != table or done == 0:
-            _STEP = {"table": table, "total": total, "marks": deque([(_clock(), done)], maxlen=11)}
+            _STEP = {"table": table, "total": total, "marks": deque([(_clock(), done)], maxlen=11), "gaps": False}
+            if table in _BATCHES:
+                _BATCHES[table].begin()
         else:
+            if batch and done - _STEP["marks"][-1][1] > 2 * batch:
+                _STEP["gaps"] = True
             _STEP["marks"].append((_clock(), done))
 
 
@@ -285,10 +324,10 @@ def _read_step() -> dict[str, Any] | None:
     with _STEP_LOCK:
         if _STEP is None:
             return None
-        table, total, marks = _STEP["table"], _STEP["total"], list(_STEP["marks"])
+        table, total, marks, gaps = _STEP["table"], _STEP["total"], list(_STEP["marks"]), _STEP["gaps"]
     (t0, d0), (t1, d1) = marks[0], marks[-1]
     eta = None
-    if d1 > d0 and t1 > t0:
+    if d1 > d0 and t1 > t0 and not gaps:
         # At the speed of the last batches (up to ten), less the time already spent on the batch in hand.
         eta = max(0.0, (total - d1) * (t1 - t0) / (d1 - d0) - (_clock() - t1))
     return {"label": STEP_LABELS.get(table, STEP_OTHER), "done": d1, "total": total, "eta_seconds": eta}
@@ -308,24 +347,37 @@ def model_progress(file: str, completed: int | None, total: int | None) -> None:
     fetches a part again its count goes back, and the bytes it then receives a second time are counted again: they are."""
     global _PULL
     try:
-        if completed is None:
+        have, size = int(completed or 0), int(total or 0)
+        if completed is None or not (0 <= have < 2**63 and 0 <= size < 2**63):
             return
+        now = _clock()
         with _PULL_LOCK:
-            last = _PULL
-            _PULL = {"file": file, "have": int(completed), "total": int(total or 0), "at": _clock()}
-        if last is not None and last["file"] == file:
-            bump("bytes_model", int(completed) - last["have"])
+            pull = _PULL
+            if pull is None or pull["file"] != file:
+                _PULL = {"file": file, "have": have, "total": size, "at": now, "got": 0, "marks": deque([(now, 0)], maxlen=64)}
+                return
+            came = max(0, have - pull["have"])
+            pull.update(have=have, total=size, at=now, got=pull["got"] + came)
+            marks = pull["marks"]
+            if now - marks[-1][0] >= 1.0:
+                marks.append((now, pull["got"]))
+                while now - marks[0][0] > WINDOW_S:
+                    marks.popleft()
+        bump("bytes_model", came)
     except Exception:  # noqa: BLE001 - see bump
         _LOG.debug("live statistics: a model download line was not counted", exc_info=False)
 
 
-def _model_eta(bytes_in_window: int) -> float | None:
+def _model_eta() -> float | None:
+    """The time left for the file under way at its own speed of the last minute, once it has been read for five seconds."""
     with _PULL_LOCK:
-        pull = _PULL
-    if pull is None or not pull["total"] or bytes_in_window <= 0 or _clock() - pull["at"] > 20:
+        if _PULL is None:
+            return None
+        left, got, at, (since, before) = _PULL["total"] - _PULL["have"], _PULL["got"], _PULL["at"], _PULL["marks"][0]
+    now = _clock()
+    if left <= 0 or got <= before or now - at > 20 or now - since < 5:
         return None
-    left = pull["total"] - pull["have"]
-    return left * WINDOW_S / bytes_in_window if left > 0 else None
+    return left * (now - since) / (got - before)
 
 
 # --------------------------------------------------------------------------- #
@@ -395,6 +447,7 @@ WHY_FIRST_BATCH = "Counted when the import's current batch ends."
 WHY_NO_PASS = "No collection pass is running."
 WHY_BACKLOG = "The library could not be read for this count."
 WHY_SYSTEM = "This computer does not report it."
+WHY_NO_READING = "No reading in the last minute."
 
 
 def _row(key: str, label: str, unit: str, figures: dict[str, Any], why: str | None = None) -> dict[str, Any]:
@@ -418,10 +471,11 @@ def _speed(key: str, label: str) -> dict[str, Any]:
 
 def _right_now(key: str, label: str) -> dict[str, Any]:
     """A count as it stands: ``now`` is the last reading, not a mean of readings."""
-    f = _GAUGES[key].read()
-    if f["trend"]:
-        f["now"] = f["trend"][-1]
-    return _row(key, label, "count", f)
+    return _row(key, label, "count", {**_GAUGES[key].read(), "now": _GAUGES[key].last()}, WHY_NO_READING)
+
+
+def _machine(key: str, label: str, unit: str) -> dict[str, Any]:
+    return _row(key, label, unit, _GAUGES[key].read(), _GAUGES[key].why())
 
 
 def _collection() -> list[dict[str, Any]]:
@@ -465,7 +519,7 @@ def snapshot() -> dict[str, Any]:
     owed, which comes from the reading the task manager already shares."""
     step = _read_step()
     model = _speed("bytes_model", "AI models from Ollama")
-    model["eta_seconds"] = _model_eta(int((model["now"] or 0) * WINDOW_S))
+    model["eta_seconds"] = _model_eta()
     copying = WHY_FIRST_BATCH if step else WHY_NO_IMPORT
     return {
         "window_s": WINDOW_S,
@@ -493,11 +547,11 @@ def snapshot() -> dict[str, Any]:
                 "key": "machine",
                 "label": "This computer",
                 "rows": [
-                    _row("cpu_app", "Processor used by the app", "percent", _GAUGES["cpu_app"].read(), WHY_SYSTEM),
-                    _row("cpu_all", "Processor, whole computer", "percent", _GAUGES["cpu_all"].read(), WHY_SYSTEM),
-                    _row("mem_app", "Memory used by the app", "bytes", _GAUGES["mem_app"].read(), WHY_SYSTEM),
-                    _row("disk_read", "Read from disk by the app", "bytes_per_second", _GAUGES["disk_read"].read(), WHY_SYSTEM),
-                    _row("disk_write", "Written to disk by the app", "bytes_per_second", _GAUGES["disk_write"].read(), WHY_SYSTEM),
+                    _machine("cpu_app", "Processor used by the app", "percent"),
+                    _machine("cpu_all", "Processor, whole computer", "percent"),
+                    _machine("mem_app", "Memory used by the app", "bytes"),
+                    _machine("disk_read", "Read from disk by the app", "bytes_per_second"),
+                    _machine("disk_write", "Written to disk by the app", "bytes_per_second"),
                 ],
             },
         ],

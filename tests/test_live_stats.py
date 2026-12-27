@@ -109,6 +109,16 @@ def test_staged_counts_wait_for_the_commit_and_a_rollback_drops_them(clock):
         assert read()["total"] == 1
         s.commit()
         assert read()["total"] == 1
+        with pytest.raises(ZeroDivisionError), s.begin_nested():
+            s.add(Source(name="C", domain="c.example"))
+            s.flush()
+            raise ZeroDivisionError
+        with s.begin_nested():
+            with s.begin_nested():
+                s.add(Source(name="D", domain="d.example"))
+            s.add(Source(name="E", domain="e.example"))
+        s.commit()
+        assert read()["total"] == 3  # D and E; C was taken back
 
 
 def test_a_session_that_closes_without_a_commit_counts_nothing(clock):
@@ -155,7 +165,114 @@ def test_an_import_is_read_by_its_batches(clock):
     ls.import_step("keywords", 1000, 1000)  # the last batch: the step is over
     assert _groups()["import"]["step"] is None
     row = _rows("import")["import_keywords"]
+    assert row["trend"] == []
     assert row["now"] is None and row["avg"] == 100 and row["total"] == 200
+
+
+def test_a_second_import_is_not_read_by_the_first(clock):
+    ls.import_step("articles", 0, 1000)
+    ls.import_batch("articles", 1000, 60)
+    ls.import_step(None)
+    clock.t += 600
+    ls.import_step("articles", 0, 1000)
+    row = _rows("import")["import_articles"]
+    assert row["now"] is None and row["why"] == ls.WHY_FIRST_BATCH
+    ls.import_batch("articles", 20, 0.005)  # too short to be a speed
+    row = _rows("import")["import_articles"]
+    assert row["now"] is None and row["max"] == 1000 and row["total"] == 1020
+
+
+def test_record_numbers_with_gaps_give_no_time_left(clock):
+    ls.import_step("article_links", 0, 10_000)
+    clock.t += 10
+    ls.import_step("article_links", 100, 10_000, 100)
+    assert _groups()["import"]["step"]["eta_seconds"] == pytest.approx(990)
+    ls.import_step("article_links", 5_000, 10_000, 100)
+    assert _groups()["import"]["step"]["eta_seconds"] is None
+
+
+def test_the_average_leaves_idle_time_out_but_not_for_the_machine(clock):
+    for name in ("sources_reading", "mem_app"):
+        for v in (0, 0, 0, 10):
+            ls._GAUGES[name].put(v)
+    assert ls._GAUGES["sources_reading"].read()["avg"] == 10
+    assert ls._GAUGES["mem_app"].read()["avg"] == 2.5
+
+
+def test_an_old_reading_is_not_shown_as_now(clock):
+    assert _rows("machine")["disk_read"]["why"] == ls.WHY_NO_READING  # its first turn has not come
+    ls._GAUGES["sources_reading"].put(7)
+    ls._GAUGES["mem_app"].put(5)
+    assert _rows("collection")["sources_reading"]["now"] == 7
+    clock.t += 600
+    row = _rows("collection")["sources_reading"]
+    assert row["now"] is None and row["why"] == ls.WHY_NO_READING
+    assert _rows("machine")["mem_app"]["why"] == ls.WHY_NO_READING
+    assert _rows("machine")["disk_read"]["why"] == ls.WHY_SYSTEM  # never once: this computer does not report it
+
+
+def test_a_failed_download_is_counted_and_a_refusal_or_a_stop_is_not(clock):
+    import requests
+
+    import src.ingest as ing
+
+    total = lambda: ls._RATES["fetches_failed"].read()["total"]  # noqa: E731 - read after each case
+
+    def run(exc, during=lambda: None):
+        @ing._counts_failures
+        def fetch():
+            during()
+            raise exc
+
+        before = total()
+        with pytest.raises(type(exc)):
+            fetch()
+        return total() - before
+
+    failed = [ing.FetchFailed("HTTP 500"), ing.RobotsUnavailable("down"), requests.exceptions.ChunkedEncodingError("cut")]
+    refused = [ing.BlockedTarget("x"), ing.RedirectOutOfScope("x"), ing.RobotsDisallowed("x"), ing.RobotsUnavailable("x", cause="refused")]
+    assert [run(e) for e in failed] == [1, 1, 1]
+    assert [run(e) for e in refused] == [0, 0, 0, 0]
+
+    def stop():  # engaged and cleared again before the failure arrives
+        ing.activate_kill_switch()
+        ing.clear_kill_switch()
+
+    assert run(ing.FetchFailed("cut by the stop"), stop) == 0
+
+
+def test_the_fetcher_counts_a_host_that_does_not_resolve(clock, monkeypatch):
+    import socket
+
+    import src.ingest as ing
+
+    def nowhere(*a, **k):
+        raise socket.gaierror(socket.EAI_NONAME, "no such name")
+
+    monkeypatch.setattr(ing.socket, "getaddrinfo", nowhere)
+    with pytest.raises(ing.FetchError):
+        ing.EthicalFetcher().fetch("https://nowhere.example/a")
+    assert ls._RATES["fetches_failed"].read()["total"] == 1
+
+
+def test_the_names_found_include_places(clock):
+    from src.analytics.extract import BaselineExtractor
+    from src.analytics.store import index_article
+    from src.database.models import Article
+
+    with _session() as s:
+        src = Source(name="A", domain="a.example")
+        s.add(src)
+        s.flush()
+        body = "The minister flew from Paris to Berlin and then to Madrid. Paris, Berlin and Madrid signed the agreement. " * 5
+        a = Article(url="https://a.example/1", canonical_url="https://a.example/1", source_id=src.id, title="Paris and Berlin",
+                    content=body, hash="h1", language="en")
+        s.add(a)
+        s.commit()
+        got = index_article(s, a, extractor=BaselineExtractor())
+        assert got["places"] > 0
+        assert ls._RATES["names_found"].read()["total"] >= got["places"]
+        assert ls._RATES["articles_analysed"].read()["total"] == 1
 
 
 def test_the_merge_reports_its_batches_and_clears_its_step(clock, monkeypatch):
@@ -181,11 +298,18 @@ def test_a_model_download_counts_what_arrives(clock):
     ls.model_progress("one", 8_000, 60_000)  # Ollama takes a part back and fetches it again
     ls.model_progress("one", 11_000, 60_000)
     assert ls._RATES["bytes_model"].read()["total"] == 9_000
-    assert _rows("downloads")["bytes_model"]["eta_seconds"] == pytest.approx(49_000 * 60 / 9_000)
+    eta = lambda: _rows("downloads")["bytes_model"]["eta_seconds"]  # noqa: E731 - read five times below
+    assert eta() is None  # nothing to go by yet
+    clock.t += 10
+    ls.model_progress("one", 21_000, 60_000)
+    assert eta() == pytest.approx(39_000 * 10 / 19_000)  # the time since this file began, not a full minute
+    ls.model_progress("one", 10**400, 10**401)  # no byte count: left out
+    assert eta() == pytest.approx(39_000 * 10 / 19_000)
     clock.t += 21
     assert _rows("downloads")["bytes_model"]["eta_seconds"] is None  # no line for 20 s: no countdown
     ls.model_progress("two", 700, 900)
-    assert ls._RATES["bytes_model"].read()["total"] == 9_000
+    assert ls._RATES["bytes_model"].read()["total"] == 19_000
+    assert eta() is None  # a new file: the last one's speed is not its speed
 
 
 def test_a_file_download_counts_what_arrives_through_a_stall_and_a_restart(clock):

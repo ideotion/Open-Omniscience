@@ -1464,7 +1464,8 @@ def index_article(
         ),
     )
     # Counted for the task manager when this transaction commits (R1256): one call per article.
-    live_stats.stage(session, articles_analysed=1, keywords_new=len(created), names_found=int(www["entities_stored"] or 0))
+    names = int(www["places"] or 0) + int(www["entities_stored"] or 0) if www_rewritten else 0  # a failure above took its rows back
+    live_stats.stage(session, articles_analysed=1, keywords_new=len(created), names_found=names)
     if commit:
         session.commit()
     return {

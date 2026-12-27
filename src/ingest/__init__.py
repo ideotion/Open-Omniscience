@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import contextlib
 import contextvars
+import functools
 import ipaddress
 import json
 import logging
@@ -1600,6 +1601,32 @@ class _RedirectChain:
             lock.__exit__(None, None, None)
 
 
+def _counts_failures[**P, R](fetch: Callable[P, R]) -> Callable[P, R]:
+    """Count a download that failed, for the task manager's live statistics (R1256), and raise it on unchanged.
+
+    Failed: the host or its robots.txt could not be reached, the answer broke off, or it was no usable page. Not failed: what the
+    app itself refused (a rule of the site, a non-public address, a hop out of scope), and any request that shared its time with
+    a Stop or a change of the fetch mode."""
+
+    @functools.wraps(fetch)
+    def counted(*args: P.args, **kwargs: P.kwargs) -> R:
+        epoch = kill_switch_epoch()
+        try:
+            return fetch(*args, **kwargs)
+        except (BlockedTarget, RedirectOutOfScope):
+            raise
+        except (FetchFailed, requests.RequestException):
+            if not kill_switch_engaged_since(epoch):
+                live_stats.bump("fetches_failed")
+            raise
+        except RobotsUnavailable as unavailable:
+            if unavailable.cause == "unreachable" and not kill_switch_engaged_since(epoch):
+                live_stats.bump("fetches_failed")
+            raise
+
+    return counted
+
+
 class EthicalFetcher:
     """Stateful fetcher enforcing robots.txt (fail-closed) + per-host rate limits.
 
@@ -1949,6 +1976,7 @@ class EthicalFetcher:
 
     # -- public API -------------------------------------------------------- #
 
+    @_counts_failures
     def fetch(
         self,
         url: str,
@@ -2179,11 +2207,6 @@ class EthicalFetcher:
                 server_ip_reason=server_ip_reason,
                 raw_content=raw_body,
             )
-        except FetchFailed:
-            # A download the Stop cut is not a failed one (the runner's tallies read it the same way).
-            if not kill_switch_active():
-                live_stats.bump("fetches_failed")
-            raise
         finally:
             activity_monitor.fetch_finished(fetch_token)
 

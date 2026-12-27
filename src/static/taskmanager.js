@@ -637,7 +637,9 @@
         return '<div class="vsect">' + esc(t(g.label)) + '</div><div class="live-step"></div>' +
           '<div class="live-scroll" tabindex="0" role="region" aria-label="' + esc(t(g.label)) + '"><table>' + head + "<tbody></tbody></table></div>";
       }).join("") +
-        '<div class="vnote">' + esc(t("The app counts these as they happen; nothing is estimated. The average leaves out the minutes in which nothing was counted. They are kept in memory only, so a restart begins them again.")) + "</div>";
+        '<div class="vnote">' + ["The app counts these as they happen; only the time left is an estimate, from the speed just measured. They are kept in memory only, so a restart begins them again.",
+          "The average leaves out the time in which nothing was counted. For the processor and the memory it is the average of all readings.",
+          "Not included: sources that a backup import brings, and the helper processes that analyse the articles again after an import."].map(function (s) { return esc(t(s)); }).join("<br>") + "</div>";
       el.setAttribute("data-shape", shape);
     }
     // Only the figures are drawn again on a reading, so a table keeps its scroll position and the keyboard's focus.
@@ -645,14 +647,17 @@
     var steps = el.querySelectorAll(".live-step"), bodies = el.querySelectorAll("tbody");
     parts.forEach(function (p, k) { steps[k].innerHTML = p.step; bodies[k].innerHTML = p.rows; });
   }
+  // One request at a time, and never waited for by the rest of the page; closed, the section keeps nothing to show as current later.
+  var _liveBusy = false;
   async function refreshLive() {
-    var d = $("tm-live"); if (!d || !d.open) return;
-    try { _live = await api("/api/system/live-stats"); _liveFailed = false; } catch (e) { _liveFailed = true; }
-    renderLive();
+    var d = $("tm-live"); if (!d || !d.open || _liveBusy) return;
+    _liveBusy = true;
+    try { _live = await api("/api/system/live-stats"); _liveFailed = false; } catch (e) { _liveFailed = true; } finally { _liveBusy = false; }
+    if (d.open) renderLive(); else _live = null;
   }
   (function () {
     var d = $("tm-live");
-    if (d) d.addEventListener("toggle", function () { if (d.open) { renderLive(); refreshLive(); } });
+    if (d) d.addEventListener("toggle", function () { if (d.open) { renderLive(); refreshLive(); } else { _live = null; _liveFailed = false; } });
   })();
 
   // A count and its noun as ONE keyed frame chosen by the count (click-through B19, Q6).
@@ -966,7 +971,7 @@
     renderSummary(v, act, rates);
     if (_panel === "history") renderHistory();
     if (_panel === "ledger") renderLedger();
-    await refreshLive();
+    refreshLive();
     var c = $("tm-conn"); if (c && !/err/.test(c.className)) c.textContent = t("Live");
     _busy = false;
     return live;
@@ -1103,6 +1108,7 @@
   document.addEventListener("oo:langchange", function () {
     paintAir();
     try { if (window.OOI18N && OOI18N.apply) OOI18N.apply(document.head); } catch (e) { /* title only */ }
+    var live = $("live-body"); if (live) live.removeAttribute("data-shape");  // its headings may have been drawn before the new words arrived
     renderLive();
     repaintFromCache();
   });

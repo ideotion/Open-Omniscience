@@ -3369,11 +3369,11 @@ def _insert_tracked(
         con.execute("COMMIT")
         con.execute("BEGIN IMMEDIATE")
         lo = hi
-        _window_tick(table, lo - lo_min, hi_max - lo_min, total)
+        _window_tick(table, lo - lo_min, hi_max - lo_min, total, step)
     return total
 
 
-def _window_tick(table: str, done_ids: int, total_ids: int, rows: int) -> None:
+def _window_tick(table: str, done_ids: int, total_ids: int, rows: int, step: int = 0) -> None:
     """Publish windowed progress into the beat. Report-only, never raises.
 
     This is the first honest ROW-level progress the merge has had: the step
@@ -3384,7 +3384,7 @@ def _window_tick(table: str, done_ids: int, total_ids: int, rows: int) -> None:
     try:
         from src.backup import runlog
 
-        live_stats.import_step(table, done_ids, total_ids)
+        live_stats.import_step(table, done_ids, total_ids, step)
         runlog.statement(f"merge {table}: {done_ids:,}/{total_ids:,} ids, {rows:,} rows in")
     except Exception:  # noqa: BLE001 - reporting must never break a merge
         pass
