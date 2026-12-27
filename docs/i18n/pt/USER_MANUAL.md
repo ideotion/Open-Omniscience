@@ -282,6 +282,13 @@ tecla indicada em cada um:
 - **Mensagens do servidor (Server messages) (l)** mostra as próprias mensagens do servidor (não no Windows, nem depois de uma atualização feita nas Configurações); pressione qualquer tecla
   para voltar.
 - **Parar o aplicativo (Stop app) (s)** para o aplicativo, após um segundo toque. Ele nomeia as tarefas que seriam encerradas.
+- **Velocidade de coleta (Collection speed) (m)** alterna entre o máximo e a meta de 500 kbit/s, como o botão de velocidade na
+  barra superior do aplicativo.
+- **Tab** (Shift-Tab volta, e um clique na linha também serve) escolhe uma tarefa na lista Processos (a coleta mantém seu próprio botão, **p**). Aparecem então os botões
+  que o gerenciador de tarefas oferece para essa tarefa: **Pausar (a)**, **Retomar (r)**, **Cancelar** ou **Parar (x)**, que pedem
+  um segundo toque, e **+** e **-** para adiantar ou atrasar um download em espera. Esc solta a tarefa. Um download só é retomado
+  daqui enquanto o aplicativo está online e suas configurações de conexão são as mesmas com que você o aprovou; caso contrário
+  nada é enviado, e o seu navegador abre e pergunta ali.
 
 Entre o cabeçalho e o registro de atividade, **Processos (Processes)** lista as tarefas como o gerenciador de tarefas do
 navegador: coleta, importações, downloads, backups e tarefas de IA, cada uma com seu progresso, seus números, a velocidade

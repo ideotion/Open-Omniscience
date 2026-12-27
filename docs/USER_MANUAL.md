@@ -279,6 +279,12 @@ key shown on each:
 - **Server messages (l)** shows the server's own messages, which are kept off the panel meanwhile
   (not on Windows, nor after an update made from Settings); press any key to come back.
 - **Stop app (s)** stops the app, after a second press. It names the jobs that would end.
+- **Collection speed (m)** switches between the maximum and the 500 kbit/s target, as the speed button in the app's top bar does.
+- **Tab** (Shift-Tab goes back, a click on its line works too) chooses a job in the Processes list (collection keeps its own button, **p**). The buttons the task manager
+  offers for that job then appear: **Pause (a)**, **Resume (r)**, **Cancel** or **Stop (x)**, which ask for a second press, and
+  **+** and **-** to move a waiting download earlier or later. Esc lets go of the job. A download is resumed from here only while
+  the app is online and its connection settings are the ones you approved the download with; otherwise nothing is sent, and
+  your browser opens and asks there.
 
 Between the status at the top and the activity log, **Processes** lists the jobs as the browser's task
 manager does: collection, imports, downloads, backups and the AI jobs, each with its progress, its

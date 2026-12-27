@@ -284,6 +284,14 @@ jeweils angezeigte Taste:
 - **Servermeldungen (Server messages) (l)** zeigt die eigenen Meldungen des Servers (nicht unter Windows und nicht nach einer Aktualisierung aus den Einstellungen); drücken Sie eine beliebige Taste,
   um zurückzukehren.
 - **App beenden (Stop app) (s)** beendet die App nach einem zweiten Tastendruck. Es nennt die Aufträge, die dabei enden würden.
+- **Sammelgeschwindigkeit (Collection speed) (m)** wechselt zwischen dem Maximum und dem Ziel von 500 kbit/s, wie die
+  Geschwindigkeitstaste in der oberen Leiste der App.
+- **Tab** (Umschalt-Tab geht zurück, ein Klick auf die Zeile geht auch) wählt einen Auftrag in der Liste Prozesse aus (die Sammlung behält ihre eigene Taste, **p**). Dann
+  erscheinen die Tasten, die die Aufgabenverwaltung für diesen Auftrag anbietet: **Pausieren (a)**, **Fortsetzen (r)**,
+  **Abbrechen** oder **Stoppen (x)**, die einen zweiten Tastendruck verlangen, und **+** und **-**, um einen wartenden Download
+  nach vorn oder nach hinten zu verschieben. Esc lässt den Auftrag los. Ein Download wird von hier nur fortgesetzt, solange die
+  App online ist und ihre Verbindungseinstellungen die sind, mit denen Sie ihn genehmigt haben; sonst wird nichts gesendet, und
+  Ihr Browser öffnet sich und fragt dort.
 
 Zwischen dem Kopf und dem Aktivitätsprotokoll listet **Prozesse (Processes)** die Aufträge so auf wie die Aufgabenverwaltung
 im Browser: Sammlung, Importe, Downloads, Sicherungen und die KI-Aufträge, jeweils mit Fortschritt, Zahlen,

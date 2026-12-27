@@ -21,6 +21,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -47,8 +48,13 @@ def test_the_host_is_loopback_and_cannot_be_configured():
 def test_it_never_goes_online_or_resumes_collection_r601():
     for path in ("/api/scheduler/start", "/api/scheduler/run-now", "/api/system/network", "/api/system/unlock"):
         assert path not in SRC, path
-    posts = set(re.findall(r'"POST",\s*"([^"]+)"', SRC))
-    assert posts == {"/api/scheduler/stop", "/api/system/shutdown"}, posts
+    posts = set(re.findall(r'fetch\(port, "(?:POST|PUT|DELETE|PATCH)",\s*([^,]+),', SRC))
+    assert posts == {'"/api/scheduler/stop"', '"/api/system/shutdown"', '"/api/scheduler/config"', "where"}, posts
+    # what a job's control may send (R1255): the job's own cancel and resume, and the two download queues' order
+    assert set(re.findall(r"^\s+post\(([^,]+),", SRC, re.M)) == {'f"{path}/cancel"', 'f"{path}/resume"', "_REORDER[job.kind]"}
+    assert set(P._REORDER.values()) == {"/api/jobs/dumps/reorder", "/api/jobs/osm/reorder"}
+    assert "/api/jobs/queue/resume" not in SRC, "a held queue is resumed in the browser, whose button names the transport (R772)"
+    assert not re.search(r"/api/(llm|ai)/(?!health|interface-language)", SRC), "no engine start or stop, no model download"
 
 
 def test_it_never_asks_for_the_passphrase():
@@ -198,7 +204,6 @@ def test_a_second_stop_press_too_soon_to_have_read_the_question_is_ignored():
     assert f.calls == [("POST", "/api/system/shutdown", {"confirm": True})], "a press after a real pause answers"
     src = inspect.getsource(P.run)
     assert "curses.flushinp()" in src, "keys typed into a screen frozen by a slow read are dropped"
-    assert "state.stop_confirm_until <= time.time()" in src, "but not while the Stop question is up: a press then is its answer"
     assert "curses.resize_term(0, 0)" in src, "PDCurses applies a resize only through resize_term"
 
 
@@ -1547,3 +1552,399 @@ def test_a_window_opened_while_the_app_runs_without_one_shows_a_panel_that_only_
         with contextlib.suppress(OSError):
             proc.kill()
         os.close(master)
+
+
+# --- the controls on one chosen job (R1255) ---------------------------------------------------------------------------------------------
+
+
+def _control_state(job_id, **kw):
+    return P.PanelState(chosen=job_id, **kw)
+
+
+def _controls(row, *others):
+    jobs = P.read_jobs({"jobs": [row, *others]})
+    return P.job_controls(jobs[0], jobs)
+
+
+def _act(control, row, *others, answers=None, opened=None, state=None, now=100.0, twice=False, fresh=None):
+    """Press one control on ``row`` (twice with ``twice``). Returns the state and what was sent."""
+    listed = {"jobs": [row, *others]}
+    f = _Fetch({"/api/jobs": listed if fresh is None else fresh, **(answers or {})})
+    snap = P.Snapshot(reachable=True, jobs_known=True, jobs=P.read_jobs(listed))
+    st = state or _control_state(row["id"])
+    for n in range(2 if twice else 1):
+        P.do_action(control, st, snap, 8000, "http://127.0.0.1:8000/", now + n * (P.STOP_MIN_GAP_S + 0.1), fetch=f,
+                    opener=lambda u: (opened if opened is not None else []).append(u) or True)
+    return st, [c for c in f.calls if c[0] != "GET"]
+
+
+_DUMP = {"id": "dump:enwiki:pages", "kind": "wiki-dump", "label": "English"}
+_OSM = {"id": "osm:be", "kind": "osm-map", "label": "Belgium"}
+_ONLINE = {"/api/scheduler/status": {"online": True}}
+
+
+def test_a_job_offers_exactly_what_its_task_manager_row_offers():
+    assert _controls({**_DUMP, "state": "running"}) == ["halt-pause"]
+    assert _controls({**_DUMP, "state": "paused"}) == ["resume"]
+    assert _controls({**_DUMP, "state": "failed"}) == ["resume"]
+    assert _controls({**_DUMP, "state": "failed", "retry_in_s": 0}) == ["halt-pause", "resume"], "Pause ends the automatic retry"
+    first, second = {**_OSM, "state": "queued", "queue_position": 1}, {**_OSM, "id": "osm:fr", "state": "queued", "queue_position": 2}
+    assert _controls(first, second) == ["later", "cancel"]
+    assert _controls(second, first) == ["earlier", "cancel"]
+    assert _controls(first, {**_DUMP, "state": "queued", "queue_position": 2}) == ["cancel"], "each kind has its own queue"
+    assert _controls({"id": "task:7", "kind": "x", "label": "Summaries", "state": "running", "actions": ["stop"]}) == ["halt"]
+    assert _controls({"id": "task:7", "kind": "x", "label": "Summaries", "state": "running", "actions": []}) == []
+    local = {"id": "keyword-fold", "kind": "keyword-fold", "label": "Fold"}
+    assert _controls({**local, "state": "running", "actions": ["pause", "cancel"]}) == ["halt-pause"]
+    assert _controls({**local, "state": "paused", "actions": ["resume", "cancel"]}) == ["resume", "cancel"]
+    assert _controls({**local, "id": "reindex", "kind": "reindex", "state": "paused", "actions": ["resume", "cancel"]}) == ["resume"]
+    assert _controls({"id": "llm-bulk-queue", "kind": "llm-bulk-queue", "label": "AI", "state": "paused", "actions": ["resume", "cancel"]}) == ["resume", "cancel"]
+    for kind, actions in (("collect", ["stop"]), ("import", ["cancel"]), ("model-pull", ["cancel"]), ("folder-backup", ["resume"]), ("wiki-walk", [])):
+        assert _controls({"id": kind, "kind": kind, "label": kind, "state": "running", "actions": actions}) == [], kind
+
+
+def test_the_download_and_local_kinds_are_the_task_managers():
+    js = (REPO / "src" / "static" / "taskmanager.js").read_text(encoding="utf-8")
+    for name, kinds in (("isDl", P._DOWNLOADS), ("isLocal", P._LOCAL_JOBS)):
+        body = re.search(rf"var {name} = function \(k\) \{{(.*?)\}};", js).group(1)
+        assert set(re.findall(r'"([\w-]+)"', body)) == set(kinds), name
+    row = js[js.index("var sa = Array.isArray") - 300:js.index("var sa = Array.isArray")]
+    assert all(f'j.kind === "{k}"' in row for k in P._LISTED_JOBS) and row.count("j.kind ===") == len(P._LISTED_JOBS)
+
+
+def test_pause_is_one_press_and_cancel_and_stop_need_a_second_that_names_the_job():
+    _, sent = _act("halt-pause", {**_DUMP, "state": "running"})
+    assert sent == [("POST", "/api/jobs/dump:enwiki:pages/cancel", {})]
+    for control, row, word in (("cancel", {**_OSM, "state": "queued", "queue_position": 1}, "Cancel Belgium?"),
+                               ("halt", {"id": "task:7", "kind": "x", "label": "Summaries", "state": "running", "actions": ["stop"]}, "Stop Summaries?")):
+        st, sent = _act(control, row)
+        assert sent == [] and st.ask == control
+        snap = P.Snapshot(reachable=True, jobs_known=True, jobs=P.read_jobs({"jobs": [row]}))
+        lines, _ = P.build_screen(snap, 120, st, "u", 101.0)
+        assert any(t.startswith(word) for t, _s in lines), lines
+        _, sent = _act(control, row, state=st, now=100.0 + P.STOP_MIN_GAP_S / 2)
+        assert sent == [], "too soon to have read the question"
+        _, sent = _act(control, row, twice=True)
+        assert sent == [("POST", f"/api/jobs/{row['id']}/cancel", {})]
+        _, sent = _act(control, row, state=_control_state(row["id"], ask="halt" if control == "cancel" else "cancel", ask_until=200.0))
+        assert sent == [], "the answer to another question is not the answer to this one"
+
+
+def test_another_control_or_another_job_withdraws_the_question():
+    row = {**_OSM, "state": "queued", "queue_position": 1}
+    snap = P.Snapshot(reachable=True, jobs_known=True, jobs=P.read_jobs({"jobs": [row]}))
+    for undo in (lambda st: P.do_action("speed", st, snap, 1, "u", 101.0, fetch=_Fetch()), lambda st: P.choose(snap, st, 1)):
+        st, _ = _act("cancel", row)
+        undo(st)
+        assert st.ask_until <= 101.0
+
+
+def test_a_control_acts_on_what_the_job_is_now():
+    row = {**_OSM, "state": "queued", "queue_position": 1}
+    for fresh in ({"jobs": []}, {"jobs": [{**row, "state": "running"}]}, {"_error": 500}, {"jobs": None}):
+        st, sent = _act("cancel", row, twice=True, fresh=fresh)
+        assert sent == [] and st.notice, fresh
+
+
+def test_a_waiting_download_moves_one_place_in_its_own_queue():
+    rows = [{**_OSM, "id": f"osm:{c}", "state": "queued", "queue_position": n} for n, c in ((3, "fr"), (1, "be"), (2, "de"))]
+    _, sent = _act("earlier", rows[0], *rows[1:])
+    assert sent == [("POST", "/api/jobs/osm/reorder", {"keys": ["be", "fr", "de"]})]
+    _, sent = _act("later", {**_DUMP, "state": "queued", "queue_position": 1}, {**_DUMP, "id": "dump:frwiki:pages", "state": "queued", "queue_position": 2})
+    assert sent == [("POST", "/api/jobs/dumps/reorder", {"keys": ["frwiki:pages", "enwiki:pages"]})]
+
+
+def test_a_download_is_resumed_only_online_on_the_approved_transport():
+    row = {**_DUMP, "state": "paused", "resume_as_approved": True}
+    opened: list[str] = []
+    _, sent = _act("resume", row, answers=_ONLINE, opened=opened)
+    assert sent == [("POST", "/api/jobs/dump:enwiki:pages/resume", {})] and opened == []
+    for answer in ({"online": False}, {"online": None}, {"online": 1}, {}, {"_error": 503}, None):
+        opened = []
+        st, sent = _act("resume", row, answers={"/api/scheduler/status": answer}, opened=opened)
+        assert sent == [] and opened == ["http://127.0.0.1:8000/?resume=dump%3Aenwiki%3Apages"], answer
+        assert "nothing was sent" in st.notice
+    for word in (False, None, "yes", 1):
+        opened = []
+        st, sent = _act("resume", {**row, "resume_as_approved": word}, answers=_ONLINE, opened=opened)
+        assert sent == [] and opened == ["http://127.0.0.1:8000/tasks"], word
+    for held in ({**_DUMP, "state": "queued", "queue_position": 1, "held_by": "proxy", "resume_as_approved": True},
+                 {"id": "osm-update:BEL", "kind": "osm-update", "label": "Belgium", "state": "queued", "held_by": "proxy"}):
+        for net in ({"online": True}, {"online": False}):
+            opened = []
+            _, sent = _act("resume", held, answers={"/api/scheduler/status": net}, opened=opened)
+            assert sent == [] and opened == ["http://127.0.0.1:8000/tasks"], held
+
+
+def test_the_ai_queue_is_resumed_only_while_the_local_engine_answers():
+    row = {"id": "llm-bulk-queue", "kind": "llm-bulk-queue", "label": "AI", "state": "paused", "actions": ["resume", "cancel"]}
+    _, sent = _act("resume", row, answers={"/api/llm/health": {"available": True}})
+    assert sent == [("POST", "/api/jobs/llm-bulk-queue/resume", {})]
+    for answer in ({"available": False}, {"available": "yes"}, {}, {"_error": 500}, None):
+        opened: list[str] = []
+        _, sent = _act("resume", row, answers={"/api/llm/health": answer}, opened=opened)
+        assert sent == [] and opened == [], answer
+
+
+def test_the_speed_button_turns_the_setting_it_just_read():
+    for was, wanted in (("maximum", "target"), ("target", "maximum")):
+        f = _Fetch({"/api/scheduler/config": {"collect_rate_mode": was}})
+        st = P.PanelState()
+        P.do_action("speed", st, P.Snapshot(reachable=True), 8000, "u", 100.0, fetch=f)
+        assert [c for c in f.calls if c[0] != "GET"] == [("PUT", "/api/scheduler/config", {"collect_rate_mode": wanted})]
+        assert st.notice == P._t("That did not go through. Do it in the UI."), "the answer still shows the old speed, so nothing is claimed"
+    f = _Fetch({"/api/scheduler/config": None})
+    P.do_action("speed", P.PanelState(), P.Snapshot(reachable=True), 8000, "u", 100.0, fetch=f)
+    assert all(c[0] == "GET" for c in f.calls)
+
+
+def test_the_chosen_job_is_marked_shown_and_its_controls_come_first():
+    rows = [{**_OSM, "id": f"osm:{n}", "label": f"Region {n}", "state": "queued", "queue_position": n} for n in range(1, 10)]
+    snap = P.Snapshot(reachable=True, jobs_known=True, jobs=P.read_jobs({"jobs": rows}))
+    st = P.PanelState()
+    P.choose(snap, st, -1)
+    assert st.chosen == "osm:9", "Shift-Tab starts from the last one"
+    lines, btns = P.build_screen(snap, 80, st, "u", 100.0, height=20)
+    marked = [n for n, (t, s) in enumerate(lines) if s == "chosen"]
+    assert len(lines) == 20 and len(marked) == 1 and "Region 9" in lines[marked[0]][0], "shown even when there is not room for all"
+    assert st.job_lines[marked[0]] == "osm:9", "a click on the line finds the job"
+    assert [b.action for b in btns][:2] == ["earlier", "cancel"] and btns[0].row < next(b for b in btns if b.action == "open").row
+    for key, action in (("+", "earlier"), ("x", "cancel"), ("X", "cancel"), ("r", "other"), ("a", "other"), ("s", "stop"), ("m", "speed")):
+        assert P.key_action(ord(key), btns) == action, key
+    P.choose(snap, st, 1)
+    assert st.chosen is None, "past the end, none is chosen"
+    idle = P.Snapshot(reachable=True, jobs_known=True, jobs=P.read_jobs({"jobs": [{"id": "import-queue", "kind": "import", "label": "I", "state": "running"}]}))
+    P.choose(idle, st, 1)
+    assert st.chosen is None and "Tab" not in "".join(t for t, _ in P.build_screen(idle, 80, st, "u", 1.0)[0]), "nothing can be done with it here"
+    _, btns = P.build_screen(snap, 80, st, "u", 100.0, height=20)
+    assert "cancel" not in [b.action for b in btns]
+
+
+def test_no_control_is_offered_on_a_list_that_is_not_the_present_one():
+    rows = {"jobs": [{**_DUMP, "state": "running"}]}
+    for kw in ({"locked": True}, {"jobs_at": 90.0}, {"reachable": False}):
+        snap = P.Snapshot(**{"reachable": True, "jobs_known": True, "jobs": P.read_jobs(rows), **kw})
+        _, btns = P.build_screen(snap, 100, _control_state("dump:enwiki:pages"), "u", 100.0)
+        assert "halt-pause" not in [b.action for b in btns], kw
+
+
+def test_the_job_lists_say_whether_a_resume_is_on_the_approved_transport(tmp_path, monkeypatch):
+    from src.geo.osm_downloads import OsmDownloadEntry, OsmDownloadManager
+    from src.safety import transport_watch as W
+    from src.wiki.dumps import DownloadEntry, DumpDownloadManager
+
+    now = {"id": W.DIRECT}
+    monkeypatch.setattr(W, "_id_now", lambda: now["id"])
+    dumps, maps = DumpDownloadManager(base_dir=tmp_path / "d"), OsmDownloadManager(base_dir=tmp_path / "m")
+    dumps._entries["enwiki:pages"] = DownloadEntry(key="enwiki:pages", wiki="enwiki", kind="pages", url="https://example.org/x", dest="x",
+                                                  status="paused", queued_mode=W.DIRECT)
+    maps._entries["be"] = OsmDownloadEntry(key="be", code="be", name="Belgium", url="https://example.org/y", dest="y",
+                                           status="paused", queued_mode=W.DIRECT)
+    for transport, approved in ((W.DIRECT, True), ("protected:abc", False), (W.UNKNOWN, False)):
+        now["id"] = transport
+        assert dumps.list()[0]["resume_as_approved"] is approved, transport
+        assert maps.list()[0]["resume_as_approved"] is approved, transport
+    src = (REPO / "src" / "api" / "jobs.py").read_text(encoding="utf-8")
+    assert src.count('"resume_as_approved": bool(e.get("resume_as_approved"))') == 2, "both job lists pass it on"
+
+
+_REFRESH, _ACT = P.refresh, P.do_action
+
+
+class _LoopScreen:
+    """A terminal with a clock of its own: ``keys`` are ``(second, key)``, a read of the app takes ``slow`` seconds, and what is typed
+    during it waits in the queue, as in a real one. Runs the panel's own loop."""
+
+    def __init__(self, monkeypatch, jobs, keys, slow=0.0, until=25.0, size=(30, 100), answers=None):
+        self.at, self.keys, self.size, self.sent, self.slow, self.jobs = 1000.0, sorted(((1000.0 + t, k) for t, k in keys), key=lambda e: e[0]), size, [], slow, jobs
+        self.answers = answers or {}
+        self.frames: list[tuple[float, list[str]]] = []
+        monkeypatch.setattr(P, "time", SimpleNamespace(monotonic=lambda: self.at, time=lambda: self.at, strftime=lambda *_a: "00:00:00",
+                                                       localtime=lambda *_a: None))
+        fake = SimpleNamespace(curs_set=lambda _n: None, mousemask=lambda _m: None, mouseinterval=lambda _n: None, flushinp=self.flush,
+                               getmouse=lambda: self.mouse, KEY_MOUSE=409, KEY_RESIZE=410, KEY_BTAB=353, KEY_UP=259, KEY_DOWN=258, KEY_PPAGE=339,
+                               KEY_NPAGE=338, KEY_HOME=262, KEY_END=360, BUTTON1_PRESSED=2, BUTTON4_PRESSED=65536, BUTTON5_PRESSED=2097152)
+        monkeypatch.setattr(P, "curses", fake)
+        monkeypatch.setattr(P, "_attrs", lambda: {})
+        monkeypatch.setattr(P, "_draw", lambda _s, lines, *_a: self.frames.append((self.at, [t for t, _ in lines])))
+        monkeypatch.setattr(P, "refresh", lambda session, now: _REFRESH(session, now, self.fetch))
+        monkeypatch.setattr(P, "do_action", lambda *a, **kw: _ACT(*a, **kw, fetch=self.fetch, opener=lambda u: self.sent.append(u) or True))
+        self.session = P.Session(1, "http://127.0.0.1:1/", P.ServerProcess(None), started=self.at)
+        self.end = self.at + until
+        P.run(self, self.session)
+
+    def fetch(self, _port, method, path, _body=None, timeout=3.0):
+        self.at += self.slow
+        if method != "GET":
+            self.sent.append(path)
+        return {"/api/health": {"version": "1"}, "/api/jobs": {"jobs": self.jobs}, **self.answers}.get(path, {"ok": True})
+
+    def flush(self):
+        self.keys = [(t, k) for t, k in self.keys if t > self.at]
+
+    def getch(self):
+        if self.at > self.end:
+            self.session.stopping[0] = True
+        if self.keys and self.keys[0][0] <= self.at + 0.25:
+            t, k = self.keys.pop(0)
+            self.at = max(self.at, t)
+            if isinstance(k, tuple):
+                self.mouse = (0, k[1], k[0], 0, 2)
+                return 409
+            return ord(k) if isinstance(k, str) else k
+        self.at += 0.25
+        return -1
+
+    def getmaxyx(self):
+        return self.size
+
+    def keypad(self, _on):
+        pass
+
+    timeout = keypad
+
+
+_WAITING = {**_OSM, "state": "queued", "queue_position": 1}
+_CANCELLED = "/api/jobs/osm:be/cancel"
+
+
+def _hold(key, start, seconds, delay, every=0.03):
+    return [(start, key)] + [(start + delay + n * every, key) for n in range(int((seconds - delay) / every))]
+
+
+@pytest.mark.parametrize("key", ["x", "s"])
+@pytest.mark.parametrize("delay", [0.25, 0.5, 0.66, 1.0, 2.0])
+@pytest.mark.parametrize("slow", [0.0, 0.05, 0.1, 0.2, 0.7])
+def test_a_held_key_never_answers_its_own_question(monkeypatch, key, delay, slow):
+    for seconds in (2.5, 4.1, 9.0):
+        s = _LoopScreen(monkeypatch, [_WAITING], [(6.0, "\t"), *_hold(key, 8.0, seconds, delay)], slow=slow, until=30.0)
+        assert s.sent == [], (seconds, s.sent)
+
+
+@pytest.mark.parametrize("slow", [0.0, 0.05, 0.4, 1.0])
+def test_two_separate_presses_answer_and_a_double_tap_does_not(monkeypatch, slow):
+    answered = 0
+    for start in range(20):
+        first = 9.0 + start * 0.37
+        for gap in (1.1, 1.6, 2.9, 4.9):
+            s = _LoopScreen(monkeypatch, [_WAITING], [(first, "s"), (first + gap, "s")], slow=slow)
+            asked = next((t - 1000.0 for t, f in s.frames if any("Stop the app?" in ln for ln in f)), 99.0)
+            if asked < first + gap - 0.9:  # else the first press fell in a read of the app that froze the screen, and no question was up
+                answered += 1
+                assert s.sent == ["/api/system/shutdown"], (first, gap, "a busy app is when Stop is wanted: the answer is not lost to a read")
+            tap = _LoopScreen(monkeypatch, [_WAITING], [(first, "s"), (first + 0.1, "s")], slow=slow)
+            assert tap.sent == [], first
+    assert answered > 20
+    if slow < 0.1:
+        tab = [(6.0, "\t"), (8.0, "x")]
+        assert _LoopScreen(monkeypatch, [_WAITING], [*tab, (10.5, "x")], slow=slow).sent == [_CANCELLED]
+        assert _LoopScreen(monkeypatch, [_WAITING], [*tab, (8.1, "x")], slow=slow).sent == []
+
+
+def test_any_other_key_a_click_elsewhere_and_esc_withdraw_the_question(monkeypatch):
+    asked = [(6.0, "\t"), (8.0, "x")]
+    for undo in ("q", "o", "\t", 27, (0, 0)):
+        s = _LoopScreen(monkeypatch, [_WAITING], [*asked, (9.5, undo), (11.0, "x")])
+        assert _CANCELLED not in s.sent, undo
+    together = _LoopScreen(monkeypatch, [_WAITING], [*asked, (10.5, "x"), (10.6, "q")])
+    assert together.sent == [] and together.session.state.ask_until == 0.0
+
+
+def test_tab_a_click_and_esc_choose_and_let_go_in_the_real_loop(monkeypatch):
+    other = {**_OSM, "id": "osm:fr", "label": "France", "state": "queued", "queue_position": 2}
+    assert _LoopScreen(monkeypatch, [_WAITING, other], [(6.0, "\t")]).session.state.chosen == "osm:be"
+    assert _LoopScreen(monkeypatch, [_WAITING, other], [(6.0, 353)]).session.state.chosen == "osm:fr"
+    assert _LoopScreen(monkeypatch, [_WAITING, other], [(6.0, "\t"), (7.0, 27)]).session.state.chosen is None
+    line = next(n for n, t in enumerate(_LoopScreen(monkeypatch, [_WAITING, other], []).frames[-1][1]) if "France" in t)
+    assert _LoopScreen(monkeypatch, [_WAITING, other], [(6.0, (line, 5))]).session.state.chosen == "osm:fr"
+    unknown = _LoopScreen(monkeypatch, [_WAITING], [(6.0, "\t"), (7.0, 27), (7.0, "["), (7.0, "x")])
+    assert unknown.session.state.ask_until == 0.0, "a key the terminal does not know arrives as Esc and letters: they are not controls"
+
+
+def test_a_held_control_is_sent_once(monkeypatch):
+    fold = {"id": "keyword-fold", "kind": "keyword-fold", "label": "Fold", "state": "running", "actions": ["pause", "cancel"]}
+    for slow in (0.0, 0.1):
+        for delay in (0.25, 0.5, 1.0):
+            s = _LoopScreen(monkeypatch, [fold], [(6.0, "\t"), *_hold("a", 8.0, 6.0, delay), (20.0, "a")], slow=slow, until=30.0)
+            assert s.sent == ["/api/jobs/keyword-fold/cancel"], "Pause and Cancel are one route: a second Pause on a paused fold drops its place"
+            s = _LoopScreen(monkeypatch, [{**_DUMP, "state": "paused"}], [(6.0, "\t"), *_hold("r", 8.0, 6.0, delay)], slow=slow, until=30.0)
+            assert len(s.sent) == 1 and "?resume=" in s.sent[0], "one browser tab"
+            assert len(_LoopScreen(monkeypatch, [], _hold("o", 8.0, 6.0, delay), slow=slow).sent) == 1
+            s = _LoopScreen(monkeypatch, [], _hold("m", 8.0, 6.0, delay), slow=slow, answers={"/api/scheduler/config": {"collect_rate_mode": "maximum"}})
+            assert s.sent == ["/api/scheduler/config"], "the speed is turned once, not there and back"
+
+
+def test_a_sent_pause_is_forgotten_when_the_job_is_seen_stopped_and_a_refusal_can_be_retried():
+    fold = {"id": "keyword-fold", "kind": "keyword-fold", "label": "Fold", "state": "running", "actions": ["pause"]}
+    st, sent = _act("halt-pause", fold)
+    assert len(sent) == 1 and st.notice == "Fold: Paused."
+    st, sent = _act("halt-pause", fold, state=st, now=110.0)
+    assert sent == [] and st.notice == "Fold: Stopping…"
+    P.still_pausing(st, P.read_jobs({"jobs": [{**fold, "state": "paused"}]}))
+    assert len(_act("halt-pause", fold, state=st, now=120.0)[1]) == 1, "resumed in the browser since: a new Pause"
+    route = "/api/jobs/keyword-fold/cancel"
+    st, _ = _act("halt-pause", fold, answers={route: None})
+    st, sent = _act("halt-pause", fold, state=st, now=110.0)
+    assert sent == [] and "No answer yet." in st.notice, "nobody knows whether the first one arrived"
+    st, _ = _act("halt-pause", fold, answers={route: {"_error": 500}})
+    assert len(_act("halt-pause", fold, state=st, now=101.0)[1]) == 1, "refused: asked again at once"
+    row = {**_DUMP, "state": "running"}
+    st, _ = _act("halt-pause", row)
+    assert len(_act("halt-pause", row, state=st, now=110.0)[1]) == 1, "a download's Pause changes nothing when sent twice"
+    assert "still_pausing(session.state, snap.jobs)" in inspect.getsource(P.refresh)
+
+
+def test_what_cancel_says_is_what_the_server_did():
+    st, _ = _act("cancel", _WAITING, twice=True)
+    assert st.notice == "Belgium: Paused.", "a waiting download leaves the queue and can be resumed (jobs.py)"
+    st, _ = _act("cancel", _WAITING, twice=True, answers={_CANCELLED: None})
+    assert st.notice.startswith("No answer yet."), "a request that timed out may still be carried out"
+    st, _ = _act("cancel", _WAITING, twice=True, answers={_CANCELLED: {"_error": 404}})
+    assert st.notice.startswith("That did not go through.")
+
+
+def test_the_speed_button_says_the_speed_the_app_now_has():
+    for was, wanted, words in (("maximum", "target", "500 kbit/s target"), ("target", "maximum", "Maximum")):
+        def fetch(_port, method, _path, body=None, timeout=3.0, was=was):
+            return {"collect_rate_mode": was} if method == "GET" else dict(body)
+        st = P.PanelState()
+        P.do_action("speed", st, P.Snapshot(reachable=True), 8000, "u", 100.0, fetch=fetch)
+        assert words in st.notice, wanted
+
+
+def test_a_long_reason_leaves_a_line_for_the_step_an_import_is_at():
+    jobs = [P.Job("osm-map", "Bavaria", "queued", why=P._HELD_BY["proxy"]), P.Job("import", "Import", "running", detail="phase 2 of 5")]
+    rows = [t.strip() for t, _ in P.job_rows(jobs, 60, 5)]
+    assert len(rows) == 5 and "phase 2 of 5" in rows and any(t.endswith("…") for t in rows), rows
+
+
+@pytest.mark.parametrize("code", CODES)
+def test_a_chosen_job_is_on_the_screen_or_nothing_is_offered_on_it_and_the_question_is_whole(code):
+    P.set_language(P.L.choose(code)[0])
+    try:
+        rows = [{**_OSM, "id": f"osm:{n}", "label": f"English/French Wikipedia — articles dump, part {n} of a long name", "state": "queued",
+                 "queue_position": n} for n in range(1, 7)]
+        snap = P.Snapshot(reachable=True, jobs_known=True, jobs=P.read_jobs({"jobs": rows}))
+        for width in (50, 60, 80, 100):
+            for height in range(12, 27):
+                st = P.PanelState(chosen="osm:4", ask="cancel", ask_until=200.0)
+                lines, btns = P.build_screen(snap, width, st, "http://127.0.0.1:8000/", 100.0, height=height, windows=False)
+                offered = "cancel" in [b.action for b in btns]
+                drawn = any(s == "chosen" for _, s in lines)
+                assert drawn or not offered, (width, height)
+                if height >= 18:
+                    assert len(lines) == height and offered, (width, height)
+                    asked = " ".join(t for t, s in lines if s == "warn")
+                    tail = P._t("Cancel {job}? Press x again to confirm. Any other key keeps it.").split("{job}")[1][-12:]
+                    assert "".join(tail.split()) in "".join(asked.split()), (width, height, asked)
+                for b in btns:
+                    assert b.row < len(lines), (width, height, b.action)
+    finally:
+        P.set_language(P.L.choose("en")[0])
+
+
+def test_a_long_answer_is_wrapped_so_its_address_can_be_read():
+    snap = P.Snapshot(reachable=True, jobs_known=True)
+    said = "Could not open a browser. Open this address yourself: http://127.0.0.1:8000/?resume=dump%3Aenwiki%3Apages-articles-multistream"
+    lines, _ = P.build_screen(snap, 60, P.PanelState(notice=said, notice_until=200.0), "u", 100.0, height=24)
+    assert "multistream" in "".join(t for t, s in lines if s == "warn")

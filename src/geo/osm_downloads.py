@@ -524,7 +524,7 @@ class OsmDownloadManager:
             ]
 
     def list(self) -> list[dict]:
-        from src.safety.transport_watch import display_token, mode_now, resume_transport
+        from src.safety.transport_watch import display_token, hold_reason, mode_now, resume_transport
 
         # Read before the lock, as the pump reads the mode, and only when something is held (a racy peek: a hold that lands
         # between the peek and the lock is drawn without the transport for one poll, and a resume without it is refused).
@@ -555,6 +555,8 @@ class OsmDownloadManager:
                 if d.get("held_by") or e.status in ("paused", "error"):
                     # R772: the panel says, before the click, which transport a resume would use, and sends the token back
                     d["resume_transport"], d["resume_token"] = transport
+                    # R1255: as in the wiki dumps' list. Not read (the peek missed it) is not approved.
+                    d["resume_as_approved"] = tid is not None and not d.get("held_by") and hold_reason(e.queued_mode, tid) is None
                 out.append(d)
             return out
 

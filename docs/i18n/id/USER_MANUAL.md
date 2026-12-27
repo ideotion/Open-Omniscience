@@ -282,6 +282,13 @@ tombol keyboard yang tertera pada masing-masing:
 - **Pesan server (Server messages) (l)** menampilkan pesan milik server itu sendiri (tidak tersedia di Windows, maupun setelah pembaruan dari Pengaturan); tekan tombol apa saja
   untuk kembali.
 - **Hentikan aplikasi (Stop app) (s)** menghentikan aplikasi, setelah ditekan kedua kalinya. Ia menyebutkan tugas-tugas yang akan berakhir.
+- **Kecepatan pengumpulan (Collection speed) (m)** beralih antara maksimum dan target 500 kbit/s, seperti tombol kecepatan di bilah
+  atas aplikasi.
+- **Tab** (Shift-Tab untuk mundur, klik pada barisnya juga bisa) memilih satu tugas di daftar Proses (pengumpulan tetap punya tombolnya sendiri, **p**). Lalu muncul tombol yang
+  ditawarkan pengelola tugas untuk tugas itu: **Jeda (a)**, **Lanjutkan (r)**, **Batal** atau **Hentikan (x)**, yang meminta tekanan
+  kedua, serta **+** dan **-** untuk memajukan atau memundurkan unduhan yang menunggu. Esc melepas pilihan. Unduhan hanya
+  dilanjutkan dari sini selama aplikasi daring dan pengaturan koneksinya sama dengan saat Anda menyetujuinya; kalau tidak, tidak
+  ada yang dikirim, dan peramban Anda terbuka dan bertanya di sana.
 
 Di antara bagian atas dan log aktivitas, **Proses (Processes)** mencantumkan tugas-tugas seperti pengelola tugas di
 peramban: pengumpulan, impor, unduhan, cadangan, dan tugas AI, masing-masing dengan kemajuannya, angkanya, kecepatan

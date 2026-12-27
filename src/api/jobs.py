@@ -168,6 +168,8 @@ def _dump_jobs() -> list[dict]:
                 "held_by": e.get("held_by"),
                 "resume_transport": e.get("resume_transport"),
                 "resume_token": e.get("resume_token"),
+                # R1255: true only when a Resume would go over the transport this stopped download was approved on.
+                "resume_as_approved": bool(e.get("resume_as_approved")),
                 # Row 821: a transient failure retries by itself; while it waits, the seconds left and the attempt number.
                 "retry_in_s": e.get("retry_in_s"),
                 "attempts": e.get("attempts"),
@@ -224,6 +226,8 @@ def _osm_jobs() -> list[dict]:
                 "held_by": e.get("held_by"),
                 "resume_transport": e.get("resume_transport"),
                 "resume_token": e.get("resume_token"),
+                # R1255: true only when a Resume would go over the transport this stopped download was approved on.
+                "resume_as_approved": bool(e.get("resume_as_approved")),
                 # Row 821: a transient failure retries by itself; while it waits, the seconds left and the attempt number.
                 "retry_in_s": e.get("retry_in_s"),
                 "attempts": e.get("attempts"),
