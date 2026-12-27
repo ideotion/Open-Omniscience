@@ -1614,6 +1614,8 @@ def run(scr: Any, session: Session) -> int:
     before: Any = None  # where the buttons and the jobs were in the last frame, and when that last changed
     moved_at = 0.0
     last_ch, last_at = -1, 0.0  # the last key read, and when keys were last read or dropped
+    yes_at = -KEY_REPEAT_S  # when the yes key was last seen, whatever came after it: one held down since before the question answers nothing
+    withdrew = -1  # the key that withdrew the last question, until another comes: held down, it does not go on to act
     while not session.stopping[0]:
         now = time.monotonic()
         if not session.server.alive():
@@ -1657,6 +1659,7 @@ def run(scr: Any, session: Session) -> int:
             continue
         since = time.monotonic() - last_at
         same = ch == last_ch
+        withdrew = withdrew if same else -1
         pressed = time.time()
         last_ch, last_at = ch, time.monotonic()
         click = None
@@ -1687,15 +1690,18 @@ def run(scr: Any, session: Session) -> int:
             if step is not None:  # scrolling is reading, not answering: it leaves a question as it is
                 state.scroll = max(0, state.scroll + step)
                 continue
+        yes = click is None and 0 <= ch < 256 and chr(ch).lower() == CONFIRM_KEY
+        yes_held = yes and last_at - yes_at < KEY_REPEAT_S
+        yes_at = last_at if yes else yes_at
         if _question(state, pressed):
-            yes = click is None and 0 <= ch < 256 and chr(ch).lower() == CONFIRM_KEY
-            if 0 <= pressed - state.asked_at < KEY_QUIET_S or (click is None and same and since < (KEY_REPEAT_S if yes else KEY_QUIET_S)):
+            if 0 <= pressed - state.asked_at < KEY_QUIET_S or yes_held or (click is None and same and since < KEY_QUIET_S):
                 pass  # sooner than it could be read (a double click), or a key held down: it stays open
             elif yes:
                 do_action("confirm", state, session.snap, session.port, session.url, pressed, log=session.activity)
                 next_fetch = time.monotonic() + 0.5
             else:  # anything else withdraws it and does nothing more
                 withdraw(state)
+                withdrew = ch
             with contextlib.suppress(CursesError):  # what was typed meanwhile, or the letters after the Esc of a key this terminal does not know
                 curses.flushinp()
             last_at = time.monotonic()
@@ -1721,7 +1727,8 @@ def run(scr: Any, session: Session) -> int:
                 key = state.job_lines.get(click[1])
                 state.chosen = next((j.key for j in session.snap.jobs if j.key == key and job_controls(j, session.snap.jobs)), state.chosen)
             continue
-        if click is None and same and action not in ("earlier", "later") and since < (KEY_REPEAT_S if action in ("speed", "open") else KEY_QUIET_S):
+        slow_repeat = action in ("speed", "open") or ch == withdrew
+        if click is None and same and (ch == withdrew or action not in ("earlier", "later")) and since < (KEY_REPEAT_S if slow_repeat else KEY_QUIET_S):
             continue  # a key held down
         result = do_action(action, state, session.snap, session.port, session.url, pressed, log=session.activity)
         if action == "stop" and state.stop_confirm_until:

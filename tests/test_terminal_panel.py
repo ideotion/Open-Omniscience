@@ -1951,6 +1951,28 @@ def test_a_yes_typed_too_early_and_held_does_not_confirm(monkeypatch):
         assert s.sent == [], delay
 
 
+def test_a_yes_held_since_before_the_question_does_not_confirm(monkeypatch):
+    built, build = [], P.build_screen
+    monkeypatch.setattr(P, "build_screen", lambda *a, **kw: built.append(build(*a, **kw)) or built[-1])
+    _LoopScreen(monkeypatch, [], [], until=5.0)
+    stop = next((b.row, b.col + 1) for b in built[-1][1] if b.action == "stop")
+    for delay in (0.5, 0.66, 1.0):
+        s = _LoopScreen(monkeypatch, [], [*_hold("y", 8.0, 5.0, delay), (8.1, stop)], until=13.0)  # asked with the mouse while y is down
+        assert s.sent == [], delay
+        s = _LoopScreen(monkeypatch, [], [(8.0, "s"), *_hold("y", 8.1, 5.0, delay), (8.3, 410), (8.35, 259)], until=13.0)  # resized, scrolled
+        assert s.sent == [], delay
+
+
+def test_a_key_held_to_withdraw_does_not_go_on_to_act(monkeypatch):
+    collecting = {"/api/scheduler/status": {"online": True, "running": True}}
+    for key in "poml":
+        for delay in (0.25, 0.5, 1.0):
+            s = _LoopScreen(monkeypatch, [_WAITING], [(6.0, "s"), *_hold(key, 8.0, 5.0, delay)], until=14.0, answers=collecting)
+            assert s.sent == [] and s.session.state.stop_confirm_until == 0.0, (key, delay)
+    s = _LoopScreen(monkeypatch, [], [(6.0, "s"), (8.0, "p"), (9.5, "p")], answers=collecting)
+    assert s.sent == ["/api/scheduler/stop"], "pressed again, it acts"
+
+
 def test_a_key_held_past_its_question_leaves_it_open_and_an_unknown_key_does_nothing(monkeypatch):
     s = _LoopScreen(monkeypatch, [_WAITING], _hold("s", 8.0, 2.0, 0.25), until=11.0)
     assert s.sent == [] and s.session.state.stop_confirm_until > s.at
