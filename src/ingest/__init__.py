@@ -68,6 +68,7 @@ from src.ingest.ssrf_guard import (
     names_at_proxy,
     refuse_local_through_proxy,
 )
+from src.monitoring import live_stats
 from src.monitoring.activity import activity_monitor
 from src.monitoring.secret_scrub import log_failure, record_text
 
@@ -2178,6 +2179,11 @@ class EthicalFetcher:
                 server_ip_reason=server_ip_reason,
                 raw_content=raw_body,
             )
+        except FetchFailed:
+            # A download the Stop cut is not a failed one (the runner's tallies read it the same way).
+            if not kill_switch_active():
+                live_stats.bump("fetches_failed")
+            raise
         finally:
             activity_monitor.fetch_finished(fetch_token)
 

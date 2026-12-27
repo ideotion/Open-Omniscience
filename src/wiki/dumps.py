@@ -252,7 +252,7 @@ class DumpDownloadManager:
         # PERF-09: owner-measured bytes-over-time, one sampler per key.
         # In-memory ONLY and deliberately not in _save(): a rate restored
         # from a state file describes a transfer that is no longer running.
-        self._rates = RateRegistry()
+        self._rates = RateRegistry(live="bytes_wiki")
         # Up to ``max_concurrent`` downloads run in PARALLEL (maintainer
         # 2026-06-13). When MORE dumps are requested than the capacity, the
         # excess becomes a REAL, reorderable queue (the T9 fr-before-en

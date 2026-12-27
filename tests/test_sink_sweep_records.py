@@ -142,6 +142,8 @@ NOT_RECORDS: dict[str, dict[str, int]] = {
         "conn.info is kept as a name, a log call the scan cannot read": 3,
         "connection_record.info is kept as a name, a log call the scan cannot read": 1,
     },
+    # R1256: the session's own info dict, holding this module's own counter names and integers until the commit; never words, and nothing is logged
+    "src/monitoring/live_stats.py": {"session.info is kept as a name, a log call the scan cannot read": 4},
     "src/analytics/day_counts.py": {"session.info is kept as a name, a log call the scan cannot read": 1},  # the session's own info dict: one request's memo of the live per-day sums (R625)
     # Row 544: the DBAPI connection's own ``info`` dict, holding (schema version, bool) for the mention pair-uniqueness
     # probe of ``_corpus_keyword_rows``; an int and a bool, never words, and nothing is logged

@@ -395,6 +395,11 @@ if _IS_SQLITE:
 
     register_write_gate(SessionLocal)
 
+# The task manager's live statistics (R1256): counts staged on a session are added when it commits, dropped when it does not.
+from src.monitoring import live_stats as _live_stats  # noqa: E402
+
+_live_stats.register(SessionLocal)
+
 # S2.6 (b): record which thread holds each POOLED CONNECTION. Not a duplicate of
 # the write gate -- a long-lived READ transaction pins the WAL with the gate free
 # the whole time, and that is the thread the gate can never name. Backend-neutral

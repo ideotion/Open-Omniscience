@@ -68,7 +68,7 @@ from src.backup.fetch_history import resolve_trust_fetch_history
 from src.database import stmt_phases as _stmt_phases
 from src.database.fts import index_articles, rebuild_index
 from src.database.stand_in import ARTICLE_HASH_END, ARTICLE_HASH_PREFIX
-from src.monitoring import sentence
+from src.monitoring import live_stats, sentence
 from src.monitoring.secret_scrub import (
     UNENCODABLE_PASSPHRASE,
     exception_text,
@@ -3196,6 +3196,7 @@ def _insert_window(
     The COUNT survives only as a fallback for a driver that declines to report.
     """
     wm = con.execute(f'SELECT COALESCE(MAX(rowid), 0) FROM main."{table}"').fetchone()[0]  # noqa: S608  # nosec B608 # table/column names come from the app's OWN fixed schema maps (design doc D3), never input
+    began = time.monotonic()
     con.execute(insert_sql, params)
     keyed = key_column is not None and any(
         c[1] == "row_key" for c in con.execute("PRAGMA main.table_info(merged_rows)")
@@ -3216,7 +3217,8 @@ def _insert_window(
         )
     n = cur.rowcount
     if n is None or n < 0:  # a driver that does not report -- pay for the scan
-        return _count(con, f'SELECT COUNT(*) FROM main."{table}" WHERE rowid > ?', (wm,))  # noqa: S608  # nosec B608 # table/column names come from the app's OWN fixed schema maps (design doc D3), never input
+        n = _count(con, f'SELECT COUNT(*) FROM main."{table}" WHERE rowid > ?', (wm,))  # noqa: S608  # nosec B608 # table/column names come from the app's OWN fixed schema maps (design doc D3), never input
+    live_stats.import_batch(table, int(n), time.monotonic() - began)  # the task manager's rows per minute (R1256)
     return int(n)
 
 
@@ -3352,6 +3354,7 @@ def _insert_tracked(
     # Row 1193: a window ends at the key of the step-th row past its floor (KEYSET, ``_keyset_hi``), never at floor + step.
     # On a dense unique key the two are the same window; on a sparse one (a forged 1 and 2**62) the arithmetic span made
     # one empty window per step ids, an effectively endless loop, where the keyset makes one window per step ROWS.
+    live_stats.import_step(table, 0, hi_max - lo_min)
     if hi_max - lo_min <= step or _keyset_hi(con, src, src_key, lo_min, hi_max, step + 1, walk) is None:
         return _insert_window(con, batch_id, table, sql, (lo_min, hi_max))  # one window holds every row
 
@@ -3381,6 +3384,7 @@ def _window_tick(table: str, done_ids: int, total_ids: int, rows: int) -> None:
     try:
         from src.backup import runlog
 
+        live_stats.import_step(table, done_ids, total_ids)
         runlog.statement(f"merge {table}: {done_ids:,}/{total_ids:,} ids, {rows:,} rows in")
     except Exception:  # noqa: BLE001 - reporting must never break a merge
         pass
@@ -3602,6 +3606,7 @@ def _step_watch(con, index: int, total: int, name: str, should_stop, step_cb, st
                 con.set_trace_callback(None)
         with suppress(Exception):
             con.set_progress_handler(None, 0)
+        live_stats.import_step(None)
 
 
 def _build_map(con: sqlite3.Connection, name: str, select_old_new: str) -> None:

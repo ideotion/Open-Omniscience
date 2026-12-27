@@ -1,0 +1,507 @@
+"""Live statistics for the task manager: what the app is getting done, minute by minute.
+
+Open Omniscience - Global Intelligence Platform for Investigative Journalism
+Copyright (C) 2026 Ideotion. GPL-3.0-or-later.
+
+Asked by the maintainer on 2026-12-27 (R1256): articles downloaded per minute, new keywords and sources, map download
+speed and the rest, each as the last 60 seconds, the average while active since the app started, and the highest.
+
+THE RULES (R1256).
+  * Every figure is COUNTED where the work is done, never estimated. A figure that cannot be measured is ``None`` with a
+    ``why``; it is never a zero.
+  * The counters live in memory only: nothing here is written to disk or leaves the process. They hold numbers. No article,
+    title, address, search word or source name is ever passed in.
+  * Counting costs next to nothing: one call per article, per batch or per downloaded chunk, never per keyword.
+  * A count that belongs to a database write is taken when the write is COMMITTED (:func:`stage`), so work that was rolled
+    back is not counted.
+
+WHAT THE THREE FIGURES MEAN.
+  * ``now``  the last 60 seconds: a count per minute, or bytes per second averaged over them.
+  * ``avg``  the average over the time in which something was counted: whole minutes with at least one.
+    Idle minutes are left out. ``None`` until one such minute is complete.
+  * ``max``  the highest 60-second figure since the app started.
+A backup import inserts in batches that can each take minutes, so its two rows are read differently: see :class:`Batches`.
+"""
+
+from __future__ import annotations
+
+import logging
+import threading
+import time
+from array import array
+from collections import deque
+from collections.abc import Callable
+from typing import Any
+
+_LOG = logging.getLogger("monitoring.live_stats")
+
+WINDOW_S = 60
+TREND_S = 900
+TREND_STEP_S = 10
+_SLOTS = TREND_S + WINDOW_S  # the oldest trend point still needs the 60 s before it
+_PENDING = "oo_live_stats"
+
+_clock: Callable[[], float] = time.monotonic
+
+
+class Rate:
+    """Things counted as they happen. One slot per second; adding costs a lock and a few integer operations."""
+
+    __slots__ = ("_lock", "_slots", "_sec", "_born", "_win", "_peak", "_total", "_cur", "_act_n", "_act_sum")
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._slots = array("q", bytes(8 * _SLOTS))
+        self._sec = self._born = int(_clock())
+        self._win = self._peak = self._total = 0
+        self._cur = self._act_n = self._act_sum = 0  # this minute's count; the minutes that counted something; their sum
+
+    def _advance(self, sec: int) -> None:
+        if sec <= self._sec:
+            return
+        if sec // WINDOW_S != self._sec // WINDOW_S and self._cur:
+            self._act_n += 1
+            self._act_sum += self._cur
+            self._cur = 0
+        if sec - self._sec >= _SLOTS:
+            self._slots = array("q", bytes(8 * _SLOTS))
+            self._win = 0
+        else:
+            slots = self._slots
+            for s in range(self._sec + 1, sec + 1):
+                self._win -= slots[(s - WINDOW_S) % _SLOTS]
+                slots[s % _SLOTS] = 0
+        self._sec = sec
+
+    def add(self, n: int) -> None:
+        with self._lock:
+            self._advance(int(_clock()))
+            self._slots[self._sec % _SLOTS] += n
+            self._win += n
+            self._total += n
+            self._cur += n
+            if self._win > self._peak:
+                self._peak = self._win
+
+    def read(self) -> dict[str, Any]:
+        with self._lock:
+            self._advance(int(_clock()))
+            sec, born = self._sec, self._born
+            avg = self._act_sum / self._act_n if self._act_n else None
+            out: dict[str, Any] = {"now": self._win, "avg": avg, "max": self._peak, "total": self._total}
+            slots = self._slots[:]
+        out["trend"] = _trend(slots, sec, born)
+        return out
+
+
+def _trend(slots: array, sec: int, born: int) -> list[int]:
+    """The 60-second figure as it stood every ten seconds over the last 15 minutes, oldest first, never from before the start."""
+    first = max(sec - TREND_S + TREND_STEP_S, born)
+    ends = list(range(sec, first - 1, -TREND_STEP_S))[::-1]
+    return [sum(slots[s % _SLOTS] for s in range(max(e - WINDOW_S + 1, born), e + 1)) for e in ends]
+
+
+class Gauge:
+    """A reading taken every few seconds by :func:`tick` (memory, processor). ``now`` is the mean of the last 60 seconds."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._seen: deque[tuple[float, float]] = deque(maxlen=400)
+        self._n = 0
+        self._sum = 0.0
+        self._max: float | None = None
+
+    def put(self, value: float | None) -> None:
+        if value is None:
+            return
+        with self._lock:
+            self._seen.append((_clock(), float(value)))
+            self._n += 1
+            self._sum += value
+            self._max = value if self._max is None else max(self._max, value)
+
+    def read(self) -> dict[str, Any]:
+        with self._lock:
+            now, seen = _clock(), list(self._seen)
+            n, total, top = self._n, self._sum, self._max
+        last = [v for t, v in seen if now - t <= WINDOW_S]
+        return {
+            "now": sum(last) / len(last) if last else None,
+            "avg": total / n if n else None,
+            "max": top,
+            "total": None,
+            "trend": [v for t, v in seen if now - t <= TREND_S][::-2][::-1],  # one reading in two: about every ten seconds
+        }
+
+
+class Batches:
+    """Rows a backup import inserted, one finished batch at a time.
+
+    SQLite says how many rows a statement inserted only when it ends, and one statement can run for minutes on a slow disk, so
+    "the last 60 seconds" would read zero during it and a spike after it. ``now`` is therefore the rows of the batches that
+    ended in the last 60 seconds (at least the last one, while the import goes on) over the time those batches took."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._done: deque[tuple[float, int, float]] = deque(maxlen=400)  # (ended at, rows, seconds)
+        self._rows = 0
+        self._secs = 0.0
+        self._max: float | None = None
+
+    def add(self, rows: int, seconds: float) -> None:
+        seconds = max(float(seconds), 1e-3)
+        with self._lock:
+            self._done.append((_clock(), rows, seconds))
+            self._rows += rows
+            self._secs += seconds
+            now = self._now_locked()
+            if now is not None and self._secs >= 1.0:  # a few milliseconds of tiny batches are no speed
+                self._max = now if self._max is None else max(self._max, now)
+
+    def _now_locked(self) -> float | None:
+        if not self._done:
+            return None
+        cut = _clock() - WINDOW_S
+        rows, secs = 0, 0.0
+        for ended, n, s in reversed(self._done):
+            if secs and ended < cut:
+                break
+            rows += n
+            secs += s
+        return rows * 60.0 / secs
+
+    def read(self, running: bool) -> dict[str, Any]:
+        with self._lock:
+            return {
+                "now": self._now_locked() if running else None,
+                "avg": self._rows * 60.0 / self._secs if self._max is not None else None,
+                "max": self._max,
+                "total": self._rows,
+                "trend": [n * 60.0 / s for _, n, s in list(self._done)[-90:]],
+            }
+
+
+# --------------------------------------------------------------------------- #
+# The counters
+# --------------------------------------------------------------------------- #
+_RATES: dict[str, Rate] = {}
+_GAUGES: dict[str, Gauge] = {}
+_BATCHES: dict[str, Batches] = {}
+
+
+def _reset() -> None:
+    """Every counter back to a fresh start (at import, and for tests)."""
+    global _CPU_LAST, _IO_LAST, _STEP, _PULL
+    for name in ("articles_stored", "fetches_failed", "articles_analysed", "keywords_new", "names_found", "sources_new",
+                 "bytes_map", "bytes_wiki", "bytes_model", "bytes_collected"):
+        _RATES[name] = Rate()
+    for name in ("cpu_app", "cpu_all", "mem_app", "disk_read", "disk_write", "sources_reading", "writes_waiting"):
+        _GAUGES[name] = Gauge()
+    for name in ("articles", "keywords"):
+        _BATCHES[name] = Batches()
+    _CPU_LAST = _IO_LAST = _STEP = _PULL = None
+
+
+def bump(name: str, n: int = 1) -> None:
+    """Count ``n`` of ``name`` now. Never raises: counting must not break the work it counts."""
+    try:
+        if n > 0:
+            _RATES[name].add(int(n))
+    except Exception:  # noqa: BLE001 - see above
+        _LOG.debug("live statistics: a count was dropped", exc_info=False)
+
+
+def stage(session: Any, **counts: int) -> None:
+    """Hold these counts until ``session`` commits; a rollback drops them. Never raises."""
+    try:
+        held = session.info.setdefault(_PENDING, {})
+        for name, n in counts.items():
+            held[name] = held.get(name, 0) + int(n)
+    except Exception:  # noqa: BLE001 - see bump
+        _LOG.debug("live statistics: a staged count was dropped", exc_info=False)
+
+
+def _on_commit(session: Any) -> None:
+    held = session.info.get(_PENDING)
+    # SQLAlchemy fires after_commit for a released SAVEPOINT too: the counts wait for the real commit.
+    if held and not session.in_nested_transaction():
+        del session.info[_PENDING]
+        for name, n in held.items():
+            bump(name, n)
+
+
+def _on_transaction_end(session: Any, transaction: Any) -> None:
+    if transaction.parent is None:
+        session.info.pop(_PENDING, None)
+
+
+def register(session_factory: Any) -> None:
+    """Attach :func:`stage`'s commit and rollback listeners to the app's session factory (a scratch store's never count)."""
+    from sqlalchemy import event
+
+    if not event.contains(session_factory, "after_commit", _on_commit):
+        event.listen(session_factory, "after_commit", _on_commit)
+        event.listen(session_factory, "after_transaction_end", _on_transaction_end)
+
+
+# --------------------------------------------------------------------------- #
+# A backup import
+# --------------------------------------------------------------------------- #
+_STEP_LOCK = threading.Lock()
+_STEP: dict[str, Any] | None = None
+
+#: The tables an import copies in several batches -> what the step is called on screen (each a key in every locale).
+STEP_LABELS = {
+    "articles": "Copying articles",
+    "keywords": "Filing keywords",
+    "article_links": "Filing links",
+    "article_mentioned_dates": "Filing dates",
+}
+STEP_OTHER = "Filing other records"
+
+
+def import_batch(table: str, rows: int, seconds: float) -> None:
+    """One finished insert of a backup import."""
+    try:
+        if table in _BATCHES:
+            _BATCHES[table].add(int(rows), seconds)
+    except Exception:  # noqa: BLE001 - see bump
+        _LOG.debug("live statistics: an import batch was not counted", exc_info=False)
+
+
+def import_step(table: str | None, done: int = 0, total: int = 0) -> None:
+    """Where the import's current table is: ``done`` of ``total`` record numbers read. ``None`` when the table is finished."""
+    global _STEP
+    with _STEP_LOCK:
+        if table is None or done >= total:
+            _STEP = None
+        elif _STEP is None or _STEP["table"] != table or done == 0:
+            _STEP = {"table": table, "total": total, "marks": deque([(_clock(), done)], maxlen=11)}
+        else:
+            _STEP["marks"].append((_clock(), done))
+
+
+def _read_step() -> dict[str, Any] | None:
+    with _STEP_LOCK:
+        if _STEP is None:
+            return None
+        table, total, marks = _STEP["table"], _STEP["total"], list(_STEP["marks"])
+    (t0, d0), (t1, d1) = marks[0], marks[-1]
+    eta = None
+    if d1 > d0 and t1 > t0:
+        # At the speed of the last batches (up to ten), less the time already spent on the batch in hand.
+        eta = max(0.0, (total - d1) * (t1 - t0) / (d1 - d0) - (_clock() - t1))
+    return {"label": STEP_LABELS.get(table, STEP_OTHER), "done": d1, "total": total, "eta_seconds": eta}
+
+
+# --------------------------------------------------------------------------- #
+# A model download (Ollama reports a running byte count per file)
+# --------------------------------------------------------------------------- #
+_PULL_LOCK = threading.Lock()
+_PULL: dict[str, Any] | None = None
+
+
+def model_progress(file: str, completed: int | None, total: int | None) -> None:
+    """One progress line of a model download. ``file`` tells one file from the next and is not kept past it.
+
+    The first line of a file only sets where it starts: a resumed file opens with the bytes it already had. When Ollama
+    fetches a part again its count goes back, and the bytes it then receives a second time are counted again: they are."""
+    global _PULL
+    try:
+        if completed is None:
+            return
+        with _PULL_LOCK:
+            last = _PULL
+            _PULL = {"file": file, "have": int(completed), "total": int(total or 0), "at": _clock()}
+        if last is not None and last["file"] == file:
+            bump("bytes_model", int(completed) - last["have"])
+    except Exception:  # noqa: BLE001 - see bump
+        _LOG.debug("live statistics: a model download line was not counted", exc_info=False)
+
+
+def _model_eta(bytes_in_window: int) -> float | None:
+    with _PULL_LOCK:
+        pull = _PULL
+    if pull is None or not pull["total"] or bytes_in_window <= 0 or _clock() - pull["at"] > 20:
+        return None
+    left = pull["total"] - pull["have"]
+    return left * WINDOW_S / bytes_in_window if left > 0 else None
+
+
+# --------------------------------------------------------------------------- #
+# The machine, read on the session's five-second tick
+# --------------------------------------------------------------------------- #
+_PROC: Any = None
+_CPU_LAST: tuple[float, float, float, float] | None = None  # (clock, this app's seconds, all busy seconds, all seconds)
+_IO_LAST: tuple[float, int, int] | None = None
+
+
+def _read_cpu(psutil: Any) -> None:
+    global _CPU_LAST
+    app = _PROC.cpu_times()
+    every = psutil.cpu_times()
+    idle = every.idle + getattr(every, "iowait", 0.0)
+    # guest time is already inside user time on Linux
+    whole = sum(every) - getattr(every, "guest", 0.0) - getattr(every, "guest_nice", 0.0)
+    here = (_clock(), app.user + app.system, whole - idle, whole)
+    before, _CPU_LAST = _CPU_LAST, here
+    if before is None:
+        return
+    span, cores = here[0] - before[0], psutil.cpu_count() or 1
+    if span > 0:
+        _GAUGES["cpu_app"].put(min(100.0, max(0.0, 100.0 * (here[1] - before[1]) / span / cores)))
+    if here[3] > before[3]:
+        _GAUGES["cpu_all"].put(min(100.0, max(0.0, 100.0 * (here[2] - before[2]) / (here[3] - before[3]))))
+
+
+def _read_io() -> None:
+    global _IO_LAST
+    io = _PROC.io_counters()  # absent on macOS: the two disk rows then read "not measured"
+    here = (_clock(), int(io.read_bytes), int(io.write_bytes))
+    before, _IO_LAST = _IO_LAST, here
+    if before is not None and here[0] > before[0]:
+        span = here[0] - before[0]
+        _GAUGES["disk_read"].put(max(0, here[1] - before[1]) / span)
+        _GAUGES["disk_write"].put(max(0, here[2] - before[2]) / span)
+
+
+def tick() -> None:
+    """Read the machine and the two "right now" counts. Called every five seconds by the session's own thread."""
+    global _PROC
+    from src.database.writer import write_gate_waiters
+    from src.monitoring.activity import activity_monitor
+
+    _GAUGES["sources_reading"].put(activity_monitor.inflight_hosts())
+    _GAUGES["writes_waiting"].put(write_gate_waiters())
+    try:
+        import psutil
+    except Exception:  # noqa: BLE001 - psutil is an optional extra: the machine rows then read "not measured"
+        return
+    if _PROC is None:
+        _PROC = psutil.Process()
+    for read in (lambda: _GAUGES["mem_app"].put(_PROC.memory_info().rss), lambda: _read_cpu(psutil), _read_io):
+        try:
+            read()
+        except Exception:  # noqa: BLE001,S112 - each reading on its own: one failing leaves the others
+            continue
+
+
+# --------------------------------------------------------------------------- #
+# What the task manager reads
+# --------------------------------------------------------------------------- #
+NOT_MEASURED = "not measured"
+WHY_NO_IMPORT = "No backup import is copying records right now."
+WHY_FIRST_BATCH = "Counted when the import's current batch ends."
+WHY_NO_PASS = "No collection pass is running."
+WHY_BACKLOG = "The library could not be read for this count."
+WHY_SYSTEM = "This computer does not report it."
+
+
+def _row(key: str, label: str, unit: str, figures: dict[str, Any], why: str | None = None) -> dict[str, Any]:
+    out = {"key": key, "label": label, "unit": unit, "now": None, "avg": None, "max": None, "total": None, "trend": [], **figures}
+    if out["now"] is None:
+        out["why"] = why or NOT_MEASURED
+    return out
+
+
+def _rate(key: str, label: str) -> dict[str, Any]:
+    return _row(key, label, "per_minute", _RATES[key].read())
+
+
+def _speed(key: str, label: str) -> dict[str, Any]:
+    f = _RATES[key].read()
+    for part in ("now", "avg", "max"):
+        f[part] = None if f[part] is None else f[part] / WINDOW_S
+    f["trend"] = [v / WINDOW_S for v in f["trend"]]
+    return _row(key, label, "bytes_per_second", f)
+
+
+def _right_now(key: str, label: str) -> dict[str, Any]:
+    """A count as it stands: ``now`` is the last reading, not a mean of readings."""
+    f = _GAUGES[key].read()
+    if f["trend"]:
+        f["now"] = f["trend"][-1]
+    return _row(key, label, "count", f)
+
+
+def _collection() -> list[dict[str, Any]]:
+    from src.scheduler.runner import current_progress
+
+    pg = current_progress()
+    waiting = None
+    if pg and pg.get("total") is not None:
+        waiting = max(0, int(pg["total"]) - int(pg.get("done") or 0) - int(pg.get("active") or 0))
+    return [
+        _rate("articles_stored", "Articles downloaded per minute"),
+        _rate("fetches_failed", "Failed downloads per minute"),
+        _right_now("sources_reading", "Sources being read now"),
+        _row("sources_waiting", "Sources waiting in this pass", "count", {"now": waiting}, WHY_NO_PASS),
+        _speed("bytes_collected", "Collection speed"),
+    ]
+
+
+def _engine() -> list[dict[str, Any]]:
+    owed = None
+    try:
+        from src.api.jobs import reindex_backlog_cached
+
+        bk = reindex_backlog_cached()
+        if bk.get("available"):
+            owed = int(bk.get("articles_pending") or 0)
+    except Exception:  # noqa: BLE001 - an unreadable library is "not measured", never a zero
+        owed = None
+    return [
+        _rate("articles_analysed", "Articles analysed per minute"),
+        _row("articles_owed", "Imported articles waiting for analysis", "count", {"now": owed}, WHY_BACKLOG),
+        _rate("keywords_new", "New keywords per minute"),
+        _rate("names_found", "People, places and organisations found per minute"),
+        _rate("sources_new", "New sources per minute"),
+        _right_now("writes_waiting", "Tasks waiting to write to the library"),
+    ]
+
+
+def snapshot() -> dict[str, Any]:
+    """Every live figure, grouped as the task manager shows them. Reads memory only, but for the one count of articles still
+    owed, which comes from the reading the task manager already shares."""
+    step = _read_step()
+    model = _speed("bytes_model", "AI models from Ollama")
+    model["eta_seconds"] = _model_eta(int((model["now"] or 0) * WINDOW_S))
+    copying = WHY_FIRST_BATCH if step else WHY_NO_IMPORT
+    return {
+        "window_s": WINDOW_S,
+        "trend_s": TREND_S,
+        "groups": [
+            {"key": "collection", "label": "Collection", "rows": _collection()},
+            {"key": "engine", "label": "Engine", "rows": _engine()},
+            {
+                "key": "downloads",
+                "label": "Downloads",
+                "rows": [_speed("bytes_map", "Maps"), _speed("bytes_wiki", "Wikipedia"), model],
+            },
+            {
+                "key": "import",
+                "label": "Backup import",
+                "step": step,
+                "rows": [
+                    _row("import_articles", "Articles copied per minute", "per_minute",
+                         _BATCHES["articles"].read(bool(step and step["label"] == STEP_LABELS["articles"])), copying),
+                    _row("import_keywords", "Keywords filed per minute", "per_minute",
+                         _BATCHES["keywords"].read(bool(step and step["label"] == STEP_LABELS["keywords"])), copying),
+                ],
+            },
+            {
+                "key": "machine",
+                "label": "This computer",
+                "rows": [
+                    _row("cpu_app", "Processor used by the app", "percent", _GAUGES["cpu_app"].read(), WHY_SYSTEM),
+                    _row("cpu_all", "Processor, whole computer", "percent", _GAUGES["cpu_all"].read(), WHY_SYSTEM),
+                    _row("mem_app", "Memory used by the app", "bytes", _GAUGES["mem_app"].read(), WHY_SYSTEM),
+                    _row("disk_read", "Read from disk by the app", "bytes_per_second", _GAUGES["disk_read"].read(), WHY_SYSTEM),
+                    _row("disk_write", "Written to disk by the app", "bytes_per_second", _GAUGES["disk_write"].read(), WHY_SYSTEM),
+                ],
+            },
+        ],
+    }
+
+
+_reset()

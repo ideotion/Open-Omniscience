@@ -54,6 +54,8 @@ import time
 import weakref
 from collections import deque
 
+from src.monitoring import live_stats
+
 #: How far back a rate may look. Long enough to smooth a 1 MiB chunk boundary,
 #: short enough that the figure describes the transfer NOW rather than its
 #: average since it started.
@@ -89,7 +91,10 @@ class RateSampler:
         min_span_s: float = _MIN_SPAN_S,
         max_samples: int = _MAX_SAMPLES,
         clock=time.monotonic,
+        live: str | None = None,
     ) -> None:
+        self._live = live  # the live-statistics counter these bytes also go to (R1256)
+        self._have: int | None = None  # the last count seen, kept when the samples age out
         self._window_s = float(window_s)
         self._min_span_s = float(min_span_s)
         self._clock = clock  # injected in tests; monotonic in production
@@ -109,7 +114,8 @@ class RateSampler:
         with self._lock:
             self._samples.clear()
             self._last_at = None
-            self._samples.append((self._clock(), max(0, int(downloaded_bytes))))
+            self._have = max(0, int(downloaded_bytes))
+            self._samples.append((self._clock(), self._have))
 
     def observe(self, downloaded_bytes: int) -> None:
         """Record the CUMULATIVE byte count after a chunk landed.
@@ -131,6 +137,10 @@ class RateSampler:
             self._samples.append((now, b))
             self._last_at = now
             self._prune(now)
+            arrived = b - self._have if self._have is not None and b >= self._have else 0
+            self._have = b
+        if self._live and arrived:
+            live_stats.bump(self._live, arrived)
 
     # -- reading (API thread) ---------------------------------------------- #
 
@@ -243,7 +253,8 @@ class RateRegistry:
     has already bitten these two managers' backup and resume paths.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, *, live: str | None = None) -> None:
+        self._live = live
         self._lock = threading.Lock()
         self._by_key: dict[str, RateSampler] = {}
         with _REGISTRIES_LOCK:
@@ -253,7 +264,7 @@ class RateRegistry:
         with self._lock:
             s = self._by_key.get(key)
             if s is None:
-                s = self._by_key[key] = RateSampler()
+                s = self._by_key[key] = RateSampler(live=self._live)
         s.reset(downloaded_bytes)
         return s
 

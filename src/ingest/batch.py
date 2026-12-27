@@ -49,6 +49,7 @@ from sqlalchemy.orm import Session
 
 from src.ingest import flush_stats
 from src.ingest.fetch_verdict import address_secrets, failure_url
+from src.monitoring import live_stats
 from src.monitoring.secret_scrub import log_failure
 from src.utils.url_utils import fetched_host as _fetched_host_of
 
@@ -360,6 +361,7 @@ class ArticleBatch:
         # recounted by the redo — 3 dispositions for 2 staged articles.
         self.tally["duplicate"] += dups
         self.tally["stored"] += len(to_store)
+        live_stats.bump("articles_stored", len(to_store))
         # One custody log for the whole flush (opening one costs a key derivation, 163 ms of thread CPU); it lives for this
         # loop and is closed when the block ends, however it ends.
         with _CustodyBatch() as custody:
@@ -577,6 +579,7 @@ class ArticleBatch:
             return
         article = holder["article"]
         self.tally["stored"] += 1
+        live_stats.bump("articles_stored")
         _maybe_record_custody(article)
         # C12: populate the dedup front now the redo commit is CONFIRMED.
         mark_stored(canonical_url=staged.canonical_url, content_hash=staged.content_hash)
