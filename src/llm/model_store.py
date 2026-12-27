@@ -393,6 +393,13 @@ def store_report() -> dict:
             ),
         },
     }
+    # The background service Ollama's own installer sets up: why the daemon is not ours, and how to end it (field report 2026-12-27).
+    try:
+        from src.llm.ollama_lifecycle import system_service
+
+        out["ollama"]["service"] = system_service()
+    except Exception:  # noqa: BLE001 - detection must never break the report
+        out["ollama"]["service"] = None
     # Weights downloaded before the store moved into the app folder are still on the
     # disk, and until this was reported nothing said so -- the probe read one directory
     # and answered "not downloaded" about the other.
