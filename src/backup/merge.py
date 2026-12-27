@@ -6164,8 +6164,9 @@ def _merge_keywords(con, batch_id, results) -> None:
     # The map may be read window by window because no later window adds a second row for a key an earlier one holds, and an
     # incoming double's kept row (its group's lowest id) is in its own window or an earlier one.
     match = _keyword_match_sql(con)
+    walk = _key_walk(con, "keywords", "id") or "NOT INDEXED"  # how the windows themselves walk the ids; the table, on the app's own schema
     in_term_order = (
-        "(SELECT id, normalized_term, language FROM inc.keywords NOT INDEXED WHERE id > ? AND id <= ?"
+        f"(SELECT id, normalized_term, language FROM inc.keywords {walk} WHERE id > ? AND id <= ?"  # noqa: S608  # nosec B608 # the walk names an index of the backup's, quoted there
         " ORDER BY normalized_term LIMIT -1) i"
     )
     for table, columns in (
@@ -6220,6 +6221,14 @@ def _merge_keywords(con, batch_id, results) -> None:
         raise
     for table in ("kw_found", "kw_new"):
         con.execute(f'DROP TABLE temp."{table}"')
+    # A forged table can hold a row no window sees (its id NULL, or not the one its index says). The map read from every row of
+    # the table refused such a backup; read window by window it would pass over the row, so the rows are counted.
+    if _count(con, "SELECT COUNT(*) FROM temp.map_keywords") != _count(con, "SELECT COUNT(*) FROM inc.keywords NOT INDEXED"):
+        raise MergeError(sentence.said(
+            "the backup's corpus table {table} holds a row whose {column} is not a whole number; it was not read",
+            table="keywords",
+            column="id",
+        ))
     r.duplicate = _count(con, 'SELECT COUNT(*) FROM temp."map_keywords" WHERE new <= ?', (pre_max,))
     results["keywords"] = r
 

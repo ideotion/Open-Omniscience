@@ -256,19 +256,41 @@ def test_a_wide_window_is_taken_only_when_its_text_fits(tmp_path, monkeypatch) -
         assert hi - lo <= 200 or held <= 100_000, (lo, hi, held)
 
 
-def test_one_id_twice_in_the_backup_is_refused_in_words(pair) -> None:
+def _forged(pair, rows: list[tuple]) -> sqlite3.Connection:
+    """A step ready to run against a backup whose ``keywords.id`` is a plain indexed column, which the app never makes."""
     con = sqlite3.connect(pair / "lib-plain.db")
     con.isolation_level = None
     con.execute("ATTACH ':memory:' AS inc")
     cols = [r[1] for r in con.execute("PRAGMA main.table_info(keywords)")]
-    con.execute(f"CREATE TABLE inc.keywords ({', '.join(cols)})")
+    con.execute(f"CREATE TABLE inc.keywords (id INT, {', '.join(c for c in cols if c != 'id')})")
     con.execute("CREATE INDEX inc.k ON keywords(id)")
     con.executemany("INSERT INTO inc.keywords (id, term, normalized_term, language, mention_count, article_count)"
-                    " VALUES (?, ?, ?, 'en', 0, 0)", [(1, "a", "a"), (2, "b", "b"), (2, "B", "b")])
+                    " VALUES (?, ?, ?, 'en', 0, 0)", rows)
     con.execute("CREATE TEMP TABLE map_kwcat (old INTEGER PRIMARY KEY, new INTEGER)")
     con.execute("BEGIN IMMEDIATE")
+    return con
+
+
+def test_one_id_twice_in_the_backup_is_refused_in_words(pair) -> None:
+    con = _forged(pair, [(1, "a", "a"), (2, "b", "b"), (2, "B", "b")])
     with pytest.raises(merge_mod.MergeError, match=r"one row of the backup matches two rows here \(keywords\)"):
         merge_mod._merge_keywords(con, 1, {})
+
+
+def test_a_row_no_window_sees_refuses_the_backup_and_is_never_passed_over(pair) -> None:
+    con = _forged(pair, [(1, "a", "a"), (None, "lost", "lost"), (3, "c", "c")])
+    with pytest.raises(merge_mod.MergeError, match="keywords holds a row whose id is not a whole number"):
+        merge_mod._merge_keywords(con, 1, {})
+
+
+def test_a_backup_whose_id_is_not_the_row_id_is_walked_by_its_index(pair) -> None:
+    con = _forged(pair, [(i, f"w{i}", f"w{i}") for i in range(1, 50)])
+    seen: list[str] = []
+    con.set_trace_callback(seen.append)
+    results: dict = {}
+    merge_mod._merge_keywords(con, 1, results)
+    assert results["keywords"].new == 49
+    assert [s for s in seen if s.startswith("INSERT INTO temp.kw_found") and 'inc.keywords INDEXED BY "k"' in s]
 
 
 def test_the_two_ways_to_read_the_language_agree_on_every_kind_of_value() -> None:
