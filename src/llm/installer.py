@@ -94,6 +94,10 @@ class InstallerUnavailable(InstallerError):
     """Network is off (airplane mode) or the platform has no scripted install."""
 
 
+class InstallerStoppedLater(InstallerUnavailable):
+    """This run was stopped after it had unpacked Ollama: Ollama is installed, and only a later, optional step is missing."""
+
+
 class InstallerVerificationError(InstallerError):
     """The downloaded installer did not match GitHub's attested checksum (or none
     was attested). We never run an unverified script."""
@@ -583,8 +587,8 @@ def _run_installer(path: str) -> Iterator[str]:
             # Stopped in a later step, Ollama itself is whole.
             if unpacked.done:
                 clear_ollama_install_interrupted()
-            else:
-                mark_ollama_install_interrupted(reason)
+                raise InstallerStoppedLater(STOPPED_LATER)
+            mark_ollama_install_interrupted(reason)
             raise InstallerUnavailable(note_for(reason, installer=True))
         if code == 0 or unpacked.done:
             # Past the unpacking the script calls every step optional, and one of them can still end it with an error (an NVIDIA card on
@@ -604,6 +608,12 @@ MISSING_TOOLS_REFUSAL = (
 
 #: The refusal of a second run beside one that has not ended. Fixed, for the same reason.
 ALREADY_RUNNING_REFUSAL = "The Ollama installer is already running. Wait until it ends, then click Recheck."
+
+#: What a stop says once Ollama was unpacked: the stop's own note says the install may be incomplete, and it is not.
+STOPPED_LATER = (
+    "Ollama itself is installed. A later, optional step, such as a graphics driver, was stopped because the app went offline, or its "
+    "connection settings changed or could not be read."
+)
 
 _RUNNING = threading.Lock()  # held for the whole of a run, on whichever thread ends it
 

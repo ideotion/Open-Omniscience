@@ -293,13 +293,26 @@ const stream = (lines) => {
   // Stopped in such a step by airplane mode: Ollama is there, the box closes over its log, so that is said where it stays.
   for (const present of [true, false]) {
     const h = harness({ "/api/llm/install/status": { ollama_present: false, platform: { scripted: true } } },
-      { fetch: stream([{ event: "line", text: ">>> Installing CUDA driver..." }, { event: "error", error: "Stopped: offline", ollama_present: present }]) });
+      { fetch: stream([{ event: "line", text: ">>> Installing CUDA driver..." }, { event: "error", error: "Stopped: offline", installed: present }]) });
     await h.fns.loadOllamaInstall();
     await h.fns.runOllamaInstall("/tmp/i.sh");
     assert.ok(h.$("llm-install-log").textContent.includes("Error: Stopped: offline"));
-    assert.deepStrictEqual(h.calls.toasts, present
-      ? [["Ollama itself is installed. The installer stopped at a later, optional step, such as a graphics driver.", "ok"]] : []);
+    assert.deepStrictEqual(h.calls.toasts, present ? [["Stopped: offline", "ok"]] : []);
     assert.ok(!h.$("llm-install-log").textContent.includes("null"), h.$("llm-install-log").textContent);
+  }
+  // A second click during a run starts nothing and keeps the first run's log.
+  {
+    let started = 0, end;
+    const h = harness({ "/api/llm/install/status": { ollama_present: false, platform: { scripted: true } } },
+      { fetch: () => { started += 1; return new Promise((done) => { end = done; }); } });
+    await h.fns.loadOllamaInstall();
+    const both = [h.fns.runOllamaInstall("/tmp/i.sh"), h.fns.runOllamaInstall("/tmp/i.sh")];
+    await new Promise((r) => setTimeout(r, 5));
+    const third = h.fns.runOllamaInstall("/tmp/i.sh");
+    await new Promise((r) => setTimeout(r, 5));
+    assert.strictEqual(started, 1);
+    end({ ok: false, status: 409, json: async () => ({ detail: "x" }) });
+    await Promise.all([...both, third]);
   }
   {
     const h = harness({ "/api/llm/install/status": { ollama_present: false, platform: { scripted: true } } },

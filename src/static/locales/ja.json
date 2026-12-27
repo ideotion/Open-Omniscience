@@ -4333,6 +4333,7 @@
   "Ollama is set up as a background service of this computer: it starts with the computer, under its own user.": "Ollama はこのコンピューターのバックグラウンドサービスとして設定されています。コンピューターの起動時に、専用のユーザーとして起動します。",
   "Ollama isn't running. Click the AI pill in the top bar to start it; your installed models appear here once it answers.": "Ollama が実行されていません。上部バーの AI ピルをクリックして起動してください。応答があり次第、インストール済みのモデルがここに表示されます。",
   "Ollama isn't running. Start it (or install it) to use the LLM features; once running, your installed models appear here.": "Ollama が実行されていません。起動（またはインストール）すると LLM 機能を利用でき、起動後にインストール済みモデルがここに表示されます。",
+  "Ollama itself is installed. A later, optional step, such as a graphics driver, was stopped because the app went offline, or its connection settings changed or could not be read.": "Ollama 本体はインストール済みです。グラフィックドライバーなど、その後の任意の手順は、アプリがオフラインになったか、接続設定が変更されたか読み取れなかったため、停止されました。",
   "Ollama itself is installed. The installer stopped at a later, optional step, such as a graphics driver.": "Ollama 本体はインストール済みです。インストーラーは、グラフィックドライバーなど、その後の任意の手順で停止しました。",
   "Ollama model tag": "Ollama のモデルタグ",
   "Ollama models live outside your corpus, so they are NOT in the full backup. Back them up separately to avoid re-downloading (multi-GB; slow over Tor). Restore is additive and bit-identical — existing blobs are skipped, never overwritten.": "Ollama のモデルはコーパスの外にあるため、完全バックアップには含まれません。再ダウンロードを避けるため別途バックアップしてください(数 GB、Tor 経由では低速)。復元は加算的でビット単位で同一です — 既存のブロブはスキップされ、上書きされることはありません。",

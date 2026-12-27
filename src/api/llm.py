@@ -960,7 +960,7 @@ def llm_install_run(req: InstallRunRequest):
     download of the binary egresses over CLEARNET (disclosed, Q9)."""
     import json as _json
 
-    from src.llm.installer import InstallerError, ollama_present, run_installer
+    from src.llm.installer import InstallerError, InstallerStoppedLater, ollama_present, run_installer
 
     _refuse_protected_ai_install()  # R763: a status code, before the stream; run_installer refuses again inside it
 
@@ -977,9 +977,10 @@ def llm_install_run(req: InstallRunRequest):
                 else:
                     yield _json.dumps({"event": "line", "text": line[:500]}, separators=(",", ":")) + "\n"
         except InstallerError as exc:
-            # Stopped in a later, optional step, Ollama itself is there and the page's box closes: the page says the reason elsewhere.
+            # ``installed`` is this run's own word, never a look at the disk: a second run refused beside an unfinished one is not an install.
             yield _json.dumps(
-                {"event": "error", "error": http_detail(exc, limit=500), "ollama_present": ollama_present()}, separators=(",", ":")
+                {"event": "error", "error": http_detail(exc, limit=500), "installed": isinstance(exc, InstallerStoppedLater)},
+                separators=(",", ":"),
             ) + "\n"
 
     return _ClosedOffTheLoop(_stream(), media_type="application/x-ndjson")

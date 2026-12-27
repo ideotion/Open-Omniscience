@@ -4333,6 +4333,7 @@
   "Ollama is set up as a background service of this computer: it starts with the computer, under its own user.": "Ollama 已设置为此计算机的后台服务：它以自己的用户身份随计算机启动。",
   "Ollama isn't running. Click the AI pill in the top bar to start it; your installed models appear here once it answers.": "Ollama 未运行。点击顶栏的 AI 标签即可启动；它响应后，您已安装的模型会显示在这里。",
   "Ollama isn't running. Start it (or install it) to use the LLM features; once running, your installed models appear here.": "Ollama 未运行。请启动（或安装）它以使用 LLM 功能；运行后，您已安装的模型将显示在此处。",
+  "Ollama itself is installed. A later, optional step, such as a graphics driver, was stopped because the app went offline, or its connection settings changed or could not be read.": "Ollama 本身已安装。后面的一个可选步骤（例如显卡驱动）已停止，因为应用转为离线，或其连接设置已更改或无法读取。",
   "Ollama itself is installed. The installer stopped at a later, optional step, such as a graphics driver.": "Ollama 本身已安装。安装程序停在了后面的一个可选步骤，例如显卡驱动。",
   "Ollama model tag": "Ollama 模型标签",
   "Ollama models live outside your corpus, so they are NOT in the full backup. Back them up separately to avoid re-downloading (multi-GB; slow over Tor). Restore is additive and bit-identical — existing blobs are skipped, never overwritten.": "Ollama 模型位于你的语料库之外，因此不包含在完整备份中。请单独备份以避免重新下载(数 GB；通过 Tor 很慢)。恢复是增量且逐位相同的 — 已存在的数据块会被跳过，绝不覆盖。",

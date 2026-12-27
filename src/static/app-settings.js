@@ -438,7 +438,7 @@
     }
     async function runOllamaInstall(path) {
       const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
-      const log = $("llm-install-log"); if (!log) return;
+      const log = $("llm-install-log"); if (!log || _ollamaInstalling) return;  // a second click keeps the first run's log
       // The prepare step opened a window, but this is a SEPARATE click and the
       // window closes itself once nothing is running -- so an operator who reads
       // the checksum before pressing Install arrives here with no window and the
@@ -446,7 +446,7 @@
       // than fail: it is the same consent, and skipping it here was the one AI
       // entry point that could dead-end with no way back except going fully
       // online, which starts the collector.
-      if (!await ensureAiEgress(t("Run the verified Ollama installer"))) return;
+      if (!await ensureAiEgress(t("Run the verified Ollama installer")) || _ollamaInstalling) return;
       _ollamaInstalling = true; _ollamaKeep = true;
       // The log is ONE list drawn by one render through ooLive (row 367): the installer's own lines as they came, and
       // this app's error and end lines in the page's language, so a switch mid-install redraws ours and keeps theirs.
@@ -486,13 +486,13 @@
               else entries.push({kind: "line", text: o.text});
               draw();
             }
-            else if (o.event === "error") { entries.push({kind: "error", error: o.error}); present = !!o.ollama_present; draw(); }
+            else if (o.event === "error") { entries.push({kind: "error", error: o.error}); draw(); if (o.installed) toast(typeof ooServerText === "function" ? ooServerText(o.error) : o.error); }  // the box closes
             else if (o.event === "done") { exitCode = o.exit_code; present = !!o.ollama_present; }
           }
         }
         if (exitCode !== null) { entries.push({kind: "end", code: exitCode, present}); draw(); }  // stopped or refused: the error above is the end
         // The box closes once Ollama is there, so what the log says about the rest is said again where it stays.
-        if (exitCode !== 0 && present) toast(t("Ollama itself is installed. The installer stopped at a later, optional step, such as a graphics driver."));
+        if (exitCode && present) toast(t("Ollama itself is installed. The installer stopped at a later, optional step, such as a graphics driver."));
       } catch (e) {
         entries.push({kind: "error", error: e.message}); draw();
       } finally {

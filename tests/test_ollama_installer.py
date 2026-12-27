@@ -364,11 +364,37 @@ def test_a_stop_after_the_unpacking_leaves_ollama_installed(monkeypatch, unpacke
     body = b"#!/bin/sh\necho '>>> Downloading ollama-linux-amd64.tar.zst'\n"
     body += b"echo '>>> Installing CUDA driver...'\n" if unpacked else b""
     p = _prepared(monkeypatch, body + b"echo waiting\nsleep 20\n")
-    with pytest.raises(installer.InstallerUnavailable):
+    with pytest.raises(installer.InstallerUnavailable) as ei:
         for line in installer.run_installer(p.path):
             if line == "waiting":
                 stop.append("offline")
     assert marks == want
+    assert (str(ei.value) == installer.STOPPED_LATER) is isinstance(ei.value, installer.InstallerStoppedLater) is unpacked
+
+
+@pytest.mark.parametrize("raised, installed", [
+    (installer.InstallerUnavailable(installer.ALREADY_RUNNING_REFUSAL), False),
+    (installer.InstallerStoppedLater(installer.STOPPED_LATER), True),
+])
+def test_only_a_run_that_unpacked_ollama_says_it_is_installed(monkeypatch, raised, installed):
+    import json
+
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from src.api import llm
+
+    def run(_path):
+        raise raised
+        yield
+
+    monkeypatch.setattr(installer, "run_installer", run)
+    monkeypatch.setattr(installer, "ollama_present", lambda: True)  # half unpacked by the run still going
+    monkeypatch.setattr(llm, "_refuse_protected_ai_install", lambda: None)
+    app = FastAPI()
+    app.include_router(llm.router)
+    r = TestClient(app).post("/api/llm/install/run", json={"path": "x"})
+    assert json.loads(r.text) == {"event": "error", "error": str(raised), "installed": installed}
 
 
 def test_the_newest_prepared_script_is_the_one_shown(monkeypatch):
