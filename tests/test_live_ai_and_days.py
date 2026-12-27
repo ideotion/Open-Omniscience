@@ -1,0 +1,433 @@
+"""The AI part of the live statistics, and their daily history (R1256): what is counted, what is read, what is kept."""
+
+from __future__ import annotations
+
+import datetime
+import json
+import threading
+from types import SimpleNamespace
+
+import httpx
+import pytest
+
+from src.llm.ollama import GenerationResult, LLMError, LLMUnavailable, OllamaClient
+from src.monitoring import live_ai, live_history, tasks
+from src.monitoring import live_stats as ls
+
+MODEL = "tiny:1b"
+S = 1_000_000_000
+
+
+class Clock:
+    t = 1200.0
+
+    def __call__(self) -> float:
+        return self.t
+
+
+@pytest.fixture
+def clock(monkeypatch, tmp_path):
+    c = Clock()
+    monkeypatch.setattr(ls, "_clock", c)
+    monkeypatch.setattr(live_history, "data_dir", lambda: tmp_path)
+    ls._reset()
+    live_ai.reset()
+    live_history._reset_for_tests()
+    yield c
+    monkeypatch.undo()
+    ls._reset()
+    live_ai.reset()
+    live_history._reset_for_tests()
+
+
+@pytest.fixture
+def no_watch(monkeypatch):
+    monkeypatch.setattr(live_ai, "_watch", lambda: None)
+
+
+def _rows(group: str) -> dict:
+    return {r["key"]: r for g in ls.snapshot()["groups"] if g["key"] == group for r in g["rows"]}
+
+
+def _ollama(answer) -> OllamaClient:
+    """A client whose daemon answers ``answer`` to every generation and lists the one model."""
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/tags":
+            return httpx.Response(200, json={"models": [{"name": MODEL, "model": MODEL}]})
+        return answer(request)
+
+    return OllamaClient(client=httpx.Client(base_url="http://ollama.test", transport=httpx.MockTransport(handle)))
+
+
+def _said(**extra) -> dict:
+    return {"response": "Three cats.", "prompt_eval_count": 600, "eval_count": 40, "total_duration": 7 * S, "load_duration": S,
+            "prompt_eval_duration": 2 * S, "eval_duration": 4 * S, **extra}
+
+
+def test_an_answer_of_ollama_gives_every_speed_from_its_own_times(clock, no_watch, monkeypatch):
+    wall = iter((100.0, 108.0))
+    monkeypatch.setattr(live_ai, "time", SimpleNamespace(monotonic=lambda: next(wall), time=lambda: 0.0))
+    got = _ollama(lambda r: httpx.Response(200, json=_said())).generate("Summarise.", model=MODEL)
+    assert got.text == "Three cats."
+    now = {k: r["now"] for k, r in _rows("ai_speed").items()}
+    assert now == {"ai_write": 10.0, "ai_read": 300.0, "ai_answer_s": 8.0, "ai_wait_s": 1.0, "ai_load_s": 1.0, "ai_read_s": 2.0,
+                   "ai_write_s": 4.0}
+    assert _rows("ai_work")["ai_answers"]["now"] == 1
+    model = _rows("ai_model")
+    assert (model["ai_model"]["now"], model["ai_context"]["now"]) == (MODEL, 640)
+    clock.t += 61
+    row = _rows("ai_speed")["ai_write"]
+    assert (row["now"], row["avg"], row["max"], row["why"]) == (None, 10.0, 10.0, live_ai.WHY_NO_ANSWER)
+
+
+def test_an_engine_that_reports_no_times_says_so_and_nothing_is_made_up(clock, no_watch):
+    class Served:
+        @live_ai.measured("vllm")
+        def generate(self, prompt, *, model=""):
+            return GenerationResult(model=model, text="Ok", prompt_eval_count=10, eval_count=5)
+
+    Served().generate("Hello", model=MODEL)
+    speed = _rows("ai_speed")
+    assert speed["ai_answer_s"]["now"] is not None
+    for key in ("ai_write", "ai_read", "ai_wait_s", "ai_load_s", "ai_read_s", "ai_write_s"):
+        assert (speed[key]["now"], speed[key]["why"]) == (None, live_ai.WHY_NOT_REPORTED)
+
+
+def test_loading_a_model_is_no_answer_and_an_empty_answer_is_counted_as_one(clock, no_watch):
+    client = _ollama(lambda r: httpx.Response(200, json=_said(response="  ")))
+    client.generate("", model=MODEL)
+    assert _rows("ai_work")["ai_answers"]["total"] == 0
+    client.generate("Hello", model=MODEL)
+    work = _rows("ai_work")
+    assert (work["ai_answers"]["total"], work["ai_empty"]["total"]) == (1, 1)
+
+
+def _refuse(kind):
+    def answer(request):
+        raise kind("a secret address", request=request)
+
+    return answer
+
+
+@pytest.mark.parametrize(("answer", "model", "error", "reason"), [
+    (_refuse(httpx.ConnectError), MODEL, LLMUnavailable, live_ai.REASON_UNREACHABLE),
+    (_refuse(httpx.ReadTimeout), MODEL, LLMUnavailable, live_ai.REASON_SLOW),
+    (lambda r: httpx.Response(500, json={"error": "a secret address"}), MODEL, LLMError, live_ai.REASON_ERROR),
+    (lambda r: httpx.Response(500, json={"error": "context length exceeded"}), MODEL, LLMError, live_ai.REASON_TOO_LONG),
+    (lambda r: httpx.Response(404, json={"error": "gone"}), MODEL, LLMUnavailable, live_ai.REASON_MISSING),
+    (lambda r: httpx.Response(200, json=_said()), "other:1b", LLMUnavailable, live_ai.REASON_MISSING),
+    (lambda r: httpx.Response(200, json=_said()), "big:cloud", LLMError, live_ai.REASON_OTHER),
+])
+def test_a_failure_is_raised_unchanged_and_kept_as_a_fixed_sentence(clock, no_watch, answer, model, error, reason):
+    with pytest.raises(error):
+        _ollama(answer).generate("Hello", model=model)
+    work = _rows("ai_work")
+    assert (work["ai_failed"]["total"], work["ai_failed"]["last_reason"], work["ai_answers"]["total"]) == (1, reason, 0)
+    assert "secret" not in json.dumps(ls.snapshot())
+
+
+def test_a_broken_counter_never_breaks_an_answer(clock, no_watch, monkeypatch):
+    monkeypatch.setattr(ls, "bump", lambda *a, **k: 1 / 0)
+    assert _ollama(lambda r: httpx.Response(200, json=_said())).generate("Hello", model=MODEL).text == "Three cats."
+
+
+def test_articles_left_and_the_time_they_take(clock, no_watch):
+    token = tasks.register("llm", "Summarizing", total=20)
+    try:
+        live_ai.follow(token, "summary")
+        live_ai.tick()
+        row = _rows("ai_work")["ai_summary"]
+        assert (row["left"], row["eta_seconds"]) == (20, None)  # no speed yet: no time
+        clock.t += 30
+        tasks.update(token, done=5)
+        live_ai.tick()
+        row = _rows("ai_work")["ai_summary"]
+        assert (row["left"], row["eta_seconds"]) == (15, 90.0)
+        assert "left" not in _rows("ai_work")["ai_translation"]
+    finally:
+        tasks.finish(token)
+    live_ai.tick()
+    assert "left" not in _rows("ai_work")["ai_summary"]
+
+
+# --------------------------------------------------------------------------- #
+# Ollama's list of loaded models
+# --------------------------------------------------------------------------- #
+class Daemon:
+    """Stands in for the client of the watch: counts the reads, and answers or fails."""
+
+    def __init__(self, monkeypatch, loaded=None):
+        self.reads, self.cards, self.loaded, self.threads = 0, 0, loaded, []
+        monkeypatch.setattr("src.llm.ollama.OllamaClient", lambda **k: self)
+        monkeypatch.setattr("src.monitoring.llm_throughput._read_gpu_once", self.card)
+        real = threading.Thread
+
+        def start(target, args, **k):
+            t = real(target=target, args=args)
+            self.threads.append(t)
+            return t
+
+        monkeypatch.setattr(live_ai.threading, "Thread", start)
+
+    def loaded_models(self, *, strict):
+        assert strict
+        self.reads += 1
+        if self.loaded is None:
+            raise httpx.ConnectError("no daemon")
+        return self.loaded
+
+    def card(self):
+        self.cards += 1
+        return {"utilization_pct": 80.0, "memory_used_mb": 1000.0, "memory_total_mb": 8000.0}
+
+    def close(self):
+        pass
+
+    def look(self):
+        ls.snapshot()
+        for t in self.threads:
+            t.join(10)
+        return ls.snapshot()
+
+
+def _answered(backend="ollama"):
+    live_ai._LAST.update(backend=backend, model=MODEL, at=ls._clock(), times=True)
+
+
+def test_the_loaded_model_is_read_at_most_every_five_seconds_and_only_near_an_answer(clock, monkeypatch):
+    soon = (datetime.datetime.now(datetime.UTC) + datetime.timedelta(minutes=4)).isoformat()
+    daemon = Daemon(monkeypatch, [{"model": "other", "size_bytes": 1, "vram_bytes": 1, "context_length": 1, "expires_at": None},
+                                  {"model": MODEL, "size_bytes": 4000, "vram_bytes": 1000, "context_length": 8192, "expires_at": soon}])
+    daemon.look()
+    assert (daemon.reads, daemon.cards) == (0, 0)  # no answer yet: nothing is asked
+    _answered("vllm")
+    daemon.look()
+    assert (daemon.reads, daemon.cards) == (0, 0)
+    _answered()
+    daemon.look()
+    machine, model = _rows("ai_machine"), _rows("ai_model")
+    assert (machine["ai_size"]["now"], machine["ai_share"]["now"], machine["ai_vram"]["now"]) == (4000, 25.0, 1000 * 1024 * 1024)
+    assert machine["ai_gpu"]["now"] is None  # no answer in progress: the card's load is not the AI's
+    assert model["ai_limit"]["now"] == 8192 and 230 < model["ai_stays"]["now"] <= 240
+    for _ in range(4):
+        daemon.look()
+    assert (daemon.reads, daemon.cards) == (1, 1)
+    clock.t += 5
+    daemon.look()
+    assert (daemon.reads, daemon.cards) == (2, 2)
+    clock.t += live_ai.WATCH_AFTER_ANSWER_S + 1
+    daemon.look()
+    assert (daemon.reads, daemon.cards) == (2, 2)
+    assert _rows("ai_machine")["ai_size"]["why"] == live_ai.WHY_NOT_LOADED
+
+
+def test_a_failed_read_is_not_measured_and_waits_a_minute(clock, monkeypatch):
+    daemon = Daemon(monkeypatch)
+    _answered()
+    for _ in range(11):
+        daemon.look()
+        clock.t += 5
+    assert daemon.reads == 1
+    assert _rows("ai_machine")["ai_size"] | {"trend": 0} == {
+        "key": "ai_size", "label": "Memory used by the model", "unit": "bytes", "now": None, "avg": None, "max": None, "total": None,
+        "trend": 0, "why": live_ai.WHY_NOT_LOADED}
+    clock.t += 5
+    daemon.look()
+    assert daemon.reads == 2
+
+
+def test_one_reading_at_a_time(clock, monkeypatch):
+    started = []
+    monkeypatch.setattr(live_ai.threading, "Thread", lambda **k: SimpleNamespace(start=lambda: started.append(1)))
+    _answered()
+    for _ in range(3):
+        ls.snapshot()
+        clock.t += 60
+    assert started == [1]
+
+
+def test_nothing_but_the_page_asks_ollama(clock, monkeypatch):
+    daemon = Daemon(monkeypatch, [])
+    _answered()
+    ls.tick()
+    live_history.days()
+    assert (daemon.reads, daemon.threads) == (0, [])
+
+
+@pytest.mark.parametrize(("said", "why"), [
+    ("2318-01-01T00:00:00Z", live_ai.WHY_STAYS), ("nonsense", live_ai.WHY_NOT_LOADED), (None, live_ai.WHY_NOT_LOADED)])
+def test_a_model_that_is_never_put_away_has_no_time(said, why):
+    assert live_ai._stays({"expires_at": said}) == (None, why)
+
+
+def test_the_real_client_reads_the_list_and_strict_raises():
+    listed = {"models": [{"name": MODEL, "size": 9, "size_vram": 3, "context_length": 4096, "expires_at": "2026-12-27T10:00:00.123456789Z"}]}
+    client = OllamaClient(client=httpx.Client(base_url="http://127.0.0.1:1", transport=httpx.MockTransport(
+        lambda r: httpx.Response(200, json=listed) if r.url.path == "/api/ps" else httpx.Response(404))))
+    assert client.loaded_models(strict=True) == [
+        {"model": MODEL, "vram_bytes": 3, "size_bytes": 9, "context_length": 4096, "expires_at": "2026-12-27T10:00:00.123456789Z"}]
+    down = OllamaClient(client=httpx.Client(base_url="http://127.0.0.1:1", transport=httpx.MockTransport(_refuse(httpx.ConnectError))))
+    assert down.loaded_models() == []
+    with pytest.raises(httpx.ConnectError):
+        down.loaded_models(strict=True)
+
+
+# --------------------------------------------------------------------------- #
+# The daily history
+# --------------------------------------------------------------------------- #
+def _cell(day: dict, key: str):
+    return day["cells"][[c[0] for c in live_history.COLUMNS].index(key)]
+
+
+def test_a_day_keeps_its_total_and_its_highest_minute_across_restarts(clock, tmp_path):
+    ls.bump("articles_stored", 40)
+    clock.t += 120
+    ls.bump("articles_stored", 10)
+    live_history.flush()
+    ls._reset()  # a restart
+    live_history._reset_for_tests()
+    ls.bump("articles_stored", 5)
+    [day] = live_history.days()["days"]
+    assert _cell(day, "articles_stored") == [55, 40]
+    assert _cell(day, "keywords_new") is None
+    assert [p.name for p in tmp_path.iterdir()] == ["live_stats_days.json"]
+
+
+def test_midnight_starts_a_new_day_and_ninety_are_kept(clock, monkeypatch):
+    for n in range(100):
+        monkeypatch.setattr(live_history, "_today", lambda n=n: (datetime.date(2026, 1, 1) + datetime.timedelta(days=n)).isoformat())
+        live_history.tick()
+        ls.bump("articles_stored", n + 1)
+        clock.t += 90
+    ls.bump("articles_stored", 7)
+    monkeypatch.setattr(live_history, "_today", lambda: "2026-05-01")
+    live_history.tick()  # what was counted before midnight stays in the day that ended
+    days = live_history.days()["days"]
+    assert len(days) == live_history.KEEP_DAYS
+    assert (days[0]["day"], _cell(days[0], "articles_stored")) == ("2026-04-10", [107, 100])
+
+
+def test_the_file_holds_days_counters_and_whole_numbers_only(clock, tmp_path):
+    ls.bump("sources_new", 2)
+    ls.import_batch("articles", 100, 2.0)
+    live_history.flush()
+    doc = json.loads((tmp_path / "live_stats_days.json").read_text())
+    [(day, got)] = doc["days"].items()
+    assert datetime.date.fromisoformat(day)
+    assert got == {"sources_new": [2, 2], "import_articles": [100, 3000]}
+
+
+@pytest.mark.parametrize("text", ["", "{", "[]", '{"schema":1,"days":{"x":{}}}', '{"schema":2,"days":{"2026-01-01":{"sources_new":[1,1]}}}'])
+def test_a_damaged_file_is_no_history_and_no_error(clock, tmp_path, text):
+    (tmp_path / "live_stats_days.json").write_text(text)
+    assert live_history.days()["days"] == []
+
+
+def test_only_known_counters_and_plain_numbers_are_read_back(clock, tmp_path):
+    (tmp_path / "live_stats_days.json").write_text(json.dumps({"schema": 1, "days": {"2026-01-01": {
+        "sources_new": [3, 2], "articles_stored": [-1, 0], "keywords_new": [1.5, 1], "<b>": [1, 1], "ai_failed": [True, 1], "ai_empty": "ab"}}}))
+    [day] = live_history.days()["days"]
+    assert [c for c in day["cells"] if c] == [[3, 2]]
+
+
+def test_nothing_is_written_when_nothing_was_counted_or_the_folder_was_erased(clock, tmp_path, monkeypatch):
+    live_history.flush()
+    assert not list(tmp_path.iterdir())
+    from src.paths import DataFolderErased
+
+    def erased(path):
+        raise DataFolderErased("erased")
+
+    monkeypatch.setattr("src.paths.refuse_if_erased", erased)
+    ls.bump("sources_new")
+    live_history.flush()
+    assert not list(tmp_path.iterdir())
+
+
+def test_every_column_is_a_counter_and_no_backup_or_export_names_the_file():
+    from pathlib import Path
+
+    from src.backup import artifact
+    from src.safety.data_scope import APP_FILES
+
+    assert {c[0] for c in live_history.COLUMNS} <= {*ls._RATES, "import_articles"}
+    assert "live_stats_days.json" in APP_FILES
+    root = Path(artifact.__file__).resolve().parents[1]
+    for folder in ("backup", "api/diagnostics"):
+        for f in (root / folder).rglob("*.py"):
+            assert "live_stats_days" not in f.read_text(encoding="utf-8"), f
+
+
+def test_the_route_of_the_days(clock):
+    from fastapi.testclient import TestClient
+
+    from src.api.main import app
+
+    ls.bump("articles_stored", 3)
+    got = TestClient(app).get("/api/system/live-stats/days").json()
+    assert got["keep_days"] == 90 and len(got["columns"]) == len(got["days"][0]["cells"])
+    assert got["days"][0]["cells"][0] == [3, 3]
+
+
+# --------------------------------------------------------------------------- #
+# Where the rest is counted
+# --------------------------------------------------------------------------- #
+class Model:
+    """A client that gives these answers, one after the other."""
+
+    def __init__(self, *texts: str) -> None:
+        self.texts = list(texts)
+
+    def generate(self, prompt, *, model, **_):
+        return GenerationResult(model=model, text=self.texts.pop(0))
+
+
+def test_a_long_article_read_in_parts_counts_once_for_a_sweep_and_for_a_summary(clock, monkeypatch):
+    from src.ai_layer.coverage import split_for_sweep
+    from src.api import llm
+
+    split_for_sweep("One.\n\nTwo.", 1000)
+    assert ls._RATES["ai_in_parts"].read()["total"] == 0
+    parts, _ = split_for_sweep("One sentence here.\n\nTwo sentences here.\n\nThree of them here.", 25)
+    assert len(parts) == 3 and ls._RATES["ai_in_parts"].read()["total"] == 1
+    monkeypatch.setattr(llm, "_user_text_budget", lambda *_: (25, "latin"))
+    llm._run_over_long_text(Model("a", "b", "c"), op="translate", title="", content="One sentence here.\n\nTwo sentences here.\n\nThree of them here.",
+                            model=MODEL, system="", keep_alive=None)
+    assert ls._RATES["ai_in_parts"].read()["total"] == 2
+
+
+def test_a_verdict_that_is_no_verdict_counts_as_the_wrong_format(clock):
+    from src.ai_layer.qualification_assist import classify_article_for_qualification
+
+    client = Model("article", "well, it depends")
+    assert classify_article_for_qualification(client, "t", "text", model=MODEL, budget_chars=1000) == "article"
+    assert ls._RATES["ai_bad_format"].read()["total"] == 0
+    assert classify_article_for_qualification(client, "t", "text", model=MODEL, budget_chars=1000) is None
+    assert ls._RATES["ai_bad_format"].read()["total"] == 1
+
+
+def test_a_stored_article_counts_for_the_run_it_belongs_to(clock, monkeypatch):
+    from contextlib import nullcontext
+
+    from src.ai_layer import jobs
+
+    monkeypatch.setattr(jobs, "session_scope", lambda: nullcontext(SimpleNamespace(commit=lambda: None)))
+    monkeypatch.setattr(jobs.ai_store, "record_keywords", lambda *a, **k: 1)
+    monkeypatch.setattr(jobs, "extract_terms", lambda client, title, *a, **k: ["x"] if title else (_ for _ in ()).throw(LLMError("no")))
+    work = [jobs.ArticleWork(1, "a", "b", "en"), jobs.ArticleWork(2, "", "b", "en")]
+    list(jobs.extract_for_articles(work, None, model=MODEL, skip_existing=False))
+    list(jobs.extract_for_articles(work[:1], None, model=MODEL, skip_existing=False, prompt_version="custom:7"))
+    assert [ls._RATES[k].read()["total"] for k in ("ai_keywords", "ai_prompts")] == [1, 1]
+
+
+def test_every_counter_of_the_ai_is_counted_somewhere():
+    """A row nothing counts would read 0 for ever: a figure that says the opposite of "not measured"."""
+    import re
+    from pathlib import Path
+
+    src = Path(live_ai.__file__).resolve().parents[1]
+    said = "".join(f.read_text(encoding="utf-8") for f in src.rglob("*.py"))
+    assert set(re.findall(r'bump\("(ai_\w+)"', said)) == {r for r in live_ai.RATES if r.removeprefix("ai_") not in live_ai.KINDS}
+    assert set(re.findall(r'article_done\("(\w+)"', said)) >= {"summary", "translation", "prompts"}
+    assert len(re.findall(r"live_ai\.follow\(", said)) == 3

@@ -21,6 +21,7 @@ from dataclasses import dataclass
 import httpx
 
 from src.monitoring import live_stats
+from src.monitoring.live_ai import measured
 from src.monitoring.secret_scrub import record_text, scrubbed
 
 # Real, currently-existing Ollama tags suitable for CPU-only single-user use.
@@ -758,6 +759,7 @@ class OllamaClient:
 
     # -- generation -------------------------------------------------------- #
 
+    @measured("ollama")
     def generate(
         self,
         prompt: str,
@@ -815,7 +817,7 @@ class OllamaClient:
 
     # -- VRAM residency ----------------------------------------------------- #
 
-    def loaded_models(self) -> list[dict]:
+    def loaded_models(self, *, strict: bool = False) -> list[dict]:
         """Models Ollama currently holds IN MEMORY, with the VRAM each is using.
 
         Distinct from :meth:`list_installed`, which lists what is on DISK. On a
@@ -823,13 +825,16 @@ class OllamaClient:
         model exists" and "a model is occupying the card right now" -- and only the
         second one makes a vLLM start fail. Honest empty list when Ollama is not
         reachable: absence of a reading is not a reading of zero, and the caller is
-        told which it got by :meth:`is_available`.
+        told which it got by :meth:`is_available`. ``strict`` raises the failure instead,
+        for a caller that must tell "nothing loaded" from "no answer".
         """
         self._check_kill_switch()
         try:
             resp = self._client.get("/api/ps")
             raise_for_status(resp)
         except httpx.HTTPError:
+            if strict:
+                raise
             return []
         out: list[dict] = []
         for m in (resp.json() or {}).get("models", []) or []:
@@ -841,6 +846,8 @@ class OllamaClient:
                 "model": name,
                 "vram_bytes": vram if isinstance(vram, int) else None,
                 "size_bytes": m.get("size") if isinstance(m.get("size"), int) else None,
+                "context_length": m.get("context_length") if isinstance(m.get("context_length"), int) else None,
+                "expires_at": m.get("expires_at") if isinstance(m.get("expires_at"), str) else None,
             })
         return out
 

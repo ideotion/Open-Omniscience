@@ -46,6 +46,7 @@ from pathlib import Path
 
 from src.ai_layer import perception_extract as PE
 from src.jobs import progress_state as _progress_state
+from src.monitoring import live_stats
 from src.monitoring.secret_scrub import record_text
 
 _LOG = logging.getLogger("ai_layer.perception_extract_job")
@@ -408,6 +409,7 @@ def run_progressive_perception_extract_job(
                     f"{_PERCEPTION_EXTRACT_MAX_CONSECUTIVE_FAILURES})"
                 )
             )
+            live_stats.bump("ai_retried")
             _perception_extract_sleep_interruptible(backoff, ctx)
             continue  # retry the SAME window (cursor was never advanced)
 

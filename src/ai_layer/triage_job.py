@@ -49,6 +49,7 @@ from pathlib import Path
 
 from src.ai_layer import triage as T
 from src.jobs import progress_state as _progress_state
+from src.monitoring import live_stats
 from src.monitoring.secret_scrub import record_text
 
 _LOG = logging.getLogger("ai_layer.triage_job")
@@ -248,6 +249,8 @@ def run_keyword_triage_job(
         totals["keywords_in"] += pb.keywords_in
         totals["verdicts_out"] += pb.verdicts_out
         totals["parse_failures"] += pb.parse_failures
+        if pb.parse_failures:
+            live_stats.bump("ai_bad_format")
         totals["missing"] += len(pb.missing)
         canary_ok_overall = canary_ok_overall and bool(out["canary"].get("ok", True))
         wall_total += out["wall_s"]
@@ -533,6 +536,7 @@ def run_progressive_triage_job(
                     f"{_TRIAGE_MAX_CONSECUTIVE_FAILURES})"
                 )
             )
+            live_stats.bump("ai_retried")
             _triage_sleep_interruptible(backoff, ctx)
             continue  # retry the SAME batch (cursor was never advanced)
         consecutive_failures = 0  # this batch made it through cleanly
@@ -550,6 +554,8 @@ def run_progressive_triage_job(
         totals["keywords_in"] += pb.keywords_in
         totals["verdicts_out"] += pb.verdicts_out
         totals["parse_failures"] += pb.parse_failures
+        if pb.parse_failures:
+            live_stats.bump("ai_bad_format")
         totals["missing"] += len(pb.missing)
         canary_ok_overall = canary_ok_overall and bool(out["canary"].get("ok", True))
         wall_total += out["wall_s"]

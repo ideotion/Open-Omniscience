@@ -52,6 +52,7 @@ from src.llm.ollama import (
     shown_address,
 )
 from src.llm.prompts_i18n import PROMPTS as _PROMPTS
+from src.monitoring import live_ai, live_stats
 from src.monitoring.secret_scrub import http_detail, log_failure
 
 _LOG = logging.getLogger(__name__)
@@ -363,6 +364,8 @@ def _run_over_long_text(
     from src.ai_layer.context import chunk_text
 
     chunks = chunk_text(content or "", budget)
+    if len(chunks) > 1:
+        live_stats.bump("ai_in_parts")
     if len(chunks) <= 1:
         prompt = f"{head}\n\n{chunks[0] if chunks else ''}"
         result = client.generate(prompt, model=model, system=system, keep_alive=keep_alive)
@@ -2271,6 +2274,7 @@ def summarize_article(
     )
     db.add(analysis)
     db.commit()
+    live_ai.article_done("summary")
     return {
         "analysis_id": analysis.id,
         "article_id": article.id,
@@ -2335,6 +2339,7 @@ def translate_article(
     )
     db.add(analysis)
     db.commit()
+    live_ai.article_done("translation")
     return {
         "analysis_id": analysis.id,
         "article_id": article.id,
@@ -3105,6 +3110,7 @@ def prepare_bulk_run(
         "llm", f"{_verb} {total} article(s)", detail=f"model {_label_model(model)}", total=total, **_frame,
         detail_i18n="model {model}", detail_vars={"model": _label_model(model)}, cancellable=True,
     )
+    live_ai.follow(_tok, kind)
 
     def _stream():
         import json as _json
@@ -3264,6 +3270,7 @@ def prepare_bulk_run(
                     ))
                     s.commit()
                     stored += 1
+                    live_ai.article_done(kind)
                     yield emit({"event": "item", "i": pos, "total": total,
                                 "article_id": aid, "title": title, "status": "stored",
                                 "chars": len(text), "parts": method.get("parts", 1)})

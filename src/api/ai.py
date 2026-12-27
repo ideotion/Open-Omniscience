@@ -41,6 +41,7 @@ from src.database.stand_in import (
     not_a_stand_in_article_id,
 )
 from src.llm.ollama import OllamaClient
+from src.monitoring import live_ai, live_stats
 
 router = APIRouter(prefix="/api/ai", tags=["ai"])
 
@@ -178,6 +179,7 @@ def extract_keywords(
         label_i18n="Extracting AI keywords · {n} article(s)", label_vars={"n": len(work)},
         detail_i18n="model {model}", detail_vars={"model": _label_model(model)}, cancellable=True,
     )
+    live_ai.follow(_tok, "keywords")
 
     def _stream():
         try:
@@ -523,6 +525,7 @@ def run_custom_prompt(
         label_i18n="AI: {label} · {n} article(s)", label_vars={"label": label, "n": len(work)},
         detail_i18n="model {model}", detail_vars={"model": _label_model(model)}, cancellable=True,
     )
+    live_ai.follow(_tok, "prompts")
 
     def _stream():
         try:
@@ -795,6 +798,7 @@ def _langdetect_worker(
                     f"{_LANGDETECT_MAX_CONSECUTIVE_FAILURES})"
                 )
             )
+            live_stats.bump("ai_retried")
             _langdetect_sleep_interruptible(backoff, ctx)
             continue  # retry: re-fetch the worklist (attempted[] already reflects progress)
 

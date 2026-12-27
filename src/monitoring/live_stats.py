@@ -9,8 +9,9 @@ speed and the rest, each as the last 60 seconds, the average while active since 
 THE RULES (R1256).
   * Every figure is COUNTED where the work is done, never estimated. A figure that cannot be measured is ``None`` with a
     ``why``; it is never a zero.
-  * The counters live in memory only: nothing here is written to disk or leaves the process. They hold numbers. No article,
-    title, address, search word or source name is ever passed in.
+  * The counters live in memory only: nothing here is written to disk or leaves the process (the totals by day are
+    src/monitoring/live_history.py's). They hold numbers. No article, title, address, search word or source name is ever
+    passed in.
   * Counting costs next to nothing: one call per article, per batch or per downloaded chunk, never per keyword.
   * A count that belongs to a database write is taken when the write is COMMITTED (:func:`stage`), so work that was rolled
     back is not counted.
@@ -48,13 +49,14 @@ _clock: Callable[[], float] = time.monotonic
 class Rate:
     """Things counted as they happen. One slot per second; adding costs a lock and a few integer operations."""
 
-    __slots__ = ("_lock", "_slots", "_sec", "_born", "_win", "_peak", "_total", "_cur", "_act_n", "_act_sum")
+    __slots__ = ("_lock", "_slots", "_sec", "_born", "_win", "_peak", "_total", "_cur", "_act_n", "_act_sum", "_took", "_since")
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._slots = array("q", bytes(8 * _SLOTS))
         self._sec = self._born = int(_clock())
         self._win = self._peak = self._total = 0
+        self._took = self._since = 0  # for take(): the total it last gave, and the highest minute since
         self._cur = self._act_n = self._act_sum = 0  # this minute's count; the minutes that counted something; their sum
 
     def _advance(self, sec: int) -> None:
@@ -83,6 +85,15 @@ class Rate:
             self._cur += n
             if self._win > self._peak:
                 self._peak = self._win
+            if self._win > self._since:
+                self._since = self._win
+
+    def take(self) -> tuple[int, int]:
+        """What was counted since the last call, and the highest 60 seconds seen in it (the daily history's)."""
+        with self._lock:
+            n, peak = self._total - self._took, self._since
+            self._took, self._since = self._total, 0
+            return n, peak
 
     def read(self) -> dict[str, Any]:
         with self._lock:
@@ -161,7 +172,8 @@ class Batches:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._done: deque[tuple[float, int, float]] = deque(maxlen=400)  # (ended at, rows, seconds), of the copy in progress
-        self._rows = 0
+        self._rows = self._took = 0
+        self._since = 0.0
         self._secs = 0.0
         self._max: float | None = None
 
@@ -179,6 +191,14 @@ class Batches:
             now = self._now_locked()
             if now is not None:
                 self._max = now if self._max is None else max(self._max, now)
+                self._since = max(self._since, now)
+
+    def take(self) -> tuple[int, int]:
+        """As :meth:`Rate.take`: the rows copied since the last call, and the highest speed per minute."""
+        with self._lock:
+            n, peak = self._rows - self._took, round(self._since)
+            self._took, self._since = self._rows, 0.0
+            return n, peak
 
     def _now_locked(self) -> float | None:
         cut = _clock() - WINDOW_S
@@ -220,6 +240,11 @@ def _reset() -> None:
     for name in ("articles", "keywords"):
         _BATCHES[name] = Batches()
     _CPU_LAST = _IO_LAST = _STEP = _PULL = None
+
+
+def take() -> dict[str, tuple[int, int]]:
+    """Every counter's :meth:`Rate.take`, for the daily history (src/monitoring/live_history.py), its only caller."""
+    return {**{k: r.take() for k, r in _RATES.items()}, **{f"import_{k}": b.take() for k, b in _BATCHES.items()}}
 
 
 def bump(name: str, n: int = 1) -> None:
@@ -432,13 +457,23 @@ def _read_io() -> None:
 
 
 def tick() -> None:
-    """Read the machine and the two "right now" counts. Called every five seconds by the session's own thread."""
-    global _PROC
+    """Read the machine and the two "right now" counts, then let the AI's figures and the daily history take their turn.
+    Called every five seconds by the session's own thread."""
     from src.database.writer import write_gate_waiters
+    from src.monitoring import live_ai, live_history
     from src.monitoring.activity import activity_monitor
 
     _GAUGES["sources_reading"].put(activity_monitor.inflight_hosts())
     _GAUGES["writes_waiting"].put(write_gate_waiters())
+    for step in (_read_machine, live_ai.tick, live_history.tick):
+        try:
+            step()
+        except Exception:  # noqa: BLE001,S112 - each on its own: one failing leaves the others
+            continue
+
+
+def _read_machine() -> None:
+    global _PROC
     try:
         import psutil
     except Exception:  # noqa: BLE001 - psutil is an optional extra: the machine rows then read "not measured"
@@ -529,8 +564,11 @@ def _engine() -> list[dict[str, Any]]:
 
 
 def snapshot() -> dict[str, Any]:
-    """Every live figure, grouped as the task manager shows them. Reads memory only, but for the one count of articles still
-    owed, which comes from the reading the task manager already shares."""
+    """Every live figure but the daily history, grouped as the task manager shows them. Reads memory only, but for the one count
+    of articles still owed, which comes from the reading the task manager already shares, and for the loaded AI model and the
+    graphics card, which src/monitoring/live_ai.py reads on a thread of its own because someone is looking."""
+    from src.monitoring import live_ai
+
     step = _read_step()
     model = _speed("bytes_model", "AI models from Ollama")
     model["eta_seconds"] = _model_eta()
@@ -568,6 +606,7 @@ def snapshot() -> dict[str, Any]:
                     _machine("disk_write", "Written to disk by the app", "bytes_per_second"),
                 ],
             },
+            *live_ai.groups(),
         ],
     }
 

@@ -393,7 +393,7 @@ def test_the_answer_holds_numbers_and_fixed_words_only(clock):
     ls.model_progress("sha256:abc", 1, 2)
     text = json.dumps(ls.snapshot())
     assert "sha256" not in text
-    source = Path(ls.__file__).read_text(encoding="utf-8")
+    source = "".join(p.read_text(encoding="utf-8") for p in (Path(ls.__file__), Path(ls.__file__).with_name("live_ai.py")))
 
     def words(node):
         if isinstance(node, dict):
@@ -416,4 +416,5 @@ def test_the_route(clock):
     from src.api.main import app
 
     got = TestClient(app).get("/api/system/live-stats").json()
-    assert [g["key"] for g in got["groups"]] == ["collection", "engine", "downloads", "import", "machine"]
+    assert [g["key"] for g in got["groups"]] == ["collection", "engine", "downloads", "import", "machine",
+                                                "ai_speed", "ai_work", "ai_model", "ai_machine"]

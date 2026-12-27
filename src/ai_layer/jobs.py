@@ -30,6 +30,7 @@ from src.ai_layer.extract import EXTRACT_PROMPT_VERSION, extract_terms
 from src.database.models import AiKeyword
 from src.database.session import session_scope
 from src.llm.ollama import LLMError, LLMUnavailable
+from src.monitoring.live_ai import article_done
 from src.monitoring.secret_scrub import record_text
 
 
@@ -148,6 +149,7 @@ def extract_for_articles(
             )
             session.commit()  # persist progress; release the gate between articles
         stored += 1
+        article_done("prompts" if (prompt_version or "").startswith("custom:") else "keywords")
         terms_total += added
         yield {"event": "item", "i": i, "total": total,
                "article_id": w.article_id, "status": "stored", "terms": added}
