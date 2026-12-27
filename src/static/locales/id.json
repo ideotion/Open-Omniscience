@@ -6203,6 +6203,7 @@
   "The K1–K14 measures this build keeps, each with its own method; hover a measure for it.": "Ukuran K1–K14 yang dicatat build ini, masing-masing dengan metodenya sendiri; arahkan kursor ke sebuah ukuran untuk melihatnya.",
   "The Merkle root does not match the files listed.": "Akar Merkle tidak cocok dengan berkas yang tercantum.",
   "The ONLY criterion that can disqualify a source. The others are style-ambiguous, so they can never exceed a watch flag — that cap is deliberate and is not adjustable.": "SATU-SATUNYA kriteria yang dapat mendiskualifikasi sumber. Kriteria lain ambigu secara gaya, sehingga tidak pernah bisa melampaui penanda pantauan — batas itu disengaja dan tidak dapat diubah.",
+  "The Ollama installer is already running. Wait until it ends, then click Recheck.": "Pemasang Ollama sudah berjalan. Tunggu sampai selesai, lalu klik Periksa ulang.",
   "The OpenStreetMap lane has not run on this machine.": "Jalur OpenStreetMap belum berjalan di mesin ini.",
   "The OpenStreetMap part could not be read.": "Bagian OpenStreetMap tidak dapat dibaca.",
   "The PDF reader stopped unexpectedly (code {code}); not stored": "Pembaca PDF berhenti secara tak terduga (kode {code}); tidak disimpan",

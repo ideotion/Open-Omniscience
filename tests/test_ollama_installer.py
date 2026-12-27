@@ -281,7 +281,20 @@ def test_a_run_that_finishes_after_its_page_closed_is_an_install(monkeypatch):
     assert marks == ["failed", "cleared"]
 
 
-def test_a_closed_page_ends_the_run_at_once_and_off_the_servers_own_thread(monkeypatch):
+@pytest.mark.skipif(sys.platform == "win32", reason="the scripted Ollama install runs on Linux only (installer.platform_support)")
+def test_a_second_run_waits_for_the_first(monkeypatch):
+    p = _prepared(monkeypatch, b"#!/bin/sh\necho one\nsleep 0.2\nexit 0\n")
+    first = installer.run_installer(p.path)
+    assert next(first) == "one"
+    with pytest.raises(installer.InstallerUnavailable) as ei:
+        list(installer.run_installer(p.path))
+    assert str(ei.value) == installer.ALREADY_RUNNING_REFUSAL
+    first.close()
+    assert list(installer.run_installer(p.path))[-1] == "__exit__ 0"
+
+
+@pytest.mark.parametrize("stalled", [False, True])
+def test_a_closed_page_ends_the_run_at_once_and_off_the_servers_own_thread(monkeypatch, stalled):
     """The run's close waits for its script, which can take as long as the download: on the server's own thread it held up every request."""
     import asyncio
     import threading
@@ -317,6 +330,8 @@ def test_a_closed_page_ends_the_run_at_once_and_off_the_servers_own_thread(monke
         async def send(_message):
             nonlocal sent
             sent += 1
+            if stalled and sent >= 3:
+                await asyncio.sleep(60)  # a page that reads no more and then goes
 
         response = llm.llm_install_run(llm.InstallRunRequest(path="x"))
         await asyncio.wait_for(response({"type": "http", "asgi": {"spec_version": "2.3"}}, receive, send), 10)

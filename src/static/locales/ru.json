@@ -6203,6 +6203,7 @@
   "The K1–K14 measures this build keeps, each with its own method; hover a measure for it.": "Показатели K1–K14, которые ведёт эта сборка, каждый со своим методом; наведите курсор на показатель, чтобы его увидеть.",
   "The Merkle root does not match the files listed.": "Корень Меркла не совпадает с перечисленными файлами.",
   "The ONLY criterion that can disqualify a source. The others are style-ambiguous, so they can never exceed a watch flag — that cap is deliberate and is not adjustable.": "ЕДИНСТВЕННЫЙ критерий, способный отклонить источник. Остальные стилистически неоднозначны и потому никогда не превышают отметку для наблюдения — этот предел задан намеренно и не настраивается.",
+  "The Ollama installer is already running. Wait until it ends, then click Recheck.": "Установщик Ollama уже работает. Дождитесь его завершения, затем нажмите «Перепроверить».",
   "The OpenStreetMap lane has not run on this machine.": "Канал OpenStreetMap ещё не запускался на этом компьютере.",
   "The OpenStreetMap part could not be read.": "Не удалось прочитать часть OpenStreetMap.",
   "The PDF reader stopped unexpectedly (code {code}); not stored": "Программа чтения PDF неожиданно остановилась (код {code}); не сохранено",

@@ -25,7 +25,7 @@ import logging
 import re
 import threading
 import time
-from collections.abc import AsyncIterator, Generator
+from collections.abc import Generator
 from datetime import UTC, datetime
 from typing import Any
 
@@ -33,7 +33,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
-from starlette.concurrency import iterate_in_threadpool
+from starlette.types import Receive, Scope, Send
 
 from src.analytics.quarantine_scope import deleting_ids_select
 from src.api.search_refusal import search_query_http_error
@@ -982,19 +982,24 @@ def llm_install_run(req: InstallRunRequest):
                 {"event": "error", "error": http_detail(exc, limit=500), "ollama_present": ollama_present()}, separators=(",", ":")
             ) + "\n"
 
-    return StreamingResponse(_closed_off_the_loop(_stream()), media_type="application/x-ndjson")
+    return _ClosedOffTheLoop(_stream(), media_type="application/x-ndjson")
 
 
-async def _closed_off_the_loop(gen: Generator[str]) -> AsyncIterator[str]:
-    """The lines of ``gen``, which is closed on a thread of its own as soon as the response ends.
+class _ClosedOffTheLoop(StreamingResponse):
+    """A stream whose generator is closed on a thread of its own as soon as the response ends, however it ends.
 
     A plain generator is only closed when Python collects it after the page has gone, at no set time and on the server's own thread,
     where the installer's wait for its script would hold up every other request."""
-    try:
-        async for line in iterate_in_threadpool(gen):
-            yield line
-    finally:
-        threading.Thread(target=gen.close, name="oo-ollama-install-close", daemon=True).start()
+
+    def __init__(self, gen: Generator[str], **kw: Any) -> None:
+        super().__init__(gen, **kw)
+        self._gen = gen
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            threading.Thread(target=self._gen.close, name="oo-ollama-install-close", daemon=True).start()
 
 
 @router.post("/remove")

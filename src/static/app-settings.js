@@ -486,14 +486,11 @@
               else entries.push({kind: "line", text: o.text});
               draw();
             }
-            else if (o.event === "error") {
-              entries.push({kind: "error", error: o.error}); draw();
-              if (o.ollama_present) toast(typeof ooServerText === "function" ? ooServerText(o.error) : o.error, "err");  // the box closes over the log
-            }
+            else if (o.event === "error") { entries.push({kind: "error", error: o.error}); present = !!o.ollama_present; draw(); }
             else if (o.event === "done") { exitCode = o.exit_code; present = !!o.ollama_present; }
           }
         }
-        entries.push({kind: "end", code: exitCode, present}); draw();
+        if (exitCode !== null) { entries.push({kind: "end", code: exitCode, present}); draw(); }  // stopped or refused: the error above is the end
         // The box closes once Ollama is there, so what the log says about the rest is said again where it stays.
         if (exitCode !== 0 && present) toast(t("Ollama itself is installed. The installer stopped at a later, optional step, such as a graphics driver."));
       } catch (e) {

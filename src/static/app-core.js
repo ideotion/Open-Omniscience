@@ -2637,6 +2637,7 @@
         "The AI install window reached its deadline. The download that had already started was allowed to finish, but this new install step needs the network again: allow the AI install online to continue.",
         "Network is OFF (airplane mode): refusing the next vLLM install step. Turn airplane mode off, or allow the AI install to go online on its own.",
         "Network is OFF (airplane mode): refusing to install vLLM. Turn airplane mode off, or allow the AI install to go online on its own.",
+        "The Ollama installer is already running. Wait until it ends, then click Recheck.",
         "The official Ollama installer needs a program this computer does not have, so it was not started. Prepare the installer again to see which one.",
         "Network is OFF (airplane mode): refusing to download the Ollama installer. Turn airplane mode off, or allow the AI install to go online on its own.",
         "Network is OFF (airplane mode): refusing the Ollama request. Turn airplane mode off to use the local LLM.",

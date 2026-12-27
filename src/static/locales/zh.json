@@ -6203,6 +6203,7 @@
   "The K1–K14 measures this build keeps, each with its own method; hover a measure for it.": "本版本记录的 K1–K14 指标，每项都有自己的方法；将鼠标悬停在指标上即可查看。",
   "The Merkle root does not match the files listed.": "默克尔根与所列文件不一致。",
   "The ONLY criterion that can disqualify a source. The others are style-ambiguous, so they can never exceed a watch flag — that cap is deliberate and is not adjustable.": "唯一能够判定来源不合格的标准。其余标准在文体上存在歧义，因此永远只能作为观察标记——该上限是刻意设定的，不可调整。",
+  "The Ollama installer is already running. Wait until it ends, then click Recheck.": "Ollama 安装程序已在运行。请等它结束，然后点击“重新检查”。",
   "The OpenStreetMap lane has not run on this machine.": "OpenStreetMap 通道尚未在本机上运行。",
   "The OpenStreetMap part could not be read.": "无法读取 OpenStreetMap 部分。",
   "The PDF reader stopped unexpectedly (code {code}); not stored": "PDF 读取器意外停止（代码 {code}）；未保存",

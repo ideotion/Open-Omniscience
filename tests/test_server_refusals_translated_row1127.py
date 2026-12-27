@@ -73,7 +73,7 @@ def _page_list() -> list[str]:
 
 
 def _whole() -> list[str]:
-    return [action_token.REFUSED, action_token.MISSING, install_transport.PAST_DEADLINE_REFUSAL, installer.MISSING_TOOLS_REFUSAL,
+    return [action_token.REFUSED, action_token.MISSING, install_transport.PAST_DEADLINE_REFUSAL, installer.MISSING_TOOLS_REFUSAL, installer.ALREADY_RUNNING_REFUSAL,
             *_install_refusals(), *ENCRYPT_WHOLE,
             selection_cut.CUT_EMPTY, selection_cut.CUT_EMPTY_UNCOUNTED, ANOTHER_READ, READ_TIMEOUT,
             *encrypt_tool._SAID_TO_THE_PERSON, wrap_keys.KEYS_LEFT]

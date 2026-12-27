@@ -56,6 +56,7 @@ import re
 import shlex
 import shutil
 import subprocess  # noqa: S404 - we run only a GitHub-attested, hash-verified script
+import threading
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -449,6 +450,17 @@ def _validate_staged(path: str) -> Path:
 
 
 def run_installer(path: str) -> Iterator[str]:
+    """:func:`_run_installer`, one at a time: a page closed during the download leaves its script running to its end, and a second one
+    started beside it would remove the files the first is unpacking."""
+    if not _RUNNING.acquire(blocking=False):
+        raise InstallerUnavailable(ALREADY_RUNNING_REFUSAL)
+    try:
+        yield from _run_installer(path)
+    finally:
+        _RUNNING.release()
+
+
+def _run_installer(path: str) -> Iterator[str]:
     """Run the staged, verified installer, yielding its output lines.
 
     Only runs when elevation is available non-interactively (root or
@@ -589,6 +601,11 @@ MISSING_TOOLS_REFUSAL = (
     "The official Ollama installer needs a program this computer does not have, so it was not started. "
     "Prepare the installer again to see which one."
 )
+
+#: The refusal of a second run beside one that has not ended. Fixed, for the same reason.
+ALREADY_RUNNING_REFUSAL = "The Ollama installer is already running. Wait until it ends, then click Recheck."
+
+_RUNNING = threading.Lock()  # held for the whole of a run, on whichever thread ends it
 
 #: Terminal colour and style codes, as ``tput`` writes them.
 _ANSI = re.compile(r"\x1b(?:\[[0-9;?]*[ -/]*[@-~]|\([0-9A-Za-z])")

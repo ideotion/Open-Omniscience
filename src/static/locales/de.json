@@ -6203,6 +6203,7 @@
   "The K1–K14 measures this build keeps, each with its own method; hover a measure for it.": "Die Messgrößen K1–K14, die dieser Build führt, jede mit ihrer eigenen Methode; fahren Sie über eine Messgröße, um sie zu sehen.",
   "The Merkle root does not match the files listed.": "Die Merkle-Wurzel passt nicht zu den aufgeführten Dateien.",
   "The ONLY criterion that can disqualify a source. The others are style-ambiguous, so they can never exceed a watch flag — that cap is deliberate and is not adjustable.": "Das EINZIGE Kriterium, das eine Quelle disqualifizieren kann. Die übrigen sind stilistisch mehrdeutig und können daher nie über eine Beobachtungsmarkierung hinausgehen — diese Obergrenze ist bewusst gesetzt und nicht veränderbar.",
+  "The Ollama installer is already running. Wait until it ends, then click Recheck.": "Das Ollama-Installationsprogramm läuft bereits. Warten Sie, bis es fertig ist, und klicken Sie dann auf „Erneut prüfen“.",
   "The OpenStreetMap lane has not run on this machine.": "Der OpenStreetMap-Strang ist auf diesem Rechner noch nicht gelaufen.",
   "The OpenStreetMap part could not be read.": "Der OpenStreetMap-Teil konnte nicht gelesen werden.",
   "The PDF reader stopped unexpectedly (code {code}); not stored": "Der PDF-Leser wurde unerwartet beendet (Code {code}); nicht gespeichert",
