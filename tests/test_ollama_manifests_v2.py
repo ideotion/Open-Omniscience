@@ -112,7 +112,7 @@ def test_a_list_of_manifests_names_the_files_of_the_children_that_are_here(tmp_p
 @pytest.mark.skipif(sys.platform == "win32", reason="Ollama writes no links there")
 def test_a_link_that_does_not_lead_to_the_blob_of_its_bytes_is_no_model(tmp_path):
     _model(tmp_path, f"{V2}/m/1b", b"w")
-    (tmp_path / "elsewhere").write_text("{}")
+    (tmp_path / "elsewhere").write_text("{}", encoding="utf-8")
     os.symlink(tmp_path / "elsewhere", tmp_path / V2 / "m" / "2b")
     assert [m.manifest_rel for m in om.list_models(tmp_path)] == ["ollama.com/library/m/1b"]
 
@@ -191,7 +191,7 @@ def test_the_move_frees_no_file_a_model_it_could_not_place_still_needs(only):
 def test_a_link_to_another_place_keeps_every_original(only):
     src = only / "home" / ".ollama" / "models"
     _model(src, f"{V2}/pulled/1b", b"weights")
-    (only / "elsewhere").write_text("{}")
+    (only / "elsewhere").write_text("{}", encoding="utf-8")
     os.symlink(only / "elsewhere", src / V2 / "pulled" / "2b")
     before = _tree(src)
     out = model_store.migrate_ollama_store(delete_source=True)
@@ -234,7 +234,7 @@ def test_what_a_backup_leaves_out_is_counted(only, monkeypatch):
     assert om.left_out() == {"models": 0, "protected": False}
     digest = _model(app, f"{OLD}/holed/1b", b"holed")
     (app / OLD / "torn").mkdir()
-    (app / OLD / "torn" / "1b").write_text('{"config": ')
+    (app / OLD / "torn" / "1b").write_text('{"config": ', encoding="utf-8")
     _model(other, f"{V2}/elsewhere/1b", b"elsewhere")
     _model(other, f"{OLD}/whole/1b", b"whole")  # the same name: the backup has it
     [holed] = [m for m in om.list_models(app) if m.digest == digest]
@@ -306,7 +306,7 @@ def test_a_list_inside_a_list_is_no_model(only, depth):
     p = src / V2 / "m" / "1b"
     p.parent.mkdir(parents=True)
     head = f'{{"mediaType": "{LIST}", "manifests": ['
-    p.write_text(head * (depth + 1) + inner + "]}" * (depth + 1))
+    p.write_text(head * (depth + 1) + inner + "]}" * (depth + 1), encoding="utf-8")
     assert om.list_models(src) == [] and om.left_out(src)["models"] == 1
 
 
@@ -341,7 +341,7 @@ def test_a_damaged_newer_entry_at_the_destination_stops_the_move_of_that_name(on
     src, dst = only / "home" / ".ollama" / "models", model_store.ollama_store()
     _model(src, f"{OLD}/m/1b", b"whole")
     (dst / V2 / "m").mkdir(parents=True)
-    (dst / V2 / "m" / "1b").write_text("{torn")
+    (dst / V2 / "m" / "1b").write_text("{torn", encoding="utf-8")
     before = _tree(src)
     out = model_store.migrate_ollama_store(src, dst, delete_source=True)
     assert out["why"] == "manifest-differs" and out["removed"] == 0 and _tree(src) == before
@@ -424,7 +424,7 @@ def test_the_two_restores_keep_a_live_model_of_that_name_in_other_letters(only, 
     for i, rel in enumerate([f"{V2}/Llama3/latest", f"{OLD}/LLAMA3/latest", f"{OLD}/llama3/latest"]):
         bk = tmp_path / f"bk{i}"
         _name(bk / "models", rel, _manifest(bk / "models", b"theirs"), link=False)
-        (bk / "folder_backup_manifest.json").write_text("{}")
+        (bk / "folder_backup_manifest.json").write_text("{}", encoding="utf-8")
         assert fb.restore_folder_backup(bk, categories=["models"], targets={"models": store})["skipped"] >= 1
         stage = tmp_path / f"st{i}"
         stage.mkdir()
@@ -438,7 +438,7 @@ def test_a_backup_that_holds_two_names_of_other_case_brings_both_back(tmp_path):
     bk, store = tmp_path / "bk", tmp_path / "live"
     for rel in (f"{V2}/m/1b", f"{OLD}/M/1b"):
         _name(bk / "models", rel, _manifest(bk / "models", rel.encode()), link=False)
-    (bk / "folder_backup_manifest.json").write_text("{}")
+    (bk / "folder_backup_manifest.json").write_text("{}", encoding="utf-8")
     fb.restore_folder_backup(bk, categories=["models"], targets={"models": store})
     assert {m.path_rel for m in om.named_models(store)} == {f"{V2}/m/1b", f"{OLD}/M/1b"}
 
@@ -452,7 +452,7 @@ def test_only_a_whole_name_is_a_manifest(tmp_path, tree):
 def test_a_manifest_with_very_many_layers_is_listed_quickly(tmp_path):
     p = tmp_path / OLD / "m" / "1b"
     p.parent.mkdir(parents=True)
-    p.write_text(json.dumps({"layers": [{"digest": f"sha256:{k:064x}"} for k in range(40_000)]}))
+    p.write_text(json.dumps({"layers": [{"digest": f"sha256:{k:064x}"} for k in range(40_000)]}), encoding="utf-8")
     began = time.process_time()
     assert om.list_models(tmp_path)[0].missing == 40_000
     assert time.process_time() - began < 10  # quadratic, this took far longer
@@ -474,11 +474,11 @@ def test_what_is_left_out_is_counted_once_and_completely(only, monkeypatch):
     _model(other, f"{V2}/m/1b", b"old")  # and it is live here
     assert om.left_out()["models"] == 1
     (app / V2 / "torn").mkdir()
-    (app / V2 / "torn" / "1b").write_text("{")
+    (app / V2 / "torn" / "1b").write_text("{", encoding="utf-8")
     _model(other, f"{V2}/torn/1b", b"whole")
     assert om.left_out()["models"] == 2
     (other / V2 / "torn2").mkdir()
-    (other / V2 / "torn2" / "1b").write_text("{")
+    (other / V2 / "torn2" / "1b").write_text("{", encoding="utf-8")
     assert om.left_out()["models"] == 3
     _name(app, f"{V2}/odd/1b", {"config": {"digest": _blob(app, b"c")}, "layers": [{"size": 5}]})  # a layer with no digest
     assert om.left_out() == {"models": 4, "protected": False}
