@@ -442,6 +442,7 @@ def test_a_background_service_is_recognised_without_running_anything(tmp_path, m
     import os
 
     from src.llm import ollama_lifecycle as ol
+    from tests.os_scope import scope_os
 
     proc, units = tmp_path / "proc", tmp_path / "units"
     (proc / "41").mkdir(parents=True)
@@ -452,11 +453,11 @@ def test_a_background_service_is_recognised_without_running_anything(tmp_path, m
     monkeypatch.setattr(ol.subprocess, "Popen", lambda *a, **k: pytest.fail("ran a command"))
     me = os.getuid()
     assert ol.system_service() is None, "the person's own Ollama is not a service"
-    monkeypatch.setattr(ol.os, "getuid", lambda: me + 1)
+    scope_os(monkeypatch, ol, getuid=lambda: me + 1)
     found = ol.system_service()
     assert found["user"] and found["at_boot"] is False and found["stop_command"] is None
     (units / "default.target.wants" / "ollama.service").symlink_to("/etc/systemd/system/ollama.service")  # as systemd writes it
-    monkeypatch.setattr(ol.os, "getuid", lambda: me)
+    scope_os(monkeypatch, ol, getuid=lambda: me)
     assert ol.system_service() == {"user": None, "at_boot": True, "stop_command": "sudo systemctl disable --now ollama"}
 
 
