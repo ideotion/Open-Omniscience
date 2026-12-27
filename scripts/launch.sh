@@ -809,14 +809,6 @@ fi
 # died of SIGTERM one second after a stop it should have waited out. Now HUP and TERM are trapped first. A stop that arrives before SERVER holds the
 # server's pid (the start is a fork, and the trap can run before `SERVER=$!`) is remembered in STOP_SIGNAL and carried out once the pid is known.
 # INT keeps its own trap below, set where it always was: it is not forwarded, and the terminal's Ctrl-C reaches the server by itself.
-# Whether an update's helper is at work (update.lock: "<server pid> <helper pid>"); with a pid given, only the update of that server counts.
-oo_update_works() {
-    local app="" helper=""
-    { read -r app helper < "$_dd/update.lock"; } 2>/dev/null || true
-    [ -z "${1:-}" ] || [ "$app" = "$1" ] || return 1
-    case "$helper" in ''|*[!0-9]*) return 1 ;; esac
-    kill -0 "$helper" 2>/dev/null
-}
 UPDATE_WINDOW="${OO_UPDATE_WINDOW:-}"; unset OO_UPDATE_WINDOW  # for this launcher only, never handed on to the server
 STOP_REQUESTED=0
 STOP_SIGNAL=""
@@ -853,13 +845,12 @@ if [ -n "$STOP_SIGNAL" ]; then
     kill "$SERVER" 2>/dev/null || true
 fi
 # Started by scripts/apply_update.py after an update asked for in the app: this launcher has no terminal, and the window the app was started in is
-# waiting for this pid to become the app's window again (oo_update_window at the end of this file). Any other start removes what an ended update
-# left, and nothing while an update's helper still works: a start from the icon in the middle of one must not take its window away.
-if [ "$UPDATE_WINDOW" = 1 ]; then
-    { printf '%s\n' "$SERVER" > "$_dd/update-server.pid"; } 2>/dev/null || true
-elif [ -e "$_dd/update-server.pid" ] && ! oo_update_works; then
-    rm -f "$_dd/update-server.pid" 2>/dev/null || true
-fi
+# waiting for this pid to become the app's window again (oo_update_window at the end of this file). The file says which server ended for it
+# ("<old pid> <new pid>"), so only the window that server had takes the new one.
+case "$UPDATE_WINDOW" in
+    ''|*[!0-9]*) ;;
+    *) { printf '%s %s\n' "$UPDATE_WINDOW" "$SERVER" > "$_dd/update-server.pid"; } 2>/dev/null || true ;;
+esac
 # A failed write here (disk full, a pid file that is not ours) must never end the launcher.
 [ -z "$STDERR_PIDFILE" ] || { printf '%s\n' "$SERVER" > "$STDERR_PIDFILE"; } 2>/dev/null || true
 SERVER_STARTED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
@@ -971,11 +962,19 @@ fi
 # (update.lock holds "<server pid> <helper pid>") it waits, then takes the new server as its own: the panel is back, and closing this window or
 # Ctrl-C stops the app, as before the update. The new server is a child of the launcher the helper started, which stays its parent and records how it
 # ends; this window signals it by the pid that launcher wrote (update-server.pid).
+oo_update_works() {
+    local app="" helper=""
+    { read -r app helper < "$_dd/update.lock"; } 2>/dev/null || true
+    [ "$app" = "$1" ] || return 1
+    case "$helper" in ''|*[!0-9]*) return 1 ;; esac
+    kill -0 "$helper" 2>/dev/null
+}
 # The pid of the server the update of server $1 brought, once its launcher has written it and while it lives (empty otherwise).
 oo_update_server() {
-    local pid=""
-    { read -r pid < "$_dd/update-server.pid"; } 2>/dev/null || true
-    case "$pid" in ''|"$1"|*[!0-9]*) return 0 ;; esac
+    local old="" pid=""
+    { read -r old pid < "$_dd/update-server.pid"; } 2>/dev/null || true
+    [ "$old" = "$1" ] || return 0
+    case "$pid" in ''|*[!0-9]*) return 0 ;; esac
     if kill -0 "$pid" 2>/dev/null; then printf '%s' "$pid"; fi
 }
 # Whether an update of server $1 is under way, or already over with its server running (the helper can be done before this window has looked).

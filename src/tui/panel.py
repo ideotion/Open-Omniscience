@@ -777,14 +777,16 @@ def job_rows(jobs: list[Job], width: int, room: int, *, dim: bool = False) -> li
                 lines[-1] = L.clip(lines[-1], w - 7) + "…"
         spare -= len(lines)
         whys.append(lines)
+    # Then the step an import is at (its own percentage counts whole steps), and last the site collection is at, which the header names too.
+    talk = sorted((i for i, j in enumerate(shown) if j.detail), key=lambda i: {"import": 0, "collect": 2}.get(shown[i].kind, 1))
+    told = set(talk[: max(spare, 0)])
     out: list[Line] = []
-    for j, fig, why in zip(shown, drawn, whys, strict=True):
+    for i, (j, fig, why) in enumerate(zip(shown, drawn, whys, strict=True)):
         style = "dim" if dim else {"running": "ok", "failed": "warn", "paused": "warn"}.get(j.state, "normal")
         out.append((f"  {L.pad(j.label, name_cols)}  {fig}" if fig else f"  {j.label}", style))
         out.extend((f"      {ln}", "dim" if dim else "warn") for ln in why)
-        if j.detail and spare > 0:
+        if i in told:
             out.append((f"      {_fit(j.detail.split(' · '), w - 6, ' · ')}", "dim"))
-            spare -= 1
     if len(shown) < len(ordered):
         out.append(("  " + _tf("and {n} more", n=len(ordered) - len(shown)), "dim"))
     return out

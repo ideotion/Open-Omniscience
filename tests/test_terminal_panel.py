@@ -1340,6 +1340,8 @@ def test_why_a_job_stands_still_comes_before_what_a_running_one_says():
             P.Job("osm-map", "Bavaria", "paused", why="Paused by you.")]
     rows = [t.strip() for t, _ in P.job_rows(jobs, 80, 4)]
     assert "Paused by you." in rows and "example.org" not in rows
+    rows = [t.strip() for t, _ in P.job_rows(jobs, 80, 5)]
+    assert "phase 2 of 5" in rows and "example.org" not in rows, "an import's step before the site the header already names"
     long = [P.Job("osm-map", "Bavaria", "queued", why=P._HELD_BY["proxy"])]
     assert P.job_rows(long, 60, 2)[1][0].endswith("…"), "a sentence that is cut says so"
 
@@ -1470,7 +1472,7 @@ def test_the_window_an_in_app_update_started_in_shows_the_new_server_and_closing
             seen += _read_until(master, b"is being updated", 1.0)
         assert b"is being updated" in seen
         (tmp_path / "server.pid").unlink()
-        second = subprocess.Popen(["bash", str(root / "scripts" / "launch.sh")], cwd=str(root), env=env | {"OO_UPDATE_WINDOW": "1"},
+        second = subprocess.Popen(["bash", str(root / "scripts" / "launch.sh")], cwd=str(root), env=env | {"OO_UPDATE_WINDOW": str(first)},
                                   stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
         _wait_file(tmp_path / "server.pid", 20)
         helper.kill()  # the helper ends once the app answers
@@ -1505,21 +1507,22 @@ def test_the_window_an_in_app_update_started_in_shows_the_new_server_and_closing
 
 
 @posix_only
-@pytest.mark.parametrize("helper_works", [True, False])
-def test_a_start_from_the_icon_leaves_the_pid_an_update_under_way_needs_and_removes_an_old_one(tmp_path, helper_works):
-    root, env = _tree_with_panel(tmp_path, _WAIT_FOR_SERVER)
+def test_a_window_that_had_no_part_in_an_update_does_not_take_its_server(tmp_path):
+    """A start from the icon while the updated server is still starting: its own server ends ("already running"), and its window ends with it.
+    Taking the new server too would make two windows, each of which stops the app when it is closed (R658: one window)."""
+    root, env = _tree_with_panel(tmp_path, _ARGS_PER_START)
     data = root / "data"
     data.mkdir(exist_ok=True)
+    (data / "update.lock").write_text(f"4141 {os.getpid()}\n", encoding="utf-8")
     left = data / "update-server.pid"
-    left.write_text("4242\n", encoding="utf-8")
-    if helper_works:
-        (data / "update.lock").write_text(f"4141 {os.getpid()}\n", encoding="utf-8")
+    left.write_text(f"4141 {os.getpid()}\n", encoding="utf-8")  # a living server, brought by the update of another one
     proc, master = _launch(root, env)
     try:
-        assert _wait_file(tmp_path / "panel.args", 30)
-        assert left.exists() is helper_works
-        proc.send_signal(signal.SIGTERM)
+        assert _wait_file(tmp_path / "panel.args.all", 30)
+        os.kill(int((tmp_path / "server.pid").read_text(encoding="utf-8")), signal.SIGTERM)
         _wait_reading(proc, master, 20)
+        assert len((tmp_path / "panel.args.all").read_text(encoding="utf-8").splitlines()) == 1
+        assert left.read_text(encoding="utf-8").startswith("4141 "), "what the update's own window waits for is still there"
     finally:
         _drain(master)
         with contextlib.suppress(OSError):

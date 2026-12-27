@@ -669,7 +669,7 @@ def test_a_failed_start_whose_rollback_fails_says_so(tmp_path, monkeypatch):
     monkeypatch.setattr(h, "changed_files", lambda root, old, new, **k: ["requirements.lock"])
     monkeypatch.setattr(h, "roll_back", lambda *a, **k: False)
     assert h.main(["x", str(plan)]) == 1 and _result(tmp_path, h) == "rollback_incomplete"
-    assert launched[0] == {"watched": True} and launched[1] == {}  # only the start being judged is watched
+    assert [k.get("watched", False) for k in launched] == [True, False]  # only the start being judged is watched
     # a window the person closed is their stop: never undone
     plan = _plan_file(tmp_path)
     undone: list = []
@@ -799,6 +799,9 @@ def test_the_watch_flag_reaches_one_launcher_and_nothing_after_it(tmp_path, monk
     h.relaunch(tmp_path, popen=lambda argv, **k: seen.append(k), watched=True)
     h.relaunch(tmp_path, popen=lambda argv, **k: seen.append(k))
     assert seen[0]["env"].get("OO_UPDATE_WATCH") == "1" and "OO_UPDATE_WATCH" not in seen[1]["env"]
+    h.relaunch(tmp_path, popen=lambda argv, **k: seen.append(k), ended=4141)
+    assert "OO_UPDATE_WINDOW" not in seen[0]["env"]
+    assert seen[2]["env"].get("OO_UPDATE_WINDOW") == (None if os.name == "nt" else "4141"), "whose window takes the new server"
     helper_env: list = []
     su.launch_helper("v0.6.0", SHA_B, "tag", root=ROOT, popen=lambda argv, **k: helper_env.append(k["env"]))
     assert "OO_UPDATE_WATCH" not in helper_env[0]
