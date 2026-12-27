@@ -106,9 +106,10 @@ def test_an_error_is_neither_pushed_out_by_requests_nor_lost_when_the_server_sto
 def test_a_very_long_line_is_cut_while_it_is_held(hold):
     h, out = _handler()
     hold.panel_says("drawing")
-    h.handle(_record("x" * 1_000_000))
+    h.handle(_record("Traceback" + "x" * 1_000_000 + "\nValueError: the cause"))
     hold.panel_says("messages")
-    assert len(out.getvalue()) < C.KEEP_CHARS + 20 and out.getvalue().endswith("[...]\n")
+    said = out.getvalue()
+    assert len(said) < C.KEEP_CHARS + 20 and said.startswith("Traceback") and said.endswith("\nValueError: the cause\n")
 
 
 def test_a_read_in_flight_as_the_server_stops_hides_nothing_after_it(hold):

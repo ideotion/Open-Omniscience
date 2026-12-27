@@ -979,7 +979,8 @@ oo_update_server() {
     [ "$old" = "$1" ] || return 0
     case "$pid" in ''|0*|1|*[!0-9]*) return 0 ;; esac
     kill -0 "$pid" 2>/dev/null || return 0
-    case "$(ps -o command= -p "$pid" 2>/dev/null || true)" in *open-omniscience*) printf '%s' "$pid" ;; esac
+    # -ww: the name is at the end of the command, and ps cuts a line at the window's width (macOS). The program, not a folder of that name.
+    case "$(ps -ww -o command= -p "$pid" 2>/dev/null || true) " in */bin/open-omniscience\ *) printf '%s' "$pid" ;; esac
 }
 # Whether an update of server $1 is under way, or already over with its server running (the helper can be done before this window has looked).
 oo_update_of() {

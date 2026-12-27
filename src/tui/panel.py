@@ -108,7 +108,7 @@ KEY_QUIET_S = 0.3
 KEY_REPEAT_S = 1.2  # the first repeat of a held key comes later than the others: the same key sooner than this is not a second "speed" or "open"
 SAME_AGAIN_S = 3.0  # the same control on the same job sooner than this is not sent twice
 STOP_MIN_GAP_S = 1.1  # longer than the wait before a held key repeats (0.25 to 1 s): a confirming press sooner than this after the question is ignored
-CLICK_MIN_GAP_S = 0.6  # the same for a click, which does not repeat by itself: longer than a double click
+CLICK_MIN_GAP_S = 1.0  # the same for a click, which does not repeat by itself: longer than the slowest double click a system can be set to
 #: ONLY when the server's identity cannot be pinned (a pid given but psutil missing or refused): a pid can be REUSED by another process
 #: once the server has ended, so a long silence still ends the panel there. With the identity pinned, silence never ends it (R658).
 GONE_WITH_PID_S = 300.0

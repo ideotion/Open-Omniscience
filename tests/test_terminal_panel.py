@@ -1519,16 +1519,19 @@ def test_a_process_number_left_by_an_older_update_is_not_taken_for_the_app(tmp_p
     a program that is not the app."""
     text = (REPO / "scripts" / "launch.sh").read_text(encoding="utf-8")
     body = text[text.index("oo_update_works() {"):text.index("# Whether an update of server $1 is under way")]
-    app = tmp_path / "open-omniscience"
+    app = tmp_path / ("a-long-folder-name-" * 8) / "bin" / "open-omniscience"
+    app.parent.mkdir(parents=True)
     app.write_text("#!/usr/bin/env bash\nsleep 30 & trap 'kill $!' EXIT; wait\n", encoding="utf-8")
-    other, server = subprocess.Popen(["sleep", "30"]), subprocess.Popen(["bash", str(app)])
+    named = tmp_path / "open-omniscience"
+    named.symlink_to("/bin/sleep")
+    other, server = subprocess.Popen([str(named), "30"]), subprocess.Popen(["bash", str(app)])  # a program in a folder of that name is not the app
     try:
         said = {}
         for pid in ("0", "1", "00", "-5", "", str(other.pid), str(server.pid)):
             (tmp_path / "update-server.pid").write_text(f"77 {pid}\n", encoding="utf-8")
             (tmp_path / "update.lock").write_text(f"77 {pid}\n", encoding="utf-8")
             r = subprocess.run(["bash", "-c", f'set -euo pipefail; _dd="{tmp_path}"\n{body}\noo_update_server 77; oo_update_works 77 && echo " works" || true'],
-                               capture_output=True, text=True, timeout=20)
+                               capture_output=True, text=True, timeout=20, env=os.environ | {"COLUMNS": "80"})
             said[pid] = r.stdout.strip()
         assert said.pop(str(server.pid)) == f"{server.pid} works"
         assert said.pop(str(other.pid)) == "works", "the update's helper is any living program"
@@ -1939,7 +1942,7 @@ def test_two_separate_clicks_confirm_and_a_double_click_does_not(monkeypatch):
     monkeypatch.setattr(P, "build_screen", lambda *a, **kw: built.append(build(*a, **kw)) or built[-1])
     _LoopScreen(monkeypatch, [], [], until=5.0)
     stop = next((b.row, b.col + 1) for b in built[-1][1] if b.action == "stop")
-    for gap, sent in ((0.1, []), (0.5, []), (0.7, ["/api/system/shutdown"]), (1.0, ["/api/system/shutdown"])):
+    for gap, sent in ((0.1, []), (0.5, []), (0.9, []), (1.05, ["/api/system/shutdown"]), (2.0, ["/api/system/shutdown"])):
         assert _LoopScreen(monkeypatch, [], [(8.0, stop), (8.0 + gap, stop)]).sent == sent, gap
 
 

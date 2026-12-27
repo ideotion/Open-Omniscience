@@ -33,7 +33,7 @@ HOLD_S = 60.0
 #: The lines kept while the panel is drawn, warnings and errors apart from the others (the panel's own reads fill 200 lines in two minutes);
 #: older ones are let go. The web server's lines go to the window only; what the app itself logs is in its log files too.
 KEEP = 200
-#: A longer line is cut: 200 of any length would be memory without a bound.
+#: A longer line is cut in the middle (a traceback names its cause last): 200 of any length would be memory without a bound.
 KEEP_CHARS = 8000
 
 
@@ -66,7 +66,7 @@ class ConsoleHold:
                 return False
             self._count += 1
             if len(text) > KEEP_CHARS:
-                text = text[:KEEP_CHARS] + " [...]\n"
+                text = text[: KEEP_CHARS // 4] + "\n[...]\n" + text[-(KEEP_CHARS * 3 // 4):]
             (self._serious if serious else self._kept).append((self._count, handler, text))
             return True
 
