@@ -7,11 +7,11 @@ import sqlite3
 from pathlib import Path
 
 import pytest
-from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from src.database.models import Base, Source
 from src.monitoring import live_stats as ls
+from tests._app_engine import app_sqlite_engine
 
 
 class Clock:
@@ -85,7 +85,7 @@ def test_a_speed_is_bytes_per_second_over_the_minute(clock):
 
 
 def _session():
-    engine = create_engine("sqlite://")
+    engine = app_sqlite_engine()
     Base.metadata.create_all(engine)
     factory = sessionmaker(bind=engine)
     ls.register(factory)
