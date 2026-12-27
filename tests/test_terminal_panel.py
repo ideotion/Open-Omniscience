@@ -1335,6 +1335,15 @@ def test_a_download_held_by_a_change_of_transport_says_it_waits_for_a_click():
     assert all(line in js for line in (*P._HELD_BY.values(), P._HELD_OTHERWISE)), "the task manager's own sentences"
 
 
+def test_why_a_job_stands_still_comes_before_what_a_running_one_says():
+    jobs = [P.Job("collect", "Collection", "running", detail="example.org"), P.Job("import", "Import", "running", detail="phase 2 of 5"),
+            P.Job("osm-map", "Bavaria", "paused", why="Paused by you.")]
+    rows = [t.strip() for t, _ in P.job_rows(jobs, 80, 4)]
+    assert "Paused by you." in rows and "example.org" not in rows
+    long = [P.Job("osm-map", "Bavaria", "queued", why=P._HELD_BY["proxy"])]
+    assert P.job_rows(long, 60, 2)[1][0].endswith("…"), "a sentence that is cut says so"
+
+
 def test_an_import_that_left_a_backup_out_says_so():
     f = _Fetch(_jobs_answer({"kind": "import", "id": "import-queue", "label": "Import", "state": "running", "items_left_out": 2}))
     assert P.take_snapshot(1, f).jobs[0].why == "Left out: 2"
@@ -1463,6 +1472,9 @@ def test_the_window_an_in_app_update_started_in_shows_the_new_server_and_closing
         (tmp_path / "server.pid").unlink()
         second = subprocess.Popen(["bash", str(root / "scripts" / "launch.sh")], cwd=str(root), env=env | {"OO_UPDATE_WINDOW": "1"},
                                   stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        _wait_file(tmp_path / "server.pid", 20)
+        helper.kill()  # the helper ends once the app answers
+        helper.wait()
         while time.monotonic() < end + 20 and len(allargs.read_text(encoding="utf-8").splitlines()) < 2:
             _drain(master, 0.1)
             time.sleep(0.1)
@@ -1475,7 +1487,7 @@ def test_the_window_an_in_app_update_started_in_shows_the_new_server_and_closing
         elif how == "crash":
             os.kill(new, signal.SIGKILL)
             said = _read_until(master, b"Press Enter", 15)
-            assert b"stopped unexpectedly (exit status 137)" in said, said
+            assert b"stopped unexpectedly (exit status 137)" in said and b"Press Enter" in said, said
             os.write(master, b"\n")
             assert _end_of(pid, master, 10) == 137
         else:
@@ -1490,6 +1502,29 @@ def test_the_window_an_in_app_update_started_in_shows_the_new_server_and_closing
             os.kill(pid, signal.SIGKILL)
         if master >= 0:
             os.close(master)
+
+
+@posix_only
+@pytest.mark.parametrize("helper_works", [True, False])
+def test_a_start_from_the_icon_leaves_the_pid_an_update_under_way_needs_and_removes_an_old_one(tmp_path, helper_works):
+    root, env = _tree_with_panel(tmp_path, _WAIT_FOR_SERVER)
+    data = root / "data"
+    data.mkdir(exist_ok=True)
+    left = data / "update-server.pid"
+    left.write_text("4242\n", encoding="utf-8")
+    if helper_works:
+        (data / "update.lock").write_text(f"4141 {os.getpid()}\n", encoding="utf-8")
+    proc, master = _launch(root, env)
+    try:
+        assert _wait_file(tmp_path / "panel.args", 30)
+        assert left.exists() is helper_works
+        proc.send_signal(signal.SIGTERM)
+        _wait_reading(proc, master, 20)
+    finally:
+        _drain(master)
+        with contextlib.suppress(OSError):
+            proc.kill()
+        os.close(master)
 
 
 @posix_only

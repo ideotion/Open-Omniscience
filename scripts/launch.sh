@@ -809,6 +809,14 @@ fi
 # died of SIGTERM one second after a stop it should have waited out. Now HUP and TERM are trapped first. A stop that arrives before SERVER holds the
 # server's pid (the start is a fork, and the trap can run before `SERVER=$!`) is remembered in STOP_SIGNAL and carried out once the pid is known.
 # INT keeps its own trap below, set where it always was: it is not forwarded, and the terminal's Ctrl-C reaches the server by itself.
+# Whether an update's helper is at work (update.lock: "<server pid> <helper pid>"); with a pid given, only the update of that server counts.
+oo_update_works() {
+    local app="" helper=""
+    { read -r app helper < "$_dd/update.lock"; } 2>/dev/null || true
+    [ -z "${1:-}" ] || [ "$app" = "$1" ] || return 1
+    case "$helper" in ''|*[!0-9]*) return 1 ;; esac
+    kill -0 "$helper" 2>/dev/null
+}
 UPDATE_WINDOW="${OO_UPDATE_WINDOW:-}"; unset OO_UPDATE_WINDOW  # for this launcher only, never handed on to the server
 STOP_REQUESTED=0
 STOP_SIGNAL=""
@@ -845,10 +853,11 @@ if [ -n "$STOP_SIGNAL" ]; then
     kill "$SERVER" 2>/dev/null || true
 fi
 # Started by scripts/apply_update.py after an update asked for in the app: this launcher has no terminal, and the window the app was started in is
-# waiting for this pid to become the app's window again (oo_update_window at the end of this file). Any other start removes what an update left.
+# waiting for this pid to become the app's window again (oo_update_window at the end of this file). Any other start removes what an ended update
+# left, and nothing while an update's helper still works: a start from the icon in the middle of one must not take its window away.
 if [ "$UPDATE_WINDOW" = 1 ]; then
     { printf '%s\n' "$SERVER" > "$_dd/update-server.pid"; } 2>/dev/null || true
-elif [ -e "$_dd/update-server.pid" ]; then
+elif [ -e "$_dd/update-server.pid" ] && ! oo_update_works; then
     rm -f "$_dd/update-server.pid" 2>/dev/null || true
 fi
 # A failed write here (disk full, a pid file that is not ours) must never end the launcher.
@@ -962,13 +971,6 @@ fi
 # (update.lock holds "<server pid> <helper pid>") it waits, then takes the new server as its own: the panel is back, and closing this window or
 # Ctrl-C stops the app, as before the update. The new server is a child of the launcher the helper started, which stays its parent and records how it
 # ends; this window signals it by the pid that launcher wrote (update-server.pid).
-oo_update_helper() {
-    local app="" helper=""
-    { read -r app helper < "$_dd/update.lock"; } 2>/dev/null || true
-    [ "$app" = "$1" ] || return 1
-    case "$helper" in ''|*[!0-9]*) return 1 ;; esac
-    kill -0 "$helper" 2>/dev/null
-}
 # The pid of the server the update of server $1 brought, once its launcher has written it and while it lives (empty otherwise).
 oo_update_server() {
     local pid=""
@@ -976,17 +978,24 @@ oo_update_server() {
     case "$pid" in ''|"$1"|*[!0-9]*) return 0 ;; esac
     if kill -0 "$pid" 2>/dev/null; then printf '%s' "$pid"; fi
 }
+# Whether an update of server $1 is under way, or already over with its server running (the helper can be done before this window has looked).
+oo_update_of() {
+    oo_update_works "$1" || [ -n "$(oo_update_server "$1")" ]
+}
 # Wait for that server to answer, and set SERVER to its pid. Waited for: the helper while it works, the new server while it starts (a first start
 # can take long), and 90 s more, for the case where the new version did not start and the helper started the old one again as its last act.
 oo_update_window() {
-    local left=90 pid=""
+    local left=90 pid="" n=0
     while [ "$STOP_REQUESTED" = 0 ] && [ "$left" -gt 0 ]; do
         pid="$(oo_update_server "$1")"
         if curl -fsS "${BASE}/api/health" >/dev/null 2>&1 && [ -n "$pid" ]; then
+            # The helper looks every 2 s whether the app answers, and takes an app that ended before it looked as a version that does not
+            # start (it would put the old one back): a stop asked here waits until it has seen it.
+            while oo_update_works "$1" && [ "$n" -lt 10 ]; do sleep 1; n=$((n + 1)); done
             SERVER="$pid"
             return 0
         fi
-        [ -n "$pid" ] || oo_update_helper "$1" || left=$((left - 1))
+        [ -n "$pid" ] || oo_update_works "$1" || left=$((left - 1))
         sleep 1
     done
     return 1
@@ -1007,9 +1016,10 @@ oo_update_ended() {
     echo "${bold}Open Omniscience stopped unexpectedly (exit status $st).${rst}"
     echo "Recorded in $_dd/diagnostics/launcher_exits.jsonl for the app's diagnostics."
     echo
-    { read -r -p "Press Enter to close this window..." _ < /dev/tty; } 2>/dev/null || true
+    printf 'Press Enter to close this window...'
+    { read -r _ < /dev/tty; } 2>/dev/null || true
 }
-while [ "$STOP_REQUESTED" = 0 ] && oo_update_helper "$SERVER" && oo_panel_input; do
+while [ "$STOP_REQUESTED" = 0 ] && oo_update_of "$SERVER" && oo_panel_input; do
     old="$SERVER"
     SERVER=""  # ended: while there is none, a stop only ends this window
     echo
@@ -1033,6 +1043,6 @@ while [ "$STOP_REQUESTED" = 0 ] && oo_update_helper "$SERVER" && oo_panel_input;
     fi
     # Not a child of this shell: `wait` does not know it. Its teardown is bounded (30 s, then its last writes).
     while kill -0 "$SERVER" 2>/dev/null; do sleep 0.2; done
-    [ "$STOP_REQUESTED" = 1 ] || oo_update_helper "$SERVER" || oo_update_ended "$SERVER"
+    [ "$STOP_REQUESTED" = 1 ] || oo_update_of "$SERVER" || oo_update_ended "$SERVER"
 done
 exit "$status"

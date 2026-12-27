@@ -76,7 +76,7 @@ import sys
 import time
 from collections import deque
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from src.monitoring.secret_scrub import HELD_ENV_VARS
@@ -758,25 +758,33 @@ def job_rows(jobs: list[Job], width: int, room: int, *, dim: bool = False) -> li
     shown = ordered if len(ordered) <= room else ordered[: max(room - 1, 0)]
     w = max(width - 1, 0)
     names = max((L.cols(j.label) for j in shown), default=0)
-    least = min(names, 30, w // 2)  # a name keeps this much; a narrow window takes the bar first, then the last figures
+    least = min(names, 30, w // 2)  # a name keeps this much; a narrow window takes the bar first, then the time left, then the last figures
     figures: list[list[str]] = []
-    for bar in (BAR_COLS, BAR_COLS // 2, 0):
-        figures = [job_figures(j, bar) for j in shown]
+    for bar, left in ((BAR_COLS, True), (BAR_COLS // 2, True), (0, True), (BAR_COLS // 2, False), (0, False)):
+        figures = [job_figures(j if left else replace(j, eta_s=None), bar) for j in shown]
         if max((L.cols("  ".join(f)) for f in figures), default=0) + least + 4 <= w:
             break
     drawn = [_fit(f, w - least - 4, "  ") for f in figures]
     name_cols = min(names, max(w - 4 - max((L.cols(f) for f in drawn), default=0), least))
     spare = room - len(shown) - (1 if len(shown) < len(ordered) else 0)
+    # Why a job stands still comes before what a running one says about itself, when there is not room for both.
+    whys = []
+    for j in shown:
+        lines = _wrap(j.why, w - 6)
+        if len(lines) > spare:
+            lines = lines[:spare]
+            if lines:
+                lines[-1] = L.clip(lines[-1], w - 7) + "…"
+        spare -= len(lines)
+        whys.append(lines)
     out: list[Line] = []
-    for j, fig in zip(shown, drawn, strict=True):
+    for j, fig, why in zip(shown, drawn, whys, strict=True):
         style = "dim" if dim else {"running": "ok", "failed": "warn", "paused": "warn"}.get(j.state, "normal")
         out.append((f"  {L.pad(j.label, name_cols)}  {fig}" if fig else f"  {j.label}", style))
-        under = [(ln, "dim" if dim else "warn") for ln in _wrap(j.why, w - 6)]
-        if j.detail:
-            under.append((_fit(j.detail.split(" · "), w - 6, " · "), "dim"))
-        for text, how in under[:spare]:
-            out.append((f"      {text}", how))
-        spare = max(spare - len(under), 0)
+        out.extend((f"      {ln}", "dim" if dim else "warn") for ln in why)
+        if j.detail and spare > 0:
+            out.append((f"      {_fit(j.detail.split(' · '), w - 6, ' · ')}", "dim"))
+            spare -= 1
     if len(shown) < len(ordered):
         out.append(("  " + _tf("and {n} more", n=len(ordered) - len(shown)), "dim"))
     return out
