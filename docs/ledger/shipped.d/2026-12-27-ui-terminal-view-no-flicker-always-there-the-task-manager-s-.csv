@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-27,ui,"terminal view: no flicker, always there, the task manager's jobs (R1254)",shipped,PR #2819,src/utils/console_hold.py;src/tui/panel.py;scripts/launch.sh;scripts/apply_update.py;tests/test_console_hold.py;tests/test_terminal_panel.py,The server holds its console lines while the panel draws and a repaint never erases; the panel is shown after a piped install and through an in-app update; it lists the jobs with the task manager's figures.

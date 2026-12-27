@@ -105,6 +105,7 @@ from src.paths import ERASED_WORDS, DataFolderErased
 from src.safety.state_file import BUSY_DETAIL as STATE_BUSY_WORDS
 from src.safety.state_file import StateFileUnavailable
 from src.utils.access_log import install_access_line_filter
+from src.utils.console_hold import HOLD
 from src.utils.log_query_scrub import query_shape
 from src.utils.log_typed_text import text_said
 from src.utils.logging_config import setup_logging, uvicorn_log_config
@@ -1771,13 +1772,15 @@ wire(app)
 
 # General health check endpoint
 @app.get("/api/health")
-async def health_check():
+async def health_check(request: Request = None):  # type: ignore[assignment]  # None only when called in-process
     """Check API health status.
 
     R805 (d): after an erase in this process the answer stays a 200 (the launcher reads any other as "no server" and would start a
     second one, which would make the data folder again) and says so plainly: ``data_erased`` with the restart words. It reads no file."""
     from src.paths import data_dir_path, erased_folder_of
 
+    # The terminal panel's word on the window it shares with this server: while it draws, console lines are kept, not written over it.
+    HOLD.panel_says(request.headers.get("x-oo-panel") if request is not None else None)
     out: dict[str, object] = {
         "status": "healthy",
         "version": APP_VERSION,

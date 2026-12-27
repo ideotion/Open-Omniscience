@@ -85,6 +85,7 @@ def child_env() -> dict[str, str]:
         # launch.sh's own malloc default (R114), not the operator's: dropped, or the relaunched launcher would take it as a choice.
         env.pop("OO_ARENA_MAX_DEFAULTED", None)
         env.pop("MALLOC_ARENA_MAX", None)
+    env.pop("OO_UPDATE_WINDOW", None)
     env["GIT_TERMINAL_PROMPT"] = "0"
     env["NETRC"] = os.devnull
     return env
@@ -399,13 +400,15 @@ def wait_for_server(port: int, limit: float = 120.0, *, answers=server_answers, 
     return True
 
 
-def relaunch(root: Path, *, popen=subprocess.Popen, watched: bool = False):
+def relaunch(root: Path, *, popen=subprocess.Popen, watched: bool = False, ended: int = 0):
     """Start the launcher again; returns its process (``None`` when it could not be started). ``watched``: the Windows launcher ends with its
-    server instead of waiting for a key, so :func:`watch_start` can see a failed start."""
+    server instead of waiting for a key, so :func:`watch_start` can see a failed start. ``ended``: the pid of the server this update stopped."""
     quiet = subprocess.DEVNULL
     env = child_env()
     if watched:
         env["OO_UPDATE_WATCH"] = "1"
+    if os.name != "nt" and ended:
+        env["OO_UPDATE_WINDOW"] = str(ended)  # the launcher writes its server's pid for the window that waits to show the app again (launch.sh)
     try:
         if os.name == "nt":
             # A console of its own: the launcher says "close this window to stop the app", so it needs a window (never DETACHED_PROCESS here).
@@ -546,7 +549,7 @@ def main(argv: list[str]) -> int:
             write_result(plan, "helper_failed", "", data_dir)  # after the swap the result already written says what happened: kept
         pid = _pid(plan)
         if not plan.get("_relaunched") and (not pid or wait_for_exit(pid)) and not server_answers(_port(plan)):
-            relaunch(root)
+            relaunch(root, ended=_pid(plan))
         return 1
 
 
@@ -574,7 +577,7 @@ def _main(plan_path: Path, plan: dict, data_dir: Path, root: Path) -> int:
             if holder[1]:
                 wait_for_exit(holder[1], LOCK_STALE_S)
             if not wait_for_server(_port(plan)):
-                relaunch(root)
+                relaunch(root, ended=_pid(plan))
         return 1
     try:
         # Recorded FIRST, so a helper that dies part-way leaves "started" behind rather than an older attempt's "updated".
@@ -584,7 +587,7 @@ def _main(plan_path: Path, plan: dict, data_dir: Path, root: Path) -> int:
             # keep waiting (no update), then start it again unless something already answers.
             write_result(plan, "app_did_not_stop", "", data_dir)
             if wait_for_exit(int(plan["pid"]), LOCK_STALE_S) and not server_answers(_port(plan)):
-                relaunch(root)
+                relaunch(root, ended=_pid(plan))
             return 1
         port = _port(plan)
         if server_answers(port):
@@ -600,7 +603,7 @@ def _main(plan_path: Path, plan: dict, data_dir: Path, root: Path) -> int:
             # Somebody started the app while the files were being swapped: it may have loaded some of each version. Say so; do not start a second.
             write_result(plan, "app_started_during_update", old, data_dir)
             return 1
-        proc = relaunch(root, watched=status == "updated")
+        proc = relaunch(root, watched=status == "updated", ended=_pid(plan))
         plan["_relaunched"] = True  # main()'s last-resort handler must not start a second launcher after this
         if status == "updated":
             started = watch_start(proc, port)
@@ -614,7 +617,7 @@ def _main(plan_path: Path, plan: dict, data_dir: Path, root: Path) -> int:
                 schema = any(f.startswith(SCHEMA_PATHS) for f in changed)
                 status = ("start_failed_rolled_back_schema" if schema else "start_failed_rolled_back") if ok else "rollback_incomplete"
                 write_result(plan, status, old, data_dir)
-                relaunch(root)
+                relaunch(root, ended=_pid(plan))
             elif started == "unknown":
                 status = "start_unconfirmed"
                 write_result(plan, status, old, data_dir)

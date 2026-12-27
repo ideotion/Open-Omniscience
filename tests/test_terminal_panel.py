@@ -258,7 +258,11 @@ def test_the_header_says_what_runs_now_and_the_log_says_what_happened():
         log.add(text, style)
     lines, _ = P.build_screen(snap, 200, P.PanelState(), "u", 0.0, log=log, windows=False)
     text = "\n".join(t for t, _ in lines)
-    assert "Now: 2 running, 1 queued" in text and "frwiki articles 12 %" in text and "40/100 articles" in text
+    assert "Now: 2 running, 1 queued" in text
+    head = text.split(" Activity ")[0]
+    assert re.search(r"frwiki articles +\[#-{15}\]  12 %", head), head
+    assert re.search(r"Import +\[######-{10}\]  40 %  40 / 100 articles", head), head
+    assert re.search(r"Belgium +queued", head), head
     assert "fetching lemonde.fr" in text
     assert "Under way: frwiki articles [running]" in text and "Under way: Belgium [queued]" in text
     assert "Collection is running" in text and "Network: online." in text and "Unlocked (encrypted)." in text
@@ -1195,3 +1199,351 @@ def test_the_panel_says_encrypted_only_on_the_server_s_evidence():
     assert P._lock_key(_snap(at_rest_claim="")) == "looks", "no claim from the server is never read as encrypted"
     assert P._lock_key(_snap(lock_state="some-new-word")) == "" and P._lock_text(_snap(lock_state="some-new-word")) is None
     assert P._lock_text(_snap()) == ("Unlocked (encrypted).", "ok")
+
+
+# --------------------------------------------------------------------------- 0.7.2 (R1254): no flicker, the task manager's rows, always there
+
+
+class _Screen:
+    """Records what a frame asks of the terminal."""
+
+    def __init__(self, h=24, w=80):
+        self.size, self.calls = (h, w), []
+
+    def getmaxyx(self):
+        return self.size
+
+    def __getattr__(self, name):
+        return lambda *a, **k: self.calls.append(name)
+
+
+@posix_only
+def test_a_full_repaint_writes_every_row_again_and_never_erases_the_window():
+    """The user's words: «then a visual reset of the UI». ``clear()`` erases the window before it is written; only a first frame may."""
+    frames = {}
+    for name, full, clear in (("first", True, True), ("full", True, False), ("plain", False, False)):
+        scr = _Screen()
+        P._draw(scr, [("x", "normal")], [], {}, full, clear)
+        frames[name] = scr.calls
+    assert "clear" in frames["first"]
+    assert "clear" not in frames["full"] and "clearok" not in frames["full"] and "redrawwin" in frames["full"]
+    assert "clear" not in frames["plain"] and "redrawwin" not in frames["plain"]
+
+
+@posix_only
+def test_the_real_panel_never_erases_after_its_first_frame_and_tells_the_server_it_draws(server):
+    import pty
+
+    master, slave = pty.openpty()
+    proc = subprocess.Popen([sys.executable, "-m", "src.tui.panel", "--port", str(server), "--server-pid", str(os.getpid())], cwd=str(REPO),
+                            env={**os.environ, "TERM": "xterm-256color", "OO_PANEL_LANG": "en", "LANG": "C.UTF-8"}, stdin=slave, stdout=slave,
+                            stderr=subprocess.DEVNULL, start_new_session=True)
+    try:
+        first = _read_until(master, b"Stop app", 20)
+        assert b"Stop app" in first
+        _read_until(master, b"\0never", 1.0)
+        os.write(slave, b"a line of something else\r\n")
+        after = _read_until(master, b"\0never", P.REPAINT_S * 2 + 1)
+        assert b"a line of something else" in after and b"Stop app" in after, "a stray line is covered by the next full repaint"
+        assert b"\x1b[2J" not in after and b"\x1b[H\x1b[J" not in after, "erased the window: a flicker"
+        words = [r["h"].get("X-OO-Panel") for r in _H.seen if r["p"] == "/api/health"]
+        assert words and set(words) == {"drawing"}
+        assert not [r for r in _H.seen if r["p"] != "/api/health" and "X-OO-Panel" in r["h"]]
+    finally:
+        proc.send_signal(signal.SIGINT)
+        _wait_reading(proc, master, 20)
+        os.close(slave)
+        os.close(master)
+
+
+def test_a_panel_that_only_watches_says_nothing_about_a_window_that_is_not_the_servers(server, monkeypatch):
+    monkeypatch.setattr(P, "_WINDOW", [None])
+    assert P.api(server, "GET", "/api/health")["status"] == "healthy"
+    P._tell_window(P.Session(port=server, url="u", server=P.ServerProcess(None)), "messages")
+    assert [r["h"].get("X-OO-Panel") for r in _H.seen] == [None]
+
+
+def _jobs_answer(*jobs):
+    return {"/api/health": {"version": "0.7.2"}, "/api/system/lock-state": {"state": "unlocked-encrypted"}, "/api/jobs": {"jobs": list(jobs)}}
+
+
+def test_an_import_shows_its_step_and_the_steps_own_counters():
+    run = {"kind": "import", "id": "import-queue", "label": "Import", "state": "running", "progress": {"done": 1, "total": 3, "unit": "steps"}}
+    f = _Fetch(_jobs_answer(run) | {"/api/backup/import-queue/status": {"state": "running", "elapsed_s": 65, "live": {"progress": {
+        "phase_index": 2, "phase_total": 5, "reindex_done": 999, "reindex_total": 1000}}}})
+    job = P.take_snapshot(1, f).jobs[0]
+    assert job.detail == "phase 2 of 5 · 999 of 1,000 articles · 99 %"
+    # nothing about an import is asked while none runs
+    f = _Fetch(_jobs_answer(run | {"state": "queued"}))
+    P.take_snapshot(1, f)
+    assert "/api/backup/import-queue/status" not in [p for _, p, _ in f.calls]
+
+
+def test_a_percentage_never_reads_a_hundred_while_work_is_left():
+    assert P.whole_pct(999, 1000, None) == 99
+    assert P.whole_pct(None, None, 99.9) == 99
+    assert P.whole_pct(1000, 1000, 99.0) == 100
+    assert P.whole_pct(None, None, None) is None
+
+
+def test_a_job_row_leaves_out_what_was_not_measured():
+    assert "/s" not in " ".join(P.job_figures(P.Job("osm-map", "x", "running", done=1024, total=4096, unit="bytes")))
+    measured = " ".join(P.job_figures(P.Job("osm-map", "x", "running", done=1024, total=4096, unit="bytes", rate=2048.0, eta_s=61)))
+    assert "/s" in measured and "left" in measured
+    assert "no data for" in " ".join(P.job_figures(P.Job("osm-map", "x", "running", idle_s=30)))
+    queued = P.job_figures(P.Job("wiki-dump", "x", "queued", percent=0.0, queue_position=2))
+    assert queued == ["queued #2"], "a waiting download has no bar"
+
+
+def test_a_failed_and_a_paused_job_say_why():
+    f = _Fetch(_jobs_answer({"kind": "wiki-dump", "id": "dump:fr", "label": "fr", "state": "paused", "paused_by": "airplane"},
+                            {"kind": "osm-map", "id": "osm:be", "label": "be", "state": "failed", "error": "HTTP 503\n\x1b[2Jx",
+                             "retry_in_s": 61, "attempts": 2, "max_attempts": 5}))
+    paused, failed = P.take_snapshot(1, f).jobs
+    assert paused.why == "Paused by airplane mode. Resume asks to go online first."
+    assert failed.why.startswith("Failed: HTTP 503") and "Retrying in 2 min (attempt 2 of 5)" in failed.why
+    assert "\x1b" not in failed.why and "\n" not in failed.why, "an error text must not move the cursor"
+
+
+def test_a_download_of_unknown_size_shows_what_it_received_and_no_percentage():
+    """The server sends ``percent: 0.0`` where it has no total: nothing measured that zero."""
+    f = _Fetch(_jobs_answer({"kind": "wiki-dump", "id": "dump:fr", "label": "fr", "state": "running",
+                             "progress": {"done": 123_000_000, "total": None, "unit": "bytes", "percent": 0.0}}))
+    fig = " ".join(P.job_figures(P.take_snapshot(1, f).jobs[0]))
+    assert "%" not in fig and fig.startswith("1") and "MB" in fig
+
+
+def test_a_figure_is_shown_whole_or_not_at_all():
+    """``1,206 / 13,400`` cut at the window's edge reads ``1,206 / 1``."""
+    jobs = [P.Job("collect", "Collection", "running", done=1206, total=13400, unit="sources"),
+            P.Job("wiki-dump", "English Wikipedia, all articles", "running", done=2.4e9, total=22.6e9, unit="bytes", rate=12.3e6, eta_s=1700)]
+    for width in range(30, 140):
+        for (text, _), job in zip(P.job_rows(jobs, width, 10), jobs, strict=True):
+            assert P.L.cols(text) <= width - 1, (width, text)
+            shown = [b for bar in (P.BAR_COLS, P.BAR_COLS // 2, 0) for n in range(1, 9) for b in ["  ".join(P.job_figures(job, bar)[:n])]]
+            assert any(text.endswith("  " + b) for b in shown), (width, text)
+    assert "/s" in P.job_rows(jobs, 80, 10)[1][0], "the speed is there at the usual width"
+
+
+def test_a_download_held_by_a_change_of_transport_says_it_waits_for_a_click():
+    f = _Fetch(_jobs_answer({"kind": "osm-update", "id": "u", "label": "be", "state": "queued", "queue_position": 1, "held_by": "proxy"}))
+    snap = P.take_snapshot(1, f)
+    assert snap.jobs[0].why.startswith("Held because the proxy was changed")
+    rows = P.job_rows(snap.jobs, 80, 8)
+    assert " ".join(t.strip() for t, _ in rows[1:]).endswith("through the proxy now set."), "the whole sentence, over as many lines as it takes"
+    js = (REPO / "src" / "static" / "taskmanager.js").read_text(encoding="utf-8")
+    assert all(line in js for line in (*P._HELD_BY.values(), P._HELD_OTHERWISE)), "the task manager's own sentences"
+
+
+def test_why_a_job_stands_still_comes_before_what_a_running_one_says():
+    jobs = [P.Job("collect", "Collection", "running", detail="example.org"), P.Job("import", "Import", "running", detail="phase 2 of 5"),
+            P.Job("osm-map", "Bavaria", "paused", why="Paused by you.")]
+    rows = [t.strip() for t, _ in P.job_rows(jobs, 80, 4)]
+    assert "Paused by you." in rows and "example.org" not in rows
+    rows = [t.strip() for t, _ in P.job_rows(jobs, 80, 5)]
+    assert "phase 2 of 5" in rows and "example.org" not in rows, "an import's step before the site the header already names"
+    long = [P.Job("osm-map", "Bavaria", "queued", why=P._HELD_BY["proxy"])]
+    assert P.job_rows(long, 60, 2)[1][0].endswith("…"), "a sentence that is cut says so"
+
+
+def test_an_import_that_left_a_backup_out_says_so():
+    f = _Fetch(_jobs_answer({"kind": "import", "id": "import-queue", "label": "Import", "state": "running", "items_left_out": 2}))
+    assert P.take_snapshot(1, f).jobs[0].why == "Left out: 2"
+
+
+def test_numbers_are_grouped_as_hindi_and_bengali_write_them(monkeypatch):
+    monkeypatch.setattr(P._TR, "code", "hi")
+    assert [P.fmt_num(n) for n in (999, 12345, 1234567, 123456789)] == ["999", "12,345", "12,34,567", "12,34,56,789"]
+
+
+def test_the_job_rows_count_what_does_not_fit_and_leave_the_log_its_rows():
+    jobs = [P.Job("task", f"job {i}", "running", id=str(i)) for i in range(40)]
+    rows = P.job_rows(jobs, 80, 6)
+    assert len(rows) == 6 and "and 35 more" in rows[-1][0]
+    lines, _ = P.build_screen(_snap(jobs=jobs), 80, P.PanelState(), "u", 0.0, height=24, windows=False)
+    text = [t for t, _ in lines]
+    rule = next(i for i, t in enumerate(text) if " Activity " in t)
+    bottom = next(i for i, t in enumerate(text) if "close the browser" in t)
+    assert len(text) <= 24 and bottom - 1 - (rule + 1) >= P.LOG_MIN_ROWS
+    assert P.job_rows(jobs, 80, 0) == []
+
+
+def test_a_read_the_busy_app_did_not_answer_keeps_the_last_rows_and_says_when_they_were_read():
+    answers = _jobs_answer({"kind": "import", "id": "i", "label": "Import", "state": "running"})
+    session = P.Session(port=1, url="u", server=P.ServerProcess(None))
+    P.refresh(session, 1.0, _Fetch(answers))
+    P.refresh(session, 2.0, _Fetch(answers | {"/api/jobs": None}))
+    assert [j.label for j in session.snap.jobs] == ["Import"] and session.snap.jobs_at
+    lines, _ = P.build_screen(session.snap, 100, P.PanelState(), "u", 0.0, windows=False)
+    assert any("(server busy)" in t for t, _ in lines)
+    # a locked app has no jobs to show, and shows none
+    P.refresh(session, 3.0, _Fetch(answers | {"/api/jobs": None, "/api/system/lock-state": {"locked": True, "state": "locked"}}))
+    assert session.snap.jobs == []
+
+
+def test_the_collected_bytes_become_a_rate_only_between_two_reads_of_one_run():
+    session = P.Session(port=1, url="u", server=P.ServerProcess(None))
+
+    def read(total, at):
+        P.refresh(session, at, _Fetch(_jobs_answer({"kind": "collect", "id": "c", "state": "running"}) | {"/api/system/vitals": {"at": at, "scraping": {"bytes_total": total}}}))
+        return session.snap.jobs[0].rate
+
+    assert read(1000, 10.0) is None
+    assert read(5000, 14.0) == 1000
+    assert read(200, 18.0) is None, "the app started again and counts from zero"
+
+
+def _piped_launch(root: Path, env: dict[str, str]):
+    """The launcher as ``curl ... | bash`` leaves it: its input is a pipe, its output and its controlling terminal are the window."""
+    import pty
+
+    pid, master = pty.fork()
+    if pid == 0:  # pragma: no cover - the child
+        os.chdir(root)
+        r, w = os.pipe()
+        os.close(w)
+        os.dup2(r, 0)
+        os.execve("/bin/bash", ["bash", str(root / "scripts" / "launch.sh")], env)
+    return pid, master
+
+
+def _end_of(pid: int, master: int, secs: float) -> int | None:
+    end = time.monotonic() + secs
+    while time.monotonic() < end:
+        _drain(master, 0.2)
+        done, status = os.waitpid(pid, os.WNOHANG)
+        if done:
+            return os.waitstatus_to_exitcode(status)
+        time.sleep(0.05)
+    return None
+
+
+@posix_only
+def test_the_panel_is_shown_when_the_installer_came_through_a_pipe(tmp_path):
+    """The user's report: the panel was missing after the install and update by ``curl ... | bash``, whose input is the pipe."""
+    root, env = _tree_with_panel(tmp_path, _WAIT_FOR_SERVER)
+    pid, master = _piped_launch(root, env)
+    try:
+        assert _wait_file(tmp_path / "panel.args", 30), "no panel"
+        time.sleep(0.3)
+        assert "tty" in (tmp_path / "panel.args").read_text(encoding="utf-8").split("\n"), "the panel's keyboard is the terminal"
+        os.kill(pid, signal.SIGTERM)
+        assert _end_of(pid, master, 20) == 143
+    finally:
+        with contextlib.suppress(OSError):
+            os.kill(pid, signal.SIGKILL)
+        os.close(master)
+
+
+#: A panel that ends when the server it was handed ends, and writes each start's arguments on one line.
+_ARGS_PER_START = 'echo "$*" >> "$OO_TEST_PANEL_ARGS.all"\n' + _WAIT_FOR_SERVER
+
+
+@posix_only
+@pytest.mark.parametrize("how", ["close", "ctrl-c", "fast-helper", "crash"])
+def test_the_window_an_in_app_update_started_in_shows_the_new_server_and_closing_it_stops_the_app(tmp_path, how):
+    """After "Update now" the helper starts the launcher again with no terminal, so the app came back with no window at all. The window
+    it was started in waits instead, and stays what it was: closing it, or Ctrl-C in it, stops the app. ``fast-helper``: the new launcher
+    has started its server before this window has noticed that the old one ended (an update refused at once), so nothing it wrote may be
+    removed here. ``crash``: how the new server ended is said, as for the first one."""
+    root, env = _tree_with_panel(tmp_path, _ARGS_PER_START + ("sleep 1.5\n" if how == "fast-helper" else ""))
+    # `curl` stands in for the app's health: it answers while the file is there (launch.sh asks nothing else of it).
+    up = tmp_path / "up"
+    fake = tmp_path / "bin" / "curl"
+    fake.write_text(f'#!/usr/bin/env bash\n[ -e "{up}" ]\n', encoding="utf-8")
+    fake.chmod(0o755)
+    server_sh = tmp_path / "bin" / "open-omniscience"
+    server_sh.write_text(server_sh.read_text(encoding="utf-8").replace("\n", f'\ntouch "{up}"\n', 1), encoding="utf-8")
+    data = Path(env["OO_DATA_DIR"]) if env.get("OO_DATA_DIR") else root / "data"
+    data.mkdir(parents=True, exist_ok=True)
+    allargs = tmp_path / "panel.args.all"
+    pid, master = _piped_launch(root, env)
+    second = helper = None
+    try:
+        assert _wait_file(allargs, 30)
+        first = int((tmp_path / "server.pid").read_text(encoding="utf-8"))
+        helper = subprocess.Popen(["sleep", "60"])
+        (data / "update.lock").write_text(f"{first} {helper.pid}\n", encoding="utf-8")
+        up.unlink()
+        os.kill(first, signal.SIGTERM)
+        end = time.monotonic() + 20
+        seen = b"is being updated" if how == "fast-helper" else b""
+        while time.monotonic() < end and b"is being updated" not in seen:
+            seen += _read_until(master, b"is being updated", 1.0)
+        assert b"is being updated" in seen
+        (tmp_path / "server.pid").unlink()
+        second = subprocess.Popen(["bash", str(root / "scripts" / "launch.sh")], cwd=str(root), env=env | {"OO_UPDATE_WINDOW": str(first)},
+                                  stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        _wait_file(tmp_path / "server.pid", 20)
+        helper.kill()  # the helper ends once the app answers
+        helper.wait()
+        while time.monotonic() < end + 20 and len(allargs.read_text(encoding="utf-8").splitlines()) < 2:
+            _drain(master, 0.1)
+            time.sleep(0.1)
+        new = int((tmp_path / "server.pid").read_text(encoding="utf-8"))
+        again = allargs.read_text(encoding="utf-8").splitlines()[1]
+        assert new != first and f"--server-pid {new}" in again and "--no-messages" in again
+        if how == "close":
+            os.close(master)
+            master = -1
+        elif how == "crash":
+            os.kill(new, signal.SIGKILL)
+            said = _read_until(master, b"Press Enter", 15)
+            assert b"stopped unexpectedly (exit status 137)" in said and b"Press Enter" in said, said
+            os.write(master, b"\n")
+            assert _end_of(pid, master, 10) == 137
+        else:
+            os.write(master, b"\x03")
+        assert second.wait(20) is not None
+        assert not P.pid_alive(new), "the app kept running with no window"
+    finally:
+        for p in (helper, second):
+            if p is not None and p.poll() is None:
+                p.kill()
+        with contextlib.suppress(OSError):
+            os.kill(pid, signal.SIGKILL)
+        if master >= 0:
+            os.close(master)
+
+
+@posix_only
+def test_a_window_that_had_no_part_in_an_update_does_not_take_its_server(tmp_path):
+    """A start from the icon while the updated server is still starting: its own server ends ("already running"), and its window ends with it.
+    Taking the new server too would make two windows, each of which stops the app when it is closed (R658: one window)."""
+    root, env = _tree_with_panel(tmp_path, _ARGS_PER_START)
+    data = root / "data"
+    data.mkdir(exist_ok=True)
+    (data / "update.lock").write_text(f"4141 {os.getpid()}\n", encoding="utf-8")
+    left = data / "update-server.pid"
+    left.write_text(f"4141 {os.getpid()}\n", encoding="utf-8")  # a living server, brought by the update of another one
+    proc, master = _launch(root, env)
+    try:
+        assert _wait_file(tmp_path / "panel.args.all", 30)
+        os.kill(int((tmp_path / "server.pid").read_text(encoding="utf-8")), signal.SIGTERM)
+        _wait_reading(proc, master, 20)
+        assert len((tmp_path / "panel.args.all").read_text(encoding="utf-8").splitlines()) == 1
+        assert left.read_text(encoding="utf-8").startswith("4141 "), "what the update's own window waits for is still there"
+    finally:
+        _drain(master)
+        with contextlib.suppress(OSError):
+            proc.kill()
+        os.close(master)
+
+
+@posix_only
+def test_a_window_opened_while_the_app_runs_without_one_shows_a_panel_that_only_watches(tmp_path):
+    root, env = _tree_with_panel(tmp_path, "exit 0\n")
+    fake = tmp_path / "bin" / "curl"
+    fake.write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
+    fake.chmod(0o755)
+    env["OO_PORT"] = "18467"  # no other test's panel is on it
+    proc, master = _launch(root, env)
+    try:
+        assert _wait_reading(proc, master, 20)[0] == 0
+        args = (tmp_path / "panel.args").read_text(encoding="utf-8").split("\n")
+        assert "--server-pid" not in args and args[args.index("--port") + 1] == "18467"
+        assert not (tmp_path / "server.pid").exists(), "never a second server"
+    finally:
+        with contextlib.suppress(OSError):
+            proc.kill()
+        os.close(master)
