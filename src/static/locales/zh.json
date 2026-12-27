@@ -6253,7 +6253,6 @@
   "The 'also scrape unqualified sources' setting has been retired (ruling Q1101, 2026-09-15). A source that passes qualification is now enabled for collection automatically, so there is nothing left for the setting to relax. Every automatic admission is listed in Settings > Advanced > Quality gates > Admission audit, where it can be undone.": "“也采集未审核来源”设置已废除（裁定 Q1101，2026-09-15）。通过审核的来源现在会自动启用以供采集，因此该设置已无可放宽之处。每一次自动准入都列在“设置 > 高级 > 质量关卡 > 准入审计”中，可在那里撤销。",
   "The AI engine answered with an error.": "AI 引擎返回了错误。",
   "The AI engine could not be reached.": "无法连接到 AI 引擎。",
-  "The AI engine does not say, and no length is set.": "AI 引擎没有说明，也没有设置长度。",
   "The AI has not been used since the start.": "启动以来尚未使用 AI。",
   "The AI install is allowed online.": "AI 安装已获准联网。",
   "The AI install is still downloading: it started before the window's deadline.": "AI 安装仍在下载：它在窗口截止时间之前开始。",

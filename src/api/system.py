@@ -281,7 +281,10 @@ def live_statistics_by_day() -> dict:
     small file of src/monitoring/live_history.py; reading it reads neither the library nor the network."""
     from src.monitoring import live_history
 
-    return live_history.days()
+    try:
+        return live_history.days()
+    except OSError as exc:  # the file is there and cannot be read now
+        raise HTTPException(status_code=503, detail="The totals by day could not be read.") from exc
 
 
 @router.get("/network")

@@ -173,7 +173,6 @@ class Batches:
         self._lock = threading.Lock()
         self._done: deque[tuple[float, int, float]] = deque(maxlen=400)  # (ended at, rows, seconds), of the copy in progress
         self._rows = self._took = 0
-        self._since = 0.0
         self._secs = 0.0
         self._max: float | None = None
 
@@ -191,14 +190,12 @@ class Batches:
             now = self._now_locked()
             if now is not None:
                 self._max = now if self._max is None else max(self._max, now)
-                self._since = max(self._since, now)
 
     def take(self) -> tuple[int, int]:
-        """As :meth:`Rate.take`: the rows copied since the last call, and the highest speed per minute."""
+        """As :meth:`Rate.take`, with no highest minute: a batch can take longer than one, so none was counted."""
         with self._lock:
-            n, peak = self._rows - self._took, round(self._since)
-            self._took, self._since = self._rows, 0.0
-            return n, peak
+            n, self._took = self._rows - self._took, self._rows
+            return n, 0
 
     def _now_locked(self) -> float | None:
         cut = _clock() - WINDOW_S

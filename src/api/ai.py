@@ -41,7 +41,7 @@ from src.database.stand_in import (
     not_a_stand_in_article_id,
 )
 from src.llm.ollama import OllamaClient
-from src.monitoring import live_ai, live_stats
+from src.monitoring import live_stats
 
 router = APIRouter(prefix="/api/ai", tags=["ai"])
 
@@ -179,14 +179,13 @@ def extract_keywords(
         label_i18n="Extracting AI keywords · {n} article(s)", label_vars={"n": len(work)},
         detail_i18n="model {model}", detail_vars={"model": _label_model(model)}, cancellable=True,
     )
-    live_ai.follow(_tok, "keywords")
 
     def _stream():
         try:
             done = 0
             for event in extract_for_articles(
                 work, client, model=model, kind=req.kind, max_terms=max_terms,
-                skip_existing=req.skip_existing, system=system, prompt_version=pv,
+                skip_existing=req.skip_existing, system=system, prompt_version=pv, run=_tok,
             ):
                 if isinstance(event, dict) and event.get("event") == "item":
                     done += 1
@@ -525,14 +524,13 @@ def run_custom_prompt(
         label_i18n="AI: {label} · {n} article(s)", label_vars={"label": label, "n": len(work)},
         detail_i18n="model {model}", detail_vars={"model": _label_model(model)}, cancellable=True,
     )
-    live_ai.follow(_tok, "prompts")
 
     def _stream():
         try:
             done = 0
             for event in extract_for_articles(
                 work, client, model=model, kind=out_kind, max_terms=max_terms,
-                skip_existing=req.skip_existing, system=system, prompt_version=pv,
+                skip_existing=req.skip_existing, system=system, prompt_version=pv, run=_tok,
             ):
                 if isinstance(event, dict) and event.get("event") == "item":
                     done += 1

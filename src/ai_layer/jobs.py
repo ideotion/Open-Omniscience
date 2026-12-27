@@ -30,7 +30,7 @@ from src.ai_layer.extract import EXTRACT_PROMPT_VERSION, extract_terms
 from src.database.models import AiKeyword
 from src.database.session import session_scope
 from src.llm.ollama import LLMError, LLMUnavailable
-from src.monitoring.live_ai import article_done
+from src.monitoring import live_ai
 from src.monitoring.secret_scrub import record_text
 
 
@@ -55,6 +55,7 @@ def extract_for_articles(
     skip_existing: bool = True,
     system: str | None = None,
     prompt_version: str = EXTRACT_PROMPT_VERSION,
+    run: int | None = None,
 ) -> Iterator[dict]:
     """Extract + persist terms for each article, yielding progress events.
 
@@ -113,6 +114,9 @@ def extract_for_articles(
                 ).all()
             }
 
+    # ``run``: the caller's background task, whose row in the live statistics says how many articles are left.
+    counted_as = "prompts" if (prompt_version or "").startswith("custom:") else "keywords"
+    live_ai.follow(run, counted_as, sum(w.article_id not in already for w in work))
     for i, w in enumerate(work, 1):
         if skip_existing and w.article_id in already:
             skipped += 1
@@ -132,6 +136,7 @@ def extract_for_articles(
             return
         except LLMError as exc:
             failed += 1
+            live_ai.settled(run)
             yield {"event": "item", "i": i, "total": total,
                    "article_id": w.article_id, "status": "failed",
                    "error": record_text(exc, limit=200)}
@@ -149,7 +154,8 @@ def extract_for_articles(
             )
             session.commit()  # persist progress; release the gate between articles
         stored += 1
-        article_done("prompts" if (prompt_version or "").startswith("custom:") else "keywords")
+        live_ai.article_done(counted_as)
+        live_ai.settled(run)
         terms_total += added
         yield {"event": "item", "i": i, "total": total,
                "article_id": w.article_id, "status": "stored", "terms": added}

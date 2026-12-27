@@ -3110,7 +3110,6 @@ def prepare_bulk_run(
         "llm", f"{_verb} {total} article(s)", detail=f"model {_label_model(model)}", total=total, **_frame,
         detail_i18n="model {model}", detail_vars={"model": _label_model(model)}, cancellable=True,
     )
-    live_ai.follow(_tok, kind)
 
     def _stream():
         import json as _json
@@ -3164,6 +3163,7 @@ def prepare_bulk_run(
           with SessionLocal() as s:
             i = 0
             n = len(work)
+            live_ai.follow(_tok, kind, to_process)
             while i < n:
                 # Gather up to `concurrency` items that actually need a generation
                 # call, skipping (inline, no model call) anything already done.
@@ -3207,6 +3207,7 @@ def prepare_bulk_run(
                             yield emit({"event": "item", "i": pos, "total": total, "article_id": aid, "title": title,
                                         "status": "skipped", "source_deleting": True,
                                         "left_out_deleting": left_out_deleting + left_now})
+                        live_ai.settled(_tok, len(batch) - len(kept_batch), worked=False)
                         batch = kept_batch
                 if not batch:
                     continue
@@ -3239,6 +3240,7 @@ def prepare_bulk_run(
                                 "skipped": skipped, "failed": failed,
                                 "left_out_deleting": left_out_deleting + left_now})
                     return
+                live_ai.settled(_tok, len(batch))
                 # Process/store STRICTLY IN ORDER, regardless of which generation
                 # actually finished first — a stored ArticleAnalysis always lines
                 # up with the right article, and the first LLMUnavailable found

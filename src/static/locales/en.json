@@ -6253,7 +6253,6 @@
   "The 'also scrape unqualified sources' setting has been retired (ruling Q1101, 2026-09-15). A source that passes qualification is now enabled for collection automatically, so there is nothing left for the setting to relax. Every automatic admission is listed in Settings > Advanced > Quality gates > Admission audit, where it can be undone.": "The 'also scrape unqualified sources' setting has been retired (ruling Q1101, 2026-09-15). A source that passes qualification is now enabled for collection automatically, so there is nothing left for the setting to relax. Every automatic admission is listed in Settings > Advanced > Quality gates > Admission audit, where it can be undone.",
   "The AI engine answered with an error.": "The AI engine answered with an error.",
   "The AI engine could not be reached.": "The AI engine could not be reached.",
-  "The AI engine does not say, and no length is set.": "The AI engine does not say, and no length is set.",
   "The AI has not been used since the start.": "The AI has not been used since the start.",
   "The AI install is allowed online.": "The AI install is allowed online.",
   "The AI install is still downloading: it started before the window's deadline.": "The AI install is still downloading: it started before the window's deadline.",

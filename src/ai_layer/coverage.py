@@ -137,6 +137,7 @@ def _resolve_window(backend_name: str | None) -> dict:
                     "tokens": int(served),
                     "source": "the running vLLM server's own max_model_len (/v1/models)",
                     "backend": "vllm",
+                    "served": True,  # said by the server, not estimated (the live statistics show no estimate)
                 }
         except Exception:  # noqa: BLE001 - fall through to the estimate below
             pass

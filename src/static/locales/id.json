@@ -6253,7 +6253,6 @@
   "The 'also scrape unqualified sources' setting has been retired (ruling Q1101, 2026-09-15). A source that passes qualification is now enabled for collection automatically, so there is nothing left for the setting to relax. Every automatic admission is listed in Settings > Advanced > Quality gates > Admission audit, where it can be undone.": "Pengaturan “juga kumpulkan sumber yang belum dinilai” telah ditarik (keputusan Q1101, 2026-09-15). Sumber yang lulus kualifikasi kini otomatis diaktifkan untuk pengumpulan, sehingga tidak ada lagi yang perlu dilonggarkan. Setiap penerimaan otomatis tercantum di Pengaturan > Lanjutan > Gerbang kualitas > Catatan penerimaan, tempat penerimaan itu dapat dibatalkan.",
   "The AI engine answered with an error.": "Mesin AI menjawab dengan kesalahan.",
   "The AI engine could not be reached.": "Mesin AI tidak dapat dihubungi.",
-  "The AI engine does not say, and no length is set.": "Mesin AI tidak menyebutkannya, dan tidak ada panjang yang diatur.",
   "The AI has not been used since the start.": "AI belum dipakai sejak aplikasi dimulai.",
   "The AI install is allowed online.": "Pemasangan AI diizinkan daring.",
   "The AI install is still downloading: it started before the window's deadline.": "Instalasi AI masih mengunduh: dimulai sebelum tenggat jendela.",

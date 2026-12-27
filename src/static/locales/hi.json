@@ -6253,7 +6253,6 @@
   "The 'also scrape unqualified sources' setting has been retired (ruling Q1101, 2026-09-15). A source that passes qualification is now enabled for collection automatically, so there is nothing left for the setting to relax. Every automatic admission is listed in Settings > Advanced > Quality gates > Admission audit, where it can be undone.": "“अन-परखे स्रोत भी एकत्र करें” सेटिंग हटा दी गई है (निर्णय Q1101, 2026-09-15)। जो स्रोत परीक्षा पास करता है वह अब संग्रह के लिए स्वचालित रूप से सक्षम हो जाता है, इसलिए ढील देने को कुछ नहीं बचा। हर स्वचालित प्रवेश सेटिंग्स > उन्नत > गुणवत्ता द्वार > प्रवेश लेखा-परीक्षा में सूचीबद्ध है, जहाँ उसे पूर्ववत किया जा सकता है।",
   "The AI engine answered with an error.": "AI इंजन ने त्रुटि के साथ उत्तर दिया।",
   "The AI engine could not be reached.": "AI इंजन से संपर्क नहीं हो सका।",
-  "The AI engine does not say, and no length is set.": "AI इंजन यह नहीं बताता, और कोई लंबाई तय नहीं है।",
   "The AI has not been used since the start.": "शुरू होने के बाद से AI का उपयोग नहीं हुआ है।",
   "The AI install is allowed online.": "AI इंस्टॉल को ऑनलाइन जाने की अनुमति है।",
   "The AI install is still downloading: it started before the window's deadline.": "AI इंस्टॉल अभी भी डाउनलोड कर रहा है: यह विंडो की समय-सीमा से पहले शुरू हुआ था।",

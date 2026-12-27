@@ -6253,7 +6253,6 @@
   "The 'also scrape unqualified sources' setting has been retired (ruling Q1101, 2026-09-15). A source that passes qualification is now enabled for collection automatically, so there is nothing left for the setting to relax. Every automatic admission is listed in Settings > Advanced > Quality gates > Admission audit, where it can be undone.": "Die Einstellung „auch nicht qualifizierte Quellen sammeln“ wurde zurückgezogen (Entscheidung Q1101, 2026-09-15). Eine Quelle, die die Qualifizierung besteht, wird jetzt automatisch zur Sammlung aktiviert, es bleibt also nichts zu lockern. Jede automatische Zulassung steht unter Einstellungen > Erweitert > Qualitätsprüfungen > Aufnahmeprotokoll und kann dort rückgängig gemacht werden.",
   "The AI engine answered with an error.": "Die KI-Engine hat mit einem Fehler geantwortet.",
   "The AI engine could not be reached.": "Die KI-Engine war nicht erreichbar.",
-  "The AI engine does not say, and no length is set.": "Die KI-Engine gibt es nicht an, und es ist keine Länge eingestellt.",
   "The AI has not been used since the start.": "Die KI wurde seit dem Start nicht verwendet.",
   "The AI install is allowed online.": "Die KI-Installation darf online gehen.",
   "The AI install is still downloading: it started before the window's deadline.": "Die KI-Installation lädt noch herunter: Sie hat vor Ablauf der Frist des Fensters begonnen.",

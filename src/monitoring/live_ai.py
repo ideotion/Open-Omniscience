@@ -56,7 +56,6 @@ WHY_NOT_LOADED = "No model is loaded, or the AI engine has not answered lately."
 WHY_STAYS = "It stays loaded until the AI engine is stopped."
 WHY_NO_CARD = "No graphics card reading: none was found, or the AI is not working."
 WHY_NO_MODEL = "The AI has not been used since the start."
-WHY_NO_LIMIT = "The AI engine does not say, and no length is set."
 
 WATCH_EVERY_S = 5
 WATCH_AFTER_FAILURE_S = 60
@@ -101,7 +100,7 @@ class Per:
 _PER: dict[str, Per] = {}
 _LOCK = threading.Lock()
 _LAST: dict[str, Any] = {}  # model, backend, at, times (does the engine report them), reason
-_RUNS: dict[int, dict[str, Any]] = {}  # task token -> its kind and the last minute of its progress
+_RUNS: dict[int, dict[str, Any]] = {}  # task token -> its kind, the articles left, and when the last ones were done
 _CPU = ls.Gauge()
 
 
@@ -217,49 +216,60 @@ def article_done(kind: str) -> None:
     ls.bump(f"ai_{kind}")
 
 
-def follow(token: int, kind: str) -> None:
-    """The background task ``token`` works through articles of this kind: its row can say how many are left."""
+def follow(token: int | None, kind: str, left: int) -> None:
+    """The background task ``token`` now begins to send ``left`` articles of this kind to the model (the ones it skips are not
+    among them): its row can say how many are left, and for how long."""
+    if token is not None:
+        with _LOCK:
+            _RUNS[token] = {"kind": kind, "left": left, "marks": deque([(ls._clock(), 0)], maxlen=20)}
+
+
+def settled(token: int | None, n: int = 1, *, worked: bool = True) -> None:
+    """The model is through with ``n`` articles of the run at once, whether their result was stored or failed. Not ``worked``:
+    they were dropped without the model, which says nothing of its speed."""
     with _LOCK:
-        _RUNS[token] = {"kind": kind, "marks": deque(maxlen=13)}
+        run = _RUNS.get(token) if token is not None else None
+        if run is not None:
+            run["left"] = max(0, run["left"] - n)
+            if worked:
+                run["marks"].append((ls._clock(), n))
 
 
 def tick() -> None:
-    """Called with live_stats.tick, every five seconds: how far the runs are, and the processor while the AI works."""
+    """Called with live_stats.tick, every five seconds: the processor while the AI works."""
     from src.llm.inflight import inflight
-    from src.monitoring import tasks
 
     if inflight()["n"]:
         _CPU.put(ls._GAUGES["cpu_all"].last())
-    if not _RUNS:
-        return
-    rows = {r["token"]: r for r in tasks.snapshot()}
-    with _LOCK:
-        for token in [t for t in _RUNS if t not in rows]:
-            del _RUNS[token]
-        for token, run in _RUNS.items():
-            run["marks"].append((ls._clock(), int(rows[token]["done"] or 0)))
+
+
+def _seconds_left(left: int, marks: list[tuple[float, int]], now: float) -> float | None:
+    """The time for ``left`` articles at the speed of the run's last steps. ``None`` before its first article, and when the
+    article in hand takes over three times as long as the steps before it: the run is paused, or that speed is over."""
+    steps = len(marks) - 1
+    if not steps:
+        return None
+    took = marks[-1][0] - marks[0][0]
+    if now - marks[-1][0] > max(30.0, 3 * took / steps):
+        return None
+    return left * took / sum(n for _at, n in marks[1:])
 
 
 def _left(kind: str) -> dict[str, Any]:
-    """The articles still waiting in this kind's runs, and the time they take at the speed of the last minute."""
+    """The articles still to be done in this kind's runs, and the time they take. Runs at the same time share the engine, and
+    each one's speed is what it got of it, so the longest of their times is the time."""
     from src.monitoring import tasks
 
+    running = {row["token"] for row in tasks.snapshot()}
+    now = ls._clock()
     with _LOCK:
-        runs = {token: list(run["marks"]) for token, run in _RUNS.items() if run["kind"] == kind}
+        for token in [t for t in _RUNS if t not in running]:
+            del _RUNS[token]
+        runs = [(run["left"], list(run["marks"])) for run in _RUNS.values() if run["kind"] == kind and run["left"]]
     if not runs:
         return {}
-    left, eta = 0, 0.0
-    for row in tasks.snapshot():
-        marks = runs.get(row["token"])
-        if marks is None or not row.get("total"):
-            continue
-        n = max(0, int(row["total"]) - int(row["done"] or 0))
-        left += n
-        if len(marks) > 1 and marks[-1][1] > marks[0][1]:
-            eta += n * (marks[-1][0] - marks[0][0]) / (marks[-1][1] - marks[0][1])
-        elif n:
-            eta = float("inf")  # one run without a speed: no time for the whole
-    return {"left": left, "eta_seconds": eta if 0 < eta < float("inf") else None} if left else {}
+    times = [_seconds_left(left, marks, now) for left, marks in runs]
+    return {"left": sum(left for left, _marks in runs), "eta_seconds": None if None in times else max(t for t in times if t is not None)}
 
 
 # --------------------------------------------------------------------------- #
@@ -325,12 +335,13 @@ def _read_model() -> dict[str, Any] | None:
     """The model that answered last, as Ollama's own list of loaded models has it. The client refuses an address that is not
     this computer's, and asking for the list neither starts Ollama nor loads or keeps a model."""
     from src.llm.ollama import OllamaClient
+    from src.llm.remote_models import _key
 
     client = OllamaClient(timeout=2.0)
     try:
         with _LOCK:
-            name = _LAST.get("model")
-        return next((m for m in client.loaded_models(strict=True) if m["model"] == name), {})
+            name = _key(_LAST.get("model") or "")
+        return next((m for m in client.loaded_models(strict=True) if _key(m["model"]) == name), {})
     finally:
         client.close()
 
@@ -375,17 +386,15 @@ def _shown_model(name: str | None) -> str | None:
 
 
 def _context_length(backend: str | None) -> int | None:
-    """The tokens the model can read and write in one go: what Ollama says of the loaded model, else what the sweeps already
-    found out or the setting says (src/ai_layer/coverage.py). Nothing is asked of an engine here."""
-    said = _loaded().get("context_length")
-    if said:
-        return int(said)
-    from src.ai_layer.coverage import _configured_tokens, _window_cache
+    """The tokens the model can read and write in one go: what Ollama says of the loaded model, or what the vLLM server said
+    of itself when an AI run last asked it (src/ai_layer/coverage.py, which asks again after five minutes). Never the length
+    set in Settings, nor an estimate. Nothing is asked of an engine here."""
+    if backend != "vllm":
+        return _count(_loaded().get("context_length")) or None
+    from src.ai_layer.coverage import WINDOW_TTL_S, _window_cache
 
-    if backend == "vllm":
-        served = [out.get("tokens") for _at, out in list(_window_cache.values()) if out.get("backend") == "vllm"]
-        return next((int(n) for n in served if n), None)
-    return _configured_tokens()
+    now = time.monotonic()
+    return next((out["tokens"] for at, out in list(_window_cache.values()) if out.get("served") and now - at < WINDOW_TTL_S), None)
 
 
 def groups() -> list[dict[str, Any]]:
@@ -430,8 +439,8 @@ def groups() -> list[dict[str, Any]]:
         ]},
         {"key": "ai_model", "label": "AI model", "rows": [
             value("model", "Model used last", "text", model, WHY_NO_MODEL),
-            value("limit", "Tokens the model can hold", "count", _context_length(backend) if backend else None,
-                  WHY_NO_LIMIT if backend else WHY_NO_MODEL),
+            value("limit", "Tokens the model can hold", "count", _context_length(backend),
+                  WHY_NO_MODEL if not backend else WHY_NOT_REPORTED if loaded else unread),
             per("context", "Tokens used per answer", "count", WHY_NO_ANSWER),
             ls._rate("ai_in_parts", "Long articles read in parts per minute"),
             value("stays", "The model stays loaded for", "seconds", stays, unread if why_stays == WHY_NOT_LOADED else why_stays),

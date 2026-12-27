@@ -674,7 +674,7 @@
     var rows = _days.days.map(function (d) {
       return '<tr><th scope="row">' + esc(d.day) + "</th>" + cols.map(function (x) {
         var v = d.cells[x.k];
-        return "<td>" + (v ? esc(liveFigure(x.c.unit, v[0])) + '<div class="live-why">' + esc(liveFigure(x.c.unit, v[1])) + "</div>" : "—") + "</td>";
+        return "<td>" + (v ? esc(liveFigure(x.c.unit, v[0])) + (v[1] ? '<div class="live-why">' + esc(liveFigure(x.c.unit, v[1])) + "</div>" : "") : "—") + "</td>";
       }).join("") + "</tr>";
     }).join("");
     var body = el.querySelector(".live-scroll"), at = body ? body.scrollLeft : 0;

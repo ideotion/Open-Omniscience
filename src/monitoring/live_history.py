@@ -7,7 +7,7 @@ Asked by the maintainer on 2026-12-27 (R1256): a small daily history of the numb
 
 WHAT IT KEEPS. ``live_stats_days.json`` in the data folder: per calendar day of this computer, and per counter of
 :mod:`src.monitoring.live_stats` and :mod:`src.monitoring.live_ai`, two whole numbers: how much that day, and the highest 60
-seconds of it. No name, no title, no address, no model.
+seconds of it (0: not measured, as for the rows of an import). No name, no title, no address, no model.
 
   * BOUNDED: :data:`KEEP_DAYS` days of about thirty pairs of numbers, a few tens of kilobytes.
   * It is about THIS COMPUTER, like the vitals history beside it: it is in no backup, an import never brings one or changes
@@ -73,21 +73,30 @@ def _today() -> str:
 
 
 def _read() -> dict[str, dict[str, list[int]]]:
-    """The days of the file; a file that is absent, damaged or of another build is no history. Only whole pairs are taken."""
+    """The days of the file, without what is not a day, a counter or a pair of whole numbers. No file, or one that is no JSON of
+    this build, is no history. A file that is there and cannot be read now raises ``OSError``: it is not written over."""
     try:
         got = json.loads(_path().read_text(encoding="utf-8"))
-        days = got["days"] if got["schema"] == _SCHEMA else {}
-        out: dict[str, dict[str, list[int]]] = {}
-        known = {*ls._RATES, "import_articles", "import_keywords"}
-        for day in sorted(days)[-KEEP_DAYS:]:
-            datetime.date.fromisoformat(day)
-            out[day] = {
-                k: [v[0], v[1]] for k, v in days[day].items()
-                if k in known and len(v) == 2 and all(isinstance(n, int) and not isinstance(n, bool) and 0 <= n < 2**63 for n in v)
-            }
-        return out
-    except Exception:  # noqa: BLE001 - see above
+    except (FileNotFoundError, ValueError, RecursionError):
         return {}
+    days = got.get("days") if isinstance(got, dict) and got.get("schema") == _SCHEMA else None
+    out: dict[str, dict[str, list[int]]] = {}
+    known = {*ls._RATES, "import_articles", "import_keywords"}
+    for day, cells in days.items() if isinstance(days, dict) else ():
+        if _is_day(day) and isinstance(cells, dict):
+            out[day] = {k: v for k, v in cells.items() if k in known and isinstance(v, list) and len(v) == 2 and all(map(_whole, v))}
+    return {day: out[day] for day in sorted(out)[-KEEP_DAYS:]}
+
+
+def _is_day(text: str) -> bool:
+    try:
+        return datetime.date.fromisoformat(text).isoformat() == text
+    except ValueError:
+        return False
+
+
+def _whole(n: Any) -> bool:
+    return isinstance(n, int) and not isinstance(n, bool) and 0 <= n < 2**53
 
 
 def _collect(day: str) -> None:
@@ -99,7 +108,7 @@ def _collect(day: str) -> None:
         if n:
             here = _DAYS.setdefault(day, {}).setdefault(key, [0, 0])
             here[0] += n
-            here[1] = max(here[1], peak)
+            here[1] = min(here[0], max(here[1], peak))  # the minute after midnight still holds what came before it
             _DIRTY = True
     for old in sorted(_DAYS)[:-KEEP_DAYS]:
         del _DAYS[old]
@@ -125,10 +134,10 @@ def flush() -> None:
 
     with _LOCK:
         _LAST_FLUSH = time.monotonic()
-        _collect(_TODAY or _today())
-        if not _DIRTY:
-            return
         try:
+            _collect(_TODAY or _today())
+            if not _DIRTY:
+                return
             atomic_replace(_path(), json.dumps({"schema": _SCHEMA, "days": _DAYS}, separators=(",", ":")), fsync=False,
                            sweep_every_s=300.0)
             _DIRTY = False
