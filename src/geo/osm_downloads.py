@@ -524,7 +524,12 @@ class OsmDownloadManager:
             ]
 
     def list(self) -> list[dict]:
-        from src.safety.transport_watch import display_token, hold_reason, mode_now, resume_transport
+        from src.safety.transport_watch import (
+            display_token,
+            hold_reason,
+            mode_now,
+            resume_transport,
+        )
 
         # Read before the lock, as the pump reads the mode, and only when something is held (a racy peek: a hold that lands
         # between the peek and the lock is drawn without the transport for one poll, and a resume without it is refused).
