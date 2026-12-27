@@ -328,6 +328,8 @@
     // then run it here when elevation needs no password, else show the verified
     // command to paste into a terminal. Elevation is always explicit, never hidden.
     let _ollamaInstalling = false;
+    let _ollamaPrepared = null;     // the installer this page prepared and shows: what a refresh draws again
+    let _ollamaKeep = false;        // the box says something a refresh must not erase
     async function loadOllamaInstall() {
       const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
       const box = $("llm-install-box"); if (!box) return;
@@ -335,6 +337,17 @@
       let s;
       try { s = await api("/api/llm/install/status"); }
       catch (e) { box.style.display = "none"; return; }
+      if (_ollamaInstalling) return;  // a run that began while this read was out
+      // What the box already says is kept until Ollama is there: the verified command to paste into a terminal, why the
+      // download was refused, or the log of a run that failed. The set-up button and a finished run both refresh every
+      // panel, and that refresh used to erase them the moment they appeared, leaving only the first button (field report
+      // 2026-12-27).
+      if (!s.ollama_present && _ollamaKeep && $("llm-install-detail")) {
+        box.style.display = "";  // a read that failed had hidden it
+        await showPreparedOllama(s);  // what is still missing may have changed: Recheck and the end of a run come here
+        return;
+      }
+      _ollamaPrepared = null; _ollamaKeep = false;
       if (s.ollama_present) { box.style.display = "none"; box.innerHTML = ""; return; }
       const p = s.platform || {};
       box.style.display = "";
@@ -372,6 +385,7 @@
       // collector. Asked every time (R763), unless the setup chain already asked.
       if (!await ensureAiEgress(t("Download and verify the official Ollama installer (downloads over the clear internet)"),
         {alreadyAsked: !!(opts && opts.alreadyAsked)})) return;
+      _ollamaPrepared = null; _ollamaKeep = true;
       if (btn) { btn.disabled = true; }
       // #llm-install-detail is drawn through ooLive/ooLiveHtml from what this step holds, so it follows a language
       // switch with no second download (row 367).
@@ -382,29 +396,49 @@
         const why = e.message;
         // Row 1127: a fixed refusal (the AI install window, airplane mode) is shown in the page's language.
         if (detail) ooLive(detail, () => ooLabelText(t("Could not prepare the installer"), (typeof ooServerText === "function" ? ooServerText(why) : why)));
-        if (btn) btn.disabled = false;
+        if (btn) { btn.disabled = false; btn.style.display = ""; }
         return;
       }
       if (btn) btn.style.display = "none";
+      _ollamaPrepared = d;
+      await showPreparedOllama();
+    }
+    async function showPreparedOllama(status) {
+      const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
+      const detail = $("llm-install-detail"), d = _ollamaPrepared; if (!detail || !d) return;
       // Show the verified version + checksum + how to run it. The checksum is the
       // publisher's own attestation we verified the bytes against — show it so the
       // user can cross-check; never present an unverified script.
-      let st = {};
-      try { st = await api("/api/llm/install/status"); } catch (_e) {}
-      if (detail) ooLiveHtml(detail, () => {
-        const runNow = st.can_run_unattended
+      let st = status || {};
+      if (!status) { try { st = await api("/api/llm/install/status"); } catch (_e) {} }
+      // The staged script is gone: preparing it again is the only way on, so its button comes back.
+      const btn = $("llm-install-prepare-btn");
+      if (btn) { btn.style.display = st.platform && !st.staged ? "" : "none"; btn.disabled = false; }
+      const tf = (window.OOI18N && OOI18N.tf) ? OOI18N.tf
+        : ((s, v) => String(s).replace(/\{(\w+)\}/g, (m, k) => (v && v[k] != null) ? String(v[k]) : m));
+      // The programs the script itself refuses to start without, asked again on every draw: the person may just have installed one.
+      const need = st.staged && st.staged.missing_tools ? st.staged : d;
+      const missing = need.missing_tools || [];
+      const pre = (cmd) => `<pre style="background:var(--bg2);padding:8px;border-radius:6px;font:12px ui-monospace,monospace;white-space:pre-wrap">${esc(cmd)}</pre>`;
+      ooLiveHtml(detail, () => {
+        const first = !missing.length ? "" :
+          `<p class="card-caveat" style="margin:8px 0 2px">${esc(tf("The official installer needs programs this computer does not have: {tools}.", {tools: missing.join(", ")}))} ` +
+          `${esc(need.missing_tools_command ? t("Install them first, in a terminal. This downloads from your system's own package servers, outside this app. Then click Recheck.") : t("Install them first, with your system's package manager. Then click Recheck."))}</p>` +
+          (need.missing_tools_command ? pre(need.missing_tools_command) : "");
+        const runNow = st.can_run_unattended && !missing.length
           ? `<button data-on-click="runOllamaInstall(${esc(JSON.stringify(d.path))})" style="margin-top:8px">${esc(t("Install now"))}</button>`
           : "";
         const manual = `<p class="muted" style="margin:8px 0 2px">${esc(st.can_run_unattended ? t("Or run it yourself in a terminal:") : t("Administrator rights are needed and the app cannot ask for your password. Run this in a terminal:"))}</p>` +
-          `<pre style="background:var(--bg2);padding:8px;border-radius:6px;font:12px ui-monospace,monospace;white-space:pre-wrap">${esc(d.manual_command)}</pre>`;
+          pre(d.manual_command) +
+          `<p class="hint" style="margin:4px 0">${esc(t("If it ends with an error about a graphics driver, Ollama itself may still be installed: click Recheck."))}</p>`;
         return `<div>${esc(t("Verified Ollama"))} <code>${esc(d.version)}</code> · SHA-256 <code>${esc((d.sha256||"").slice(0,16))}…</code></div>` +
-          runNow + manual +
+          first + runNow + manual +
           `<p class="muted" style="margin-top:6px">${esc(t("After installing, click Recheck below."))} <button class="tiny secondary" data-on-click="recheckOllama()">${esc(t("Recheck"))}</button></p>`;
       });
     }
     async function runOllamaInstall(path) {
       const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
-      const log = $("llm-install-log"); if (!log) return;
+      const log = $("llm-install-log"); if (!log || _ollamaInstalling) return;  // a second click keeps the first run's log
       // The prepare step opened a window, but this is a SEPARATE click and the
       // window closes itself once nothing is running -- so an operator who reads
       // the checksum before pressing Install arrives here with no window and the
@@ -412,8 +446,8 @@
       // than fail: it is the same consent, and skipping it here was the one AI
       // entry point that could dead-end with no way back except going fully
       // online, which starts the collector.
-      if (!await ensureAiEgress(t("Run the verified Ollama installer"))) return;
-      _ollamaInstalling = true;
+      if (!await ensureAiEgress(t("Run the verified Ollama installer")) || _ollamaInstalling) return;
+      _ollamaInstalling = true; _ollamaKeep = true;
       // The log is ONE list drawn by one render through ooLive (row 367): the installer's own lines as they came, and
       // this app's error and end lines in the page's language, so a switch mid-install redraws ours and keeps theirs.
       const tf = (window.OOI18N && OOI18N.tf) ? OOI18N.tf
@@ -422,7 +456,7 @@
       const draw = () => {
         ooLive(log, () => entries.map((x) => x.kind === "line" ? x.text + "\n"
           : x.kind === "error" ? "\n" + ooLabelText(t("Error"), (typeof ooServerText === "function" ? ooServerText(x.error) : x.error)) + "\n"
-          : "\n" + (x.code === 0 ? t("Installation finished.") : tf("Installer exited with code {code}.", {code: String(x.code)})) + "\n").join(""));
+          : "\n" + (x.code !== 0 && x.present ? t("Ollama itself is installed. The installer stopped at a later, optional step, such as a graphics driver.") + "\n" : "") + (x.code === 0 ? t("Installation finished.") : tf("Installer exited with code {code}.", {code: String(x.code)})) + "\n").join(""));
         log.scrollTop = log.scrollHeight;
       };
       log.style.display = ""; draw();
@@ -431,8 +465,13 @@
           method: "POST", headers: {"Content-Type": "application/json"},
           body: JSON.stringify({path}),
         });
+        if (resp.ok === false) {  // refused before it started (protected mode): the answer is one sentence, not a log
+          const why = await resp.json().catch(() => ({}));
+          throw new Error(typeof why.detail === "string" ? why.detail : "HTTP " + resp.status);
+        }
         const reader = resp.body.getReader(); const dec = new TextDecoder(); let buf = "";
-        let exitCode = null;
+        let exitCode = null, present = false;
+        const meter = /^[#=O\s-]*\d+([.,]\d+)?%$/;   // curl's progress bar: each step replaces the one before, as in a terminal
         for (;;) {
           const {value, done} = await reader.read(); if (done) break;
           buf += dec.decode(value, {stream: true});
@@ -441,12 +480,19 @@
             const line = buf.slice(0, nl); buf = buf.slice(nl + 1);
             if (!line.trim()) continue;
             let o; try { o = JSON.parse(line); } catch (_e) { continue; }
-            if (o.event === "line") { entries.push({kind: "line", text: o.text}); draw(); }
-            else if (o.event === "error") { entries.push({kind: "error", error: o.error}); draw(); }
-            else if (o.event === "done") { exitCode = o.exit_code; }
+            if (o.event === "line") {
+              const last = entries[entries.length - 1];
+              if (last && last.kind === "line" && meter.test(last.text) && meter.test(o.text)) last.text = o.text;
+              else entries.push({kind: "line", text: o.text});
+              draw();
+            }
+            else if (o.event === "error") { entries.push({kind: "error", error: o.error}); draw(); if (o.installed) toast(typeof ooServerText === "function" ? ooServerText(o.error) : o.error); }  // the box closes
+            else if (o.event === "done") { exitCode = o.exit_code; present = !!o.ollama_present; }
           }
         }
-        entries.push({kind: "end", code: exitCode}); draw();
+        if (exitCode !== null) { entries.push({kind: "end", code: exitCode, present}); draw(); }  // stopped or refused: the error above is the end
+        // The box closes once Ollama is there, so what the log says about the rest is said again where it stays.
+        if (exitCode && present) toast(t("Ollama itself is installed. The installer stopped at a later, optional step, such as a graphics driver."));
       } catch (e) {
         entries.push({kind: "error", error: e.message}); draw();
       } finally {
@@ -893,12 +939,15 @@
       const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
       let html = `<h3 style="margin:0 0 6px">${esc(t("Downloads"))}</h3>`;
       if (active) {
-        const pct = active.percent || 0;
+        // No percentage while no bytes are being counted (reading the list, checking the files): the bar then runs without a figure.
+        const pct = active.percent;
+        const line = _framedText(active.status || "", active.detail_i18n, active.detail_vars, t);
+        const size = pct == null ? "" : `${ooLtrIsolate(pct + "%")} · ${ooLtrIsolate(_fmtBytes(active.completed || 0) + " / " + _fmtBytes(active.total))} · `;
         html += `<div class="row" style="align-items:center;gap:8px;margin-bottom:4px">` +
           `<code>${esc(active.model)}</code> <span class="pill">${esc(t("Pulling"))}</span> ` +
-          `<span class="muted">${esc(active.status || "")} ${ooLtrIsolate(pct + "%")}</span>` +
+          `<span class="${active.fetching_again ? "card-caveat" : "muted"}">${esc(size)}${esc(line)}</span>` +
           `<button class="tiny danger" data-on-click="cancelPull(${esc(JSON.stringify(active.model))})">${esc(t("Cancel"))}</button></div>` +
-          `<progress value="${pct}" max="100" style="width:100%"></progress>`;
+          `<progress ${pct == null ? "" : `value="${esc(String(pct))}"`} max="100" style="width:100%"></progress>`;
       }
       for (const m of queue) {
         html += `<div class="row" style="align-items:center;gap:8px;margin-top:4px">` +

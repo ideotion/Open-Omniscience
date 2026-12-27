@@ -52,8 +52,11 @@ import hashlib
 import logging
 import os
 import platform
+import re
+import shlex
 import shutil
 import subprocess  # noqa: S404 - we run only a GitHub-attested, hash-verified script
+import threading
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -89,6 +92,10 @@ class InstallerError(Exception):
 
 class InstallerUnavailable(InstallerError):
     """Network is off (airplane mode) or the platform has no scripted install."""
+
+
+class InstallerStoppedLater(InstallerUnavailable):
+    """This run was stopped after it had unpacked Ollama: Ollama is installed, and only a later, optional step is missing."""
 
 
 class InstallerVerificationError(InstallerError):
@@ -249,6 +256,7 @@ class PreparedInstaller:
             "path": self.path,
             "source_url": self.source_url,
             "manual_command": manual_command(self.path),
+            **missing_tools_fields(self.path),
         }
 
 
@@ -341,9 +349,47 @@ def manual_command(path: str) -> str:
 
     Uses interactive sudo on Linux (the user types their own password in their
     terminal) — the verified-file equivalent of the official `curl … | sh`."""
+    quoted = shlex.quote(path)  # a data folder with a space in its name
     if _is_root():
-        return f"sh {path}"
-    return f"sudo sh {path}"
+        return f"sh {quoted}"
+    return f"sudo sh {quoted}"
+
+
+#: The programs the official script asks for that a fresh system can lack. Since Ollama ships its Linux build as ``.tar.zst`` the script
+#: refuses without ``zstd`` ("This version requires zstd for extraction"), and Debian and its derivatives do not install that by default
+#: (field case 2026-12-27, a fresh Parrot OS). Each has one name as a program and as a Debian, Fedora and Arch package.
+_SCRIPT_TOOLS = ("curl", "tar", "zstd")
+
+#: The system's own package manager, first found first.
+_PACKAGE_MANAGERS = (
+    ("apt-get", "{sudo}apt-get update; {sudo}apt-get install {tools}"),
+    ("dnf", "{sudo}dnf install {tools}"),
+    ("pacman", "{sudo}pacman -S {tools}"),
+)
+
+
+def missing_tools(path: str) -> list[str]:
+    """The programs the staged script names and this computer does not have. Read from the script itself, so a release that stops needing
+    one stops asking for it; a script that cannot be read reports none (the script then says it itself). Looked for on the app's own PATH: a
+    program only sudo's PATH lacks (one from a conda environment) is not named here, and the script then says it itself."""
+    try:
+        text = Path(path).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return []
+    return [t for t in _SCRIPT_TOOLS if re.search(rf"\b{t}\b", text) and shutil.which(t) is None]
+
+
+def missing_tools_fields(path: str) -> dict:
+    """``missing_tools`` and the command that installs them (None when the package manager is not one we know). Only shown, never run:
+    it changes the system and contacts the distribution's own servers, which is the person's step to take."""
+    missing = missing_tools(path)
+    command = None
+    if missing:
+        sudo = "" if _is_root() else "sudo "
+        command = next(
+            (cmd.format(sudo=sudo, tools=" ".join(missing)) for name, cmd in _PACKAGE_MANAGERS if shutil.which(name)), None
+        )
+    return {"missing_tools": missing, "missing_tools_command": command}
 
 
 def _check_online() -> None:
@@ -408,6 +454,17 @@ def _validate_staged(path: str) -> Path:
 
 
 def run_installer(path: str) -> Iterator[str]:
+    """:func:`_run_installer`, one at a time: a page closed during the download leaves its script running to its end, and a second one
+    started beside it would remove the files the first is unpacking."""
+    if not _RUNNING.acquire(blocking=False):
+        raise InstallerUnavailable(ALREADY_RUNNING_REFUSAL)
+    try:
+        yield from _run_installer(path)
+    finally:
+        _RUNNING.release()
+
+
+def _run_installer(path: str) -> Iterator[str]:
     """Run the staged, verified installer, yielding its output lines.
 
     Only runs when elevation is available non-interactively (root or
@@ -416,6 +473,8 @@ def run_installer(path: str) -> Iterator[str]:
     The script's own download of the binary egresses over CLEARNET (Q9).
     """
     p = _validate_staged(path)
+    if missing_tools(str(p)):
+        raise InstallerUnavailable(MISSING_TOOLS_REFUSAL)  # before it starts: the script removes an older Ollama's files, then refuses
     _check_online()
     # R763: the script downloads the binary itself, outside the proxy protected mode routes this app through
     from src.llm.install_transport import (
@@ -480,6 +539,8 @@ def run_installer(path: str) -> Iterator[str]:
             from src.llm.install_transport import _terminate
 
             _terminate(proc, group=root)
+        unpacked = _Unpacked()
+        read_out = False  # the loop below ended by itself, not by a page that was closed
         ended_first: int | None = None  # the script's exit code when it had already exited as the stop was seen
         try:
             for line in _lines(proc.stdout.fileno(), lambda: watch.stop_reason() is not None):
@@ -489,9 +550,22 @@ def run_installer(path: str) -> Iterator[str]:
 
                     ended_first = peek_exit(proc)  # never reaps: a stop signalling the group keeps its group id
                     break
+                line = _ANSI.sub("", line)  # the script colours its errors with terminal codes, which a page would show as "[1m[31m"
+                unpacked.see(line)
                 yield line
+            read_out = True
         finally:
             proc.stdout.close()
+            # The page was closed in the middle of the download or the unpacking. Said before the wait below too, which can last as long as
+            # the rest of the download: until the script ends, what is on the disk may be part of a program.
+            cut = not read_out and unpacked.started and not unpacked.done
+            from src.llm.install_transport import (
+                clear_ollama_install_interrupted,
+                mark_ollama_install_interrupted,
+            )
+
+            if cut:
+                mark_ollama_install_interrupted("failed")
             if stopped and (ended_first is None or (root and ended_first < 0)):
                 # Row 1026 (Opus read): a script killed by a signal may leave its group running (curl under it): the group
                 # is ended too. One that exited on its own keeps what it started (the Ollama server it may have launched).
@@ -503,21 +577,70 @@ def run_installer(path: str) -> Iterator[str]:
             code = wait_child(proc)
             # Row 1026: unregistered only once it has ended, so the offline answer that waits for it cannot come first.
             unregister_child(proc)
+            if cut and code == 0:
+                clear_ollama_install_interrupted()  # it finished without its reader
+            elif cut:
+                mark_ollama_install_interrupted("failed")  # again: what it unpacked after the first mark is newer than it
         # A script that exited 0 finished before the switch reached it, and is reported as the finished install it is; one that
         # had already failed on its own (an exit code, not a signal) reports its own failure.
         own_end = ended_first is not None and ended_first >= 0
         reason = watch.stop_reason()
         if code != 0 and not own_end and (stopped or reason is not None):
             # What it unpacked may be cut short, so the binary is not reported as installed until a run finishes (R765).
-            from src.llm.install_transport import mark_ollama_install_interrupted
-
+            # Stopped in a later step, Ollama itself is whole.
+            if unpacked.done:
+                clear_ollama_install_interrupted()
+                raise InstallerStoppedLater(STOPPED_LATER)
             mark_ollama_install_interrupted(reason)
             raise InstallerUnavailable(note_for(reason, installer=True))
-        if code == 0:
-            from src.llm.install_transport import clear_ollama_install_interrupted
-
+        if code == 0 or unpacked.done:
+            # Past the unpacking the script calls every step optional, and one of them can still end it with an error (an NVIDIA card on
+            # a system NVIDIA does not list), with Ollama installed and running.
             clear_ollama_install_interrupted()
+        elif unpacked.started:
+            # The download or the unpacking failed on its own: what is on the disk may be part of a program.
+            mark_ollama_install_interrupted("failed")
         yield f"__exit__ {code}"
+
+
+#: The refusal of a run the script would itself refuse. Fixed, so the page shows it in its own language; the panel names the programs.
+MISSING_TOOLS_REFUSAL = (
+    "The official Ollama installer needs a program this computer does not have, so it was not started. "
+    "Prepare the installer again to see which one."
+)
+
+#: The refusal of a second run beside one that has not ended. Fixed, for the same reason.
+ALREADY_RUNNING_REFUSAL = "The Ollama installer is already running. Wait until it ends, then click Recheck."
+
+#: What a stop says once Ollama was unpacked: the stop's own note says the install may be incomplete, and it is not.
+STOPPED_LATER = (
+    "Ollama itself is installed. A later, optional step, such as a graphics driver, was stopped because the app went offline, or its "
+    "connection settings changed or could not be read."
+)
+
+_RUNNING = threading.Lock()  # held for the whole of a run, on whichever thread ends it
+
+#: Terminal colour and style codes, as ``tput`` writes them.
+_ANSI = re.compile(r"\x1b(?:\[[0-9;?]*[ -/]*[@-~]|\([0-9A-Za-z])")
+
+
+class _Unpacked:
+    """Whether the script got as far as unpacking Ollama, read from its own status lines.
+
+    It runs under ``set -e``: after ``>>> Downloading ollama-linux-...`` the next ``>>>`` line is only ever printed once that download was
+    unpacked without an error."""
+
+    def __init__(self) -> None:
+        self.started = False
+        self.done = False
+
+    def see(self, line: str) -> None:
+        if not line.startswith(">>> "):
+            return
+        if self.started:
+            self.done = True
+        elif line.startswith(">>> Downloading ollama-linux-"):
+            self.started = True
 
 
 #: How often the installer's reader looks for a stop while the script prints nothing (R765).
@@ -527,7 +650,6 @@ _READ_POLL_S = 0.5
 def _lines(fd: int, stop: Callable[[], bool]) -> Iterator[str | None]:
     """The script's output as text lines (``\\n``, ``\\r\\n`` and a progress meter's bare ``\\r`` all end a line), read with a
     timeout so a silent script still sees the stop. Yields None once ``stop()`` is true, then ends."""
-    import re
     import selectors
 
     buf = b""
@@ -651,10 +773,10 @@ def install_status() -> dict:
     try:
         d = runtime_dir()
         if d.is_dir():
-            files = sorted(d.glob(f"{_STAGE_PREFIX}*.sh"))
+            files = list(d.glob(f"{_STAGE_PREFIX}*.sh"))
             if files:
-                latest = files[-1]
-                staged = {"path": str(latest), "manual_command": manual_command(str(latest))}
+                latest = max(files, key=lambda f: f.stat().st_mtime)  # the names are hashes, so their order says nothing
+                staged = {"path": str(latest), "manual_command": manual_command(str(latest)), **missing_tools_fields(str(latest))}
     except OSError:
         staged = None
     return {
