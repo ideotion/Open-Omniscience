@@ -3790,7 +3790,7 @@ même, modifié ».
 
 **Ce qui n'existe pas encore :** l'application ne lit la liste qu'un éditeur tient lui-même de toutes ses lois que pour un seul pays :
 les lois fédérales allemandes (voir plus haut). Lire l'ensemble du corpus juridique d'une autre juridiction suppose de parcourir aussi la
-liste de son éditeur (le Royaume-Uni liste chaque loi ; la France liste 76 codes), et cela n'est pas construit. Pour celles-là,
+liste de son éditeur (le Royaume-Uni liste chaque loi ; la France liste 76 codes), et cela n'est pas construit. Dans ces autres juridictions,
 l'ensemble suivi reste celui des lois livrées avec l'application et de celles que vous ajoutez, et le rapport de couverture indique honnêtement
 « couverture inconnue » plutôt que de présenter un nombre de documents suivis comme s'il s'agissait du
 corpus entier.
