@@ -312,7 +312,7 @@ def test_the_file_holds_days_counters_and_whole_numbers_only(clock, tmp_path):
     ls.bump("sources_new", 2)
     ls.import_batch("articles", 100, 2.0)
     live_history.flush()
-    doc = json.loads((tmp_path / "live_stats_days.json").read_text())
+    doc = json.loads((tmp_path / "live_stats_days.json").read_text(encoding="utf-8"))
     [(day, got)] = doc["days"].items()
     assert datetime.date.fromisoformat(day)
     assert got == {"sources_new": [2, 2], "import_articles": [100, 3000]}
@@ -320,13 +320,13 @@ def test_the_file_holds_days_counters_and_whole_numbers_only(clock, tmp_path):
 
 @pytest.mark.parametrize("text", ["", "{", "[]", '{"schema":1,"days":{"x":{}}}', '{"schema":2,"days":{"2026-01-01":{"sources_new":[1,1]}}}'])
 def test_a_damaged_file_is_no_history_and_no_error(clock, tmp_path, text):
-    (tmp_path / "live_stats_days.json").write_text(text)
+    (tmp_path / "live_stats_days.json").write_text(text, encoding="utf-8")
     assert live_history.days()["days"] == []
 
 
 def test_only_known_counters_and_plain_numbers_are_read_back(clock, tmp_path):
     (tmp_path / "live_stats_days.json").write_text(json.dumps({"schema": 1, "days": {"2026-01-01": {
-        "sources_new": [3, 2], "articles_stored": [-1, 0], "keywords_new": [1.5, 1], "<b>": [1, 1], "ai_failed": [True, 1], "ai_empty": "ab"}}}))
+        "sources_new": [3, 2], "articles_stored": [-1, 0], "keywords_new": [1.5, 1], "<b>": [1, 1], "ai_failed": [True, 1], "ai_empty": "ab"}}}), encoding="utf-8")
     [day] = live_history.days()["days"]
     assert [c for c in day["cells"] if c] == [[3, 2]]
 

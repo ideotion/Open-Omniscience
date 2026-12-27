@@ -194,20 +194,19 @@ def _failed(failure: Exception) -> None:
 
 def _reason(failure: Exception) -> str:
     """One of this module's fixed sentences, from the kind of failure; its own words are never kept."""
-    import httpx
-
     from src.llm.ollama import is_context_overflow
 
-    cause = failure.__cause__ if isinstance(failure.__cause__, httpx.HTTPError) else failure
     if is_context_overflow(failure):
         return REASON_TOO_LONG
     if "not installed" in str(failure):
         return REASON_MISSING
-    if isinstance(cause, httpx.HTTPStatusError):
+    # The clients wrap httpx's error; its class is told by name, so this module needs no HTTP library.
+    kinds = {c.__name__ for c in type(failure.__cause__ or failure).__mro__}
+    if "HTTPStatusError" in kinds:
         return REASON_ERROR
-    if isinstance(cause, (httpx.ReadTimeout, httpx.WriteTimeout, httpx.PoolTimeout)):
+    if kinds & {"ReadTimeout", "WriteTimeout", "PoolTimeout"}:
         return REASON_SLOW
-    return REASON_UNREACHABLE if isinstance(cause, httpx.HTTPError) else REASON_OTHER
+    return REASON_UNREACHABLE if "HTTPError" in kinds else REASON_OTHER
 
 
 # --------------------------------------------------------------------------- #
