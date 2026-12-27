@@ -484,3 +484,16 @@ def test_what_is_left_out_is_counted_once_and_completely(only, monkeypatch):
     assert om.left_out() == {"models": 4, "protected": False}
     monkeypatch.setattr(om, "_read_refused", lambda root: app in root.parents or root == app)
     assert om.left_out()["protected"] is True
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="makes a link")
+def test_one_entry_the_system_cannot_look_at_hides_no_other(only, tmp_path):
+    store = tmp_path / "live"
+    _model(store, f"{V2}/llama3/latest", b"mine")
+    (store / V2 / "odd").mkdir()
+    os.symlink("x" * 300, store / V2 / "odd" / "1b")  # a name too long to look at
+    with pytest.raises(OSError):
+        os.stat(store / V2 / "odd" / "1b")
+    assert [m.path_rel for m in om.list_models(store)] == [f"{V2}/llama3/latest"] and om.left_out(store)["models"] == 1
+    names = om.places_by_name(store)
+    assert om.other_places(names, f"{V2}/Llama3/latest") and om.other_places(names, f"{OLD}/odd/1b")

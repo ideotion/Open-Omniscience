@@ -291,6 +291,15 @@ def _ref_of(parts: tuple[str, ...]) -> str:
     return "/".join((host, *parts[1:-1])) + ":" + parts[-1]
 
 
+def _is_file(p: Path, unsure: bool) -> bool:
+    """``p.is_file()``, and ``unsure`` for one entry the system cannot look at (a link it refuses to follow), so that it never
+    takes the rest of its folder with it."""
+    try:
+        return p.is_file()
+    except OSError:
+        return unsure
+
+
 def _one_name(parts: tuple[str, ...]) -> str:
     """:func:`_ref_of` as Ollama LOOKS a model up: without case (asked for ``m``, it may open ``M``)."""
     return _ref_of(parts).lower()
@@ -302,7 +311,7 @@ def places_by_name(store: Path) -> dict[str, set[str]]:
     out: dict[str, set[str]] = {}
     for tree in TREES:
         try:
-            files = [p for p in (store / tree).glob("/".join(["*"] * _NAME_PARTS)) if not _never_a_tag(p.name) and p.is_file()]
+            files = [p for p in (store / tree).glob("/".join(["*"] * _NAME_PARTS)) if not _never_a_tag(p.name) and _is_file(p, True)]
         except OSError:
             continue
         for p in files:
@@ -456,7 +465,7 @@ def list_models(store: Path) -> list[ModelEntry]:
         try:
             if not mroot.is_dir():
                 continue
-            files = sorted(p for p in mroot.rglob("*") if p.is_file() and not _never_a_tag(p.name))
+            files = sorted(p for p in mroot.rglob("*") if _is_file(p, False) and not _never_a_tag(p.name))
         except (OSError, PermissionError):
             # A protected store (e.g. the ollama-user-owned service dir): we can see the
             # directory but not its contents. Report nothing here; store_status() turns
