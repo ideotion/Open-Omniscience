@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import io
 import logging
+import threading
 
 import pytest
 
@@ -82,6 +83,34 @@ def test_the_servers_shutdown_is_shown_at_once_without_the_backlog(hold):
     h.handle(_record("Shutting down", name="uvicorn.error"))
     h.handle(_record("Finished", name="uvicorn.error"))
     assert out.getvalue() == "Shutting down\nFinished\n"
+
+
+def test_a_read_in_flight_as_the_server_stops_hides_nothing_after_it(hold):
+    h, out = _handler()
+    h.handle(_record("Shutting down", name="uvicorn.error"))
+    hold.panel_says("drawing")
+    h.handle(_record("an error in the teardown", name="uvicorn.error"))
+    assert out.getvalue() == "Shutting down\nan error in the teardown\n"
+
+
+def test_a_line_logged_by_a_signal_handler_inside_the_lock_does_not_wait_for_itself(hold, monkeypatch):
+    """The server logs from its SIGHUP handler (a closed window), which can run on the thread that holds the lock."""
+    h, _ = _handler()
+    hold.panel_says("drawing")
+    clock, nested = C.time.monotonic, []
+
+    def interrupted():
+        if not nested:
+            nested.append(1)
+            h.handle(_record("from the signal handler"))
+        return clock()
+
+    monkeypatch.setattr(C.time, "monotonic", interrupted)
+    t = threading.Thread(target=lambda: h.handle(_record("the line it interrupted")), daemon=True)
+    t.start()
+    t.join(5)
+    assert not t.is_alive(), "waits for its own lock for ever: the app would stay up with no window"
+    assert len(hold._kept) == 2
 
 
 def test_a_window_that_has_gone_breaks_nothing(hold):

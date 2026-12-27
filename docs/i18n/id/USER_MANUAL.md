@@ -279,7 +279,7 @@ tombol keyboard yang tertera pada masing-masing:
 - **Buka UI (Open UI) (o)** membuka aplikasi lagi di peramban Anda.
 - **Jeda pengumpulan (Pause collection) (p)** menghentikan pengumpulan dan memasukkan aplikasi ke mode pesawat. Untuk melanjutkan,
   buka UI: beralih online selalu melewati jendela persetujuannya, tidak pernah lewat terminal.
-- **Pesan server (Server messages) (l)** menampilkan pesan milik server itu sendiri (tidak tersedia di Windows); tekan tombol apa saja
+- **Pesan server (Server messages) (l)** menampilkan pesan milik server itu sendiri (tidak tersedia di Windows, maupun setelah pembaruan dari Pengaturan); tekan tombol apa saja
   untuk kembali.
 - **Hentikan aplikasi (Stop app) (s)** menghentikan aplikasi, setelah ditekan kedua kalinya. Ia menyebutkan tugas-tugas yang akan berakhir.
 

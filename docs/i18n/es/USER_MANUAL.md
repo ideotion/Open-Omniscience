@@ -292,7 +292,7 @@ botones o pulse la tecla indicada en cada uno:
   modo avión. Para reanudar, abra la interfaz: conectarse siempre pasa por su ventana de
   consentimiento, nunca por el terminal.
 - **Mensajes del servidor (Server messages) (l)** muestra los mensajes propios del servidor (no en
-  Windows); pulse cualquier tecla para volver.
+  Windows, ni tras una actualización hecha desde Ajustes); pulse cualquier tecla para volver.
 - **Detener la aplicación (Stop app) (s)** detiene la aplicación, tras una segunda pulsación. Indica
   los trabajos que terminarían.
 

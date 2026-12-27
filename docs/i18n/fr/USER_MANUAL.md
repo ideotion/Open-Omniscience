@@ -319,7 +319,7 @@ la plus récente. Cliquez sur les boutons, ou appuyez sur la touche indiquée su
   en mode avion. Pour reprendre, ouvrez l'interface : le passage en ligne passe toujours
   par sa fenêtre de consentement, jamais par le terminal.
 - **Messages du serveur (Server messages) (l)** affiche les messages propres du serveur
-  (pas sous Windows) ; appuyez sur n'importe quelle touche pour revenir.
+  (pas sous Windows, ni après une mise à jour faite depuis les Paramètres) ; appuyez sur n'importe quelle touche pour revenir.
 - **Arrêter l'application (Stop app) (s)** arrête l'application, après un second appui.
   Il nomme les tâches qui prendraient fin.
 

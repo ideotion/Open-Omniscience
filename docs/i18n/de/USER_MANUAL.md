@@ -281,7 +281,7 @@ jeweils angezeigte Taste:
 - **UI öffnen (Open UI) (o)** öffnet die App wieder in Ihrem Browser.
 - **Sammeln pausieren (Pause collection) (p)** beendet das Sammeln und versetzt die App in den Flugmodus. Zum Fortsetzen
   öffnen Sie die Oberfläche: Online gehen führt immer über deren Zustimmungsfenster, nie über das Terminal.
-- **Servermeldungen (Server messages) (l)** zeigt die eigenen Meldungen des Servers (nicht unter Windows); drücken Sie eine beliebige Taste,
+- **Servermeldungen (Server messages) (l)** zeigt die eigenen Meldungen des Servers (nicht unter Windows und nicht nach einer Aktualisierung aus den Einstellungen); drücken Sie eine beliebige Taste,
   um zurückzukehren.
 - **App beenden (Stop app) (s)** beendet die App nach einem zweiten Tastendruck. Es nennt die Aufträge, die dabei enden würden.
 

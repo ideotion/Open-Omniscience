@@ -267,7 +267,7 @@ While the app runs, the launcher window shows a **panel**, and it stays there fo
 the app runs: there is one window, on Linux, macOS and Windows alike. It is there however the
 app was started, also right after an install or an update with the `curl` command. At the top
 it shows whether the app is locked, the network and collection state, the server's memory and
-CPU, how much is being downloaded, and what is running now. Below that, **Processes** lists the
+CPU, and what is running now. Below that, **Processes** lists the
 jobs as the browser's task manager does: collection, imports, downloads, backups and the AI
 jobs, each with its progress, its counts, a download's measured speed, and the reason when it
 is paused or has failed. When the app is too busy to answer, the last list stays, with the time

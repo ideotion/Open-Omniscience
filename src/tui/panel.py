@@ -252,7 +252,6 @@ class Snapshot:
     jobs_known: bool = False
     fetched_bytes: float | None = None  # what the collector has received since the app started, and when that was read
     fetched_at: float | None = None
-    fetch_rate: float | None = None  # bytes a second between two reads
     jobs_at: float | None = None  # when ``jobs`` was read (wall clock), set when a later read could not list them and these are kept
 
     @property
@@ -275,8 +274,16 @@ def _num(v: Any) -> float | None:
 
 def fmt_num(v: float) -> str:
     """A whole number with its thousands grouped the way the panel's language writes them."""
+    whole = round(v)
+    if _TR.code in ("hi", "bn") and abs(whole) >= 100_000:  # the last three digits, then pairs: 12,34,567
+        head, tail = divmod(abs(whole), 1000)
+        pairs = ""
+        while head >= 100:
+            head, two = divmod(head, 100)
+            pairs = f"{two:02d},{pairs}"
+        return f"{'-' if whole < 0 else ''}{head},{pairs}{tail:03d}"
     sep = {"en": ",", "zh": ",", "ja": ",", "hi": ",", "bn": ",", "fr": " ", "ru": " "}.get(_TR.code, ".")
-    return f"{round(v):,}".replace(",", sep)
+    return f"{whole:,}".replace(",", sep)
 
 
 def _printable(text: str) -> str:
@@ -309,6 +316,14 @@ _PAUSED_BY = {
     "operator": "Paused by you.",
     "restart": "Paused when the app stopped mid-download; the partial file is kept.",
 }
+#: Why a queued download never starts by itself: its transport changed (R768, R769), in the same sentences.
+_HELD_BY = {
+    "settings": "Held because the safety settings could not be read: nothing is sent until they can be read again. Resume the queue once they can be read.",
+    "unprotected": "Held because protected mode was switched off: this download had started, or was queued, through your proxy. It does not go on over the direct connection until you resume the queue.",
+    "proxy": "Held because the proxy was changed: this download had started, or was queued, through another proxy. Resume the queue to download it through the proxy now set.",
+    "unverified": "Held because the app cannot confirm the transport this download was queued under: it was queued before the app was restarted or updated. Resume the queue to download it through the transport now in force.",
+}
+_HELD_OTHERWISE = "Held because protected mode was switched on: this download had started, or was queued, over a direct connection. Resume the queue to download it through your proxy."
 #: Why collection is paused by the app itself (``storagePausedText`` there).
 _COLLECT_PAUSED = {
     "paused-damaged": "Paused: the database reported damage",
@@ -320,6 +335,8 @@ _COLLECT_PAUSED = {
 
 
 def _job_why(j: dict[str, Any], state: str) -> str:
+    if state == "queued" and j.get("held_by"):
+        return _TR.t(_HELD_BY.get(j["held_by"], _HELD_OTHERWISE))
     if state == "paused" and j.get("paused_by") in _PAUSED_BY:
         return _TR.t(_PAUSED_BY[j["paused_by"]])
     if state == "failed" and j.get("error"):
@@ -430,17 +447,18 @@ def take_snapshot(port: int, fetch: Fetch = api) -> Snapshot:
             rate: dict[str, Any] = j["rate"] if isinstance(j.get("rate"), dict) else {}
             state = str(j.get("state") or "")
             pos = _num(j.get("queue_position"))
+            left_out = _num(j.get("items_left_out"))
             snap.jobs.append(Job(
                 kind=str(j.get("kind") or ""),
                 label=server_text(j.get("label") or j.get("kind") or "job", j.get("label_i18n"), j.get("label_vars")),
                 state=state,
-                percent=_num(prog.get("percent")),
+                percent=_num(prog.get("percent")) if _num(prog.get("total")) else None,  # without a total the server's 0 % is no measure
                 done=_num(prog.get("done")),
                 total=_num(prog.get("total")),
                 unit=str(prog.get("unit") or ""),
                 id=str(j.get("id") or ""),
                 detail=server_text(j.get("detail"), j.get("detail_i18n"), j.get("detail_vars")),
-                why=_job_why(j, state),
+                why=_tf("{prefix}: {text}", prefix=_t("Left out"), text=fmt_num(left_out)) if left_out else _job_why(j, state),
                 rate=_num(rate.get("bytes_per_s")) if rate.get("measured") else None,
                 eta_s=_num(rate.get("eta_seconds")) if rate.get("measured") else None,
                 idle_s=_num(rate.get("idle_s")) if not rate.get("measured") else None,
@@ -565,7 +583,9 @@ def _lock_text(snap: Snapshot) -> tuple[str, str] | None:
 def _job_detail(j: Job) -> str:
     if j.percent is not None:
         return f"{j.percent:.0f} %"
-    if j.done is not None:
+    if j.done:
+        if j.unit == "bytes":
+            return fmt_bytes(j.done) + (f"/{fmt_bytes(j.total)}" if j.total else "")
         return f"{j.done:.0f}" + (f"/{j.total:.0f}" if j.total else "") + (f" {j.unit}" if j.unit else "")
     return ""
 
@@ -680,22 +700,21 @@ def job_order(jobs: list[Job]) -> list[Job]:
     return sorted(shown, key=lambda j: (j.kind != "collect", _STATE_RANK.get(j.state, 3), _KIND_RANK.get(j.kind, 5), j.queue_position or 0))
 
 
-def job_figures(j: Job) -> str:
-    """The measured half of a job's row: the bar and the percentage, the counts with their unit, a download's own rate and time left.
-    What was not measured is left out, never shown as a zero."""
+def job_figures(j: Job, bar: int = BAR_COLS) -> list[str]:
+    """The measured half of a job's row: the bar (``bar`` cells, none at 0) and the percentage, the counts with their unit, a download's
+    own rate and time left. What was not measured is left out, never shown as a zero."""
     bits = []
+    pct = whole_pct(j.done, j.total, j.percent)
+    if pct is not None and j.state != "queued":
+        filled = bar * pct // 100
+        bits.append(("[" + "#" * filled + "-" * (bar - filled) + "] " if bar else "") + f"{pct:3d} %")
     if j.state != "running":
         word = _t(j.state) if j.state in ("queued", "paused", "scheduled", "failed") else _printable(j.state)
         bits.append(f"{word} #{j.queue_position}" if j.queue_position else word)
-    pct = whole_pct(j.done, j.total, j.percent)
-    if pct is not None and j.state != "queued":
-        filled = BAR_COLS * pct // 100
-        bits.insert(0, "[" + "#" * filled + "-" * (BAR_COLS - filled) + f"] {pct:3d} %")
-    if j.total and j.done is not None and j.state != "queued":
-        if j.unit == "bytes":
-            bits.append(f"{fmt_bytes(j.done)} / {fmt_bytes(j.total)}")
-        else:
-            bits.append(f"{fmt_num(j.done)} / {fmt_num(j.total)}" + (f" {_TR.t(j.unit)}" if j.unit else ""))
+    if j.done is not None and j.state != "queued" and (j.total or j.done):
+        size = fmt_bytes if j.unit == "bytes" else fmt_num
+        unit = f" {_TR.t(j.unit)}" if j.unit and j.unit != "bytes" else ""
+        bits.append(size(j.done) + (f" / {size(j.total)}" if j.total else "") + unit)
     if j.state == "running":
         if j.rate is not None:
             bits.append(_tf("{rate}/s", rate=fmt_bytes(j.rate)))
@@ -705,7 +724,29 @@ def job_figures(j: Job) -> str:
             bits.append(_tf("no data for {time}", time=fmt_duration(j.idle_s)))
         if not j.total and j.elapsed_s is not None:
             bits.append(_tf("running for {t}", t=fmt_duration(j.elapsed_s)))
-    return "  ".join(bits)
+    return bits
+
+
+def _fit(bits: list[str], width: int, sep: str) -> str:
+    """As many whole ``bits`` as fit: a figure cut in the middle is another figure (``1,206 / 1`` for 1,206 of 13,400)."""
+    kept = list(bits)
+    while len(kept) > 1 and L.cols(sep.join(kept)) > width:
+        kept.pop()
+    return sep.join(kept)
+
+
+def _wrap(text: str, width: int) -> list[str]:
+    """``text`` in lines of at most ``width`` cells, broken at a space where there is one (a Chinese or Japanese sentence has none)."""
+    out: list[str] = []
+    while text and width > 0:
+        line = L.clip(text, width)
+        if len(line) < len(text) and " " in line and text[len(line)] != " ":
+            line = line[: line.rindex(" ")]
+        if not line:
+            break
+        out.append(line.rstrip())
+        text = text[len(line):].lstrip()
+    return out
 
 
 def job_rows(jobs: list[Job], width: int, room: int, *, dim: bool = False) -> list[Line]:
@@ -715,19 +756,27 @@ def job_rows(jobs: list[Job], width: int, room: int, *, dim: bool = False) -> li
         return []
     ordered = job_order(jobs)
     shown = ordered if len(ordered) <= room else ordered[: max(room - 1, 0)]
-    figures = [job_figures(j) for j in shown]
     w = max(width - 1, 0)
-    widest = max((L.cols(f) for f in figures), default=0)
-    name_cols = min(max((L.cols(j.label) for j in shown), default=0), max(w - widest - 4, min(30, w)))
+    names = max((L.cols(j.label) for j in shown), default=0)
+    least = min(names, 30, w // 2)  # a name keeps this much; a narrow window takes the bar first, then the last figures
+    figures: list[list[str]] = []
+    for bar in (BAR_COLS, BAR_COLS // 2, 0):
+        figures = [job_figures(j, bar) for j in shown]
+        if max((L.cols("  ".join(f)) for f in figures), default=0) + least + 4 <= w:
+            break
+    drawn = [_fit(f, w - least - 4, "  ") for f in figures]
+    name_cols = min(names, max(w - 4 - max((L.cols(f) for f in drawn), default=0), least))
     spare = room - len(shown) - (1 if len(shown) < len(ordered) else 0)
     out: list[Line] = []
-    for j, fig in zip(shown, figures, strict=True):
+    for j, fig in zip(shown, drawn, strict=True):
         style = "dim" if dim else {"running": "ok", "failed": "warn", "paused": "warn"}.get(j.state, "normal")
         out.append((f"  {L.pad(j.label, name_cols)}  {fig}" if fig else f"  {j.label}", style))
-        under = " · ".join(x for x in (j.detail, j.why) if x)
-        if under and spare > 0:
-            out.append((f"      {under}", "dim" if dim or not j.why else "warn"))
-            spare -= 1
+        under = [(ln, "dim" if dim else "warn") for ln in _wrap(j.why, w - 6)]
+        if j.detail:
+            under.append((_fit(j.detail.split(" · "), w - 6, " · "), "dim"))
+        for text, how in under[:spare]:
+            out.append((f"      {text}", how))
+        spare = max(spare - len(under), 0)
     if len(shown) < len(ordered):
         out.append(("  " + _tf("and {n} more", n=len(ordered) - len(shown)), "dim"))
     return out
@@ -824,10 +873,8 @@ def build_screen(snap: Snapshot, width: int, state: PanelState, url: str, now: f
             now_line = _t("Now: nothing running, the app is idle.")
         else:
             now_line = _tf("Now: {running} running, {queued} queued", running=len(running), queued=len(queued))
-        if snap.fetching:
+        if snap.fetching and snap.jobs_at is None:
             now_line += "  ·  " + _tf("fetching {host}", host=snap.fetching)
-        if snap.fetch_rate:
-            now_line += "  ·  ↓ " + _tf("{rate}/s", rate=fmt_bytes(snap.fetch_rate))
         head.append((now_line, "ok" if running else "dim"))
 
     # The bottom block: a rule, the notice, the buttons (wrapped to the width), the footer.
@@ -858,7 +905,9 @@ def build_screen(snap: Snapshot, width: int, state: PanelState, url: str, now: f
     left = height - len(head) - 1 - bottom_n
     rows = job_rows(snap.jobs, width, left - 1 - LOG_MIN_ROWS, dim=snap.jobs_at is not None)
     if rows:
-        read_at = _tf("as of {time} (server busy)", time=time.strftime("%H:%M:%S", time.localtime(snap.jobs_at))) if snap.jobs_at is not None else ""
+        read_at = time.strftime("%H:%M:%S", time.localtime(snap.jobs_at)) if snap.jobs_at is not None else ""
+        if read_at and snap.reachable:  # when nothing answers at all, the header says what that may be
+            read_at = _tf("as of {time} (server busy)", time=read_at)
         rows.insert(0, (_rule(_t("Processes"), width, read_at), "dim"))
         head.extend(rows)
     area = state.log_rows = max(height - len(head) - 1 - bottom_n, 1)
@@ -1236,7 +1285,9 @@ def refresh(session: Session, now_mono: float, fetch: Fetch = api) -> None:
     if snap.fetched_bytes is not None and before_snap.fetched_bytes is not None and snap.fetched_at and before_snap.fetched_at:
         got, span = snap.fetched_bytes - before_snap.fetched_bytes, snap.fetched_at - before_snap.fetched_at
         if got > 0 and span >= 1:  # less than nothing: the app started again and counts from zero
-            snap.fetch_rate = got / span
+            for job in snap.jobs:  # the collector's own bytes: a dump, a map or a model is not in them, so this is that row's rate
+                if job.kind == "collect" and job.state == "running" and snap.jobs_at is None:
+                    job.rate = got / span
     if snap.reachable:
         session.last_ok = now_mono
         if now_mono >= session.lang_next:
@@ -1415,12 +1466,14 @@ def main(argv: list[str] | None = None) -> int:
                 raise
             except Exception as exc:  # noqa: BLE001 - the panel redraws itself rather than leave the window to the server's output
                 if not session.drawn and isinstance(exc, CursesError):
+                    _tell_window(session, "messages")
                     print(_tf("The terminal panel could not start ({error}). The app keeps running.", error=type(exc).__name__),
                           file=sys.stderr)
                     return 3
                 t = time.monotonic()
                 failures = [*_recent(failures, t), t]
                 if len(failures) > RESTARTS_MAX or session.stopping[0]:
+                    _tell_window(session, "messages")  # the window is the server's again, and its held lines may say why
                     print("\n" + _tf("The terminal panel stopped after repeated errors ({error}). The app keeps running: open {url} "
                                       "in the browser.", error=type(exc).__name__, url=url) + "\n", file=sys.stderr, flush=True)
                     return PANEL_FAILED
@@ -1432,6 +1485,7 @@ def main(argv: list[str] | None = None) -> int:
     except _Stop:  # a signal: curses.wrapper has already restored the terminal
         return 0
     if code == SILENT_EXIT:
+        _tell_window(session, "messages")
         print(silent_message(url), flush=True)
     return int(code)
 

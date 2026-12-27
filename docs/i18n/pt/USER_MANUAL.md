@@ -279,7 +279,7 @@ tecla indicada em cada um:
 - **Abrir a interface (Open UI) (o)** abre o aplicativo de novo no seu navegador.
 - **Pausar a coleta (Pause collection) (p)** para de coletar e coloca o aplicativo em modo avião. Para retomar,
   abra a interface: ficar online sempre passa pela janela de consentimento dela, nunca pelo terminal.
-- **Mensagens do servidor (Server messages) (l)** mostra as próprias mensagens do servidor (não no Windows); pressione qualquer tecla
+- **Mensagens do servidor (Server messages) (l)** mostra as próprias mensagens do servidor (não no Windows, nem depois de uma atualização feita nas Configurações); pressione qualquer tecla
   para voltar.
 - **Parar o aplicativo (Stop app) (s)** para o aplicativo, após um segundo toque. Ele nomeia as tarefas que seriam encerradas.
 

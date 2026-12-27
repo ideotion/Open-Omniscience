@@ -37,7 +37,9 @@ class ConsoleHold:
     """Whether the panel is drawing, and the lines kept meanwhile."""
 
     def __init__(self) -> None:
-        self._lock = threading.Lock()
+        # Re-entrant: the server logs from its signal handler, which can interrupt this thread inside this lock (a window being closed).
+        self._lock = threading.RLock()
+        self._ended = False
         self._until = 0.0
         self._kept: deque[tuple[logging.StreamHandler, str]] = deque(maxlen=KEEP)
 
@@ -45,6 +47,8 @@ class ConsoleHold:
         """What the panel's request said about the window; any other word, or none, changes nothing."""
         if word == "drawing":
             with self._lock:
+                if self._ended:  # a read still in flight as the server stops must not hide how it ends
+                    return
                 self._until = (time.monotonic() if now is None else now) + HOLD_S
         elif word == "messages":
             self.release()
@@ -61,8 +65,10 @@ class ConsoleHold:
         return bool(self._kept)
 
     def release(self, *, write: bool = True) -> None:
-        """The window is the server's again: write the kept lines, oldest first (``write=False`` lets them go)."""
+        """The window is the server's again: write the kept lines, oldest first (``write=False``: the server is stopping; it lets them go
+        and nothing is held after it)."""
         with self._lock:
+            self._ended = self._ended or not write
             self._until = 0.0
             kept = list(self._kept)
             self._kept.clear()

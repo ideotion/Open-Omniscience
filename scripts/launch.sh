@@ -110,6 +110,7 @@ oo_panel_input() {
 # a foreground command ends. `<&9` is needed for another reason too: without an input of its own bash gives a background command /dev/null.
 # env -u: the panel never needs the passphrases, and a browser it opens must not inherit them (secret_scrub.HELD_ENV_VARS).
 oo_panel_show() {
+    [ -t 2 ] || set -- "$@" --no-messages  # the server's messages go to a file or a pipe: they are not held back, and there is nothing to show
     env -u OO_DB_PASSPHRASE -u OO_KEY_PASSPHRASE "$PANEL_PY" -m src.tui.panel --port "$PORT" --url "$URL" "$@" <&9 9<&- &
     PANEL=$!
     exec 9<&-
@@ -844,8 +845,12 @@ if [ -n "$STOP_SIGNAL" ]; then
     kill "$SERVER" 2>/dev/null || true
 fi
 # Started by scripts/apply_update.py after an update asked for in the app: this launcher has no terminal, and the window the app was started in is
-# waiting for this pid to become the app's window again (oo_update_window at the end of this file).
-[ "$UPDATE_WINDOW" != 1 ] || { printf '%s\n' "$SERVER" > "$_dd/update-server.pid"; } 2>/dev/null || true
+# waiting for this pid to become the app's window again (oo_update_window at the end of this file). Any other start removes what an update left.
+if [ "$UPDATE_WINDOW" = 1 ]; then
+    { printf '%s\n' "$SERVER" > "$_dd/update-server.pid"; } 2>/dev/null || true
+elif [ -e "$_dd/update-server.pid" ]; then
+    rm -f "$_dd/update-server.pid" 2>/dev/null || true
+fi
 # A failed write here (disk full, a pid file that is not ours) must never end the launcher.
 [ -z "$STDERR_PIDFILE" ] || { printf '%s\n' "$SERVER" > "$STDERR_PIDFILE"; } 2>/dev/null || true
 SERVER_STARTED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
@@ -964,24 +969,49 @@ oo_update_helper() {
     case "$helper" in ''|*[!0-9]*) return 1 ;; esac
     kill -0 "$helper" 2>/dev/null
 }
-# Wait for the server the update of server $1 brings, and set SERVER to its pid. The helper ends as soon as the port answers, and in one case
-# (the new version did not start) right after it started the old one again, so a server is waited for a little longer than the helper lives.
+# The pid of the server the update of server $1 brought, once its launcher has written it and while it lives (empty otherwise).
+oo_update_server() {
+    local pid=""
+    { read -r pid < "$_dd/update-server.pid"; } 2>/dev/null || true
+    case "$pid" in ''|"$1"|*[!0-9]*) return 0 ;; esac
+    if kill -0 "$pid" 2>/dev/null; then printf '%s' "$pid"; fi
+}
+# Wait for that server to answer, and set SERVER to its pid. Waited for: the helper while it works, the new server while it starts (a first start
+# can take long), and 90 s more, for the case where the new version did not start and the helper started the old one again as its last act.
 oo_update_window() {
     local left=90 pid=""
     while [ "$STOP_REQUESTED" = 0 ] && [ "$left" -gt 0 ]; do
-        if curl -fsS "${BASE}/api/health" >/dev/null 2>&1; then
-            { read -r pid < "$_dd/update-server.pid"; } 2>/dev/null || true
-            case "$pid" in ''|*[!0-9]*) ;; *) if kill -0 "$pid" 2>/dev/null; then SERVER="$pid"; return 0; fi ;; esac
+        pid="$(oo_update_server "$1")"
+        if curl -fsS "${BASE}/api/health" >/dev/null 2>&1 && [ -n "$pid" ]; then
+            SERVER="$pid"
+            return 0
         fi
-        oo_update_helper "$1" || left=$((left - 1))
+        [ -n "$pid" ] || oo_update_helper "$1" || left=$((left - 1))
         sleep 1
     done
     return 1
 }
+# The new server ended and nobody here asked for it: its own launcher, which has no window, wrote how. A crash is said here, as for the first server.
+oo_update_ended() {
+    local n=0 row="" st=""
+    while [ "$n" -lt 10 ] && [ -z "$row" ]; do
+        sleep 0.2
+        n=$((n + 1))
+        row="$(tail -n 5 "$_dd/diagnostics/launcher_exits.jsonl" 2>/dev/null | grep "\"pid\":$1," | tail -n 1 || true)"
+    done
+    st="${row##*\"status\":}"
+    st="${st%%[!0-9]*}"
+    case "$st" in ''|0|129|130|143) return 0 ;; esac  # stopped by its own Stop button, or by a signal somebody sent: the window closes
+    status="$st"
+    echo
+    echo "${bold}Open Omniscience stopped unexpectedly (exit status $st).${rst}"
+    echo "Recorded in $_dd/diagnostics/launcher_exits.jsonl for the app's diagnostics."
+    echo
+    { read -r -p "Press Enter to close this window..." _ < /dev/tty; } 2>/dev/null || true
+}
 while [ "$STOP_REQUESTED" = 0 ] && oo_update_helper "$SERVER" && oo_panel_input; do
     old="$SERVER"
     SERVER=""  # ended: while there is none, a stop only ends this window
-    rm -f "$_dd/update-server.pid" 2>/dev/null || true
     echo
     echo "Open Omniscience is being updated. Keep this window open: it shows the app again when the new version has started."
     # The new server is not in this window's process group, so a Ctrl-C here does not reach it by itself, as it does on the first one.
@@ -996,8 +1026,13 @@ while [ "$STOP_REQUESTED" = 0 ] && oo_update_helper "$SERVER" && oo_panel_input;
         break
     fi
     status=0
-    oo_panel_show --server-pid "$SERVER" --no-messages
+    if [ "$STOP_REQUESTED" = 0 ]; then
+        oo_panel_show --server-pid "$SERVER" --no-messages
+    else  # asked between the server's answer and its pid being known here: carried out now (R674's case, for this server)
+        kill "$SERVER" 2>/dev/null || true
+    fi
     # Not a child of this shell: `wait` does not know it. Its teardown is bounded (30 s, then its last writes).
     while kill -0 "$SERVER" 2>/dev/null; do sleep 0.2; done
+    [ "$STOP_REQUESTED" = 1 ] || oo_update_helper "$SERVER" || oo_update_ended "$SERVER"
 done
 exit "$status"

@@ -1287,12 +1287,12 @@ def test_a_percentage_never_reads_a_hundred_while_work_is_left():
 
 
 def test_a_job_row_leaves_out_what_was_not_measured():
-    assert P.job_figures(P.Job("osm-map", "x", "running", done=1024, total=4096, unit="bytes")).count("/s") == 0
-    measured = P.job_figures(P.Job("osm-map", "x", "running", done=1024, total=4096, unit="bytes", rate=2048.0, eta_s=61))
+    assert "/s" not in " ".join(P.job_figures(P.Job("osm-map", "x", "running", done=1024, total=4096, unit="bytes")))
+    measured = " ".join(P.job_figures(P.Job("osm-map", "x", "running", done=1024, total=4096, unit="bytes", rate=2048.0, eta_s=61)))
     assert "/s" in measured and "left" in measured
-    assert "no data for" in P.job_figures(P.Job("osm-map", "x", "running", idle_s=30))
+    assert "no data for" in " ".join(P.job_figures(P.Job("osm-map", "x", "running", idle_s=30)))
     queued = P.job_figures(P.Job("wiki-dump", "x", "queued", percent=0.0, queue_position=2))
-    assert queued == "queued #2", "a waiting download has no bar"
+    assert queued == ["queued #2"], "a waiting download has no bar"
 
 
 def test_a_failed_and_a_paused_job_say_why():
@@ -1303,6 +1303,46 @@ def test_a_failed_and_a_paused_job_say_why():
     assert paused.why == "Paused by airplane mode. Resume asks to go online first."
     assert failed.why.startswith("Failed: HTTP 503") and "Retrying in 2 min (attempt 2 of 5)" in failed.why
     assert "\x1b" not in failed.why and "\n" not in failed.why, "an error text must not move the cursor"
+
+
+def test_a_download_of_unknown_size_shows_what_it_received_and_no_percentage():
+    """The server sends ``percent: 0.0`` where it has no total: nothing measured that zero."""
+    f = _Fetch(_jobs_answer({"kind": "wiki-dump", "id": "dump:fr", "label": "fr", "state": "running",
+                             "progress": {"done": 123_000_000, "total": None, "unit": "bytes", "percent": 0.0}}))
+    fig = " ".join(P.job_figures(P.take_snapshot(1, f).jobs[0]))
+    assert "%" not in fig and fig.startswith("1") and "MB" in fig
+
+
+def test_a_figure_is_shown_whole_or_not_at_all():
+    """``1,206 / 13,400`` cut at the window's edge reads ``1,206 / 1``."""
+    jobs = [P.Job("collect", "Collection", "running", done=1206, total=13400, unit="sources"),
+            P.Job("wiki-dump", "English Wikipedia, all articles", "running", done=2.4e9, total=22.6e9, unit="bytes", rate=12.3e6, eta_s=1700)]
+    for width in range(30, 140):
+        for (text, _), job in zip(P.job_rows(jobs, width, 10), jobs, strict=True):
+            assert P.L.cols(text) <= width - 1, (width, text)
+            shown = [b for bar in (P.BAR_COLS, P.BAR_COLS // 2, 0) for n in range(1, 9) for b in ["  ".join(P.job_figures(job, bar)[:n])]]
+            assert any(text.endswith("  " + b) for b in shown), (width, text)
+    assert "/s" in P.job_rows(jobs, 80, 10)[1][0], "the speed is there at the usual width"
+
+
+def test_a_download_held_by_a_change_of_transport_says_it_waits_for_a_click():
+    f = _Fetch(_jobs_answer({"kind": "osm-update", "id": "u", "label": "be", "state": "queued", "queue_position": 1, "held_by": "proxy"}))
+    snap = P.take_snapshot(1, f)
+    assert snap.jobs[0].why.startswith("Held because the proxy was changed")
+    rows = P.job_rows(snap.jobs, 80, 8)
+    assert " ".join(t.strip() for t, _ in rows[1:]).endswith("through the proxy now set."), "the whole sentence, over as many lines as it takes"
+    js = (REPO / "src" / "static" / "taskmanager.js").read_text(encoding="utf-8")
+    assert all(line in js for line in (*P._HELD_BY.values(), P._HELD_OTHERWISE)), "the task manager's own sentences"
+
+
+def test_an_import_that_left_a_backup_out_says_so():
+    f = _Fetch(_jobs_answer({"kind": "import", "id": "import-queue", "label": "Import", "state": "running", "items_left_out": 2}))
+    assert P.take_snapshot(1, f).jobs[0].why == "Left out: 2"
+
+
+def test_numbers_are_grouped_as_hindi_and_bengali_write_them(monkeypatch):
+    monkeypatch.setattr(P._TR, "code", "hi")
+    assert [P.fmt_num(n) for n in (999, 12345, 1234567, 123456789)] == ["999", "12,345", "12,34,567", "12,34,56,789"]
 
 
 def test_the_job_rows_count_what_does_not_fit_and_leave_the_log_its_rows():
@@ -1334,8 +1374,8 @@ def test_the_collected_bytes_become_a_rate_only_between_two_reads_of_one_run():
     session = P.Session(port=1, url="u", server=P.ServerProcess(None))
 
     def read(total, at):
-        P.refresh(session, at, _Fetch(_jobs_answer() | {"/api/system/vitals": {"at": at, "scraping": {"bytes_total": total}}}))
-        return session.snap.fetch_rate
+        P.refresh(session, at, _Fetch(_jobs_answer({"kind": "collect", "id": "c", "state": "running"}) | {"/api/system/vitals": {"at": at, "scraping": {"bytes_total": total}}}))
+        return session.snap.jobs[0].rate
 
     assert read(1000, 10.0) is None
     assert read(5000, 14.0) == 1000
@@ -1389,11 +1429,13 @@ _ARGS_PER_START = 'echo "$*" >> "$OO_TEST_PANEL_ARGS.all"\n' + _WAIT_FOR_SERVER
 
 
 @posix_only
-@pytest.mark.parametrize("how", ["close", "ctrl-c"])
+@pytest.mark.parametrize("how", ["close", "ctrl-c", "fast-helper", "crash"])
 def test_the_window_an_in_app_update_started_in_shows_the_new_server_and_closing_it_stops_the_app(tmp_path, how):
     """After "Update now" the helper starts the launcher again with no terminal, so the app came back with no window at all. The window
-    it was started in waits instead, and stays what it was: closing it, or Ctrl-C in it, stops the app."""
-    root, env = _tree_with_panel(tmp_path, _ARGS_PER_START)
+    it was started in waits instead, and stays what it was: closing it, or Ctrl-C in it, stops the app. ``fast-helper``: the new launcher
+    has started its server before this window has noticed that the old one ended (an update refused at once), so nothing it wrote may be
+    removed here. ``crash``: how the new server ended is said, as for the first one."""
+    root, env = _tree_with_panel(tmp_path, _ARGS_PER_START + ("sleep 1.5\n" if how == "fast-helper" else ""))
     # `curl` stands in for the app's health: it answers while the file is there (launch.sh asks nothing else of it).
     up = tmp_path / "up"
     fake = tmp_path / "bin" / "curl"
@@ -1414,7 +1456,7 @@ def test_the_window_an_in_app_update_started_in_shows_the_new_server_and_closing
         up.unlink()
         os.kill(first, signal.SIGTERM)
         end = time.monotonic() + 20
-        seen = b""
+        seen = b"is being updated" if how == "fast-helper" else b""
         while time.monotonic() < end and b"is being updated" not in seen:
             seen += _read_until(master, b"is being updated", 1.0)
         assert b"is being updated" in seen
@@ -1430,6 +1472,12 @@ def test_the_window_an_in_app_update_started_in_shows_the_new_server_and_closing
         if how == "close":
             os.close(master)
             master = -1
+        elif how == "crash":
+            os.kill(new, signal.SIGKILL)
+            said = _read_until(master, b"Press Enter", 15)
+            assert b"stopped unexpectedly (exit status 137)" in said, said
+            os.write(master, b"\n")
+            assert _end_of(pid, master, 10) == 137
         else:
             os.write(master, b"\x03")
         assert second.wait(20) is not None
