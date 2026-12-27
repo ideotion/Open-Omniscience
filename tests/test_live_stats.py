@@ -317,12 +317,30 @@ def test_the_merge_reports_its_batches_and_clears_its_step(clock, monkeypatch):
     from src.backup import merge
 
     seen = []
-    monkeypatch.setattr(ls, "import_batch", lambda table, rows, seconds: seen.append((table, rows, seconds >= 0)))
-    con = sqlite3.connect(":memory:")
-    con.execute("CREATE TABLE articles (id INTEGER PRIMARY KEY)")
+    monkeypatch.setattr(ls, "import_batch", lambda table, rows, seconds: seen.append((table, rows, seconds)))
+    monkeypatch.setattr(merge.time, "monotonic", lambda: clock.t)
+    con = sqlite3.connect(":memory:", isolation_level=None)
+    con.execute("ATTACH ':memory:' AS inc")
+    for store in ("main", "inc"):
+        con.execute(f"CREATE TABLE {store}.articles (id INTEGER PRIMARY KEY)")
     con.execute("CREATE TABLE merged_rows (batch_id, table_name, row_id)")
-    assert merge._insert_window(con, 1, "articles", "INSERT INTO articles VALUES (1), (2), (3)") == 3
-    assert seen == [("articles", 3, True)]
+    con.execute("INSERT INTO inc.articles VALUES (1), (2), (3), (4), (5)")
+    con.execute("BEGIN IMMEDIATE")
+
+    def takes(seconds):
+        return lambda lo, hi: setattr(clock, "t", clock.t + seconds)
+
+    def copy():
+        sql = "INSERT INTO main.articles SELECT i.id + (SELECT COUNT(*) FROM main.articles) * 10 FROM inc.articles i WHERE 1"
+        return merge._insert_tracked(con, 1, "articles", sql + merge._WINDOW_MARK, src="articles",
+                                     before_window=takes(4), after_window=takes(3))
+
+    assert copy() == 5
+    assert seen == [("articles", 5, 7)]  # what a batch does before and after its insert is part of its time
+    monkeypatch.setattr(merge, "_window_ids_for", lambda *a: 2)
+    seen.clear()
+    assert copy() == 5
+    assert seen == [("articles", 2, 7), ("articles", 2, 7), ("articles", 1, 7)]
     ls.import_step("articles", 0, 10)
     with pytest.raises(ZeroDivisionError), merge._step_watch(con, 1, 1, "articles", None, None, None):
         raise ZeroDivisionError
