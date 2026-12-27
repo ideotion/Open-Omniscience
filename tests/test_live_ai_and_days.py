@@ -171,6 +171,17 @@ def test_the_time_left_comes_from_articles_the_model_worked_on(clock, no_watch, 
     assert _wait() == (None, None)
 
 
+def test_a_standstill_is_no_part_of_the_speed(clock, no_watch, run):
+    token = run("summary", 20)
+    for step in (30, 30, 3600):
+        clock.t += step
+        live_ai.settled(token)
+    assert _wait() == (17, None)
+    clock.t += 30
+    live_ai.settled(token)
+    assert _wait() == (16, 480.0)
+
+
 def test_articles_done_several_at_once_count_as_one_step(clock, no_watch, run):
     token = run("summary", 100)
     for _ in range(3):
@@ -293,7 +304,8 @@ def test_the_length_of_a_vllm_model_is_the_server_s_own_word(clock, monkeypatch,
 
     monkeypatch.setattr(coverage, "_window_cache", {"backend:auto": (time.monotonic(), entry)})
     _answered("vllm")
-    assert _rows("ai_model")["ai_limit"]["now"] == want
+    row = _rows("ai_model")["ai_limit"]
+    assert (row["now"], row.get("why")) == (want, None if want else live_ai.WHY_NOT_ASKED)
     monkeypatch.setattr(coverage, "_window_cache", {"backend:auto": (time.monotonic() - coverage.WINDOW_TTL_S - 1, entry)})
     assert _rows("ai_model")["ai_limit"]["now"] is None
 
@@ -403,6 +415,18 @@ def test_the_highest_minute_of_a_day_is_never_more_than_the_day(clock, monkeypat
     clock.t += 20
     ls.bump("articles_stored")
     assert [_cell(d, "articles_stored") for d in live_history.days()["days"]] == [[1, 1], [500, 500]]
+
+
+def test_a_new_day_s_highest_minute_holds_nothing_of_yesterday(clock, monkeypatch):
+    monkeypatch.setattr(live_history, "_today", lambda: "2026-01-01")
+    live_history.tick()
+    ls.bump("articles_stored", 500)
+    monkeypatch.setattr(live_history, "_today", lambda: "2026-01-02")
+    for _ in range(60):  # ten articles every five seconds, for five minutes
+        live_history.tick()
+        clock.t += 5
+        ls.bump("articles_stored", 10)
+    assert _cell(live_history.days()["days"][0], "articles_stored") == [600, 120]
 
 
 def test_a_file_that_cannot_be_read_now_is_not_written_over(clock, tmp_path, monkeypatch):

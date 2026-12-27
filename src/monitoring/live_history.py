@@ -60,6 +60,7 @@ COLUMNS = (
 _LOCK = threading.Lock()  # the days in memory and the file
 _DAYS: dict[str, dict[str, list[int]]] | None = None  # None: not read yet
 _TODAY: str | None = None
+_NEW_DAY = float("-inf")  # when midnight was noticed
 _LAST_FLUSH = float("-inf")
 _DIRTY = False
 
@@ -108,7 +109,7 @@ def _collect(day: str) -> None:
         if n:
             here = _DAYS.setdefault(day, {}).setdefault(key, [0, 0])
             here[0] += n
-            here[1] = min(here[0], max(here[1], peak))  # the minute after midnight still holds what came before it
+            here[1] = min(here[0], max(here[1], peak))  # after midnight the 60 seconds still hold what came before it
             _DIRTY = True
     for old in sorted(_DAYS)[:-KEEP_DAYS]:
         del _DAYS[old]
@@ -116,12 +117,15 @@ def _collect(day: str) -> None:
 
 def tick() -> None:
     """Called every five seconds: notices midnight, and writes the file every five minutes."""
-    global _TODAY
+    global _TODAY, _NEW_DAY
     day = _today()
     with _LOCK:
         if _TODAY is not None and day != _TODAY:
             _collect(_TODAY)
+            _NEW_DAY = ls._clock()
         _TODAY = day
+        if ls._clock() - _NEW_DAY <= ls.WINDOW_S + 5:  # until yesterday's last minute is out of the 60 seconds, each peak is
+            _collect(day)  # held against the day's total as it was at that moment
         due = time.monotonic() - _LAST_FLUSH >= FLUSH_S
     if due:
         flush()
@@ -154,6 +158,6 @@ def days() -> dict[str, Any]:
 
 
 def _reset_for_tests() -> None:
-    global _DAYS, _TODAY, _LAST_FLUSH, _DIRTY
+    global _DAYS, _TODAY, _NEW_DAY, _LAST_FLUSH, _DIRTY
     with _LOCK:
-        _DAYS, _TODAY, _LAST_FLUSH, _DIRTY = None, None, float("-inf"), False
+        _DAYS, _TODAY, _NEW_DAY, _LAST_FLUSH, _DIRTY = None, None, float("-inf"), float("-inf"), False

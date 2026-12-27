@@ -55,6 +55,7 @@ WHY_NOT_REPORTED = "This AI engine does not report it."
 WHY_NOT_LOADED = "No model is loaded, or the AI engine has not answered lately."
 WHY_STAYS = "It stays loaded until the AI engine is stopped."
 WHY_NO_CARD = "No graphics card reading: none was found, or the AI is not working."
+WHY_NOT_ASKED = "The app has not asked the AI engine for it lately."
 WHY_NO_MODEL = "The AI has not been used since the start."
 
 WATCH_EVERY_S = 5
@@ -232,7 +233,11 @@ def settled(token: int | None, n: int = 1, *, worked: bool = True) -> None:
         if run is not None:
             run["left"] = max(0, run["left"] - n)
             if worked:
-                run["marks"].append((ls._clock(), n))
+                now, marks = ls._clock(), run["marks"]
+                if _standstill(list(marks), now):  # the run stood still: its speed is measured afresh
+                    marks.clear()
+                    n = 0
+                marks.append((now, n))
 
 
 def tick() -> None:
@@ -243,16 +248,17 @@ def tick() -> None:
         _CPU.put(ls._GAUGES["cpu_all"].last())
 
 
-def _seconds_left(left: int, marks: list[tuple[float, int]], now: float) -> float | None:
-    """The time for ``left`` articles at the speed of the run's last steps. ``None`` before its first article, and when the
-    article in hand takes over three times as long as the steps before it: the run is paused, or that speed is over."""
+def _standstill(marks: list[tuple[float, int]], now: float) -> bool:
+    """The step in hand takes over three times as long as the steps before it: the run is paused, or that speed is over."""
     steps = len(marks) - 1
-    if not steps:
+    return steps > 0 and now - marks[-1][0] > max(30.0, 3 * (marks[-1][0] - marks[0][0]) / steps)
+
+
+def _seconds_left(left: int, marks: list[tuple[float, int]], now: float) -> float | None:
+    """The time for ``left`` articles at the speed of the run's last steps. ``None`` before its first step and at a standstill."""
+    if len(marks) < 2 or _standstill(marks, now):
         return None
-    took = marks[-1][0] - marks[0][0]
-    if now - marks[-1][0] > max(30.0, 3 * took / steps):
-        return None
-    return left * took / sum(n for _at, n in marks[1:])
+    return left * (marks[-1][0] - marks[0][0]) / sum(n for _at, n in marks[1:])
 
 
 def _left(kind: str) -> dict[str, Any]:
@@ -260,9 +266,9 @@ def _left(kind: str) -> dict[str, Any]:
     each one's speed is what it got of it, so the longest of their times is the time."""
     from src.monitoring import tasks
 
-    running = {row["token"] for row in tasks.snapshot()}
     now = ls._clock()
     with _LOCK:
+        running = {row["token"] for row in tasks.snapshot()}  # read in here: a run that starts meanwhile is not taken for an ended one
         for token in [t for t in _RUNS if t not in running]:
             del _RUNS[token]
         runs = [(run["left"], list(run["marks"])) for run in _RUNS.values() if run["kind"] == kind and run["left"]]
@@ -440,7 +446,7 @@ def groups() -> list[dict[str, Any]]:
         {"key": "ai_model", "label": "AI model", "rows": [
             value("model", "Model used last", "text", model, WHY_NO_MODEL),
             value("limit", "Tokens the model can hold", "count", _context_length(backend),
-                  WHY_NO_MODEL if not backend else WHY_NOT_REPORTED if loaded else unread),
+                  WHY_NO_MODEL if not backend else WHY_NOT_ASKED if backend == "vllm" else WHY_NOT_REPORTED if loaded else WHY_NOT_LOADED),
             per("context", "Tokens used per answer", "count", WHY_NO_ANSWER),
             ls._rate("ai_in_parts", "Long articles read in parts per minute"),
             value("stays", "The model stays loaded for", "seconds", stays, unread if why_stays == WHY_NOT_LOADED else why_stays),

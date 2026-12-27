@@ -6332,6 +6332,7 @@
   "The app gathers and measures; you judge.": "অ্যাপ সংগ্রহ ও পরিমাপ করে; বিচার আপনি করেন।",
   "The app has no record of making this copy, so it does not offer to erase it.": "এই কপি তৈরির কোনো রেকর্ড অ্যাপের কাছে নেই, তাই অ্যাপ এটি মুছে ফেলার বিকল্প দেয় না।",
   "The app has not answered for a while, so the panel closed. If Open Omniscience is still running, open {url} in the browser.": "অ্যাপ কিছুক্ষণ সাড়া দেয়নি, তাই প্যানেল বন্ধ হয়ে গেছে। Open Omniscience এখনও চললে ব্রাউজারে {url} খুলুন।",
+  "The app has not asked the AI engine for it lately.": "অ্যাপ সম্প্রতি AI ইঞ্জিনকে এটি জিজ্ঞাসা করেনি।",
   "The app is busy — retrying shortly…": "অ্যাপ ব্যস্ত — শীঘ্রই আবার চেষ্টা করা হচ্ছে…",
   "The app is checking your data files after an unexpected stop, before collection writes to them again: table {index} of {total}. The check writes nothing of its own, and the pause ends by itself when it ends.": "হঠাৎ থেমে যাওয়ার পর সংগ্রহ আবার লেখার আগে অ্যাপ আপনার ডেটা ফাইলগুলো যাচাই করছে: {total}টির মধ্যে {index} নম্বর টেবিল। যাচাই নিজে কিছু লেখে না, আর শেষ হলে বিরতি নিজে থেকেই শেষ হয়।",
   "The app is closing itself now, so that the key leaves its memory. Open the app again to go on.": "অ্যাপটি এখন নিজে থেকেই বন্ধ হচ্ছে, যাতে চাবিটি এর মেমরি থেকে সরে যায়। চালিয়ে যেতে অ্যাপটি আবার খুলুন।",

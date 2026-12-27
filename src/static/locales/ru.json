@@ -6332,6 +6332,7 @@
   "The app gathers and measures; you judge.": "Приложение собирает и измеряет; судите вы.",
   "The app has no record of making this copy, so it does not offer to erase it.": "У приложения нет записи о том, что оно создало эту копию, поэтому оно не предлагает её стереть.",
   "The app has not answered for a while, so the panel closed. If Open Omniscience is still running, open {url} in the browser.": "Приложение долго не отвечало, поэтому панель закрылась. Если Open Omniscience ещё работает, откройте {url} в браузере.",
+  "The app has not asked the AI engine for it lately.": "Приложение давно не запрашивало это у движка ИИ.",
   "The app is busy — retrying shortly…": "Приложение занято — скоро повторим попытку…",
   "The app is checking your data files after an unexpected stop, before collection writes to them again: table {index} of {total}. The check writes nothing of its own, and the pause ends by itself when it ends.": "Приложение проверяет ваши файлы данных после неожиданной остановки, прежде чем сбор снова начнёт в них писать: таблица {index} из {total}. Сама проверка ничего не записывает, а пауза снимется сама, когда она закончится.",
   "The app is closing itself now, so that the key leaves its memory. Open the app again to go on.": "Приложение сейчас закрывается само, чтобы ключ покинул его память. Откройте приложение снова, чтобы продолжить.",

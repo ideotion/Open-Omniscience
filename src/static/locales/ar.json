@@ -6332,6 +6332,7 @@
   "The app gathers and measures; you judge.": "التطبيق يجمع ويقيس؛ وأنت تحكم.",
   "The app has no record of making this copy, so it does not offer to erase it.": "ليس لدى التطبيق سجل بأنه أنشأ هذه النسخة، لذلك لا يعرض محوها.",
   "The app has not answered for a while, so the panel closed. If Open Omniscience is still running, open {url} in the browser.": "لم يستجب التطبيق منذ مدة، لذلك أُغلقت اللوحة. إن كان Open Omniscience لا يزال يعمل، فافتح {url} في المتصفح.",
+  "The app has not asked the AI engine for it lately.": "لم يسأل التطبيق محرك الذكاء الاصطناعي عن ذلك مؤخراً.",
   "The app is busy — retrying shortly…": "التطبيق مشغول — ستُعاد المحاولة قريبًا…",
   "The app is checking your data files after an unexpected stop, before collection writes to them again: table {index} of {total}. The check writes nothing of its own, and the pause ends by itself when it ends.": "يفحص التطبيق ملفات بياناتك بعد توقّف غير متوقع، قبل أن يعود الجمع إلى الكتابة فيها: الجدول {index} من {total}. الفحص لا يكتب شيئًا بنفسه، ويُرفع الإيقاف من تلقاء نفسه عند انتهائه.",
   "The app is closing itself now, so that the key leaves its memory. Open the app again to go on.": "يُغلق التطبيق نفسه الآن، كي يخرج المفتاح من ذاكرته. افتح التطبيق مرة أخرى للمتابعة.",

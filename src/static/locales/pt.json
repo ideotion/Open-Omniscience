@@ -6332,6 +6332,7 @@
   "The app gathers and measures; you judge.": "A aplicação recolhe e mede; você julga.",
   "The app has no record of making this copy, so it does not offer to erase it.": "O aplicativo não tem registro de ter criado esta cópia, então não oferece apagá-la.",
   "The app has not answered for a while, so the panel closed. If Open Omniscience is still running, open {url} in the browser.": "O aplicativo ficou um tempo sem responder, por isso o painel fechou. Se o Open Omniscience ainda estiver rodando, abra {url} no navegador.",
+  "The app has not asked the AI engine for it lately.": "O aplicativo não perguntou isso ao motor de IA recentemente.",
   "The app is busy — retrying shortly…": "O aplicativo está ocupado — tentando novamente em breve…",
   "The app is checking your data files after an unexpected stop, before collection writes to them again: table {index} of {total}. The check writes nothing of its own, and the pause ends by itself when it ends.": "O aplicativo está verificando seus arquivos de dados após uma parada inesperada, antes de a coleta voltar a gravar neles: tabela {index} de {total}. A verificação não grava nada por conta própria, e a pausa termina sozinha quando ela termina.",
   "The app is closing itself now, so that the key leaves its memory. Open the app again to go on.": "O aplicativo está se fechando sozinho agora, para que a chave saia da memória dele. Abra o aplicativo de novo para continuar.",
