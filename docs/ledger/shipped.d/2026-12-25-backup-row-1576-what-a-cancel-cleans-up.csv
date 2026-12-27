@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-25,backup,cancelling a backup: what is cleaned up,shipped,PR #2816; row 1576; R1216,src/backup/stream_backup.py;src/backup/parity.py;tests/test_cancelled_backup_cleanup.py,"A backup records in its own log which files it writes, before it writes them, and a cancel removes those files and that log."

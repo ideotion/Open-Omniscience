@@ -757,7 +757,7 @@ def store_provisions(
     stored = 0
     for ordinal, prov in enumerate(provisions):
         address = prov.identifier
-        mark = _hash(address)  # not the address: each holds the headings above it, so a long heading was kept once per provision
+        mark = _hash(address)  # the address holds every heading above the provision; its mark is short
         if mark in seen:
             _LOG.warning(
                 "law revision %s: duplicate provision address %r dropped",

@@ -98,21 +98,19 @@ def german_kind(title: str) -> str:
 def parse_gii_toc(data: bytes) -> ParsedList:
     """gesetze-im-internet.de's ``/gii-toc.xml``: ``<items><item><title>…</title><link>…/xml.zip</link></item>…``.
 
-    Untrusted: parsed by ``defusedxml`` (no entity, no outside file), and an address is kept only when it is on the publisher's own
+    Untrusted: parsed by ``src.xml_read`` (no entity, no outside file, its limits), and an address is kept only when it is on the publisher's own
     host in the shape of an act's archive, so a changed list can never point a fetch elsewhere. The list writes ``http://``; the
     address kept is the same one over ``https://``.
     """
-    from xml.etree.ElementTree import ParseError  # noqa: S405 - the exception only; parsing goes through defusedxml
-
     from defusedxml.common import DefusedXmlException
 
-    from src.law.xml_read import safe_xml_root
+    from src.xml_read import safe_xml_root
 
     if data.count(b"<") + data.count(b"=") > MAX_LIST_TAGS:
         raise ListRefusal("the publisher's list has too many tags to be a list of laws")
     try:
         root = safe_xml_root(data)
-    except (ParseError, DefusedXmlException, ValueError, LookupError):  # LookupError: an encoding nobody knows
+    except (SyntaxError, DefusedXmlException, ValueError, LookupError):  # SyntaxError: the parser's own; LookupError: an encoding nobody knows
         raise ListRefusal("the publisher's list could not be read as XML") from None
     if root.tag != "items":
         raise ListRefusal("the address did not answer with the publisher's list of laws")

@@ -49,7 +49,7 @@ import re
 import sys
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from types import FrameType
@@ -633,7 +633,7 @@ def _swapped_since(expect_swap: int | None) -> bool:
         return _swap_epoch != expect_swap
 
 
-def kv_set_json(key: str, obj: dict, *, expect_swap: int | None = None) -> None:
+def kv_set_json(key: str, obj: dict, *, expect_swap: int | None = None, keep_existing: bool = False) -> None:
     """Upsert ``obj`` (as JSON) under ``key`` transactionally, under the write gate.
 
     Raises on a genuine write failure (a locked encrypted store, a disk error) so a
@@ -651,6 +651,8 @@ def kv_set_json(key: str, obj: dict, *, expect_swap: int | None = None) -> None:
     A restore HOLDS settings writes (:func:`hold_writes`) while it reads the live settings and switches the file: a save that
     arrives then waits, up to ``OO_KV_WRITE_WAIT_S``, and lands in the NEW file; one that cannot wait is refused with nothing
     written (:class:`KvWriteRefused`, answered by the API as a 503 whose detail the UI shows).
+
+    ``keep_existing``: a value already stored under ``key`` stays, whoever stored it and whenever (:func:`kv_row_or_file`).
     """
     path = _db_path()
     if path is None:
@@ -671,8 +673,8 @@ def kv_set_json(key: str, obj: dict, *, expect_swap: int | None = None) -> None:
                 _ensure_table(conn)
                 conn.execute(
                     f"INSERT INTO {TABLE} (key, value, updated_at) VALUES (?, ?, ?) "  # noqa: S608  # nosec B608 # {TABLE} is a fixed constant ("app_state"), never input; values are bound params
-                    "ON CONFLICT(key) DO UPDATE SET value = excluded.value, "
-                    "updated_at = excluded.updated_at",
+                    + ("ON CONFLICT(key) DO NOTHING" if keep_existing else
+                       "ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at"),
                     (key, value, now),
                 )
                 conn.commit()
@@ -695,13 +697,31 @@ def kv_set_json(key: str, obj: dict, *, expect_swap: int | None = None) -> None:
             with _lock:
                 _cache.pop((path, key), None)
                 _wver[(path, key)] = _wver.get((path, key), 0) + 1
-                if committed and _epoch == epoch:
+                if committed and _epoch == epoch and not keep_existing:  # which value the row now holds is not known
                     # Not filled when an invalidation landed since the write began (a restore's, or another key's: the epoch is
                     # global) or the commit is not known to have landed: an OLDER value must not be served over what was saved.
                     _cache[(path, key)] = value
                     _seen.add(path)
                 if committed:
                     _failed.pop((path, key), None)
+
+
+def kv_row_or_file(key: str, from_file: Callable[[], dict | None], *, read: Callable[[str], dict | None], not_stored: Callable[[str], None]) -> dict | None:
+    """The settings stored under ``key``; where the store was read and holds none, those of the old settings file, stored as the row. What
+    is stored always wins: the row is read again after the file was, so a save made meanwhile is the answer, and a read that fails raises
+    as ``read`` does. A file that could not be stored (``not_stored`` is told the class of the error) is tried again at the next read."""
+    raw = read(key)
+    if raw is not None:
+        return raw
+    old = from_file()
+    if old is None:
+        return None
+    try:
+        kv_set_json(key, old, keep_existing=True)
+    except Exception as exc:  # noqa: BLE001 - best effort; the read below decides
+        not_stored(type(exc).__name__)
+    raw = read(key)
+    return old if raw is None else raw
 
 
 def kv_delete(key: str, *, expect_swap: int | None = None) -> None:
@@ -771,6 +791,14 @@ def kv_forget_if_changed(key: str, raw: str | None) -> bool:
                 return False
         _forget_key(_cache, key)
     return True
+
+
+def save_would_wait() -> bool:
+    """Whether a settings save started now would wait: a restore holds them, or another writer has the single-writer gate. A look, not a claim:
+    for a save nobody asked for, which can be left to a later moment."""
+    from src.database.writer import write_gate
+
+    return _hold_by is not None or write_gate.stats()["holder"] is not None
 
 
 def kv_swap_epoch() -> int:

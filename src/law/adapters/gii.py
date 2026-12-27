@@ -85,7 +85,7 @@ accepted; its size is bounded by the header, and the read itself is bounded, bec
 header can lie: a member that inflates past its declared size fails the archive's own CRC
 check and is refused. The text walk is iterative, so a deeply nested document cannot
 exhaust the interpreter's stack. The XML goes
-through ``defusedxml`` like every other adapter's.
+through ``src.xml_read`` like every other adapter's.
 """
 
 from __future__ import annotations
@@ -97,9 +97,9 @@ from typing import Any
 
 from defusedxml.common import DefusedXmlException
 
-from src.law.adapters import TEXT_RECOVERY_FLOOR, AdapterRefusal, ParsedLaw, Provision
-from src.law.xml_read import safe_xml_root
+from src.law.adapters import TEXT_RECOVERY_FLOOR, AdapterRefusal, ParsedLaw, Provision, checked_path
 from src.monitoring.secret_scrub import record_text
+from src.xml_read import safe_xml_root
 
 FORMAT = "gii"
 
@@ -112,8 +112,7 @@ ZIP_MAGIC = b"PK\x03\x04"
 #: that inflates a small download into something that would exhaust memory.
 MAX_XML_BYTES = 32 * 1024 * 1024
 
-#: Tags and attributes in one act. The genuine excerpt of the BDSG has one in every 17 bytes, so this is about 17 MB of such an act; a small archive can
-#: hold millions of empty ones, each a node in memory.
+#: Tags and attributes in one act. The genuine excerpt of the BDSG has one in every 17 bytes, so this is about 17 MB of such an act.
 MAX_TAGS = 1_000_000
 
 #: An act's archive holds its XML plus the images its annexes print. More members than
@@ -124,10 +123,6 @@ MAX_MEMBERS = 2000
 #: reaches 6 levels; each provision's path is shared rather than copied, and this bound is
 #: what keeps a crafted document from making that path the size of the file.
 MAX_DEPTH = 32
-
-#: The headings of the open Parts and Chapters together, in characters. They stand in the address of every section under them, so a
-#: file with a heading of megabytes, or many long ones nested, held a pass for minutes. The genuine excerpts have at most 67.
-MAX_HEADING = 5000
 
 #: Provision numbers that open an ANNEX: it belongs to the act, not to the last chapter.
 _ANNEX_RE = re.compile(r"^(anlage|anhang)\b", re.IGNORECASE)
@@ -543,9 +538,7 @@ def parse_gii(data: bytes | str, *, retrieved_on: str | None = None) -> ParsedLa
                 )
             parent = tuple(lbl for _kz, lbl in open_units)
             open_units.append((kennzahl, label))
-            path = (*parent, label)
-            if sum(map(len, path)) > MAX_HEADING:
-                raise AdapterRefusal("headings too long to be headings", detail=f"more than {MAX_HEADING} characters")
+            path = checked_path((*parent, label))
             # The unit's heading is part of the act's text: emitted in place, so a renamed
             # Part or Chapter reads as one change, where it happened.
             provisions.append(

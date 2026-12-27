@@ -16,6 +16,7 @@ import os
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
+from src.api.unique_body import BodyRepeatsAField
 from src.custody import signing
 from src.custody.anchor import AnchorError, AnchorUnavailable, available_providers, get_provider
 from src.custody.log import (
@@ -34,9 +35,16 @@ from src.custody.settings import (
     load_settings,
     save_settings,
 )
-from src.custody.signing import HybridSigner, PostQuantumUnavailable, SigningError
+from src.custody.signing import (
+    HybridSigner,
+    KeyLockedError,
+    KeyNotOpenedError,
+    PostQuantumUnavailable,
+    SigningError,
+)
 from src.custody.timestamp import ENTRY_REFUSED_OFFLINE, TimestampUnavailable
 from src.monitoring.secret_scrub import http_detail
+from src.utils.unique_json import REPEATED_FIELD
 
 router = APIRouter(prefix="/api/custody", tags=["custody"])
 
@@ -158,13 +166,19 @@ def _settings_status(*, count_late: bool = True) -> dict:
     # reported as unreadable, as the export answers it, never as a 500 with the parser's text.
     signer: HybridSigner | None
     unreadable = False
+    key_problem: str | None = None
     try:
         signer = HybridSigner(use_pqc=prefs.pqc_enabled, create=False)
     except FileNotFoundError:
         signer = None
+    except KeyLockedError:
+        signer, unreadable, key_problem = None, True, "locked"
+    except KeyNotOpenedError:
+        signer, unreadable, key_problem = None, True, "not_opened"
     except (SigningError, OSError):
         # OSError: a key name holding a FIFO, a device or a file longer than any key (row 341), or one that cannot be opened
         signer, unreadable = None, True
+        key_problem = "damaged" if _held_passphrase_is_usable() else None
     from src.paths import data_dir
 
     # The log can outlive its key (the keys folder lost or moved): then the next entry makes a NEW key and records the change
@@ -185,6 +199,10 @@ def _settings_status(*, count_late: bool = True) -> dict:
         "keys_created": signer is not None or unreadable,
         "log_exists": log_exists,
         "key_protection": "unreadable" if unreadable else (signer.key_protection if signer else None),
+        # Row 1556: which of three things "unreadable" is, each with its own sentence on the page: "locked" (encrypted, and no
+        # passphrase is held), "not_opened" (the passphrase held does not open it: another one, or an altered file) or
+        # "damaged" (no key file this app can read); None when the passphrase held is what cannot be used
+        "key_problem": key_problem,
         "signer": signer.public_identity().to_dict() if signer else None,
         # R1142 (row 1304): a restore placed this key without a post-quantum half and none was made since; said beside it
         "restored_without_pq_half": signer is not None and _restored_without_pq_half(),
@@ -192,6 +210,15 @@ def _settings_status(*, count_late: bool = True) -> dict:
         # Shown beside the chain's own status, because a gap nobody reports is the defect.
         "late": _late_block(count_late=count_late),
     }
+
+
+def _held_passphrase_is_usable() -> bool:
+    """False when the passphrase held cannot be used at all (no UTF-8 form): that says nothing about the key file (row 1556)."""
+    try:
+        signing._passphrase()
+    except SigningError:
+        return False
+    return True
 
 
 def _restored_without_pq_half() -> bool:
@@ -205,7 +232,7 @@ def _restored_without_pq_half() -> bool:
 
 
 def _late_block(*, count_late: bool = True) -> dict:
-    from src.custody.pending import late_reading, pending_count
+    from src.custody.pending import late_reading, pending_or_none
 
     # ``count_late=False`` is for a reader that does not show the count (the network consent popup reads this route for
     # the anchoring mode only): it says the count was not asked for, which is not a failure to read it.
@@ -214,7 +241,7 @@ def _late_block(*, count_late: bool = True) -> dict:
     else:
         reading = {"count": None, "reason": "not requested", "computed_at": None}
     return {
-        "pending": pending_count(),
+        "pending": pending_or_none(),  # None: the queue file is there and could not be read, never "none waiting"
         "recorded_late": reading["count"],
         # Taken now, not cached: the moment is stated so a number is never taken for a standing fact; null when it was
         # unreadable or not asked for, and the reason says which.
@@ -416,13 +443,13 @@ def _local_identity():
 
 
 @router.post("/verify")
-def verify_bundle(req: VerifyBundleRequest) -> dict:
+def verify_bundle(req: VerifyBundleRequest, repeated: BodyRepeatsAField = False) -> dict:
     """Verify a posted custody bundle offline (no DB needed), and say by whom it is signed (R681):
     ``verified`` never travels without ``signed_by`` and a ``verdict`` that tells "verified against
     your keys" from "signatures valid, signer not yours"; every key rotation crossed is named in ``notes``."""
     local = _local_identity()
     out = describe_export(
-        req.bundle,
+        {} if repeated else req.bundle,  # row 1489: a file that gives a field twice is judged by neither of its two answers
         local=local,
         held_ml_dsa_pub=_held_ml_dsa_pub() if local is not None and not local.ml_dsa_pub else None,
         local_restored=local is not None and _custody_key_is_restored(local),
@@ -432,6 +459,8 @@ def verify_bundle(req: VerifyBundleRequest) -> dict:
     # What a "verified" covers, said with it: a one-item bundle's links run through entries it does not carry, and
     # every key rotation crossed is named in the notes.
     out["scope"] = scope_note(req.bundle, out["notes"]) if out["verified"] else None
+    if repeated:
+        out["issues"] = [REPEATED_FIELD]
     # R716: a verdict that accepted an unendorsed key change says so beside it, never as a plain "verified".
     out["accepted_unendorsed_note"] = ACCEPTED_UNENDORSED_NOTE if out["accepted_unendorsed"] else None
     return out

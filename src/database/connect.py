@@ -178,7 +178,8 @@ def _note_open(p: Path, keyed: bool) -> None:
 def last_open_of(ident: tuple[int, int]) -> str | None:
     """How this process last opened the file with this (device, inode): ``"keyed"``, ``"plain"``, or None (not since the last pool
     disposal, or the evidence could not be taken). A plain membership read, no descriptor test: for the at-rest record's
-    bookkeeping right after an open, never for the erase (which asks :func:`opened_with_key`)."""
+    bookkeeping right after an open, and for the uninstall to tell the library by its identity (row 1499); never as the erase's
+    evidence of encryption (which asks :func:`opened_with_key`)."""
     with _lock:
         if ident in _opened_with_key:
             return "keyed"
@@ -670,6 +671,20 @@ def _group_of(name: str) -> tuple[str, set[tuple[int, int]], bool]:
     return real, keys, uncertain
 
 
+def _leads_out_of_an_erase(name: str) -> bool:
+    """Row 1603: whether, once an erase has started, the store ``name`` belongs to is a link or lies outside what is being erased. Judged
+    from the name and the link alone: its drive may not answer, and the erase must not wait for it. False while nothing is erased."""
+    from src import paths
+
+    latched = paths._ERASED
+    if not latched:
+        return False
+    base = _base_of(name)
+    text = os.path.normcase(os.path.abspath(base))
+    # The name first: one outside is never looked at, not even as a link.
+    return not any(text == e or text.startswith(e.rstrip(os.sep) + os.sep) for e in latched) or os.path.islink(base)
+
+
 def _foreign_fd_keys(ours: set[int]) -> set[tuple[int, int]] | None:
     """The (device, inode) of every descriptor of this process not in ``ours``; None if they cannot be listed. Lists
     ``/proc/self/fd`` or ``/dev/fd`` and ``fstat``s each: nothing is opened to find out."""
@@ -728,9 +743,10 @@ def _sweep() -> None:
                 return
             gen = _hdr_gen
             idle = _idle_names_locked()
+            names = [_hdr_names.get(k, "") for k in _hdr_fds]
             ours = _ours_locked()
-        if not idle:
-            return
+        if not idle or any(_leads_out_of_an_erase(name) for name in names):
+            return  # row 1603: the steps below ask every descriptor of ours. All are kept then, and a kept descriptor drops nothing
         foreign = _foreign_fd_keys(ours)
         if foreign is None:
             return  # cannot tell: keep them all (a kept descriptor drops nothing)
@@ -2717,6 +2733,34 @@ def reencrypt_plain_to(src_plain: Path | str, dest: Path | str, key: str) -> Pat
         finally:
             conn.close()
     return dest_p
+
+
+def reencrypt_leftover_copy(src_plain: Path, dest: Path, key: str) -> Path:
+    """Row 1497: :func:`reencrypt_plain_to` for a leftover COPY of a database, which no connection of the app uses, without another plaintext
+    copy. sqlcipher3 opens it read-only and ``immutable``: no lock is taken, no side file is made, nothing is written; and through
+    :func:`open_hosted`, so a descriptor of this process on it refuses, and so does every standard-library open of it meanwhile. A write
+    by another process is seen by the caller, which hashes the file before and after."""
+    if not have_driver():  # pragma: no cover - core dependency
+        raise DatabaseLockedError("sqlcipher3 driver unavailable")
+    from sqlcipher3 import dbapi2 as sqc
+
+    from src.monitoring.secret_scrub import passphrase_bytes
+
+    _guard_the_key()
+    passphrase_bytes(key)
+    dest.unlink(missing_ok=True)
+    uri = _read_only_uri(src_plain.resolve()) + "&immutable=1"
+    with sqlite_opening():  # R789: sqlcipher3 opens are not audited
+        conn = open_hosted(src_plain, lambda factory: sqc.connect(uri, uri=True, timeout=2.0, factory=factory))  # no key
+    try:
+        conn.execute("PRAGMA temp_store = MEMORY")  # a sorter or temp table spilled to disk would be plaintext
+        conn.execute(f"ATTACH DATABASE ? AS enc KEY '{_sql_literal_escape(key)}'", (str(dest),))
+        _match_source_pragmas(conn, "enc")
+        _export(conn, "enc")
+        conn.execute("DETACH DATABASE enc")
+    finally:
+        conn.close()
+    return dest
 
 
 #: Row 1021 (R1062): said when the direct export could not prove that no standard-library connection has the store open. No path.

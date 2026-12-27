@@ -237,9 +237,13 @@ def run_idle_maintenance(*, should_stop: Callable[[], bool] | None = None) -> di
     # caller's should_stop() that is only meant to fire once per "step
     # boundary" -- see test_run_idle_maintenance_yields_on_should_stop_before_and_between).
     try:
-        from src.backup.merge import prune_pre_restore_snapshots_by_age
+        from src.backup.merge import _prune_snapshots, prune_pre_restore_snapshots_by_age
 
-        out["pre_restore_snapshot_sweep"] = {"removed": prune_pre_restore_snapshots_by_age()}
+        by_outcome: dict[str, list[str]] = {}  # row 1497: one not proven encrypted is overwritten first; one that could not be is "kept"
+        # by age, then by number: a restore leaves the plain ones past the newest three to this pass, which overwrites them
+        gone = [*prune_pre_restore_snapshots_by_age(report=by_outcome), *_prune_snapshots(overwrite=True, report=by_outcome)]
+        out["pre_restore_snapshot_sweep"] = {"removed": gone}
+        out["pre_restore_snapshot_sweep"].update({k: v for k, v in by_outcome.items() if k in ("partial", "kept")})
     except Exception as exc:  # noqa: BLE001 - a background safety net must never break
         log_failure(_LOG, "off-peak pre-restore snapshot sweep failed", exc, level=logging.WARNING)
         out["pre_restore_snapshot_sweep"] = {"skipped": "error"}

@@ -32,8 +32,8 @@ from src.law.adapters.gii import parse_gii
 from src.law.corpus import sync_law_to_corpus
 from src.law.lists import ListRefusal, parse_gii_toc
 from src.law.track import REORDER_ONLY_DIFF, _document_text, auto_track_due
-from src.law.xml_read import safe_xml_root
 from src.versioned.store import create_lane, lane_session
+from src.xml_read import safe_xml_root
 from tests.test_law_collections_row1367 import GG, HOST, KEY, T0, TOC, _on, _Site, _zip, db  # noqa: F401 - db is the fixture
 from tests.test_law_slice_r1179 import _library, _no_rollup_left_over  # noqa: F401 - the second is a fixture used by every test here
 

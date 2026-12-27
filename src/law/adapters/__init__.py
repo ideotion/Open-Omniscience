@@ -48,8 +48,8 @@ wrong about the schema rather than to assume it is right:
   below a floor. That number is schema-independent: it is the one check that still works
   if every assumption above turns out to be wrong.
 
-SAFETY: this is untrusted, network-fetched XML. Parsing goes through ``defusedxml`` --
-the same guard :mod:`src.ingest.sitemap` and :mod:`src.wiki.dumpread` already use against
+SAFETY: this is untrusted, network-fetched XML. Parsing goes through
+:mod:`src.xml_read`, the app's one limited reader over ``defusedxml``, against
 entity-expansion ("billion laughs") and external-entity (XXE) attacks that the stdlib
 ``ElementTree`` is vulnerable to.
 """
@@ -85,6 +85,18 @@ class AdapterRefusal(Exception):
         super().__init__(reason if detail is None else f"{reason}: {detail}")
         self.reason = reason
         self.detail = detail
+
+
+#: The most characters the headings above one provision may have together. They stand in the address of every provision under them; the
+#: genuine excerpts have a few hundred.
+MAX_PATH = 5000
+
+
+def checked_path(path: tuple[str, ...]) -> tuple[str, ...]:
+    """``path``, or an :class:`AdapterRefusal` when its headings are too long to be headings."""
+    if sum(map(len, path)) > MAX_PATH:
+        raise AdapterRefusal("a heading too long to be one", detail=f"more than {MAX_PATH} characters above one provision")
+    return path
 
 
 @dataclass(frozen=True)

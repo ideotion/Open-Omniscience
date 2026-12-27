@@ -170,6 +170,12 @@ def _check_database(r: _Report) -> None:
 
 
 def _check_components(r: _Report) -> None:
+    from src import cpu_fit
+
+    for name, (version, missing) in cpu_fit.BLOCKED.items():
+        r.line(WARN, "Processor", f"{cpu_fit.sentence(name, version, missing)} -- ./install.sh, run online, installs a version that fits")
+    if "numpy" in cpu_fit.BLOCKED:
+        return  # the line above is the answer: the analysis tools are installed, and rest on it
     # Analysis extra: representative imports.
     try:
         import numpy  # noqa: F401

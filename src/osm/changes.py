@@ -13,9 +13,9 @@ the one caller that persists them, in the same transaction as the object changes
 S06-01 S1 reads more of each object than the tag model needs, because applying a day's change file needs a node's position, a way's
 node ids and a relation's members.
 
-THE XML IS SOMEBODY ELSE'S, so it goes through ``defusedxml`` (a core dependency): a change
+THE XML IS SOMEBODY ELSE'S, so it goes through ``src.xml_read`` (limits over ``defusedxml``): a change
 file is fetched from a mirror in 0.6, and an entity-expansion bomb in one must fail as a parse
-error, never as a machine out of memory.
+error, never as a machine out of memory. One object is held at a time (record level 2: under an action, under the root).
 """
 
 from __future__ import annotations
@@ -25,6 +25,8 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import datetime
 from typing import IO
+
+from src.xml_read import safe_iterparse
 
 ACTIONS = ("create", "modify", "delete")
 CHANGES = ("added", "removed", "modified")
@@ -93,10 +95,8 @@ _TYPES = {"node": "n", "way": "w", "relation": "r"}
 
 def parse_osc(stream: IO[bytes]) -> Iterator[OscChange]:
     """Every object in an ``osmChange`` document, in document order, with its action."""
-    from defusedxml.ElementTree import iterparse
-
     action: str | None = None
-    for event, el in iterparse(stream, events=("start", "end")):
+    for event, el in safe_iterparse(stream, record_level=2):
         tag = el.tag
         if event == "start":
             if tag in ACTIONS:
@@ -104,7 +104,6 @@ def parse_osc(stream: IO[bytes]) -> Iterator[OscChange]:
             continue
         if tag in ACTIONS:
             action = None
-            el.clear()
         elif tag in _TYPES:
             if action is None:
                 raise ValueError(f"a <{tag}> outside any create/modify/delete block")
@@ -125,7 +124,6 @@ def parse_osc(stream: IO[bytes]) -> Iterator[OscChange]:
                     (_member_type(m.get("type")), _int(m.get("ref"), "member ref"), m.get("role", "")) for m in el.findall("member")
                 ),
             )
-            el.clear()
 
 
 def tag_changes(old: dict[str, str] | None, new: dict[str, str] | None) -> list[TagChange]:

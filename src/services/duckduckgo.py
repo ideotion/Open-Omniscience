@@ -38,6 +38,7 @@ import time
 from urllib.parse import parse_qsl, unquote, urljoin, urlparse
 
 from src.monitoring.secret_scrub import log_failure, record_text
+from src.utils.log_typed_text import text_said
 from src.utils.logging_config import setup_logging
 from src.utils.security import safe_href
 
@@ -232,19 +233,19 @@ class DuckDuckGoSearch:
 
         session = guarded_session(user_agent=cls.USER_AGENT, allowed_hosts=cls.ALLOWED_HOSTS)
         try:
-            logger.info(f"Searching DuckDuckGo for: {query}")
+            logger.info(f"Searching DuckDuckGo: query {text_said(query)}")
             response = session.post(cls.BASE_URL, data=params, headers=headers, timeout=30)
             response.raise_for_status()
 
             results = cls._parse_results(response.text, max_results)
-            logger.info(f"Found {len(results)} results for query: {query}")
+            logger.info(f"Found {len(results)} results: query {text_said(query)}")
             return results
 
         except Exception as e:
             # Broad on purpose: catches transport errors AND NetworkBlocked (kill
             # switch) without importing requests here -- keeps this module off the
             # socket-importer allowlist. Surfaced honestly to the caller.
-            log_failure(logger, "DuckDuckGo search failed", e)
+            log_failure(logger, "DuckDuckGo search failed", e, quotes_input=True)
             raise Exception(f"DuckDuckGo search failed: {record_text(e)}") from e
 
     @classmethod
@@ -339,7 +340,7 @@ class DuckDuckGoSearch:
         try:
             parts = urlparse(url.replace("&amp;", "&"))
         except ValueError as e:
-            log_failure(logger, f"redirect unwrap: unparseable URL {_logged(url)!r}, left as-is", e, level=logging.DEBUG)
+            log_failure(logger, "redirect unwrap: unparseable URL, left as-is", e, level=logging.DEBUG, quotes_input=True)
             return url
         host = (parts.hostname or "").lower()
         if parts.path not in cls._REDIRECT_PATHS:
@@ -352,10 +353,10 @@ class DuckDuckGoSearch:
                 target = unquote(val)
                 break
         if not target:
-            logger.debug(f"redirect unwrap: no {cls._REDIRECT_TARGET_PARAM} target in {_logged(url)!r}")
+            logger.debug(f"redirect unwrap: no {cls._REDIRECT_TARGET_PARAM} target in the URL")
             return None
         if not target.lower().startswith(("http://", "https://")):
-            logger.debug(f"redirect unwrap: target is not an absolute http(s) URL: {_logged(target)!r}")
+            logger.debug("redirect unwrap: target is not an absolute http(s) URL")
             return None
         return target
 
@@ -387,7 +388,7 @@ class DuckDuckGoSearch:
             url = url.replace("&amp;", "&")
             url = unquote(url)
         except (ValueError, UnicodeError) as e:  # malformed encoding: keep the raw URL
-            log_failure(logger, "URL unquote failed, keeping raw form", e, level=logging.DEBUG)
+            log_failure(logger, "URL unquote failed, keeping raw form", e, level=logging.DEBUG, quotes_input=True)
 
         # Validate URL
         try:
@@ -395,13 +396,13 @@ class DuckDuckGoSearch:
             if not parsed.scheme or not parsed.netloc:
                 return None
         except ValueError as e:  # e.g. invalid IPv6 literal in netloc
-            log_failure(logger, f"URL validation failed for {_logged(url)!r}", e, level=logging.DEBUG)
+            log_failure(logger, "URL validation failed", e, level=logging.DEBUG, quotes_input=True)
             return None
         # Belt-and-braces scheme allowlist: only http(s) is a real source URL. The
         # downstream fetch re-guards (robots/SSRF/scheme), but a discovery result
         # carrying javascript:/data:/file: should never leave this function.
         if not safe_href(url):
-            logger.debug(f"URL rejected (non-http(s) scheme): {_logged(url)!r}")
+            logger.debug("URL rejected (non-http(s) scheme)")
             return None
         return url
 
@@ -416,7 +417,7 @@ class DuckDuckGoSearch:
                 domain = domain[4:]
             return domain
         except ValueError as e:  # malformed URL
-            log_failure(logger, f"domain extraction failed for {_logged(url)!r}", e, level=logging.DEBUG)
+            log_failure(logger, "domain extraction failed", e, level=logging.DEBUG, quotes_input=True)
             return ""
 
     @classmethod
@@ -482,7 +483,7 @@ class DuckDuckGoSearch:
             try:
                 html = fetcher.fetch(url, require_html=True).content
             except FetchError as e:
-                log_failure(logger, f"Ethical fetch refused or failed for {_logged(url)}", e, level=logging.INFO)
+                log_failure(logger, "Ethical fetch refused or failed", e, level=logging.INFO, quotes_input=True)
                 return []
 
             # Method 1: Look for <link> tags with RSS/Atom types
@@ -518,19 +519,19 @@ class DuckDuckGoSearch:
                     except FetchError:
                         pass
 
-            logger.info(f"Discovered {len(feeds)} potential RSS feeds for {_logged(url)}")
+            logger.info(f"Discovered {len(feeds)} potential RSS feeds on a page")
 
             # Validate feeds
             valid_feeds = []
             for feed_url in feeds:
                 if cls._validate_rss_feed(feed_url, fetcher=fetcher):
                     valid_feeds.append(feed_url)
-                    logger.info(f"Valid RSS feed found: {_logged(feed_url)}")
+                    logger.info("Valid RSS feed found")
 
             return valid_feeds
 
         except Exception as exc:  # last resort: degrade gracefully, but never opaquely
-            log_failure(logger, f"Unexpected error discovering RSS feeds for {_logged(url)}", exc)
+            log_failure(logger, "Unexpected error discovering RSS feeds", exc, quotes_input=True)
             return []
 
     @classmethod
@@ -550,7 +551,7 @@ class DuckDuckGoSearch:
             )
             return resolved
         except ValueError as e:  # urlparse/urljoin on malformed input
-            log_failure(logger, f"URL resolve failed for {_logged(path)!r} on {_logged(base_url)!r}", e, level=logging.DEBUG)
+            log_failure(logger, "URL resolve failed", e, level=logging.DEBUG, quotes_input=True)
             return None
 
     @classmethod
@@ -588,10 +589,10 @@ class DuckDuckGoSearch:
                     return False
             return True
         except FetchError as e:
-            log_failure(logger, f"RSS feed validation refused/failed for {_logged(url)}", e, level=logging.DEBUG)
+            log_failure(logger, "RSS feed validation refused/failed", e, level=logging.DEBUG, quotes_input=True)
             return False
         except Exception as e:
-            log_failure(logger, f"RSS feed validation error for {_logged(url)}", e, level=logging.DEBUG)
+            log_failure(logger, "RSS feed validation error", e, level=logging.DEBUG, quotes_input=True)
             return False
 
     @classmethod
@@ -674,13 +675,13 @@ class DuckDuckGoSearch:
                 if len(sources) >= max_sources:
                     break
 
-            logger.info(f"Discovered {len(sources)} sources for topic: {topic}")
+            logger.info(f"Discovered {len(sources)} sources: topic {text_said(topic)}")
             return sources
 
         except SearchRefusedByRobots:
             raise  # a refusal, not an empty result: the caller says which (never "Discovered 0 sources")
         except Exception as exc:  # last resort: degrade gracefully, but never opaquely
-            log_failure(logger, f"Unexpected error discovering sources for topic {topic!r}", exc)
+            log_failure(logger, f"Unexpected error discovering sources: topic {text_said(topic)}", exc, quotes_input=True)
             return []
 
     @classmethod
@@ -709,7 +710,7 @@ class DuckDuckGoSearch:
         results = []
         from src.ingest import transport_stopped
 
-        for source in sources:
+        for place, source in enumerate(sources, 1):
             domain = source.get("domain", "")
             url = source.get("url", f"https://{domain}")
 
@@ -736,9 +737,9 @@ class DuckDuckGoSearch:
             results.append(updated_source)
 
             if rss_urls:
-                logger.info(f"Found RSS feed for {_logged_domain(domain)}: {_logged(rss_urls[0])}")
+                logger.info(f"Found an RSS feed for a source ({place} of {len(sources)})")
             else:
-                logger.warning(f"No RSS feed found for {_logged_domain(domain)}")
+                logger.warning(f"No RSS feed found for a source ({place} of {len(sources)})")
 
         return results
 

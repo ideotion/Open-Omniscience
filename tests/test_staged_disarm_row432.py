@@ -155,6 +155,69 @@ def test_a_planted_view_under_a_known_name_is_dropped(tmp_path):
     assert _names(inc, "view") == set() and _names(inc, "trigger") == set()
 
 
+@pytest.mark.parametrize("sealed", [False, True], ids=["plain", "sealed"])
+def test_the_backups_planner_statistics_go_and_the_backup_file_is_not_written(tmp_path, sealed):
+    """Row 1500: a backup's own claims about its row counts steer no statement of the import; only our copy of it is written."""
+    from src.backup.artifact import read_artifact
+
+    if sealed:
+        pytest.importorskip("sqlcipher3")
+    backup = tmp_path / "backup.db"
+    _build(backup, 3, None)
+    _plant(backup, "ANALYZE", "UPDATE sqlite_stat1 SET stat = '9000000 9000000' WHERE idx IS NOT NULL")
+    assert _rows(backup, "SELECT count(*) FROM sqlite_stat1")[0][0] > 0
+    before = backup.read_bytes()
+    if sealed:
+        staged = read_artifact(before, staging_root=tmp_path / "staging").corpus_path  # seals and disarms its copy
+        assert staged_key.is_keyed(staged)
+    else:
+        staged = tmp_path / "copy.db"
+        staged.write_bytes(before)
+        staged_key.disarm_staged(staged)
+    con = staged_key.open_staged(staged)
+    try:
+        assert con.execute("SELECT count(*) FROM sqlite_master WHERE name LIKE 'sqlite_stat%'").fetchone()[0] == 0
+        assert con.execute("SELECT count(*) FROM articles").fetchone()[0] == 3
+    finally:
+        con.close()
+    assert backup.read_bytes() == before
+
+
+def test_statistics_under_another_spelling_than_their_own_sql_refuse_the_copy(tmp_path):
+    """SQLite takes the table under either spelling, and the DROP leaves the row behind."""
+    inc = tmp_path / "inc.db"
+    _build(inc, 3, None)
+    _plant(inc, "ANALYZE")
+    con = sqlite3.connect(inc)
+    con.execute("PRAGMA writable_schema=ON")
+    con.execute("UPDATE sqlite_master SET name = 'SQLITE_STAT1', tbl_name = 'SQLITE_STAT1' WHERE name = 'sqlite_stat1'")
+    con.commit()
+    con.close()
+    with pytest.raises(staged_key.StagedSchemaRefused, match="unknown kind"):
+        staged_key.disarm_staged(inc)
+
+
+def test_a_library_measured_small_and_grown_since_is_read_by_its_keys(tmp_path):
+    """Row 1552's note: a table measured at one row and grown later had each import window read it from its start."""
+    from src.backup import merge
+
+    inc = tmp_path / "inc.db"
+    _build(inc, 1, None)
+    _plant(inc, "INSERT INTO keywords (id, term, normalized_term) VALUES (1, 'w', 'w')",
+           "INSERT INTO article_keywords (article_id, keyword_id) VALUES (1, 1)", "ANALYZE",
+           "WITH RECURSIVE n(i) AS (SELECT 2 UNION ALL SELECT i + 1 FROM n WHERE i < 3000)"
+           " INSERT INTO article_keywords (article_id, keyword_id) SELECT i, 1 FROM n")
+    staged_key.disarm_staged(inc)
+    con = staged_key.open_staged(inc)
+    try:
+        for table, key in merge._WINDOW_KEYS.items():
+            plan = " ".join(str(r[3]) for r in con.execute(
+                f'EXPLAIN QUERY PLAN SELECT * FROM "{table}" i WHERE i."{key}" > 10 AND i."{key}" <= 20'))
+            assert "SEARCH" in plan and "SCAN" not in plan, (table, plan)
+    finally:
+        con.close()
+
+
 def test_an_unknown_name_is_still_refused_and_nothing_is_dropped(tmp_path):
     inc = tmp_path / "inc.db"
     _build(inc, 1, None)

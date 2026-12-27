@@ -366,6 +366,9 @@ _pip_install_offline() {
             --find-links "$OFFLINE_BUNDLE/bootstrap" \
             -e "$spec"; then
         ok "Python packages installed from the bundle"
+        if [ -n "$(python -I "$SRC_DIR/src/cpu_fit.py" --pins 2>/dev/null || true)" ]; then
+            warn "This processor cannot run a library in the bundle. The app starts without it, and a few features are slower or missing. Running ./install.sh once with a network installs a version that fits."
+        fi
         return 0
     fi
     echo ""
@@ -461,6 +464,24 @@ _pip_install_from_lock() {
     return 0
 }
 
+# A LIBRARY BUILT FOR A NEWER PROCESSOR ENDS THE APP WITH EXIT 132 (SIGILL), with no message (2026-12-26: duckdb 2 on a 2012 laptop). pip does
+# not know the processor, so src/cpu_fit.py is asked after the packages are in: it names the pin file (one release, hash-verified) of each
+# library this processor cannot run, and prints nothing when it can run them all. Never fatal: when a pin cannot be installed the app starts
+# without that library (src/cpu_fit.py marks it as not importable).
+_fit_libraries_to_processor() {
+    local pip_opts="$1" pip_tmp="$2" pin
+    while IFS= read -r pin; do
+        [ -n "$pin" ] || continue
+        step "Installing a version of a library that runs on this older processor ($pin)"
+        if TMPDIR="$pip_tmp" python -m pip install $pip_opts --no-deps --require-hashes -r "$SRC_DIR/$pin" </dev/null; then
+            ok "Installed the version for this processor"
+        else
+            warn "Could not install it. The app will start without that library, and a few features will be slower or missing. Re-run ./install.sh to try again."
+        fi
+    done < <(python -I "$SRC_DIR/src/cpu_fit.py" --pins 2>/dev/null || true)
+    return 0
+}
+
 pip_install() {
     local extras="$1" spec=".[$extras]"
     [ -n "$extras" ] || spec="."
@@ -490,6 +511,7 @@ pip_install() {
     # requirements.lock first, when it's present and actually covers this install.
     # OO_USE_LOCK=0 opts back into the plain floor-based resolve unconditionally.
     if [ "${OO_USE_LOCK:-1}" != "0" ] && _pip_install_from_lock "$extras" "$pip_opts" "$pip_tmp"; then
+        _fit_libraries_to_processor "$pip_opts" "$pip_tmp"
         return 0
     fi
     step "Installing the app: $spec"
@@ -497,7 +519,9 @@ pip_install() {
     local attempt delay=4
     for attempt in 1 2 3; do
         if TMPDIR="$pip_tmp" python -m pip install $pip_opts -e "$spec" 2>&1 | tee "$log"; then
-            rm -f "$log"; ok "Python packages installed"; return 0
+            rm -f "$log"; ok "Python packages installed"
+            _fit_libraries_to_processor "$pip_opts" "$pip_tmp"
+            return 0
         fi
         # Disk-full will NOT clear by retrying the same install -- diagnose + stop.
         if grep -qiE "No space left on device|Errno 28" "$log" 2>/dev/null; then
@@ -1083,6 +1107,30 @@ _oo_say_data() {   # where the data is and what this script will do about it, in
     fi
 }
 
+# Row 1506: a library or data folder placed by hand inside the .venv would go with it. OO_VENV_DATA names the first one found: a place
+# _oo_find_data named, or a library file by its name, so that it is found also when the app's Python could not answer.
+OO_VENV_DATA=""
+_oo_data_in_venv() {
+    local v p d
+    OO_VENV_DATA=""
+    [ -d "$SRC_DIR/.venv" ] && [ ! -L "$SRC_DIR/.venv" ] || return 1
+    v="$(cd -P -- "$SRC_DIR/.venv" 2>/dev/null && pwd -P)" || return 1
+    for p in "$OO_DATA_PATH" ${OO_DATA_ALSO[@]+"${OO_DATA_ALSO[@]}"}; do
+        [ -n "$p" ] && [ -e "$p" ] || continue
+        d="$p"; [ -d "$d" ] || d="$(dirname -- "$d")"
+        d="$(cd -P -- "$d" 2>/dev/null && pwd -P)" || continue
+        case "$d/" in "$v"/*) OO_VENV_DATA="$p"; return 0 ;; esac
+    done
+    p="$(find "$v" \( -name open_omniscience.db -o -name custody_ed25519.pem -o -name analytics.duckdb \) 2>/dev/null | head -n 1 || true)"
+    if [ -n "$p" ]; then OO_VENV_DATA="$p"; return 0; fi
+    # A setting that names a place in a .venv is enough to keep it, whatever the library is called and whatever was answered above.
+    case "${OO_DATA_DIR:-}${DATABASE_URL:-}${OO_COLUMNAR_DIR:-}" in
+        *.venv*) OO_VENV_DATA="the place named in this terminal's own settings (OO_DATA_DIR, DATABASE_URL or OO_COLUMNAR_DIR)"; return 0 ;;
+    esac
+    LC_ALL=C grep '^[^#]*\.venv' "$SRC_DIR/oo.env" >/dev/null 2>&1 || return 1
+    OO_VENV_DATA="the place named in $SRC_DIR/oo.env"
+}
+
 do_uninstall() {
     banner
     step "Uninstalling Open Omniscience"
@@ -1112,6 +1160,7 @@ do_uninstall() {
     say "  The following will be ${BOLD}removed${RST}:"
     local venv_id="absent"
     if [ -L "$SRC_DIR/.venv" ]; then say "    • virtualenv link (the link only, never what it points to):  $SRC_DIR/.venv"; venv_id="link"
+    elif _oo_data_in_venv; then venv_id="data"
     elif [ -d "$SRC_DIR/.venv" ]; then say "    • virtualenv:  $SRC_DIR/.venv"; venv_id="$(_oo_devino "$SRC_DIR/.venv" || echo unreadable)"; fi
     [ -f "$apps" ]               && say "    • launcher:    $apps"
     [ -f "$apps_desk" ]          && say "    • launcher:    $apps_desk"
@@ -1125,6 +1174,10 @@ do_uninstall() {
     [ -f "$autostart_file" ]     && say "    • autostart:   $autostart_file"
     [ -f "$mac_autostart" ]      && say "    • autostart:   $mac_autostart"
     say "  The app folder ($SRC_DIR) is ${BOLD}kept${RST}."
+    if [ "$venv_id" = data ]; then
+        say "  The virtualenv ($SRC_DIR/.venv) is ${BOLD}kept${RST}: data of the app is inside it:"
+        say "    • $(_oo_esc d "$OO_VENV_DATA")"
+    fi
     say "  Nothing on another disk, no mount point and nothing a link points to is removed: those are kept and named."
     say ""
     _oo_say_data
@@ -1133,7 +1186,9 @@ do_uninstall() {
     # OO_ASSUME_YES=1 confirms the venv/launcher removal non-interactively (for
     # scripted uninstalls). It deliberately does NOT auto-confirm data deletion
     # below -- destroying data always requires a real, interactive yes.
-    if [ "${OO_ASSUME_YES:-0}" != "1" ] && ! ask_yn "Proceed with removing the virtualenv and launcher?" n; then
+    local what="the virtualenv and launcher"
+    if [ "$venv_id" = data ]; then what="the launcher"; fi
+    if [ "${OO_ASSUME_YES:-0}" != "1" ] && ! ask_yn "Proceed with removing $what?" n; then
         warn "Aborted; nothing was removed."
         return 0
     fi
@@ -1144,8 +1199,11 @@ do_uninstall() {
           "$autostart_file" "$mac_autostart"
     command -v update-desktop-database >/dev/null 2>&1 && \
         update-desktop-database "$HOME/.local/share/applications" 2>/dev/null || true
-    if [ "$venv_id" != absent ]; then say "  Removing the virtualenv (this can take a minute)..."; fi
-    if oo_rm_bounded "$SRC_DIR/.venv" 0 "$venv_id"; then
+    if [ "$venv_id" != absent ] && [ "$venv_id" != data ]; then say "  Removing the virtualenv (this can take a minute)..."; fi
+    if [ "$venv_id" = data ]; then
+        ok "Removed the launcher."
+        warn "The virtualenv was kept, because data of the app was inside it. When that data is moved or deleted, and no line of oo.env names a place in it any more, run this again to remove it."
+    elif oo_rm_bounded "$SRC_DIR/.venv" 0 "$venv_id"; then
         ok "Removed virtualenv and launcher."
     else
         ok "Removed the launcher."

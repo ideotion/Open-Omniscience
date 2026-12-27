@@ -816,7 +816,7 @@ def floor_cleared_dismiss() -> dict:
 @router.get("/adopted-settings")
 def adopted_settings() -> dict:
     """Row 1487 (R1188): the areas of settings to check, because an import by an earlier version may have taken them from a backup.
-    Codes only, never a value. Changes no setting."""
+    Codes only, never a value; and the names of the AI extractors an import brought that run by themselves (row 1512). Changes nothing."""
     from src.backup.adopted_settings import notice
 
     return notice()
@@ -824,6 +824,7 @@ def adopted_settings() -> dict:
 
 class AdoptedSettingsSeen(BaseModel):
     files: list[str]  # the settings files the notice was about, as GET /adopted-settings gave them
+    prompts: bool = False  # the notice also listed AI extractors
 
 
 @router.post("/adopted-settings/dismiss")
@@ -831,7 +832,7 @@ def adopted_settings_dismiss(body: AdoptedSettingsSeen) -> dict:
     """Mark the one-time notice read, for the files it was about. No setting is touched."""
     from src.backup.adopted_settings import dismiss, notice
 
-    dismiss(body.files)
+    dismiss(body.files, body.prompts)
     return notice()  # a refused write is the app's KvWriteRefused 503 (src/api/main.py), shown by the UI
 
 

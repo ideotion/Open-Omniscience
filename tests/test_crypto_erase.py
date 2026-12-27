@@ -1044,14 +1044,14 @@ def test_the_lane_pools_close_after_the_salt_pages_and_before_the_passphrase(tmp
     folder.mkdir()
     (folder / "wiki.db").write_bytes(b"S" * 8192)
     order = []
-    real = crypto_erase._shred
+    real = crypto_erase._overwrite  # each write of its first page; Windows keeps the store's last pass for after the keys (row 1610)
 
-    def shred(path, *, head_bytes=None, zeros=False, **kw):
-        if path.name == "wiki.db":
+    def overwrite(path, **kw):
+        if path.name == "wiki.db" and "salt" not in order:
             order.append("salt")
-        return real(path, head_bytes=head_bytes, zeros=zeros, **kw)
+        return real(path, **kw)
 
-    monkeypatch.setattr(crypto_erase, "_shred", shred)
+    monkeypatch.setattr(crypto_erase, "_overwrite", overwrite)
     monkeypatch.setattr(store, "dispose_all", lambda: order.append("dispose"))
     real_keys = crypto_erase._destroy_keys_folder
     monkeypatch.setattr(crypto_erase, "_destroy_keys_folder", lambda *a, **k: (order.append("keys"), real_keys(*a, **k))[1])
@@ -1072,14 +1072,15 @@ def test_the_watcher_keeps_a_lane_database_header_only(tmp_path):
     data = tmp_path / "OOS data"
     data.mkdir()
     lane = data / "wiki.db"
-    lane.write_bytes(b"H" * 4096 + b"BODY" * 4096)
+    sealed = os.urandom(16384)  # as an encrypted body looks: a readable one is overwritten in full (row 1610)
+    lane.write_bytes(b"H" * 4096 + sealed)
     kept = tmp_path / "kept-lane"
     os.link(lane, kept)
     _run_watcher({"files": [], "venv": None, "app_folder": None, "wipe_data_dir": str(data), "audit_log": str(tmp_path / "a.log"),
                   "enc_names": ["wiki.db"]})
     assert not data.exists()
     body = kept.read_bytes()
-    assert body[:4096] != b"H" * 4096 and body[4096:] == b"BODY" * 4096
+    assert body[:4096] != b"H" * 4096 and body[4096:] == sealed
 
 
 def test_the_watcher_in_a_folder_the_app_does_not_own_wipes_only_the_app_s_files(tmp_path):

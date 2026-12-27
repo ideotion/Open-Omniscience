@@ -23,6 +23,7 @@ from sqlalchemy.orm import Session
 from src.database.models import WikiPage, WikiRevision
 from src.database.session import get_db
 from src.monitoring.secret_scrub import http_detail, log_failure, record_text
+from src.utils.log_typed_text import text_said
 from src.wiki.client import WikiClient
 from src.wiki.ores import OresClient
 
@@ -226,14 +227,14 @@ def _pin_to_hot(wiki: str, title: str, page_id: int | None) -> dict:
         # TOKEN the UI translates (the shape every other field in this slice already
         # uses) plus a fixed explanation, and the exception goes to the log, where an
         # operator debugging can find it and a page rendering it cannot.
-        _LOG.info("the wiki lane has no database file yet; %s was not pinned", external_id)
+        _LOG.info("the wiki lane has no database file yet; a page (%s) was not pinned", text_said(external_id))
         return {
             "ok": False,
             "reason": "lane_absent",
             "detail": "the Wikipedia lane has not been started on this machine yet",
         }
     except Exception as exc:  # noqa: BLE001 - a watched page must still be added
-        log_failure(_LOG, f"could not pin {external_id} to the HOT tier", exc, level=logging.WARNING)
+        log_failure(_LOG, f"could not pin a page ({text_said(external_id)}) to the HOT tier", exc, level=logging.WARNING, quotes_input=True)
         return {
             "ok": False,
             "reason": "pin_failed",

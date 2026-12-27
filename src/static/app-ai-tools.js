@@ -2890,6 +2890,10 @@
         (id.ml_dsa_pub ? ` · ${esc(id.ml_dsa_variant)} pub ${trunc(id.ml_dsa_pub)}` : "") + `</div>` +
         // An unreadable settings store is not an unset one: the switches below then show defaults, not the saved choice.
         (s.store_unreadable ? `<div class="card-caveat" style="margin-top:4px">${esc(_custT(CUST_STORE_UNREADABLE))}</div>` : "") +
+        // Row 1556: why the key cannot sign, and what opens it; the count is the queue's own, read with this status.
+        (s.key_problem && Object.prototype.hasOwnProperty.call(CUST_KEY_PROBLEM, s.key_problem)
+          ? `<div class="card-caveat" id="cust-key-problem" style="margin-top:4px">${esc(tf(CUST_KEY_PROBLEM[s.key_problem],
+              { n: s.late && s.late.pending != null ? fmtNum(s.late.pending, 0) : "?" }))}</div>` : "") +
         // R1142 (row 1304): the mark on a custody key a restore placed without a post-quantum half.
         (s.restored_without_pq_half ? `<div class="card-caveat" style="margin-top:4px">${esc(tf(CUST_NO_PQ_HALF, { name: "custody_ed25519.pem" }))}</div>` : "") +
         // R717: the reason nothing post-quantum is signed here, and the fix, in plain words beside the switch.
@@ -2897,6 +2901,21 @@
           ? `<div class="card-caveat" style="margin-top:4px">${esc(_custT(CUST_PQC_LIBRARY_MISSING))}</div>` : "");
     }
 
+    const CUST_KEY_PROBLEM = {
+      locked: "The custody key is encrypted and the app holds no passphrase for it, so no new custody record can be signed. " +
+        "While automatic logging is on, the records of newly collected articles wait in a queue and are signed, marked as late, " +
+        "once the key opens (waiting now: {n}). To open it, set OO_KEY_PASSPHRASE to the passphrase the key was encrypted with " +
+        "(for a key restored from a backup, the one given for that backup or for the library in it) and restart the app. Then look " +
+        "here again before you export anything: the app also encrypts its other signing keys with that passphrase at their next " +
+        "use, so a mistyped one would lock them too. Keep it set at every start.",
+      not_opened: "The passphrase the app holds does not open the custody key: the key was encrypted with another passphrase, " +
+        "or its file was altered, and the app cannot tell which. No new custody record can be signed until it opens (waiting now: " +
+        "{n}). Put back the passphrase it was encrypted with, or an intact copy of the key file. Keep a note of the passphrase set " +
+        "now: other signing keys may already be encrypted with it. The app uses one passphrase for all its signing keys, so a key " +
+        "encrypted with another one does not open.",
+      damaged: "The custody key file could not be read as a key: it is empty, damaged or of another kind, or the app may not " +
+        "open it. No new custody record can be signed until it is readable (waiting now: {n}). Put back an intact copy of the key file.",
+    };
     const CUST_NO_PQ_HALF = "{name} was restored without a post-quantum half, because the backup holds none. What it signs is " +
       "signed without a post-quantum half (Ed25519 only, not quantum-resistant) until this installation adds one.";
     const CUST_PQC_LIBRARY_MISSING = "Post-quantum signing is on, but the post-quantum library is not installed here. A custody log " +
@@ -2956,8 +2975,8 @@
       // A count that could not be read is said, with the class of the failure the server names; it is not the same as "none" (a zero is a
       // fact, an unread count is not), and "not requested" is a reader that did not ask, not a failure.
       const unread = L.recorded_late == null && !!L.recorded_late_reason && L.recorded_late_reason !== "not requested";
-      if (!L.pending && !L.recorded_late && !unread) { el.textContent = ""; return; }
-      const p = L.pending || 0;
+      if (!L.pending && L.pending !== null && !L.recorded_late && !unread) { el.textContent = ""; return; }
+      const p = L.pending === null ? "?" : (L.pending || 0);  // null: the queue file could not be read, which is not "none" (row 1556)
       // With nothing queued the frame must not open with "0 ... are queued": an unread count is then said on its own.
       let text = unread
         ? (p

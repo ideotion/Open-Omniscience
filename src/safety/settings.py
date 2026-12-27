@@ -140,19 +140,18 @@ def _read_raw() -> dict | None:
     to (and one-time migrating) the legacy ``safety_settings.json`` file."""
     if not _use_kv():
         return _read_json_file()
-    from src.config.kv_store import kv_get_json_checked, kv_set_json
+    from src.config.kv_store import kv_get_json_checked
 
-    raw = kv_get_json_checked(_KV_KEY)  # raises KvReadError on a failed read: that is not "no settings"
-    if raw is not None:
-        return raw
-    raw = _read_json_file()
-    if raw is None:
-        return None
-    try:
-        kv_set_json(_KV_KEY, raw)
-    except Exception as exc:  # noqa: BLE001 - migration is best-effort; retried next load
-        _LOG.debug("safety_settings migration into app_state deferred (%s)", type(exc).__name__)
-    return raw
+    return _row_or_file(kv_get_json_checked)  # raises KvReadError on a failed read: that is not "no settings"
+
+
+def _row_or_file(read) -> dict | None:
+    from src.config.kv_store import kv_row_or_file
+
+    def not_stored(kind: str) -> None:
+        _LOG.debug("safety_settings migration into app_state deferred (%s)", kind)
+
+    return kv_row_or_file(_KV_KEY, _read_json_file, read=read, not_stored=not_stored)
 
 
 def _clean_proxy_list(raw) -> list[str]:
@@ -169,7 +168,7 @@ def _read_raw_strict() -> dict | None:
     """``_read_raw`` for a caller that will REWRITE what it read: a stored blob that cannot be read raises ``SafetySettingsError``
     (the class only, never the engine's text) instead of reading as the defaults, because writing the defaults back over a saved
     protected mode and proxy list is the loss this prevents."""
-    from src.config.kv_store import is_damaged, kv_get_json_strict, kv_set_json
+    from src.config.kv_store import is_damaged, kv_get_json_strict
 
     def refused(exc: BaseException) -> SafetySettingsError:
         damaged = is_damaged(exc)
@@ -184,22 +183,9 @@ def _read_raw_strict() -> dict | None:
         except Exception as exc:  # noqa: BLE001 - refused, by class
             raise refused(exc) from None
     try:
-        raw = kv_get_json_strict(_KV_KEY)
+        return _row_or_file(kv_get_json_strict)
     except Exception as exc:  # noqa: BLE001 - refused, by class
         raise refused(exc) from None
-    if raw is not None:
-        return raw
-    try:
-        raw = _read_json_file()
-    except Exception as exc:  # noqa: BLE001 - refused, by class
-        raise refused(exc) from None
-    if raw is None:
-        return None
-    try:
-        kv_set_json(_KV_KEY, raw)
-    except Exception as exc:  # noqa: BLE001 - migration is best-effort; retried next load
-        _LOG.debug("safety_settings migration into app_state deferred (%s)", type(exc).__name__)
-    return raw
 
 
 def load_settings() -> SafetySettings:

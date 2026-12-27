@@ -26,7 +26,7 @@ ROOT = Path(__file__).resolve().parents[1]
 _WITHOUT_DRIVE_FLUSH = {
     # erase overwrites state their own limit (an SSD or a copy-on-write filesystem may keep the old blocks whatever is
     # flushed); a drive-cache flush there is a separate ruling, not a durability claim this row makes
-    "src/safety/crypto_erase.py": 12,
+    "src/safety/crypto_erase.py": 14,  # the 13th: row 1532, the first page of a library part behind the corpus link; the 14th: row 1613, a rewrite there step by step
     "src/backup/stream_backup.py": 1,  # the same kind: a small private copy zeroed before it is cut (row 1331)
     "src/safety/uninstall.py": 1,  # the watcher's own fsyncs are in its source text, run as a process of its own
     # logs, reports and caches: losing the last lines to a power cut loses nothing the app claims was kept

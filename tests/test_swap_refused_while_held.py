@@ -336,7 +336,7 @@ def test_the_two_refusals_are_keyed_in_every_locale_and_the_page_translates_them
 
     handler = function_body(js, "encryptCorpus")
     assert 'const said = String(e.message || "");' in handler
-    assert "ooLive(msg, () => said.startsWith(partial)" in handler and ": t(said)));" in handler
+    assert "ooLive(msg, () => said.startsWith(partial)" in handler and ": t(said))" in handler
 
 
 def test_the_probe_runs_on_its_own_thread_so_a_hang_cannot_hold_the_swap(monkeypatch, tmp_path):

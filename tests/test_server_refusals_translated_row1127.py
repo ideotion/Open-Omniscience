@@ -21,8 +21,10 @@ from pathlib import Path
 import pytest
 
 from src.api import action_token, selection_cut
+from src.custody import wrap_keys
 from src.database import encrypt_segments, encrypt_tool
 from src.llm import install_transport
+from src.reporting.signed_read import ANOTHER_READ, READ_TIMEOUT
 from tests.js_source_helper import function_source
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -72,7 +74,8 @@ def _page_list() -> list[str]:
 
 def _whole() -> list[str]:
     return [action_token.REFUSED, action_token.MISSING, install_transport.PAST_DEADLINE_REFUSAL, *_install_refusals(), *ENCRYPT_WHOLE,
-            selection_cut.CUT_EMPTY, selection_cut.CUT_EMPTY_UNCOUNTED]
+            selection_cut.CUT_EMPTY, selection_cut.CUT_EMPTY_UNCOUNTED, ANOTHER_READ, READ_TIMEOUT,
+            *encrypt_tool._SAID_TO_THE_PERSON, wrap_keys.KEYS_LEFT]
 
 
 def test_the_install_refusals_are_all_found():
@@ -161,3 +164,17 @@ def test_the_install_failures_are_shown_through_the_page_reader():
         assert guarded in function_source(settings, name), name
     run_setup = function_source(tools, "runAiSetup")
     assert run_setup.count(guarded) == 2, "the vLLM install and the model download failures"
+
+
+def test_the_reasons_of_two_stores_are_each_translated():
+    # Rows 793 and 1505: a partial encryption says each store's reason, one whole sentence after the other
+    fr = _locale("fr")
+    a, b = encrypt_tool.LINK_NOT_FOLLOWED, encrypt_tool.STORE_MOVED
+    c = encrypt_segments.PINS_NOT_WRITTEN
+    assert _run([f"{a} {b}", f"{b} {a}", f"{b} {a} {c}"]) == [f"{fr[a]} {fr[b]}", f"{fr[b]} {fr[a]}", f"{fr[b]} {fr[a]} {fr[c]}"]
+    assert _run([f"{b} {a} Something else."]) == [f"{b} {a} Something else."]  # never half a message
+
+
+def test_the_start_page_says_the_same_reasons():
+    page = (ROOT / "src" / "static" / "unlock.js").read_text(encoding="utf-8")
+    assert all(json.dumps(s, ensure_ascii=False) in page for s in encrypt_tool._SAID_TO_THE_PERSON)

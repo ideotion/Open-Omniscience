@@ -26,6 +26,8 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
+from src import cpu_fit
+
 _ROOT = Path(__file__).resolve().parents[2]
 _REGISTRY_PATH = _ROOT / "configs" / "external_artifacts.yml"
 
@@ -212,7 +214,8 @@ def evaluate(today: date | None = None) -> list[dict[str, Any]]:
             rec["pin"] = {"floor": floor, "verified": verified, "installed": installed}
             if installed is None:
                 rec["status"] = "info"
-                rec["detail"] = "duckdb not installed ([columnar] extra absent)"
+                blocked = cpu_fit.BLOCKED.get("duckdb")
+                rec["detail"] = cpu_fit.sentence("duckdb", *blocked) if blocked else "duckdb not installed ([columnar] extra absent)"
             else:
                 ok = _ver_ge(installed, str(floor))
                 rec["status"] = "ok" if ok else "stale"

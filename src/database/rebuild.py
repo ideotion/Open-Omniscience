@@ -136,9 +136,11 @@ def last_report() -> dict[str, Any]:
 
 
 def corpus_path() -> Path | None:
-    from src.database import repair
+    # the name as the app is given it, not the real file behind a link (repair.corpus_path): a link is refused before anything is made
+    from src.database import damage
 
-    return repair.corpus_path()
+    path, _name = damage._file_paths(damage.FILE_CORPUS)
+    return path
 
 
 def lane_kinds() -> tuple[str, ...]:

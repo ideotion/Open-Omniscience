@@ -43,7 +43,7 @@ function extract(name) {
 // Refusals first: an unknown server reason is shown, never dropped; a bundle checked without
 // the signer's key never reads as "signed by the key you gave"; GPS that cannot be read is
 // said, never invented; no EXIF is never called tampering; the caveat is on every image result.
-const FNS = ["bundleCheckHtml", "gpsDecimal", "imageCheckHtml"];
+const FNS = ["evVisible", "bundleCheckHtml", "gpsDecimal", "imageCheckHtml"];
 const src =
   "function esc(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\"/g, '&quot;'); }\n" +
   FNS.map(extract).join("\n") + "\n" +
@@ -75,6 +75,8 @@ const cases = {
   "item count mismatch (the manifest states a different number of items than it carries)": "different number of entries",
   "scope is not marked complete (a bundle must hold every article its search matched)": "does not say it holds every article",
   "scope count mismatch (the search matched a different number of articles than the bundle holds)": "match count in the file differs",
+  // row 1489: the server's REPEATED_FIELD (src/utils/unique_json.py)
+  "the file gives the same field twice, so two programs could read different content in it; it is refused, whatever its signature says": "gives the same field twice",
   // row 1178: its own line, never the generic "signature or the key ... damaged"
   "left_out is malformed (the left-out counts must be two whole numbers)": "counts of left-out articles in the file are damaged",
 };
@@ -107,5 +109,14 @@ const badGps = visible(R.imageCheckHtml({ format: "JPEG", width: 1, height: 1, h
 assert.ok(badGps.includes("Location tags present but unreadable."), badGps);
 const xss = R.imageCheckHtml({ format: "<img>", width: 1, height: 1, has_exif: true, exif: { "<k>": "<v>" }, gps: {} }, t, tf);
 assert.ok(!xss.includes("<img>") && !xss.includes("<v>"), "every value is escaped");
+
+// row 1261: an invisible character in a file's metadata is shown as an escape, in a value and in a tag name
+const hid = R.imageCheckHtml({ format: "JPEG", width: 1, height: 1, has_exif: true, exif: { Make: "A\u202eB\0\0", "K\u200b": ["v\u2066"] }, gps: {} }, t, tf);
+assert.ok(!/[\u202e\u200b\u2066]/.test(hid) && visible(hid).includes("Camera: A<U+202E>B "), hid);
+
+const t0 = Date.now();
+assert.ok(R.imageCheckHtml({ format: "PNG", width: 1, height: 1, has_exif: true, exif: { Make: "\0".repeat(300000) + "x" }, gps: {} }, t, tf));
+assert.ok(Date.now() - t0 < 5000, "a long run of NULs in a chosen file must not freeze the page");
+assert.ok(visible(R.imageCheckHtml({ format: "PNG", width: 1, height: 1, has_exif: true, exif: { DateTime: "\0\0" }, gps: {} }, t, tf)).includes("No date in the file."));
 
 console.log("file check: all checks passed");

@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-25,safety/panic wipe,Row 1613: the panic wipe does not wait for the drive behind a corpus link,shipped,PR #2813,src/safety/crypto_erase.py; tests/test_erase_corpus_behind_a_link_row1532.py,"The look behind a corpus link comes after the keys and the passphrase, on a helper the wipe waits for 2 s until the first answer and 10 s without progress. A drive given up is named and never said clean. In no release: it was in row 1532 as first built."

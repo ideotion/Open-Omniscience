@@ -178,6 +178,72 @@ def test_a_part_holds_exactly_the_rows_the_normal_path_writes(data, backup):
 
 
 @posix_only
+def test_every_read_of_a_chunk_starts_at_the_chunk_and_scans_no_table_of_the_backup(data, backup, monkeypatch):
+    """Row 1501: read whole for every 2,000 articles, a big backup's tables cost as many full reads as it has chunks."""
+    main = data / "open_omniscience.db"
+    _target(main)
+    plans: dict[str, list[str]] = {}
+    real = part_import._reader
+
+    class Watched:
+        def __init__(self, con) -> None:
+            self._con = con
+
+        def __getattr__(self, name):
+            return getattr(self._con, name)
+
+        def execute(self, sql, *a):
+            if "part_chunk pc" in sql:
+                plans[sql] = [r[3] for r in self._con.execute("EXPLAIN QUERY PLAN " + sql, *a)]
+            return self._con.execute(sql, *a)
+
+    def watched(*a, **kw):
+        reader = real(*a, **kw)
+        reader.con = Watched(reader.con)
+        reader.present_in_main([1])
+        return reader
+
+    monkeypatch.setattr(part_import, "_reader", watched)
+    _counts, _sink, report = _into_part(backup, main)
+    assert report["loaded"] > 0 and "error" not in report
+    asked = " ".join(plans)
+    for table in ("articles", "keyword_mentions", "article_mentioned_places", "article_entities", "article_mentioned_dates", "article_links"):
+        assert f"inc.{table} " in asked, table
+    for sql, plan in plans.items():
+        scans = [step for step in plan if step.startswith("SCAN")]
+        assert scans[0].startswith("SCAN pc") and set(scans[1:]) <= {"SCAN q"}, (sql, plan)
+        # Each article's rows by the article alone: with the list of first rows in the lookup too, every one of them is tried per article.
+        assert not [step for step in plan if step.startswith("SEARCH x") and "rowid=?" in step], (sql, plan)
+
+
+def test_the_first_of_two_equal_links_and_dates_is_kept_in_the_backups_order():
+    from src.database.models import Base
+
+    con = sqlite3.connect(":memory:")
+    con.execute("ATTACH DATABASE ':memory:' AS inc")
+    for table in ("article_links", "article_mentioned_dates"):
+        cols = ", ".join(c.name for c in Base.metadata.tables[table].columns if c.name != "id")
+        con.execute(f"CREATE TABLE inc.{table} (id INTEGER PRIMARY KEY, {cols})")
+        con.execute(f"CREATE INDEX inc.ix_{table} ON {table} (article_id)")
+    con.executemany(
+        "INSERT INTO inc.article_links (id, article_id, url, position, link_text) VALUES (?, ?, ?, ?, ?)",
+        [(9, 2, "u", 1, "later twin"), (4, 2, "u", 1, "first"), (7, 2, "u", 2, "other place"), (3, 5, "v", None, "no place"), (2, 8, "w", 1, "not asked")],
+    )
+    con.executemany(
+        "INSERT INTO inc.article_mentioned_dates (id, article_id, mentioned_on, precision, snippet) VALUES (?, ?, ?, ?, ?)",
+        [(6, 5, "2026-01-01", "day", "later twin"), (1, 5, "2026-01-01", "day", "first"), (8, 2, "2026-01-01", "day", "other article")],
+    )
+    reader = part_import._Reader(con, {}, True)
+    reader._ids_table([5, 2])
+    new_of = {2: 20, 5: 50}
+    links = reader.rows("article_links", [5, 2], new_of, "now")
+    assert [(r["article_id"], r["link_text"]) for r in links] == [(20, "first"), (20, "other place"), (50, "no place")]
+    dates = reader.rows("article_mentioned_dates", [5, 2], new_of, "now")
+    assert [(r["article_id"], r["snippet"]) for r in dates] == [(20, "other article"), (50, "first")]
+    con.close()
+
+
+@posix_only
 def test_an_article_with_a_row_in_a_shared_table_goes_into_the_main_file(data, backup, tmp_path):
     marked = tmp_path / "marked.db"
     shutil.copyfile(backup, marked)

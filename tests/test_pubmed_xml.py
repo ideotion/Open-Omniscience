@@ -272,30 +272,30 @@ def test_an_oversized_text_field_is_bounded():
 
 def test_records_are_freed_from_the_root_as_they_are_read():
     # A daily file holds tens of thousands of records: none may stay attached to the root.
-    import defusedxml.ElementTree as DET
+    from src.medical import pubmed_xml
 
     roots: list = []
-    real = DET.iterparse
+    real = pubmed_xml.safe_iterparse
 
-    def spy(stream, events):
-        for ev, el in real(stream, events=events):
+    def spy(stream, **kw):
+        for ev, el in real(stream, **kw):
             if not roots:
                 roots.append(el)
             yield ev, el
 
     records: list = []
 
-    def spy2(stream, events):
-        for ev, el in spy(stream, events):
+    def spy2(stream, **kw):
+        for ev, el in spy(stream, **kw):
             if ev == "end" and el.tag == "PubmedArticle":
                 records.append(el)
             yield ev, el
 
-    DET.iterparse = spy2
+    pubmed_xml.safe_iterparse = spy2
     try:
         items = list(parse_pubmed(io.BytesIO(_wrap(_article("1") + '<DeleteCitation><PMID Version="1">9</PMID></DeleteCitation>' + _article("2")))))
     finally:
-        DET.iterparse = real
+        pubmed_xml.safe_iterparse = real
     assert len(items) == 3
     # Every record, deletion included, was removed from the root once read.
     assert len(roots[0]) == 0

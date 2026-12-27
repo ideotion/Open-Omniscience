@@ -627,6 +627,16 @@ def test_pause_then_cancel_while_stopping_ends_cancelled(mgrs, tmp_path, monkeyp
     assert read_export_request(st["dest"])["phase"] == "cancelled"
 
 
+def _a_stopped_builds_volume(dest: Path) -> Path:
+    """What a volume build that was stopped leaves in ``dest``: a volume, and its log with the mark in that volume's name."""
+    from src.backup.stream_backup import _BUILDING_KIND, BUILDING_NAME, _vol_name
+
+    (dest / BUILDING_NAME).write_text(json.dumps({"kind": _BUILDING_KIND, "volumes": [], "written_tokens": ["a1b2c3"]}), encoding="utf-8")
+    partial = dest / _vol_name("corpus.db", 0, "a1b2c3")
+    partial.write_bytes(b"partial")
+    return partial
+
+
 def test_a_paused_export_can_be_cancelled_and_its_partial_volumes_go(mgrs, tmp_path):
     """Item 9: the page shows Cancel on a paused export, and the server takes it."""
     exp, _vol, _fold = mgrs
@@ -636,8 +646,7 @@ def test_a_paused_export_can_be_cancelled_and_its_partial_volumes_go(mgrs, tmp_p
     assert started.wait(30)
     exp.pause()
     dest = Path(_wait(exp, ("paused",))["dest"])
-    partial = dest / "vol-0001.ooenc"
-    partial.write_bytes(b"partial")
+    partial = _a_stopped_builds_volume(dest)
     st = exp.cancel()
     assert st["state"] == "cancelled", st
     assert read_export_request(dest)["phase"] == "cancelled"
@@ -1005,8 +1014,7 @@ def test_a_failed_corpus_phase_can_be_cancelled_here_and_after_a_restart(mgrs, t
     st = _wait(exp, ("failed",))
     dest = Path(st["dest"])
     assert read_export_request(dest)["phase"] == "volumes"
-    partial = dest / "vol-0001.ooenc"
-    partial.write_bytes(b"partial")
+    partial = _a_stopped_builds_volume(dest)
     # After a restart: the folder's record is all there is.
     fresh = ej.ExportJobManager()
     monkeypatch.setattr(ej, "_MANAGER", fresh)
@@ -1030,8 +1038,7 @@ def test_a_cancel_after_paused_but_before_the_worker_exits_is_acted_on(mgrs, tmp
     assert started.wait(30)
     exp.pause()
     dest = Path(_wait(exp, ("paused",))["dest"])
-    partial = dest / "vol-0001.ooenc"
-    partial.write_bytes(b"partial")
+    partial = _a_stopped_builds_volume(dest)
     monkeypatch.setattr(exp._job, "_alive", lambda: True)  # the worker has set paused and not yet returned
     st = exp.cancel()
     assert st["state"] == "cancelled", st
@@ -1132,8 +1139,7 @@ def test_a_cancel_landing_while_a_pause_is_recorded_is_never_lost(mgrs, tmp_path
               _backup_fn=_blocking_then(_job_fn(tmp_path, "a"), started), _items=_items(tmp_path))
     assert started.wait(30)
     dest = Path(exp.status()["dest"])
-    partial = dest / "vol-0001.ooenc"
-    partial.write_bytes(b"partial")
+    partial = _a_stopped_builds_volume(dest)
     exp.pause()
     st = _wait(exp, ("paused", "cancelled", "failed", "done"))
     assert fired, "the window was never reached"
@@ -1151,8 +1157,7 @@ def test_a_cancel_before_a_resumed_corpus_phase_starts_removes_the_paused_runs_v
     assert started.wait(30)
     exp.pause()
     dest = Path(_wait(exp, ("paused",))["dest"])
-    partial = dest / "vol-0001.ooenc"
-    partial.write_bytes(b"partial")
+    partial = _a_stopped_builds_volume(dest)
     real = ej.update_export_phase
 
     def cursor_then_cancel(folder, phase):

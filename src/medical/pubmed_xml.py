@@ -27,7 +27,7 @@ says so. A record that is itself a retraction notice, an erratum or an expressio
 also names that in ``notice_kind``. NOT RETRACTED IS ONLY "NOT RETRACTED IN THIS COPY OF THE
 RECORD": a retraction NLM recorded after this file was written is not in it.
 
-THE XML IS SOMEBODY ELSE'S, so it goes through ``defusedxml`` (a core dependency): an
+THE XML IS SOMEBODY ELSE'S, so it goes through ``src.xml_read`` (limits over ``defusedxml``): an
 entity-expansion bomb fails as a parse error, never as a machine out of memory. The ``DOCTYPE``
 NLM puts at the top of every file names an external DTD; expat never fetches it.
 """
@@ -39,6 +39,8 @@ import re
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from typing import IO, Any
+
+from src.xml_read import safe_iterparse
 
 #: Provenance classes, in the order the surface lists them.
 CLASSES = ("journal", "preprint", "retracted")
@@ -341,16 +343,14 @@ def parse_pubmed(stream: IO[bytes], tally: ParseTally | None = None) -> Iterator
     whose root is not ``PubmedArticleSet`` is refused with a ``ValueError`` before anything is
     yielded: a different XML file is not "a PubMed file with no articles".
     """
-    from defusedxml.ElementTree import iterparse
-
     t = tally if tally is not None else ParseTally()
     root = None
     depth = 0
-    for event, el in iterparse(stream, events=("start", "end")):
+    for event, el in safe_iterparse(stream, record_level=1):
         if event == "start":
             if root is None:
                 if el.tag != "PubmedArticleSet":
-                    raise ValueError(f"not a PubMed file: the root element is <{el.tag}>, not <PubmedArticleSet>")
+                    raise ValueError(f"not a PubMed file: the root element is <{el.tag[:100]}>, not <PubmedArticleSet>")
                 root = el
             depth += 1
             continue
@@ -379,8 +379,5 @@ def parse_pubmed(stream: IO[bytes], tally: ParseTally | None = None) -> Iterator
         elif el.tag == "PubmedBookArticle":
             t.books_skipped += 1
         else:
-            t.skip(f"unknown record <{el.tag}>")
-        # Free the record AND the root's reference to it: a daily file holds tens of thousands.
-        el.clear()
-        if root is not None:
-            root.remove(el)
+            t.skip(f"unknown record <{el.tag[:100]}>")
+        # ``safe_iterparse`` frees the record AND the root's reference to it here: a daily file holds tens of thousands.

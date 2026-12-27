@@ -393,9 +393,10 @@ def _document_text(result, *, retrieved_on: str | None = None, only_format: str 
         try:
             parsed = parse_clml(body, retrieved_on=retrieved_on)
         except AdapterRefusal as exc:
-            if is_clml or (root is None and exc.reason != "not a CLML document"):
-                # An unsafe file's detail repeats names the file chose, which are no part of the reason.
-                why = exc.reason if exc.reason == "unsafe xml refused" else record_text(exc, limit=150)
+            why = record_text(exc, limit=150)
+            if is_clml or (root is None and not why.startswith("not a CLML document")):
+                if why.startswith("unsafe xml refused"):
+                    why = "unsafe xml refused"  # the detail repeats names the file chose, which are no part of the reason
                 return None, f"no usable text: {'UK law XML' if is_clml else 'XML'} refused: {why}", None
         except Exception as exc:  # noqa: BLE001 - an adapter must never break tracking
             log_failure(_LOG, "law: CLML adapter raised", exc, level=logging.WARNING)

@@ -407,7 +407,9 @@ def build_sample_zip(
     full = False
     cursor = after
     from src.ingest.outcome_history import summary as outcome_summary
+    from src.monitoring.shared_file_mask import SharedFileMask
 
+    mask = SharedFileMask.of(db)   # row 1370: newsletter senders and subjects, and paths under a home folder, are left out
     shown = _shown_source_columns()
     shown_feed_key = shown["feed_key"]  # the manifest rows write a kept pre-R628 key masked, as the samples do
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
@@ -455,6 +457,8 @@ def build_sample_zip(
                     doc = {"source": _row_dict(src, shown), "article": a, "articles_in_source": n,
                            "pick": f"random.Random('{seed}:{sid}').randrange({n}) over articles ordered by id",
                            "raw_html": "not stored by this app (only extracted text is kept)"}
+                    doc = mask.value(doc)
+                    row = mask.value(row)
                     data = json.dumps(doc, ensure_ascii=False, default=str).encode("utf-8")
                     row["article_id"] = art.id
                     row["bytes"] = len(data)
@@ -465,7 +469,7 @@ def build_sample_zip(
                     idx = classes.get(k)
                     if idx is None:
                         idx, new_class = len(classes), k
-                    entry: Any = [sid, src.domain, shown_feed_key(src.feed_key), idx, failing.get(sid)]
+                    entry: Any = [sid, mask.text(src.domain), shown_feed_key(src.feed_key), idx, failing.get(sid)]
                     summed = outcome_summary(recent.get(sid))
                     if summed is not None:   # a row with no pass recorded stays five long: 10,000 nulls are 50 KB
                         entry.append(summed)
@@ -505,6 +509,7 @@ def build_sample_zip(
             "sources_in_this_zip": len(manifest) + len(empty),
             "sources_in_set": total,
             "still_names": FILES_STILL_NAME,
+            **mask.manifest(),
             "sources": manifest,
             "language_check": _lang_check_tally(manifest),
             "sources_without_article": {

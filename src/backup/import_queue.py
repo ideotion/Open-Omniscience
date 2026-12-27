@@ -1042,16 +1042,20 @@ class ImportQueueManager:
         A manifest that lists a volume twice, points at a link or names an unsafe path can never import, with any
         passphrase. Inside a run it fails that backup and discards the backups staged in the same checkpoint group,
         which is many minutes each on a large import. Here it costs a manifest read and a stat per volume, and the
-        message names each such backup and why, so the run can be started again without it."""
+        message names each such backup and why, so the run can be started again without it. The large data of a folder
+        backup is asked the same (row 1489)."""
+        from src.backup.folder_backup import folder_manifest_refusal
         from src.backup.stream_backup import backup_manifest_refusal
 
         refused = []
         for raw in items or []:
-            if raw.get("kind") != "corpus" or not raw.get("path"):
+            kind = raw.get("kind")
+            if kind not in ("corpus", "blobs") or not raw.get("path"):
                 continue
-            if not raw.get("force") and ImportQueueManager._already_merged(str(raw["path"])):
+            if kind == "corpus" and not raw.get("force") and ImportQueueManager._already_merged(str(raw["path"])):
                 continue  # the run skips it without reading it (volume_job's already-merged answer), so it cannot stop the start
-            reason = backup_manifest_refusal(str(raw["path"]))
+            refusal = backup_manifest_refusal if kind == "corpus" else folder_manifest_refusal
+            reason = refusal(str(raw["path"]))
             if reason:
                 # Row 850: the backup's name is a value; the refusal's words are judged by the mask, with their own values.
                 refused.append(

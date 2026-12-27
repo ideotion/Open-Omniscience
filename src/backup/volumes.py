@@ -37,6 +37,12 @@ from src.backup.bounded_hash import LongerThanListed, sha256_read
 from src.backup.regular_file import NotARegularFile, create_new, open_regular, replace_with
 from src.monitoring import sentence
 from src.safety.crypto import decrypt_file, encrypt_stream_to
+from src.utils.unique_json import (
+    REPEATED_FIELD,
+    RepeatedFieldError,
+    gives_a_field_twice,
+    loads_unique,
+)
 
 MANIFEST_NAME = "volumes.json"
 VOLUME_KIND = "oo-volumes-1"
@@ -51,6 +57,10 @@ _COPY_BUF = 1 << 20
 
 class VolumeError(RuntimeError):
     """Raised when a volume set is malformed, corrupt, or fails its checksum."""
+
+
+class RepeatedFieldManifest(VolumeError):
+    """Row 1489: the set's manifest gives a field twice, so what it lists depends on who reads it."""
 
 
 _LongerThanListed = LongerThanListed  # row 336; shared with the folder-backup check (row 342)
@@ -365,7 +375,18 @@ def load_manifest(out_dir: str | os.PathLike[str]) -> dict[str, Any]:
             out_dir=out_dir,
             MANIFEST_MAX_BYTES=sentence.judged(MANIFEST_MAX_BYTES),
         ))
-    m = json.loads(raw.decode("utf-8"))
+    try:
+        m = loads_unique(raw.decode("utf-8"))
+        if isinstance(m, dict) and gives_a_field_twice(m.get("signature")):
+            # Refused here, with its reason, so that every reader of a set gives the same answer.
+            raise RepeatedFieldError
+    except RepeatedFieldError:  # row 1489
+        raise RepeatedFieldManifest(sentence.said(
+            "the volume manifest ({MANIFEST_NAME}) in {out_dir} is refused: {why}",
+            MANIFEST_NAME=sentence.judged(MANIFEST_NAME),
+            out_dir=out_dir,
+            why=sentence.judged(REPEATED_FIELD),
+        )) from None
     if m.get("kind") not in _KNOWN_KINDS:
         raise VolumeError(sentence.said("not an Open Omniscience volume set (kind={kind!r})", kind=m.get('kind')))
     return m

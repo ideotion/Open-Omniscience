@@ -81,6 +81,9 @@ class UninstallBody(BaseModel):
     # Only consulted when mode == "custom"; each off by default (data dies only on opt-in).
     remove_folder: bool = False
     wipe_data: bool = False
+    # R1208: the box for a library kept outside the data folder, off by default: the path the page showed for it. Erased only with
+    # the data, and only when that is still the library's path; any other text erases nothing there.
+    wipe_library: str = ""
     # Optional defence-in-depth free-space scrub (Single/Triple/Octuple pass), on top of
     # the crypto-erase, run by the watcher AFTER the data dir is wiped. Only meaningful
     # when data is actually wiped (secure/custom+wipe_data); ignored otherwise. Parity
@@ -279,7 +282,7 @@ def secure_erase(body: SecureEraseBody) -> dict:
 
 @router.get("/uninstall/plan")
 def uninstall_plan(mode: str = "minimal", remove_folder: bool = False,
-                   wipe_data: bool = False) -> dict:
+                   wipe_data: bool = False, wipe_library: bool = False) -> dict:
     """Preview exactly what a given uninstall mode would remove — deletes NOTHING.
 
     The UI calls this before confirming so the user sees the precise paths (informed
@@ -288,7 +291,7 @@ def uninstall_plan(mode: str = "minimal", remove_folder: bool = False,
     rf, wd = _uninstall_flags(body)
     from src.safety.uninstall import overwrite_limit_fields, plan_uninstall
 
-    plan = plan_uninstall(remove_folder=rf, wipe_data=wd)
+    plan = plan_uninstall(remove_folder=rf, wipe_data=wd, wipe_library=wipe_library)
     # Row 499 (R861 e): the preview's caveat is the same keyed limit the scheduled note carries, never a claim made in advance.
     return {**plan, **(overwrite_limit_fields(plan["wipe_data_dir"], bool((plan.get("data_scope") or {}).get("broad"))) if plan.get("wipe_data_dir") else {})}
 
@@ -312,4 +315,4 @@ def uninstall(body: UninstallBody) -> dict:
     rf, wd = _uninstall_flags(body)
     from src.safety.uninstall import request_uninstall
 
-    return request_uninstall(confirm=True, remove_folder=rf, wipe_data=wd, passes=body.passes)
+    return request_uninstall(confirm=True, remove_folder=rf, wipe_data=wd, wipe_library=body.wipe_library, passes=body.passes)

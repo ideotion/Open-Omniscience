@@ -1230,3 +1230,245 @@ def test_the_settings_page_says_no_release_exists_before_anything_else():
     assert "go.hidden = !(" in js[js.index('t("A newer version is available.")'):], "the apply button is shown only after a real newer release"
     for loc in sorted((ROOT / "src" / "static" / "locales").glob("*.json")):
         assert _json.loads(loc.read_text(encoding="utf-8")).get(say), loc.name
+
+
+# --- row 1384: the release's own version number is not the release -------------------------------------------------- #
+
+
+def _dated_install(tmp_path, *, released: str, installed: str, shallow: bool, contains: bool = False):
+    """An origin whose release tag is dated ``released`` and a clone of main dated ``installed``, both at version 0.7.0."""
+    work, inst = tmp_path / "w", tmp_path / "i"
+    subprocess.run(["git", "init", "-q", "-b", "main", str(work)], check=True)
+
+    def commit(name, date):
+        (work / "a.txt").write_text(name, encoding="utf-8")
+        _g(work, "add", ".")
+        env = {**__import__("os").environ, "GIT_COMMITTER_DATE": date, "GIT_AUTHOR_DATE": date}
+        subprocess.run(["git", "-C", str(work), "-c", "user.email=t@example.org", "-c", "user.name=t", "commit", "-qm", name], check=True, env=env)
+        return _g(work, "rev-parse", "HEAD")
+
+    commit("base", "2026-12-01T00:00:00Z")
+    if contains:
+        sha = commit("release", released)
+        commit("after", installed)
+    else:
+        commit("install", installed)
+    subprocess.run(["git", "clone", "-q", *(["--depth", "1"] if shallow else []), work.as_uri(), str(inst)], check=True, capture_output=True)
+    if not contains:
+        sha = commit("release", released)
+    return inst, sha
+
+
+def _check_same(monkeypatch, inst, sha, commit_answer):
+    monkeypatch.setattr(su, "current_version", lambda: "0.7.0")
+    seen = []
+
+    def fetch(url):
+        seen.append(url)
+        if url == su.TAGS_URL:
+            return _tags(("v0.7.0", sha))
+        assert url == su.COMMIT_URL + sha, "only the release's own commit is ever asked for"
+        if isinstance(commit_answer, Exception):
+            raise commit_answer
+        return commit_answer
+
+    return su.check(fetch, root=inst), seen
+
+
+def _dated(sha, date):
+    return {"sha": sha, "committer": {"date": date}}
+
+
+@pytest.mark.parametrize("shallow", [True, False])
+def test_an_install_made_before_the_release_of_its_own_number_is_offered_it(tmp_path, monkeypatch, shallow):
+    """Red before: equal numbers read as "up to date", so an install made from main before the tag was never offered the release."""
+    inst, sha = _dated_install(tmp_path, released="2026-12-24T10:00:00Z", installed="2026-12-20T10:00:00Z", shallow=shallow)
+    out, seen = _check_same(monkeypatch, inst, sha, _dated(sha, "2026-12-24T10:00:00Z"))
+    assert out["same_version"] == "older" and out["update_available"] is True
+    assert len(seen) == 2
+    monkeypatch.setattr(su, "install_status", lambda root=None: {"kind": "git", "can_apply": True, "reason": "", "manual_steps": []})
+    su.validate_apply("v0.7.0", sha)  # the answer the install step accepts
+
+
+def test_the_helper_takes_a_shallow_install_to_the_release_of_its_own_number(tmp_path):
+    """The offer is one the install step can keep: the shallow clone the installers make fast-forwards to the tag."""
+    inst, sha = _dated_install(tmp_path, released="2026-12-24T10:00:00Z", installed="2026-12-20T10:00:00Z", shallow=True)
+    work = tmp_path / "w"
+    _g(work, "tag", "v0.7.0")
+    _g(inst, "remote", "set-url", "origin", "https://github.com/ideotion/Open-Omniscience.git")
+    _g(inst, "config", f"url.{work.as_uri()}.insteadOf", "https://github.com/ideotion/Open-Omniscience.git")
+    assert _helper().apply(_plan(inst, sha, ref="v0.7.0"))[0] == "updated"
+    assert _g(inst, "rev-parse", "HEAD") == sha
+
+
+def test_a_shallow_install_made_after_the_release_is_up_to_date(tmp_path, monkeypatch):
+    inst, sha = _dated_install(tmp_path, released="2026-12-24T10:00:00Z", installed="2026-12-25T10:00:00Z", shallow=True, contains=True)
+    out, seen = _check_same(monkeypatch, inst, sha, _dated(sha, "2026-12-24T10:00:00Z"))
+    assert out["same_version"] == "current" and out["update_available"] is False and len(seen) == 2
+
+
+def test_a_shallow_install_brought_forward_by_the_installer_is_up_to_date(tmp_path, monkeypatch):
+    """The installer run again fetches the new tip at depth 1 and resets to it: the first clone's cut stays in git's list and is not this history's."""
+    inst, _ = _dated_install(tmp_path, released="2026-12-24T10:00:00Z", installed="2026-12-20T10:00:00Z", shallow=True)
+    work = tmp_path / "w"
+    sha = _g(work, "rev-parse", "HEAD")
+    env = {**__import__("os").environ, "GIT_COMMITTER_DATE": "2026-12-25T10:00:00Z"}
+    subprocess.run(["git", "-C", str(work), "-c", "user.email=t@example.org", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "after"], check=True, env=env)
+    _g(inst, "fetch", "-q", "--depth", "1", "origin", "main")
+    _g(inst, "reset", "-q", "--hard", "FETCH_HEAD")
+    assert len((inst / ".git" / "shallow").read_text(encoding="ascii").split()) == 2, "the case this holds"
+    out, _seen = _check_same(monkeypatch, inst, sha, _dated(sha, "2026-12-24T10:00:00Z"))
+    assert out["same_version"] == "current" and out["update_available"] is False
+
+
+def _commit_on(work, name, date):
+    env = {**__import__("os").environ, "GIT_COMMITTER_DATE": date}
+    subprocess.run(["git", "-C", str(work), "-c", "user.email=t@example.org", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", name], check=True, env=env)
+    return _g(work, "rev-parse", "HEAD")
+
+
+@pytest.mark.parametrize("start", ["at the release", "before it, with the release fetched"])
+def test_the_installer_run_again_past_the_release_reads_as_up_to_date(tmp_path, monkeypatch, start):
+    """The re-run leaves the release commit here, cut off from the new tip: "run the installer again" must not be what makes it unable to tell."""
+    inst, sha = _dated_install(tmp_path, released="2026-12-24T10:00:00Z", installed="2026-12-20T10:00:00Z", shallow=True)
+    work = tmp_path / "w"
+    if start == "at the release":
+        inst = tmp_path / "at"
+        subprocess.run(["git", "clone", "-q", "--depth", "1", work.as_uri(), str(inst)], check=True, capture_output=True)
+        assert _check_same(monkeypatch, inst, sha, AssertionError("never asked"))[0]["same_version"] == "current"
+    else:
+        _g(inst, "fetch", "-q", "origin", "main")
+        assert _check_same(monkeypatch, inst, sha, AssertionError("never asked"))[0]["same_version"] == "older"
+    for n in ("25", "26"):
+        _commit_on(work, "after " + n, f"2026-12-{n}T10:00:00Z")
+        _g(inst, "fetch", "-q", "--depth", "1", "origin", "main")
+        _g(inst, "reset", "-q", "--hard", "FETCH_HEAD")
+        out, _seen = _check_same(monkeypatch, inst, sha, _dated(sha, "2026-12-24T10:00:00Z"))
+        assert out["same_version"] == "current" and out["update_available"] is False, n
+
+
+def test_a_commit_of_the_same_second_as_the_release_is_not_placed(tmp_path, monkeypatch):
+    inst, sha = _dated_install(tmp_path, released="2026-12-24T10:00:00Z", installed="2026-12-24T10:00:00Z", shallow=True)
+    out, _seen = _check_same(monkeypatch, inst, sha, _dated(sha, "2026-12-24T10:00:00Z"))
+    assert out["same_version"] == "unknown" and out["update_available"] is False
+
+
+def test_the_local_git_reads_are_given_no_way_to_connect(tmp_path, monkeypatch):
+    """Each of the three is held by name: which one stops a given git depends on its version."""
+    seen = {}
+
+    def run(argv, **kw):
+        seen.update(argv=argv, env=kw["env"])
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    monkeypatch.setattr(su.subprocess, "run", run)
+    su._git(tmp_path, "status")
+    assert seen["env"]["GIT_ALLOW_PROTOCOL"] == "none" and seen["env"]["GIT_NO_LAZY_FETCH"] == "1"
+    assert seen["argv"][3:6] == ["-c", "fetch.bundleURI=", "status"]
+
+
+def test_a_partial_clone_is_never_made_to_fetch_the_release_by_git_itself(tmp_path, monkeypatch):
+    """git fetches a missing object of a partial clone from its own process, outside airplane mode and the proxy: the reads here never let it."""
+    _dated_install(tmp_path, released="2026-12-24T10:00:00Z", installed="2026-12-20T10:00:00Z", shallow=False)
+    work = tmp_path / "w"
+    _g(work, "config", "uploadpack.allowAnySHA1InWant", "true")
+    _g(work, "config", "uploadpack.allowFilter", "true")
+    _g(work, "branch", "old", "HEAD~1")
+    inst = tmp_path / "partial"
+    subprocess.run(["git", "clone", "-q", "--filter=blob:none", "--single-branch", "--no-tags", "-b", "old", work.as_uri(), str(inst)], check=True, capture_output=True)
+    _g(inst, "config", "protocol.file.allow", "always")  # as https is: without it git itself refuses the file fetch
+    sha = _g(work, "rev-parse", "HEAD")
+    out, seen = _check_same(monkeypatch, inst, sha, _dated(sha, "2026-12-24T10:00:00Z"))
+    assert out["same_version"] == "older" and len(seen) == 2, "answered by the app's own read, not by a fetch"
+    assert su._checkout_contains(inst, sha) is False
+    env = {**__import__("os").environ, "GIT_ALLOW_PROTOCOL": "none"}
+    held = subprocess.run(["git", "-C", str(inst), "cat-file", "-e", sha], capture_output=True, env=env, check=False)
+    assert held.returncode != 0, "the release commit was not brought in"
+
+
+def test_a_full_clone_that_holds_the_release_asks_nothing_more(tmp_path, monkeypatch):
+    inst, sha = _dated_install(tmp_path, released="2026-12-24T10:00:00Z", installed="2026-12-25T10:00:00Z", shallow=False, contains=True)
+    out, seen = _check_same(monkeypatch, inst, sha, AssertionError("never asked"))
+    assert out["same_version"] == "current" and out["update_available"] is False and seen == [su.TAGS_URL]
+
+
+def test_a_full_clone_on_another_line_of_commits_is_not_called_up_to_date(tmp_path, monkeypatch):
+    inst, sha = _dated_install(tmp_path, released="2026-12-24T10:00:00Z", installed="2026-12-25T10:00:00Z", shallow=False)
+    out, _seen = _check_same(monkeypatch, inst, sha, _dated(sha, "2026-12-24T10:00:00Z"))
+    assert out["same_version"] == "unknown" and out["update_available"] is False
+
+
+@pytest.mark.parametrize("answer", [
+    su.UpdateError("The update check failed (x)."), {}, [], None, "x", {"sha": SHA_A, "committer": {"date": "2026-12-24T10:00:00Z"}},
+    {"sha": None}, {"committer": None}, {"committer": {"date": 5}}, {"committer": {"date": "soon"}}, {"committer": {"date": "2026-12-24T10:00:00"}},
+    {"committer": {"date": "9999-12-31T23:59:59Z"}}, {"committer": {"date": "1970-01-01T00:00:00Z"}}, {"committer": {"date": "0001-01-01T00:00:00Z"}},
+])
+def test_a_release_date_that_cannot_be_read_is_never_up_to_date(tmp_path, monkeypatch, answer):
+    inst, sha = _dated_install(tmp_path, released="2026-12-24T10:00:00Z", installed="2026-12-20T10:00:00Z", shallow=True)
+    if isinstance(answer, dict) and "committer" in answer and "sha" not in answer:
+        answer = {**answer, "sha": sha}
+    out, _seen = _check_same(monkeypatch, inst, sha, answer)
+    assert out["same_version"] == "unknown" and out["update_available"] is False
+
+
+def test_a_release_on_another_line_is_offered_once_and_then_not_placed(tmp_path, monkeypatch):
+    """The first offer cannot be told from a good one here; the install step refuses it, and the release commit it fetched settles it."""
+    inst, _ = _dated_install(tmp_path, released="2026-12-24T10:00:00Z", installed="2026-12-20T10:00:00Z", shallow=True)
+    work = tmp_path / "w"
+    _g(work, "checkout", "-q", "--orphan", "line")
+    env = {**__import__("os").environ, "GIT_COMMITTER_DATE": "2026-12-24T11:00:00Z"}
+    subprocess.run(["git", "-C", str(work), "-c", "user.email=t@example.org", "-c", "user.name=t", "commit", "-qm", "other"], check=True, env=env)
+    _g(work, "tag", "v0.7.0")
+    sha = _g(work, "rev-parse", "HEAD")
+    assert _check_same(monkeypatch, inst, sha, _dated(sha, "2026-12-24T11:00:00Z"))[0]["same_version"] == "older"
+    _g(inst, "remote", "set-url", "origin", "https://github.com/ideotion/Open-Omniscience.git")
+    _g(inst, "config", f"url.{work.as_uri()}.insteadOf", "https://github.com/ideotion/Open-Omniscience.git")
+    assert _helper().apply(_plan(inst, sha, ref="v0.7.0"))[0] == "not_a_fast_forward"
+    out, seen = _check_same(monkeypatch, inst, sha, AssertionError("never asked"))
+    assert out["same_version"] == "unknown" and out["update_available"] is False and seen == [su.TAGS_URL]
+
+
+def test_a_shallow_install_from_before_the_release_with_a_commit_of_its_own_is_not_called_up_to_date(tmp_path, monkeypatch):
+    inst, sha = _dated_install(tmp_path, released="2026-12-22T10:00:00Z", installed="2026-12-20T10:00:00Z", shallow=True)
+    env = {**__import__("os").environ, "GIT_COMMITTER_DATE": "2026-12-23T10:00:00Z"}
+    subprocess.run(["git", "-C", str(inst), "-c", "user.email=t@example.org", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "mine"], check=True, env=env)
+    out, _seen = _check_same(monkeypatch, inst, sha, _dated(sha, "2026-12-22T10:00:00Z"))
+    assert out["same_version"] == "unknown" and out["update_available"] is False
+
+
+def test_an_install_lying_in_another_repository_is_not_judged_by_it(tmp_path, monkeypatch):
+    inst, sha = _dated_install(tmp_path, released="2026-12-24T10:00:00Z", installed="2026-12-20T10:00:00Z", shallow=True)
+    (inst / "app").mkdir()
+    out, seen = _check_same(monkeypatch, inst / "app", sha, AssertionError("never asked"))
+    assert out["same_version"] == "unknown" and out["update_available"] is False and seen == [su.TAGS_URL]
+
+
+def test_an_install_that_is_not_a_checkout_cannot_tell_and_asks_nothing_more(tmp_path, monkeypatch):
+    out, seen = _check_same(monkeypatch, tmp_path, SHA_B, AssertionError("never asked"))
+    assert out["same_version"] == "unknown" and out["update_available"] is False and seen == [su.TAGS_URL]
+
+
+def test_airplane_mode_switched_on_between_the_two_reads_is_raised(tmp_path, monkeypatch):
+    from src.safety.fetcher import NetworkBlocked
+
+    inst, sha = _dated_install(tmp_path, released="2026-12-24T10:00:00Z", installed="2026-12-20T10:00:00Z", shallow=True)
+    with pytest.raises(NetworkBlocked):
+        _check_same(monkeypatch, inst, sha, NetworkBlocked("airplane"))
+
+
+def test_the_settings_page_words_for_the_same_number_are_keyed_in_every_locale():
+    import json as _json
+
+    js = (ROOT / "src" / "static" / "app-settings.js").read_text(encoding="utf-8")
+    html = (ROOT / "src" / "static" / "index.html").read_text(encoding="utf-8")
+    older = "This install was made before the newest release was published."
+    unknown = "This install has the same version number as the newest release, but the app could not check"
+    ask = "Check GitHub for a newer version of the app, and for that release's date when the version numbers are the same"
+    hint = "Checking asks GitHub's API (api.github.com) for the newest published version. If that has the same version number as this install, it may also ask for the date"
+    assert js.index(f't("{unknown}') < js.index('t("You are up to date.")') < js.index(f't("{older}')
+    assert f'ensureOnline(t("{ask}"))' in js and hint in html
+    for loc in sorted((ROOT / "src" / "static" / "locales").glob("??.json")):
+        d = _json.loads(loc.read_text(encoding="utf-8"))
+        for start in (older, unknown, ask, hint):
+            keys = [k for k in d if k.startswith(start)]
+            assert len(keys) == 1 and d[keys[0]] and (loc.stem == "en" or d[keys[0]] != keys[0]), (loc.name, start[:30])

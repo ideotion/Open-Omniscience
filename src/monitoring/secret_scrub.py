@@ -1059,7 +1059,8 @@ def record_traceback(exc: BaseException, *secrets: str | None) -> str:
 
 
 def log_failure(
-    log: logging.Logger, what: str, exc: BaseException, *secrets: str | None, level: int = logging.ERROR
+    log: logging.Logger, what: str, exc: BaseException, *secrets: str | None, level: int = logging.ERROR,
+    quotes_input: bool = False,
 ) -> None:
     """Log ``what`` and the failure ``exc`` with every secret taken out (the ones handed in and the ones the process holds): the
     exception's own line first, then the traceback.
@@ -1071,7 +1072,9 @@ def log_failure(
     traceback, which it can read only from ``exc_info``; the scrubbed traceback therefore rides on the record as
     :data:`TRACEBACK_ATTRIBUTE`, and the log takes its tail from there (the frames that say WHERE the failure
     happened are the part a developer reads the bundle for). ``what`` is the code's own words, never built from
-    the exception. When the scrub cannot run the record carries the exception's class and none of its words."""
+    the exception. When the scrub cannot run the record carries the exception's class and none of its words. ``quotes_input``
+    (row 1241): the failure was raised over text the person typed, so its words may quote it, whatever its class: the record
+    is then its class only, as for an error marked ``QUOTES_USER_INPUT``."""
     if _is_shutdown_refusal(exc):
         # Row 1285: the database closed to a background job (the lifespan's shutdown, a panic wipe, the data-drive restart) is that
         # stop working, already said once by kind at WARNING (``src/database/after_shutdown.py``): here one INFO line whatever level
@@ -1088,7 +1091,13 @@ def log_failure(
     tb: str | None
     try:
         fixed = _unicode_withheld(exc)
-        if fixed is not None:
+        if quotes_input or any(getattr(e, "QUOTES_USER_INPUT", False) is True for e in _reachable(exc)):
+            # Row 1233: an error whose words quote what the person typed (a search query's parse error names its token) is
+            # its class only, with the frames of its traceback (file, line, code: no message): the error log rides the debug
+            # bundle the person shares.
+            head = _class_only(exc)
+            tb = _withheld_traceback(exc, head)
+        elif fixed is not None:
             head, tb = fixed, _withheld_traceback(exc, fixed)
         else:
             # a log is a record too (the error log rides the bundle): a database driver's link is its class only, as in a record

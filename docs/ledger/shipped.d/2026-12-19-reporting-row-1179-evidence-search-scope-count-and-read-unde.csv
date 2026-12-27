@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-19,reporting,row 1179 evidence search scope count and read under the statement deadline,shipped,PR #2809,src/reporting/evidence_scope.py;src/static/app-evidence.js;tests/test_evidence_scope_deadline_row1179.py,"search_total and search_ids for an evidence/methods search scope ran with no deadline; now under statement_deadline and the memory stop, 503 SCOPE_COUNT_TIMEOUT (x12) before any key; FTS work between two matches is not interruptible. Affected v0.2.0-v0.7.0, larger in 0.7.0 (#2730)."

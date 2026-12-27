@@ -72,7 +72,13 @@ terpasang bersama aplikasi (ia adalah dependensi inti — tidak perlu instalasi 
   ```
   dan periksa berkas yang dihasilkan — autogenerate melewatkan tabel virtual FTS (tabel-tabel itu berada di
   `src/database/fts.py`, diterapkan saat startup).
-- **Mengembalikan (rollback):** `alembic downgrade -1`.
+- **Mengembalikan (rollback):** jangan jalankan `alembic downgrade` pada pustaka yang ingin
+  Anda simpan. Satu langkah mundur membuang apa yang ditambahkan langkah itu, dan beberapa
+  langkah yang lebih lama juga menghapus catatan yang terkait dengan tabel yang diubahnya,
+  atau berhenti dengan galat. Pembaruan tidak pernah melakukan ini. Untuk kembali, pasang
+  versi sebelumnya dengan folder data kosong, lalu pulihkan di sana cadangan yang dibuat
+  sebelum pembaruan. Perintah ini hanya untuk kontributor yang menguji migrasi pada basis
+  data yang boleh hilang.
 
 ---
 

@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-25,monitoring,row 1594 the session record names the page-reading libraries,shipped,PR #2816,src/monitoring/session_history.py;tests/test_session_history.py,"Each start writes the installed versions of htmldate and trafilatura on its line of the local session record, and the version the session before had."

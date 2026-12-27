@@ -54,10 +54,17 @@ import json
 import lzma
 import struct
 import zipfile
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from datetime import UTC, datetime
 from typing import Any
 from zlib import error as ZlibError
+
+from src.utils.unique_json import (
+    REPEATED_FIELD,
+    RepeatedFieldError,
+    gives_a_field_twice,
+    loads_unique,
+)
 
 SCHEMA = "oo-claim-trail-1"
 _HEX_DIGITS = frozenset("0123456789abcdef")
@@ -160,9 +167,10 @@ def _signals(tables: Iterable[str], sources: list[dict], weather_members: int) -
 
 
 def trail_privacy(session, ws: dict, article_ids: list[int], *, full_text: bool,
-                  identity: dict, weather_members: int, n_sources: int) -> dict:
+                  identity: Callable[[], dict], weather_members: int, n_sources: int) -> dict:
     """The §18 enumeration for ONE trail bundle, in the bulletin's shape so the same
-    renderer writes it. Every count is over what this bundle carries."""
+    renderer writes it. Every count is over what this bundle carries. ``identity`` is asked
+    for after the last read of the library (row 1525)."""
     from src.bulletin.privacy import (
         _CAVEAT,
         LOCAL_IMPORT_DOMAINS,
@@ -239,7 +247,7 @@ def trail_privacy(session, ws: dict, article_ids: list[int], *, full_text: bool,
         "not changed.",
         present=True,
         basis="SIGNATURE.json carries the signer's public identity beside the signature",
-        examples=[str(identity.get("ed25519_pub") or "")[:16] + "…"],
+        examples=[str(identity().get("ed25519_pub") or "")[:16] + "…"],
     ))
     items.append(_item(
         "weather_points_and_windows",
@@ -283,7 +291,9 @@ def trail_privacy(session, ws: dict, article_ids: list[int], *, full_text: bool,
 
 
 def _readme(ws: dict, *, generated_at: str, full_text: bool, n_articles: int,
-            weather_members: int) -> str:
+            weather_members: int, library_read: dict | None = None) -> str:
+    from src.reporting.signed_read import as_of_words
+
     q = ws.get("query") or {}
     related = ws.get("related") or {}
     out = [
@@ -305,6 +315,8 @@ def _readme(ws: dict, *, generated_at: str, full_text: bool, n_articles: int,
         "and no model wrote any of it.",
         "",
         f"- Written: {generated_at} (UTC).",
+        *([f"- Library read at: {as_of}; every article here is from that one state of it."]
+          if (as_of := as_of_words(library_read)) is not None else []),
         f"- Articles matched: {related.get('total')}; read for this trail: {n_articles}.",
         f"- Full text of each article: {'included' if full_text else 'left out (metadata and SHA-256 only)'}.",
         f"- Weather slices carried: {weather_members} (only slices this machine already held).",
@@ -388,13 +400,20 @@ def sample_checked_ids(session, ids: Iterable[int]) -> set[int]:
     return out
 
 
+#: Row 1525: what a trail with any weather offer says of them in ``library_read.read_separately``.
+WEATHER_APART = "the weather slices held on this machine, or that none is (read apart from the articles)"
+
+
 def build_trail_bundle(session, ws: dict, *, full_text: bool = True, signer=None,
-                       now: datetime | None = None) -> tuple[bytes, dict]:
+                       now: datetime | None = None, library_read: dict | None = None,
+                       before_signing: Callable[[], None] | None = None) -> tuple[bytes, dict]:
     """Write the trail ``ws`` as a signed ZIP. Returns ``(zip_bytes, report)``.
 
     Built in memory: a trail is bounded (``MAX_TRAIL`` articles), and a bundle that never
     touches the disk cannot be left half-written. Raises :class:`TrailBundleError` when
-    there is nothing to carry.
+    there is nothing to carry. ``library_read`` (row 1525): the moment the trail and its articles were read at
+    (``src.reporting.signed_read``), signed in the manifest and said in the README. ``before_signing`` is called after the last read of
+    the library and before the custody key is looked for, so a refusal there leaves no new key.
     """
     from src.backup.attribution import attribution_dicts
     from src.bulletin.evidence import _attribution_markdown
@@ -408,12 +427,19 @@ def build_trail_bundle(session, ws: dict, *, full_text: bool = True, signer=None
         raise TrailBundleError("the trail holds no article, so there is nothing to export")
 
     # The seam first: a refused bundle reads nothing it would have carried.
+    # Each slice is read once, here, and the trail says of it what this read found: the trail was built a moment before, and
+    # the two would otherwise contradict each other in one signed file (row 1525).
     weather: list[tuple[dict, dict]] = []
+    offers: list[dict] = []
     for op in (ws.get("corroboration") or {}).get("offers") or []:
         url = op.get("request_url")
         held = read_cached_slice(url) if url else None
+        op = {**op, "cached": held is not None}
+        offers.append(op)
         if held is not None:
             weather.append((op, held))
+    if offers:
+        ws = {**ws, "corroboration": {**ws["corroboration"], "offers": offers}}
 
     rows = (
         session.query(Article, Source)
@@ -432,12 +458,21 @@ def build_trail_bundle(session, ws: dict, *, full_text: bool = True, signer=None
     src_rows = [sources[k] for k in sorted(sources)]
     attribution = attribution_dicts(_signals(carried_tables(ws), src_rows, len(weather)))
 
-    if signer is None:
-        from src.custody.settings import load_settings
-        from src.custody.signing import HybridSigner
+    identity: dict = {}
 
-        signer = HybridSigner(use_pqc=load_settings().pqc_enabled)
-    identity = signer.public_identity().to_dict()
+    def find_signer() -> dict:
+        """The signer's public identity, asked for once everything has been read; an install's first key is made here."""
+        nonlocal signer, identity
+        if before_signing is not None:
+            before_signing()
+        if signer is None:
+            from src.custody.settings import load_settings
+            from src.custody.signing import HybridSigner
+
+            signer = HybridSigner(use_pqc=load_settings().pqc_enabled)
+        identity = signer.public_identity().to_dict()
+        return identity
+
     generated_at = (now or datetime.now(UTC)).isoformat()
 
     members: list[dict] = []
@@ -453,7 +488,7 @@ def build_trail_bundle(session, ws: dict, *, full_text: bool = True, signer=None
         # Row 1085 (R1041): an article whose analysis an import carried by a sample is never signed as confirmed; its record says so.
         sampled = sample_checked_ids(session, present)
         add("README.md", _readme(ws, generated_at=generated_at, full_text=full_text,
-                                 n_articles=len(present), weather_members=len(weather)))
+                                 n_articles=len(present), weather_members=len(weather), library_read=library_read))
         add("trail.json", _json(ws))
         for aid in present:
             a, s = by_id[aid]
@@ -466,7 +501,7 @@ def build_trail_bundle(session, ws: dict, *, full_text: bool = True, signer=None
             add(f"corroboration/{n}.json", _json({"offer": op, "slice": held}))
         add("ATTRIBUTION.md", _attribution_markdown(attribution))
         add("WHAT-A-READER-CAN-SEE.md", privacy_markdown(trail_privacy(
-            session, ws, present, full_text=full_text, identity=identity,
+            session, ws, present, full_text=full_text, identity=find_signer,
             weather_members=len(weather), n_sources=len(src_rows))))
 
         manifest = {
@@ -479,6 +514,9 @@ def build_trail_bundle(session, ws: dict, *, full_text: bool = True, signer=None
             "disclosure": DISCLOSURE,
             "near_identical_method": (ws.get("independence") or {}).get("near_identical_method"),
             "attribution": attribution,
+            # Row 1525: one state of the library; whether a weather slice is held, and the slice, are read beside it
+            **({"library_read": {**library_read, **({"read_separately": [WEATHER_APART]} if offers else {})}}
+               if library_read is not None else {}),
             "members": members,
             "merkle_root": _merkle([m["sha256"] for m in members]),
             # Row 1085: how many of the articles' analysis is checked by sample, not confirmed (absent when none is).
@@ -645,11 +683,14 @@ def verify_trail_bundle(data: bytes, *, pinned: dict | None = None) -> dict:
         budget = [MAX_TOTAL_INFLATED]
         reading = MANIFEST
         try:
-            manifest = json.loads(_read_bounded(zf, MANIFEST, MAX_JSON_INFLATED, budget, None))
+            manifest = loads_unique(_read_bounded(zf, MANIFEST, MAX_JSON_INFLATED, budget, None))
             reading = SIGNATURE
-            sig_doc = json.loads(_read_bounded(zf, SIGNATURE, MAX_JSON_INFLATED, budget, None))
+            sig_doc = loads_unique(_read_bounded(zf, SIGNATURE, MAX_JSON_INFLATED, budget, None))
         except _TooLarge:
             problems.append({"code": "too_large", "member": reading})
+            return out()
+        except RepeatedFieldError:  # row 1489: before _READ_ERRORS, whose ValueError it is
+            problems.append({"code": "repeated_field", "member": reading})
             return out()
         except _READ_ERRORS:
             problems.append({"code": "unreadable_manifest"})
@@ -694,6 +735,9 @@ def verify_trail_bundle(data: bytes, *, pinned: dict | None = None) -> dict:
         if not hex_digests or _merkle([m.get("sha256") for m in listed]) != manifest.get("merkle_root"):
             problems.append({"code": "merkle_mismatch"})
         identity = sig_doc.get("identity") or {}
+        if gives_a_field_twice(sig_doc, identity, sig_doc.get("signature")):  # row 1489: nothing signs this member
+            problems.append({"code": "repeated_field", "member": SIGNATURE})
+            return out()
         if not isinstance(identity, dict):
             identity = {}
         key = dict(identity)
@@ -752,6 +796,7 @@ _ISSUE_LINES = {
     "not_zip": "not a ZIP file",
     "no_manifest": "manifest.json or SIGNATURE.json is missing",
     "unreadable_manifest": "manifest.json or SIGNATURE.json is not valid JSON",
+    "repeated_field": "{member}: " + REPEATED_FIELD,
     "unknown_schema": "unknown schema {detail!r}",
     "member_missing": "member missing: {member}",
     "member_altered": "member altered: {member}",

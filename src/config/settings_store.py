@@ -74,29 +74,25 @@ class SettingsStore:
             return None
         return raw
 
-    def _migrate(self, raw: dict) -> None:
-        from src.config.kv_store import kv_set_json
+    def _row_or_file(self, read: Callable[[str], dict | None]) -> dict | None:
+        from src.config.kv_store import kv_row_or_file
 
-        try:
-            kv_set_json(self.kv_key, raw)
-        except Exception as exc:  # noqa: BLE001 - migration is best-effort; retried next load
-            logging.getLogger(self.logger_name).debug("%s migration into app_state deferred (%s)", self.file_name, type(exc).__name__)
+        def not_stored(kind: str) -> None:
+            logging.getLogger(self.logger_name).debug("%s migration into app_state deferred (%s)", self.file_name, kind)
+
+        return kv_row_or_file(self.kv_key, self._json, read=read, not_stored=not_stored)
 
     def read_raw(self) -> dict | None:
-        """The ``app_state`` row, else the legacy file (migrated once). Any failure reads as
-        ``None``/the file: a settings read must never take the app down."""
+        """The ``app_state`` row, else the legacy file (migrated once). A settings read never takes the app down: one that got
+        no answer from the store is ``None``, the defaults, for this call only (row 1513)."""
         if not self._use_kv():
             return self._json()
-        from src.config.kv_store import kv_get_json
+        from src.config.kv_store import KvReadError, kv_get_json_checked
 
-        raw = kv_get_json(self.kv_key)
-        if raw is not None:
-            return raw
-        raw = self._json()
-        if raw is None:
+        try:
+            return self._row_or_file(kv_get_json_checked)
+        except KvReadError:  # logged by class where it failed
             return None
-        self._migrate(raw)
-        return raw
 
     def read_raw_checked(self) -> dict | None:
         """``read_raw`` that tells UNREADABLE from unset: a stored row that could not be read raises the module's error
@@ -107,16 +103,9 @@ class SettingsStore:
         from src.config.kv_store import KvReadError, is_damaged, kv_get_json_checked, refusal_text
 
         try:
-            raw = kv_get_json_checked(self.kv_key)
+            return self._row_or_file(kv_get_json_checked)
         except KvReadError as exc:  # refused, by class, as read_raw_strict does
             raise (self.damaged if is_damaged(exc) else self.refusal)(refusal_text(exc)) from None
-        if raw is not None:
-            return raw
-        raw = self._json()
-        if raw is None:
-            return None
-        self._migrate(raw)
-        return raw
 
     def read_raw_strict(self) -> dict | None:
         """``read_raw`` for a caller that will REWRITE what it read: a stored row that cannot
@@ -127,13 +116,6 @@ class SettingsStore:
         from src.config.kv_store import is_damaged, kv_get_json_strict, refusal_text
 
         try:
-            raw = kv_get_json_strict(self.kv_key)
+            return self._row_or_file(kv_get_json_strict)
         except Exception as exc:  # noqa: BLE001 - refused, by class
             raise (self.damaged if is_damaged(exc) else self.refusal)(refusal_text(exc)) from None
-        if raw is not None:
-            return raw
-        raw = self._json()
-        if raw is None:
-            return None
-        self._migrate(raw)
-        return raw

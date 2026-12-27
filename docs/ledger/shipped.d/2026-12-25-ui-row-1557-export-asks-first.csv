@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-25,ui,row 1557 article export asks first,shipped,PR #2816,src/api/main.py;src/api/search_refusal.py;src/static/app-analysis.js,The page asks whether an article export can be made before it starts the download and says a refusal on the page.

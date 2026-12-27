@@ -310,6 +310,13 @@ def _open_now(kind: str, where: Identity | None) -> int:
     return _held(_live, kind, where) + _detached_on(kind, where) + _opening.get(kind, 0)
 
 
+def open_anywhere(kind: str) -> int:
+    """Every connection this process still has open for this kind, on whatever file, or is opening. The file's name is not looked at,
+    so it also answers once an erase has taken the file (row 1610)."""
+    with _swap_lock:
+        return _open_now(kind, None)
+
+
 def quiet(kind: str) -> bool:
     """Whether NOTHING of this process is open on the lane file, nor being opened. Read by the switch again right before it gives
     the old file its second name and moves the new one in."""

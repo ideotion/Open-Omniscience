@@ -470,18 +470,19 @@ def test_duckduckgo_url_parsing_lines(caplog, cred):
     assert d._resolve_url("/rss", bad) is None
     assert d._resolve_url(f"//{_USERINFO if cred else ''}cdn.example/rss", bad) is None  # a protocol-relative path carries its own
     msgs = _messages(caplog)
-    m = USERINFO_MASK if cred else ""
+    assert shown  # row 1241 (R1131): these lines name no address at all now, masked or not
     for head in (
-        f"redirect unwrap: unparseable URL {shown!r}, left as-is: ",
-        f"URL validation failed for {shown!r}: ",
-        f"domain extraction failed for {shown!r}: ",
-        f"URL rejected (non-http(s) scheme): {'ftp://' + m + 'files.example/x'!r}",
-        f"redirect unwrap: no uddg target in {'https://' + m + 'duckduckgo.com/l/?page=1'!r}",
-        f"redirect unwrap: target is not an absolute http(s) URL: {'ftp://' + m + 'files.example/y'!r}",
-        f"URL resolve failed for '/rss' on {shown + '/'!r}: ",
-        f"URL resolve failed for {'//' + m + 'cdn.example/rss'!r} on {shown + '/'!r}: ",
+        "redirect unwrap: unparseable URL, left as-is: ",
+        "URL validation failed: ",
+        "domain extraction failed: ",
+        "URL rejected (non-http(s) scheme)",
+        "redirect unwrap: no uddg target in the URL",
+        "redirect unwrap: target is not an absolute http(s) URL",
+        "URL resolve failed: ",
     ):
         assert any(x.startswith(head) for x in msgs), (head, msgs)
+    for host in ("files.example", "cdn.example", "duckduckgo.com/l"):
+        assert host not in caplog.text
     if cred:
         _no_needle(caplog.text)
 
@@ -502,16 +503,18 @@ def test_duckduckgo_discovery_lines(caplog, cred):
     found = d.find_missing_rss_feeds([{"domain": "news.example", "url": url}], fetcher=_DiscoveryFetcher())
     assert found[0]["rss_url"] == url + "feed.xml"
     msgs = _messages(caplog)
+    assert shown  # row 1241 (R1131): discovery's lines say counts only, no address, masked or not
     for head in (
-        f"Discovered 1 potential RSS feeds for {shown}",
-        f"Valid RSS feed found: {shown}feed.xml",
-        f"Ethical fetch refused or failed for {shown}: ",
-        f"Unexpected error discovering RSS feeds for {shown}: ",
-        f"RSS feed validation refused/failed for {shown}: ",
-        f"RSS feed validation error for {shown}: ",
-        f"Found RSS feed for news.example: {shown}feed.xml",
+        "Discovered 1 potential RSS feeds on a page",
+        "Valid RSS feed found",
+        "Ethical fetch refused or failed: ",
+        "Unexpected error discovering RSS feeds: ",
+        "RSS feed validation refused/failed: ",
+        "RSS feed validation error: ",
+        "Found an RSS feed for a source",
     ):
         assert any(x.startswith(head) for x in msgs), (head, msgs)
+    assert "news.example" not in caplog.text
     if cred:
         _no_needle(caplog.text)
 
@@ -948,9 +951,11 @@ def test_duckduckgo_writes_a_sources_domain_masked(caplog):
     d.find_missing_rss_feeds([{"domain": f"x@{_USERINFO}quiet.example", "url": url}], fetcher=none)
     d.find_missing_rss_feeds([{"domain": "plain.example", "url": "https://plain.example/"}], fetcher=none)
     msgs = _messages(caplog)
-    assert f"Found RSS feed for {USERINFO_MASK}news.example: https://{USERINFO_MASK}news.example/feed.xml" in msgs, msgs
-    assert f"No RSS feed found for {USERINFO_MASK}quiet.example" in msgs, msgs
-    assert "No RSS feed found for plain.example" in msgs, msgs  # control: a plain domain as it was
+    # row 1241 (R1131): no domain at all now, masked or plain
+    assert msgs.count("Found an RSS feed for a source (1 of 1)") == 1, msgs
+    assert msgs.count("No RSS feed found for a source (1 of 1)") == 2, msgs
+    for host in ("news.example", "quiet.example", "plain.example"):
+        assert host not in caplog.text
     _no_needle(caplog.text)
     assert "x@" not in caplog.text
 

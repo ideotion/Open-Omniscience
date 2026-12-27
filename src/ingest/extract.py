@@ -25,7 +25,10 @@ import trafilatura
 from dateutil import parser as date_parser
 from trafilatura.settings import Document, set_date_params
 
-from src.ingest import lock_stats
+from src.ingest import (
+    date_patterns,  # noqa: F401 - bounds htmldate's text patterns when imported, before any page is read
+    lock_stats,
+)
 from src.ingest.stated_time import stated_publication
 from src.monitoring.native_inflight import native_call
 from src.monitoring.secret_scrub import log_failure

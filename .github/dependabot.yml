@@ -42,6 +42,13 @@ updates:
       # through, so a 0.4.x security release is not muted.
       - dependency-name: "pqcrypto"
         update-types: ["version-update:semver-major"]
+      # htmldate decides the date an article is stored with; 1.11 is taken over by hand (registry entry htmldate-dates;
+      # tests/test_dependency_ceilings.py holds the limit). trafilatura is held on the line the lock pins (trafilatura-floor).
+      # These two rules may hold back security pull requests for those releases as well; the pip-audit steps in CI still report one.
+      - dependency-name: "htmldate"
+        versions: [">=1.11"]
+      - dependency-name: "trafilatura"
+        versions: [">=2.2"]
 
   # GitHub Action SHAs (we pin to a SHA + a tag comment; Dependabot bumps the SHA).
   - package-ecosystem: "github-actions"

@@ -195,6 +195,7 @@ def stores(tmp_path, monkeypatch):
     main = tmp_path / "corpus.db"
     _sqlite(main)
     _sqlite(tmp_path / "custody_log.db")
+    _sqlite(tmp_path / "anchors.db")
     for spec in all_lanes():
         _sqlite(tmp_path / spec.filename)
     monkeypatch.setattr(unlock_mod, "main_db_path", lambda: main)

@@ -339,6 +339,21 @@ const tick = () => new Promise((r) => setImmediate(r));
     assert.strictEqual(h.nodes["upd-latest"].textContent, "v2.0", "the version is never translated");
     assert.deepStrictEqual(h.calls.api, ["POST /api/system/update/check"], "a switch never checks again");
   }
+  // Row 1384: the release's own number. Made before it: said and offered; nothing can tell: said, never "up to date", never offered.
+  {
+    const same = (state, up) => harness({ "POST /api/system/update/check": { latest: "v1.0", update_available: up, same_version: state, install: { can_apply: true }, ref: "r", sha: "s" } });
+    let h = same("older", true);
+    await h.fns.updCheck();
+    assert.ok(h.nodes["upd-msg"].textContent.startsWith("This install was made before the newest release was published."));
+    assert.strictEqual(h.nodes["upd-apply"].hidden, false);
+    h = same("unknown", false);
+    await h.fns.updCheck();
+    assert.ok(h.nodes["upd-msg"].textContent.includes("could not check whether it is exactly that release"));
+    assert.strictEqual(h.nodes["upd-apply"].hidden, true);
+    h = same("current", false);
+    await h.fns.updCheck();
+    assert.strictEqual(h.nodes["upd-msg"].textContent, "You are up to date.");
+  }
   // A declined consent: the earlier answer is cleared first, and nothing is checked.
   {
     const h = harness({ "POST /api/system/update/check": { latest: "v2.0", update_available: true, install: { can_apply: true } } });

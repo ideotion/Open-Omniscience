@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-25,safety/erase,row 1603 an erase asks where the anchor book's link leads after the keys are gone,shipped,PR #2816,src/safety/crypto_erase.py;tests/test_erase_anchor_book_link_answer.py,"The question is asked only once the keys are gone, and waits two seconds at most."

@@ -83,10 +83,10 @@ def test_the_modules_own_wrappers_are_what_the_store_consults(modname, tmp_path,
     mod = importlib.import_module(modname)
     monkeypatch.setattr(mod, "_settings_path", lambda: tmp_path / "s.json")  # redirected: the store's own use_kv() says False
     monkeypatch.setattr(mod, "_use_kv", lambda: True)  # the module's wrapper says True: the read must go to the kv row
-    monkeypatch.setattr(kv, "kv_get_json", lambda key: {"from": "kv"})
+    monkeypatch.setattr(kv, "kv_get_json_checked", lambda key: {"from": "kv"})
     assert mod._read_raw() == {"from": "kv"}
-    monkeypatch.setattr(kv, "kv_get_json", lambda key: None)
-    monkeypatch.setattr(kv, "kv_set_json", lambda key, raw: None)
+    monkeypatch.setattr(kv, "kv_get_json_checked", lambda key: None)
+    monkeypatch.setattr(kv, "kv_set_json", lambda key, raw, **_: None)
     monkeypatch.setattr(mod, "_read_json_file", lambda: {"from": "wrapper file"})  # nothing is on disk: only the wrapper has it
     assert mod._read_raw() == {"from": "wrapper file"}
 
@@ -114,15 +114,15 @@ def test_a_legacy_file_is_migrated_into_the_kv_row_once_and_a_failed_migration_s
     mod = importlib.import_module(modname)
     monkeypatch.setattr(mod, "_use_kv", lambda: True)
     monkeypatch.setattr(mod, "_read_json_file", lambda: {"from": "file"})
-    monkeypatch.setattr(kv, "kv_get_json", lambda key: None)
+    monkeypatch.setattr(kv, "kv_get_json_checked", lambda key: None)
     monkeypatch.setattr(kv, "kv_get_json_strict", lambda key: None)
     calls = []
-    monkeypatch.setattr(kv, "kv_set_json", lambda key, raw: calls.append((key, raw)))
+    monkeypatch.setattr(kv, "kv_set_json", lambda key, raw, **_: calls.append((key, raw)))
     read = mod._read_raw_strict if strict else mod._read_raw
     assert read() == {"from": "file"}
     assert calls == [(mod._KV_KEY, {"from": "file"})]
 
-    def boom(key, raw):
+    def boom(key, raw, **_):
         raise RuntimeError("disk full /secret")
 
     monkeypatch.setattr(kv, "kv_set_json", boom)

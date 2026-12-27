@@ -94,24 +94,20 @@ def test_the_digest_does_not_depend_on_key_order_and_covers_the_query():
 
 @pytest.mark.parametrize("by_query", [True, False])
 def test_a_save_refused_at_the_last_check_makes_no_key_row1320(key_path, monkeypatch, by_query):  # noqa: F811
-    """Row 1320: an article set aside after the selection was read and before it is signed refuses the save; the install's
+    """Row 1320: a read that comes back short of the selection refuses the save; the install's
     first key was made before that check, so a save that said nothing was written left a key file."""
     from src.api import reporting
-    from src.database.models import Article
-    from src.database.session import session_scope
 
     marker = "ky" + uuid.uuid4().hex[:10]
     ids = _seed(marker, _WORDS)
     real = reporting.iter_articles
 
-    def set_aside_then_read(db, wanted, **kw):
-        with session_scope() as s:
-            s.get(Article, ids[0]).quarantined = True
-        return real(db, wanted, **kw)
+    def one_short(db, wanted, **kw):
+        return real(db, wanted[1:], **kw)
 
     body = {"query": marker} if by_query else {"article_ids": ids}
     with TestClient(app) as client:
-        monkeypatch.setattr(reporting, "iter_articles", set_aside_then_read)
+        monkeypatch.setattr(reporting, "iter_articles", one_short)
         r = client.post("/api/reports/evidence", json=body)
         assert r.status_code == 409 and "Nothing was written" in r.json()["detail"], r.text
         assert not key_path.exists(), "nothing was written, the key included"

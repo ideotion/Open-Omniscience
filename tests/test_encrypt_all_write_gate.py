@@ -62,8 +62,9 @@ def test_encrypt_all_holds_the_single_writer_gate_across_EVERY_file(monkeypatch)
     reports = tool.encrypt_all("a-real-passphrase-123")
     assert reports["corpus"]["encrypted"] is True
     assert reports["custody"]["encrypted"] is True
-    # The corpus, the custody log, and one per registered lane -- each with the gate HELD.
-    expected = 2 + len(all_lanes())
+    assert reports["anchors"]["encrypted"] is True
+    # The corpus, the custody log, its anchor book (row 1497), and one per registered lane -- each with the gate HELD.
+    expected = 3 + len(all_lanes())
     assert seen_held == [True] * expected, (
         f"the gate was held for {sum(seen_held)} of {len(seen_held)} files "
         f"(expected {expected} files, all held)"

@@ -36,6 +36,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import (
 from src.crypto.merkle_tree import compute_merkle_root
 from src.custody import keyfile, pem_bounds
 from src.utils.publish_day import shown_moment
+from src.utils.unique_json import REPEATED_FIELD, gives_a_field_twice
 
 BUNDLE_VERSION = "oo-evidence-1"
 
@@ -555,6 +556,7 @@ def build_manifest(
     dossier: dict | None = None,
     scope: dict | None = None,
     listed: dict | None = None,
+    library_read: dict | None = None,
 ) -> dict:
     """Build the unsigned manifest (items + Merkle root + metadata).
 
@@ -575,7 +577,10 @@ def build_manifest(
     of listed articles the gate kept, which must be the number written (else refused, as for a scope), and
     ``left_out`` is recorded as ``manifest.left_out`` when any listed article was left out (quarantined, or from a
     source being deleted), so the file itself says what it does not hold and why. ``filters`` (row 1335), when the "Show"
-    choice narrowed the list, is recorded as ``manifest.filters``."""
+    choice narrowed the list, is recorded as ``manifest.filters``.
+
+    ``library_read`` (row 1525): the moment the library was read at, and what was read from another store
+    (``src.reporting.signed_read.SignedRead.record``), written as ``manifest.library_read``."""
     items = [_article_item(a) for a in articles]
     if listed is not None and not _same_count(listed.get("count"), len(items)):
         raise ScopeIncomplete("refused: an evidence bundle holds exactly the listed articles the review showed")
@@ -610,6 +615,8 @@ def build_manifest(
         manifest["left_out"] = {k: int(v) for k, v in listed["left_out"].items()}
     if listed is not None and listed.get("filters"):
         manifest["filters"] = dict(listed["filters"])  # row 1335: what narrowed the listed set, as the signer states it
+    if library_read is not None:
+        manifest["library_read"] = library_read
     return manifest
 
 
@@ -700,6 +707,8 @@ def verify_bundle(bundle: dict, *, trusted_public_key: str | None = None) -> tup
     requires the bundle's key to match it. Without it, the result note says the key
     is unpinned.
     """
+    if gives_a_field_twice(bundle):  # row 1489: the parts the signature does not cover
+        return False, REPEATED_FIELD
     manifest = bundle.get("manifest")
     if not manifest:
         return False, "no manifest"

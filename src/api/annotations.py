@@ -17,8 +17,10 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
 from src.annotations import store
+from src.api.unique_body import BodyRepeatsAField
 from src.monitoring.secret_scrub import http_detail
 from src.safety.state_file import BUSY_DETAIL, StateFileUnavailable, set_aside_copies
+from src.utils.unique_json import REPEATED_FIELD
 
 router = APIRouter(prefix="/api/annotations", tags=["annotations"])
 
@@ -99,8 +101,10 @@ def export() -> dict:
 
 
 @router.post("/import")
-def import_bundle(body: ImportBody) -> dict:
+def import_bundle(body: ImportBody, repeated: BodyRepeatsAField = False) -> dict:
     """Verify and store an imported bundle (refused if the signature fails)."""
+    if repeated:  # row 1489
+        raise HTTPException(status_code=400, detail=REPEATED_FIELD)
     try:
         return store.import_bundle(body.bundle, trusted=body.trusted)
     except ValueError as exc:

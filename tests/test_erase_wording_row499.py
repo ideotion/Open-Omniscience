@@ -99,6 +99,7 @@ def _request(tmp_path, monkeypatch, **flags):
     data.mkdir()
     (data / "corpus.db").write_text("x", encoding="utf-8")
     monkeypatch.setenv("OO_DATA_DIR", str(data))  # never by patching src.paths.data_dir: a module imported under it keeps the lambda
+    monkeypatch.setattr("src.api.unlock.main_db_path", lambda **_: data / "open_omniscience.db")   # row 1499: the library is in it
     return U.request_uninstall(confirm=True, src_dir=app, _spawn=lambda plan, pid: None, _arm_shutdown=lambda: None, **flags)
 
 

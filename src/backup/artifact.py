@@ -936,6 +936,9 @@ def write_backup_v2(
     )
     tmp_dir = dest.parent / f".bak-build-{secrets.token_hex(6)}"
     tmp_dir.mkdir(parents=True, exist_ok=True)
+    from src.backup.stream_backup import write_owner_marker
+
+    write_owner_marker(tmp_dir)  # row 1497: a crash's leftover is offered for erasing only when it is known to be the app's
     try:
         zip_path, envelope = _build_backup_zip(
             tmp_dir, include_keys=include_keys, include_newsletters=include_newsletters
@@ -1284,8 +1287,14 @@ def _read_staged_manifest(staging: Path) -> dict:
     only (a link, a pipe or a device is never opened for a read, and the open never blocks), at most
     :data:`STAGED_MANIFEST_MAX_BYTES` long. Anything else is refused as unreadable, never read to its end."""
     from src.backup.manifest_file import read_manifest_json
+    from src.utils.unique_json import REPEATED_FIELD, RepeatedFieldError, gives_a_field_twice
 
-    envelope = read_manifest_json(staging / "manifest.json", max_bytes=STAGED_MANIFEST_MAX_BYTES)
+    try:
+        envelope = read_manifest_json(staging / "manifest.json", max_bytes=STAGED_MANIFEST_MAX_BYTES, name_repeated=True)
+        if gives_a_field_twice(envelope):  # only its ``manifest`` is signed
+            raise RepeatedFieldError
+    except RepeatedFieldError:  # row 1489
+        raise ArtifactError(sentence.said("the backup's manifest is refused: {why}", why=sentence.judged(REPEATED_FIELD))) from None
     if not isinstance(envelope, dict):
         raise ArtifactError(
             sentence.said(

@@ -227,6 +227,18 @@ def pending_count() -> int:
     return len(read_pending())
 
 
+def pending_or_none() -> int | None:
+    """:func:`pending_count` for a reader that shows the number: ``None`` when the queue file cannot be read, so that an unread
+    queue is never shown as an empty one (row 1556)."""
+    try:
+        records, unreadable = _read_locked()
+    except OSError as exc:
+        log_failure(_LOG, "custody: could not read the pending file", exc, level=logging.WARNING)
+        return None
+    _report_unreadable(unreadable)
+    return len(records)
+
+
 def _set_aside(unreadable: list[tuple[int, bytes]]) -> bool:
     """Append the unreadable lines, byte for byte, to :data:`UNREADABLE_FILE`; whether that was done."""
     side = pending_path().with_name(UNREADABLE_FILE)

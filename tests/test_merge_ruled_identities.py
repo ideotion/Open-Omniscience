@@ -249,6 +249,32 @@ def test_an_edited_prompt_arrives_as_a_second_row(tmp_path):
         assert texts == {"Extract every figure.", "Extract every figure WITH its unit."}
 
 
+def test_an_imported_prompt_never_runs_by_itself_and_a_local_one_keeps_its_tick(tmp_path):
+    """Row 1512: the tick is a permission this computer's user gives; the backup's own is taken off and counted."""
+    def incoming(s):
+        s.add(AiCustomPrompt(label="A", output_kind="figure", prompt_text="new, ticked", run_on_ingest=True, enabled=True))
+        s.add(AiCustomPrompt(label="B", output_kind="figure", prompt_text="new, not ticked", run_on_ingest=False, enabled=True))
+        s.add(AiCustomPrompt(label="C", output_kind="figure", prompt_text="here already", run_on_ingest=True, enabled=True))
+        s.add(AiCustomPrompt(label="D", output_kind="figure", prompt_text="new, disabled", run_on_ingest=True, enabled=False))
+        s.add(AiCustomPrompt(label="E", output_kind="figure", prompt_text="here, not ticked", run_on_ingest=True, enabled=True))
+
+    def local(s):
+        s.add(AiCustomPrompt(label="C", output_kind="figure", prompt_text="here already", run_on_ingest=True, enabled=True))
+        s.add(AiCustomPrompt(label="E", output_kind="figure", prompt_text="here, not ticked", run_on_ingest=False, enabled=True))
+
+    staged, working = tmp_path / "inc.db", tmp_path / "live.db"
+    for path, fill in ((staged, incoming), (working, local)):
+        with _corpus(path)() as s:
+            fill(s)
+            s.commit()
+    counts, _ = merge_corpus(staged, working, _BATCH_META)
+    assert counts["ai_custom_prompt"] == {"new": 3, "duplicate": 2, "conflict": 0, "auto_off": 1}
+    with _corpus(working)() as s:
+        got = {p.prompt_text: (p.run_on_ingest, p.enabled) for p in s.query(AiCustomPrompt).all()}
+    assert got == {"new, ticked": (False, True), "new, not ticked": (False, True), "here already": (True, True),
+                   "new, disabled": (False, False), "here, not ticked": (False, True)}
+
+
 def test_the_same_prompt_text_under_a_different_label_stays_one_extractor(tmp_path):
     """The other direction. Two machines that renamed the same extractor differently must
     not leave the user with two rows doing character-for-character the same thing."""

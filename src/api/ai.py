@@ -21,17 +21,19 @@ from __future__ import annotations
 import json
 import os
 import re
+from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
-from sqlalchemy.orm import Session
+from sqlalchemy import LargeBinary, cast, delete, select, update
+from sqlalchemy.orm import Session, defer
 
 from src.ai_layer import store as ai_store
 from src.ai_layer.jobs import ArticleWork, extract_for_articles
 from src.api.detached_stream import detached
 from src.api.llm import _label_model, active_model, get_llm_client
-from src.database.models import AiCustomPrompt, Article
+from src.database.models import AiCustomPrompt, Article, MergedRow
 from src.database.session import get_db
 from src.database.stand_in import (
     is_a_stand_in_article,
@@ -420,8 +422,26 @@ def _validate_prompt(label: str, output_kind: str, prompt_text: str) -> tuple[st
 @router.get("/prompts")
 def list_custom_prompts(db: Session = Depends(get_db)) -> dict:
     """The managed list of user-defined AI extractors (config; no AI output here)."""
-    rows = db.query(AiCustomPrompt).order_by(AiCustomPrompt.id).all()
-    return {"prompts": [_prompt_dict(p) for p in rows], "note": _LENS_NOTE}
+    return {"prompts": _prompts(db), "note": _LENS_NOTE}
+
+
+def _prompts(db: Session, prompt_id: int | None = None) -> list[dict]:
+    """Every custom prompt, or one. The text columns are read as bytes: an imported row that holds no text must hide neither the
+    list nor its own Edit and Delete (row 1512)."""
+    p = AiCustomPrompt
+    text_cols = [cast(c, LargeBinary) for c in (p.label, p.output_kind, p.prompt_text, p.created_at)]
+    q = select(p.id, p.run_on_ingest.is_(True), p.enabled.is_(True), *text_cols).order_by(p.id)
+    rows = db.execute(q if prompt_id is None else q.where(p.id == prompt_id)).all()
+    prompts = []
+    for pid, auto, enabled, *raw in rows:
+        label, kind, text, created = (bytes(v or b"").decode("utf-8", "replace") for v in raw)
+        try:
+            at = datetime.fromisoformat(created).isoformat()
+        except ValueError:
+            at = None
+        prompts.append({"id": pid, "label": label, "output_kind": kind, "prompt_text": text, "run_on_ingest": bool(auto),
+                        "enabled": bool(enabled), "created_at": at})
+    return prompts
 
 
 @router.post("/prompts")
@@ -438,22 +458,22 @@ def create_custom_prompt(req: AiPromptIn, db: Session = Depends(get_db)) -> dict
 
 @router.put("/prompts/{prompt_id}")
 def update_custom_prompt(prompt_id: int, req: AiPromptIn, db: Session = Depends(get_db)) -> dict:
-    p = db.get(AiCustomPrompt, prompt_id)
-    if p is None:
+    if not _prompts(db, prompt_id):
         raise HTTPException(status_code=404, detail=f"Custom prompt {prompt_id} not found.")
     label, kind, text = _validate_prompt(req.label, req.output_kind, req.prompt_text)
-    p.label, p.output_kind, p.prompt_text = label, kind, text
-    p.run_on_ingest, p.enabled = bool(req.run_on_ingest), bool(req.enabled)
+    db.execute(update(AiCustomPrompt).where(AiCustomPrompt.id == prompt_id).values(
+        label=label, output_kind=kind, prompt_text=text, run_on_ingest=bool(req.run_on_ingest), enabled=bool(req.enabled)))
     db.commit()
-    return _prompt_dict(p)
+    return _prompts(db, prompt_id)[0]
 
 
 @router.delete("/prompts/{prompt_id}")
 def delete_custom_prompt(prompt_id: int, db: Session = Depends(get_db)) -> dict:
-    p = db.get(AiCustomPrompt, prompt_id)
-    if p is None:
+    if not _prompts(db, prompt_id):
         raise HTTPException(status_code=404, detail=f"Custom prompt {prompt_id} not found.")
-    db.delete(p)
+    db.execute(delete(AiCustomPrompt).where(AiCustomPrompt.id == prompt_id))
+    # Its id may be given to the next extractor made here, which no import brought.
+    db.execute(delete(MergedRow).where(MergedRow.table_name == "ai_custom_prompt", MergedRow.row_id == prompt_id))
     db.commit()
     return {"id": prompt_id, "deleted": True}
 
@@ -482,7 +502,7 @@ def run_custom_prompt(
     ``ai_keyword`` rows of the prompt's ``output_kind`` (the unified AI-metadata store) —
     NEVER the trusted index. Same selection + NDJSON streaming + task-manager visibility
     as the keyword extractor; provenance is recorded as ``custom:<id>``."""
-    p = db.get(AiCustomPrompt, prompt_id)
+    p = db.get(AiCustomPrompt, prompt_id, options=[defer(AiCustomPrompt.created_at)])  # a date that cannot be read stops no run
     if p is None:
         raise HTTPException(status_code=404, detail=f"Custom prompt {prompt_id} not found.")
     cap = req.limit if (req.limit and req.limit > 0) else None  # no explicit bound by default (2026-06-20)

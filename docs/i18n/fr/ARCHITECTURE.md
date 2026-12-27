@@ -72,7 +72,13 @@ installé avec l'application (c'est une dépendance du cœur — aucune installa
   ```
   et vérifiez le fichier généré — l'autogénération ignore les tables virtuelles FTS (elles se trouvent dans
   `src/database/fts.py`, appliqué au démarrage).
-- **Revenir en arrière :** `alembic downgrade -1`.
+- **Revenir en arrière :** n'exécutez pas `alembic downgrade` sur une bibliothèque que vous
+  voulez garder. Un retour en arrière supprime ce que l'étape avait ajouté, et certaines
+  étapes plus anciennes suppriment aussi des enregistrements liés à la table qu'elles
+  modifient, ou s'arrêtent sur une erreur. Une mise à jour ne fait jamais cela. Pour revenir
+  à une version antérieure, installez-la avec un dossier de données vide et restaurez-y une
+  sauvegarde faite avant la mise à jour. La commande ne sert qu'aux contributeurs qui
+  testent une migration sur une base de données qu'ils peuvent perdre.
 
 ---
 

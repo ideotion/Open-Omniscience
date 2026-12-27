@@ -188,6 +188,20 @@ def dossier_selection(session, qid: str, lang: str = "en") -> DossierSelection |
     return DossierSelection(article_ids=ids, block=_stable(block), left_out=left_out)
 
 
+def read_separately(block: dict) -> list[str]:
+    """Row 1525: the parts of the block that come from another place than the articles' own store, so they were read a moment
+    apart from them and the file says so: also when nothing was found there, which is read there too."""
+    rails = {r.get("key"): r for r in block.get("rails") or [] if isinstance(r, dict)}
+    out = []
+    if "lane" in rails.get("wikipedia", {}):
+        out.append("Wikipedia lane's own store: the pages listed, or none")
+    if "lane" in rails.get("map", {}):
+        out.append("OpenStreetMap lane's own store: the map objects, or none")
+    if "agenda" in rails or "elections" in rails:
+        out.append("the app's event catalogue: agenda and election dates")
+    return out
+
+
 def plan_summary(sel: DossierSelection) -> dict:
     """What the review screen lists about the dossier part of the file, before it is written."""
     b = sel.block

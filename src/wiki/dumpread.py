@@ -26,20 +26,29 @@ import bz2
 import logging
 import time
 import xml.etree.ElementTree as ET  # noqa: S405 - ET.ParseError type only; parsing is defused
+from collections.abc import Iterator
 from pathlib import Path
+from typing import IO, Any
 
-# A downloaded dump arrives over the network: parse it as UNTRUSTED XML. defusedxml
-# blocks entity-expansion / external-entity attacks (billion laughs, XXE) that the
-# stdlib parser is vulnerable to -- a real defense, not a suppressed warning.
 from defusedxml.common import DefusedXmlException
-from defusedxml.ElementTree import fromstring as _safe_fromstring
 
 from src.monitoring.secret_scrub import exception_text, log_failure
 from src.wiki.dumps import dump_filename, validate_wiki_code
 
+# A downloaded dump arrives over the network: parse it as UNTRUSTED XML, through the
+# app's one limited reader over defusedxml.
+from src.xml_read import safe_iterparse
+
 _LOG = logging.getLogger(__name__)
 
 _READ_CHUNK = 1024 * 256
+#: What one block may unpack to. A block is at most 100 pages, and MediaWiki keeps a page's text under 2 MiB (a little more once written as
+#: XML), so 100 pages at that size side by side would be the first real block refused.
+_MAX_BLOCK_BYTES = 256 * 1024 * 1024
+#: And how many elements it may hold. A page has about twenty.
+_MAX_BLOCK_ELEMENTS = 100_000
+#: Characters of one index line read at once. A line is an offset, a page id and a title of at most 255 bytes.
+_INDEX_LINE = 4096
 
 
 def dump_paths(wiki: str, base_dir: Path | None = None) -> dict:
@@ -59,6 +68,13 @@ def dump_paths(wiki: str, base_dir: Path | None = None) -> dict:
     }
 
 
+def _index_lines(index_path: Path) -> Iterator[str]:
+    """The lines of a multistream index. One longer than :data:`_INDEX_LINE` comes in pieces, never whole."""
+    with bz2.open(index_path, "rt", encoding="utf-8", errors="replace") as fh:
+        while line := fh.readline(_INDEX_LINE):
+            yield line
+
+
 def _scan_index(index_path: Path, title: str) -> tuple[dict | None, int]:
     """Find ``title`` in the multistream index. Returns (hit, lines_scanned).
 
@@ -69,40 +85,56 @@ def _scan_index(index_path: Path, title: str) -> tuple[dict | None, int]:
     want_cf = want.casefold()
     fallback: dict | None = None
     scanned = 0
-    with bz2.open(index_path, "rt", encoding="utf-8", errors="replace") as fh:
-        for line in fh:
-            scanned += 1
-            parts = line.rstrip("\n").split(":", 2)
-            if len(parts) != 3:
-                continue
-            offset_s, pageid_s, page_title = parts
-            if page_title == want:
-                return ({"offset": int(offset_s), "pageid": int(pageid_s),
-                         "title": page_title, "match": "exact"}, scanned)
-            if fallback is None and page_title.casefold() == want_cf:
-                fallback = {"offset": int(offset_s), "pageid": int(pageid_s),
-                            "title": page_title, "match": "case-insensitive"}
+    for line in _index_lines(index_path):
+        scanned += 1
+        parts = line.rstrip("\n").split(":", 2)
+        if len(parts) != 3:
+            continue
+        offset_s, pageid_s, page_title = parts
+        if page_title == want:
+            return ({"offset": int(offset_s), "pageid": int(pageid_s),
+                     "title": page_title, "match": "exact"}, scanned)
+        if fallback is None and page_title.casefold() == want_cf:
+            fallback = {"offset": int(offset_s), "pageid": int(pageid_s),
+                        "title": page_title, "match": "case-insensitive"}
     return fallback, scanned
 
 
-def _read_stream_block(data_path: Path, offset: int) -> bytes:
-    """Decompress exactly ONE bz2 stream starting at ``offset`` (≤100 pages)."""
-    dec = bz2.BZ2Decompressor()
-    out = bytearray()
-    with open(data_path, "rb") as fh:
-        fh.seek(offset)
-        while not dec.eof:
-            chunk = fh.read(_READ_CHUNK)
-            if not chunk:
+class _BlockStream:
+    """ONE bz2 stream of the dump, starting at ``offset`` (≤100 bare page elements), unpacked as it is read and given a root element."""
+
+    def __init__(self, dump: IO[bytes], offset: int) -> None:
+        dump.seek(offset)
+        self._dump, self._unpacker = dump, bz2.BZ2Decompressor()
+        self._ready, self._ended = b"<root>", False
+
+    def read(self, size: int, /) -> bytes:
+        while not self._ready and not self._ended:
+            packed = self._dump.read(_READ_CHUNK) if self._unpacker.needs_input else b""
+            if self._unpacker.needs_input and not packed:
+                self._ready, self._ended = b"</root>", True
                 break
-            out += dec.decompress(chunk)
-    return bytes(out)
+            self._ready = self._unpacker.decompress(packed, max_length=_READ_CHUNK)
+            if self._unpacker.eof:
+                self._ready, self._ended = self._ready + b"</root>", True
+        piece, self._ready = self._ready[:size], self._ready[size:]
+        return piece
 
 
-def _extract_page(block_xml: bytes, pageid: int) -> dict | None:
-    """Pull one ``<page>`` out of a decompressed block (bare page elements)."""
-    root = _safe_fromstring(b"<root>" + block_xml + b"</root>")
-    for page in root.iter("page"):
+def _block_pages(data_path: Path, offset: int) -> Iterator[Any]:
+    """Every ``<page>`` element of the block at ``offset``, one held at a time: use it before asking for the next.
+
+    Raises ``ValueError`` past a limit of :mod:`src.xml_read`, or past :data:`_MAX_BLOCK_BYTES` or :data:`_MAX_BLOCK_ELEMENTS`."""
+    with open(data_path, "rb") as fh:
+        block = _BlockStream(fh, offset)
+        for event, el in safe_iterparse(block, record_level=1, max_bytes=_MAX_BLOCK_BYTES, max_elements=_MAX_BLOCK_ELEMENTS):
+            if event == "end" and el.tag == "page":
+                yield el
+
+
+def _extract_page(data_path: Path, offset: int, pageid: int) -> dict | None:
+    """Pull one ``<page>`` out of the block at ``offset``."""
+    for page in _block_pages(data_path, offset):
         pid = page.findtext("id")
         if pid is None or int(pid) != pageid:
             continue
@@ -118,10 +150,9 @@ def _extract_page(block_xml: bytes, pageid: int) -> dict | None:
     return None
 
 
-def _iter_block_pages(block_xml: bytes, ns_filter: set[str] | None):
-    """Yield EVERY ``<page>`` (namespace-filtered) from a decompressed block."""
-    root = _safe_fromstring(b"<root>" + block_xml + b"</root>")
-    for page in root.iter("page"):
+def _iter_block_pages(data_path: Path, offset: int, ns_filter: set[str] | None):
+    """Yield EVERY ``<page>`` (namespace-filtered) from the block at ``offset``."""
+    for page in _block_pages(data_path, offset):
         ns = page.findtext("ns")
         if ns_filter is not None and (ns or "0") not in ns_filter:
             continue
@@ -165,34 +196,28 @@ def iter_pages(
     # set of offsets is small even for the largest edition (~pages/100 entries).
     offsets: list[int] = []
     seen: set[int] = set()
-    with bz2.open(paths["index"], "rt", encoding="utf-8", errors="replace") as fh:
-        for line in fh:
-            parts = line.rstrip("\n").split(":", 2)
-            if len(parts) != 3:
-                continue
-            try:
-                off = int(parts[0])
-            except ValueError:
-                continue
-            if off not in seen:
-                seen.add(off)
-                offsets.append(off)
+    for line in _index_lines(paths["index"]):
+        parts = line.rstrip("\n").split(":", 2)
+        if len(parts) != 3:
+            continue
+        try:
+            off = int(parts[0])
+        except ValueError:
+            continue
+        if off not in seen:
+            seen.add(off)
+            offsets.append(off)
 
     yielded = 0
     for off in offsets:
         try:
-            block = _read_stream_block(paths["data"], off)
-        except OSError as exc:
-            log_failure(_LOG, f"dump block read failed for {wiki} at offset {off}", exc, level=logging.WARNING)
-            continue
-        try:
-            for page in _iter_block_pages(block, ns_filter):
+            for page in _iter_block_pages(paths["data"], off, ns_filter):
                 yield page
                 yielded += 1
                 if limit is not None and yielded >= limit:
                     return
-        except (ValueError, ET.ParseError, DefusedXmlException) as exc:
-            log_failure(_LOG, f"dump block parse failed for {wiki} at offset {off}", exc, level=logging.WARNING)
+        except (OSError, ValueError, ET.ParseError, DefusedXmlException) as exc:
+            log_failure(_LOG, f"dump block read failed for {wiki} at offset {off}", exc, level=logging.WARNING)
             continue
 
 
@@ -223,8 +248,7 @@ def find_page(wiki: str, title: str, *, base_dir: Path | None = None) -> dict:
             "scan_seconds": round(time.monotonic() - t0, 3),
         }
     try:
-        block = _read_stream_block(paths["data"], hit["offset"])
-        page = _extract_page(block, hit["pageid"])
+        page = _extract_page(paths["data"], hit["offset"], hit["pageid"])
     except (OSError, ValueError, ET.ParseError, DefusedXmlException) as exc:
         log_failure(_LOG, f"dump block read failed for {wiki}:{title}", exc, level=logging.WARNING)
         return {"found": False, "reason": "block-unreadable", "error": exception_text(exc, typed=False),
@@ -279,20 +303,19 @@ def search_titles(
     capped = False
     t0 = time.monotonic()
     if want:
-        with bz2.open(paths["index"], "rt", encoding="utf-8", errors="replace") as fh:
-            for line in fh:
-                scanned += 1
-                if scanned > scan_cap:
-                    capped = True
+        for line in _index_lines(paths["index"]):
+            scanned += 1
+            if scanned > scan_cap:
+                capped = True
+                break
+            parts = line.rstrip("\n").split(":", 2)
+            if len(parts) != 3:
+                continue
+            title = parts[2]
+            if want in title.casefold():
+                items.append({"title": title, "pageid": int(parts[1]), "wiki": wiki.lower()})
+                if len(items) >= max(1, limit):
                     break
-                parts = line.rstrip("\n").split(":", 2)
-                if len(parts) != 3:
-                    continue
-                title = parts[2]
-                if want in title.casefold():
-                    items.append({"title": title, "pageid": int(parts[1]), "wiki": wiki.lower()})
-                    if len(items) >= max(1, limit):
-                        break
     return {
         "wiki": wiki.lower(),
         "query": query,

@@ -61,6 +61,7 @@ def panic_wipe(data_dir: Path | None = None, *, confirm: bool = False, off_drive
         finish_plaintext_rewrite,
         new_hold_generation,
         quick_crypto_erase,
+        rescrub_linked,
     )
 
     _latch(Path(data_dir) if data_dir is not None else data_dir_path())  # R802: from the wipe's first step, not from the erase's
@@ -122,6 +123,7 @@ def panic_wipe(data_dir: Path | None = None, *, confirm: bool = False, off_drive
             # R818 (b): a plaintext store's body is rewritten only now, its own pool disposed; not confirmed closed, it is left.
             finish_plaintext_rewrite(report, generation, own_open)
             finish_holder_check(report, generation)
+            rescrub_linked(generation, close=False)  # row 1613: last, and only while that drive answers
     except BaseException:
         # no report is returned: the names its own handles kept are still removed, and the entry not left behind (row 590)
         with contextlib.suppress(Exception):

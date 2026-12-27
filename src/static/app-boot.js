@@ -124,6 +124,7 @@
       // redraw from what they last showed (a doctor reading, a saved on/off) and never
       // fetch; each returns at once if it has never been drawn.
       try { if (typeof _renderAtRest === "function") _renderAtRest(); } catch (_e) {}
+      try { if (typeof _unencryptedPanel === "function") _unencryptedPanel(); } catch (_e) {}
       try { if (typeof _paintDiscoveryResult === "function") _paintDiscoveryResult(); } catch (_e) {}
       try { if (typeof _paintProxyInUse === "function") _paintProxyInUse(); } catch (_e) {}
       // Settings → Advanced → Quality gates is the same class (click-through S3): its

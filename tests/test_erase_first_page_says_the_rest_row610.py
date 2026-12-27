@@ -30,7 +30,7 @@ def test_overwritten_in_full_never_says_it():
 def test_the_panic_page_says_it_for_every_first_page_result():
     js = (ROOT / "src/static/app-backup.js").read_text(encoding="utf-8")
     line = next(ln for ln in js.splitlines() if 't("The rest was not overwritten.")' in ln)
-    assert re.search(r'ps\.state === "first_page" \?', line), line
+    assert re.search(r'(?:ps|st)\.state === "first_page" \?', line), line
     assert "psReason ?" not in line.split("[t(")[0], "the sentence is again tied to a stop reason"
 
 

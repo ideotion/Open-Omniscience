@@ -445,11 +445,69 @@ def test_install_sh_deletes_no_data_when_it_cannot_tell(copy, tmp_path, broken):
     assert str(away) in said and str(copy / "data") in said
 
 
-_NOT_TYPED = "    if ([Console]::IsInputRedirected) { return $false }\n"
-
-
 def _powershell() -> str | None:
     return shutil.which("pwsh") or shutil.which("powershell")
+
+
+@_POSIX
+@pytest.mark.parametrize("how", ["recorded", "database url", "no python"])
+def test_install_sh_keeps_a_virtualenv_with_data_inside(copy, tmp_path, how):
+    """Row 1506: the script said "kept" of the library and then removed the .venv with it."""
+    inside = _library(copy / ".venv" / "OOS data")
+    more = {}
+    if how == "no python":
+        _choose(copy, tmp_path / "elsewhere")
+    else:
+        _venv(copy)
+        if how == "recorded":
+            _choose(copy, inside)
+        else:
+            (inside / "open_omniscience.db").rename(inside / "mine.sqlite")
+            more["DATABASE_URL"] = f"sqlite:///{inside / 'mine.sqlite'}"
+    said = _sh(copy, tmp_path, "yn", **more)
+    assert (inside / "keys" / "custody_ed25519.pem").exists() and len(list(inside.iterdir())) == 2, said
+    assert "Proceed with removing the launcher?" in said and "The virtualenv was kept, because data of the app was inside it" in said, said
+    assert "Removed virtualenv" not in said and said.index("data of the app is inside it") < said.index("Proceed with removing"), said
+
+
+@pytest.mark.skipif(os.name != "posix", reason="install.sh")
+@pytest.mark.parametrize("python, setting", [
+    ("named", "export DATABASE_URL='sqlite:///{0}/mine.sqlite\n"), (False, "export DATABASE_URL='sqlite:///{0}/mine.sqlite'\n"), (True, "export DATABASE_URL='sqlite:///{0}/mine.sqlite\n"),
+    (False, "export OO_DATA_DIR='{0}'\n")])
+def test_install_sh_keeps_a_virtualenv_a_setting_points_into_when_nobody_can_say_where_the_data_is(copy, tmp_path, python, setting):
+    inside = _library(copy / ".venv" / "OOS data")
+    if python:
+        _venv(copy)
+    (inside / "open_omniscience.db").rename(inside / "mine.sqlite")
+    (inside / "keys" / "custody_ed25519.pem").rename(inside / "keys" / "other.pem")
+    (copy / "oo.env").write_text(setting.format(inside), encoding="utf-8")
+    # "named": the person did what the first run said, and named the data folder in the terminal
+    said = _sh(copy, tmp_path, "ynn", **({"OO_DATA_DIR": str(_library(copy / "data"))} if python == "named" else {}))
+    assert (inside / "mine.sqlite").exists() and "Removed virtualenv" not in said, said
+    assert "the place named in" in said and "Data deleted" not in said, said
+
+
+@pytest.mark.skipif(os.name != "posix", reason="install.sh")
+@pytest.mark.parametrize("name", ["custody_ed25519.pem", "analytics.duckdb"])
+def test_install_sh_finds_the_apps_own_files_in_a_virtualenv_when_nothing_names_them(copy, tmp_path, name):
+    (copy / ".venv" / "kept").mkdir(parents=True)
+    (copy / ".venv" / "kept" / name).write_bytes(b"x")
+    said = _sh(copy, tmp_path, "y")
+    assert (copy / ".venv" / "kept" / name).exists() and "Removed virtualenv" not in said, said
+
+
+@pytest.mark.skipif(_powershell() is None, reason="needs pwsh/powershell")
+@pytest.mark.parametrize("answered", [True, False])
+def test_install_ps1_keeps_a_virtualenv_with_data_inside(copy, tmp_path, answered):
+    inside = _library(copy / ".venv" / "OOS data")
+    if answered:
+        _venv(copy)
+        _choose(copy, inside)
+    said = _ps(copy, tmp_path, "-Yes")
+    assert (inside / "open_omniscience.db").exists() and "The .venv was kept" in said and "Removed .venv" not in said, said
+
+
+_NOT_TYPED = "    if ([Console]::IsInputRedirected) { return $false }\n"
 
 
 def _ps(root: Path, tmp_path: Path, *args: str, answers: str = "", **more: str) -> str:

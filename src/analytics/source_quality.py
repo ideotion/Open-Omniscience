@@ -1758,6 +1758,10 @@ def _write_report_members(
         if check is not None:
             check()
 
+    from src.monitoring.shared_file_mask import SharedFileMask
+
+    mask = SharedFileMask.of(session)   # row 1370: newsletter senders and subjects, and paths under a home folder, are left out
+
     def tick() -> None:
         if check is not None:
             check()
@@ -1854,7 +1858,7 @@ def _write_report_members(
     n_outliers = n_pathological = 0
     member = parts.open("keyword_outliers.jsonl")
     for rec in iter_outliers(stats, baselines, floor=floor):
-        member.write(json.dumps(rec, ensure_ascii=False).encode("utf-8") + b"\n")
+        member.write(json.dumps(mask.row(rec), ensure_ascii=False).encode("utf-8") + b"\n")
         yield
         n_outliers += 1
         if n_outliers % _CHECK_EVERY == 0:
@@ -1940,7 +1944,7 @@ def _write_report_members(
     for rec in iter_sample_records(
         session, sample_methods, newsletter_ids, include_newsletter_text=include_newsletter_text, check=check,
     ):
-        member.write(json.dumps(rec, ensure_ascii=False).encode("utf-8") + b"\n")
+        member.write(json.dumps(mask.row(rec), ensure_ascii=False).encode("utf-8") + b"\n")
         yield
         sample_marks.append((rec["selection_method"], bool(rec["pre_label"])))
         if rec["source_id"] is not None:
@@ -1972,7 +1976,7 @@ def _write_report_members(
         if done % _CHECK_EVERY == 0:
             tick()
         src = sources.get(sid)
-        keywords_member.write(json.dumps({
+        keywords_member.write(json.dumps(mask.row({
             "source_id": sid,
             "domain": src.domain if src is not None else None,
             # ids above the shipped catalogue differ between instances; domain + feed_key joins them (a kept
@@ -1989,7 +1993,7 @@ def _write_report_members(
             "furniture_share": furniture_shares.get(sid, 0.0),
             "flagged_furniture": sid in flagged_sources,
             "fingerprint_sampled": fingerprint_sampled.get(sid, False),
-        }, ensure_ascii=False).encode("utf-8") + b"\n")
+        }), ensure_ascii=False).encode("utf-8") + b"\n")
         yield
     parts.close("per_source_keywords.jsonl")
     yield
@@ -2003,7 +2007,7 @@ def _write_report_members(
         # dominant outlier kind = the most common flagged dimension for this source
         dim_counts = outlier_dims.get(sid, {})
         dominant = max(dim_counts, key=lambda k: dim_counts[k]) if dim_counts else None
-        summary_member.write(json.dumps({
+        summary_member.write(json.dumps(mask.row({
             "source_id": sid,
             "domain": src.domain if src is not None else None,
             # ids above the shipped catalogue differ between instances; domain + feed_key joins them (a kept
@@ -2055,7 +2059,7 @@ def _write_report_members(
                 {"article_id": aid_, "selection_method": methods}
                 for aid_, methods in sampled_by_source.get(sid, [])
             ],
-        }, ensure_ascii=False).encode("utf-8") + b"\n")
+        }), ensure_ascii=False).encode("utf-8") + b"\n")
         yield
     parts.close("per_source_summary.jsonl")
     yield
@@ -2101,6 +2105,7 @@ def _write_report_members(
     manifest = {
         "schema": SCHEMA,
         "still_names": FILES_STILL_NAME,
+        **mask.manifest(),
         "generated_at": generated_at,
         "temporary": True,
         "provenance": "deduced · not a verdict · propose, never auto-apply · EXPORT-ONLY, no writes",

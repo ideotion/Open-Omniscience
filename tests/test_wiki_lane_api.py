@@ -330,9 +330,10 @@ def test_a_pin_that_fails_returns_a_TOKEN_and_never_the_exceptions_own_words(
     blob = " ".join(str(v) for v in out.values())
     assert secret not in blob, "the exception's message reached the response body"
     assert "RuntimeError" not in blob, "so did its type"
-    assert any(secret in r.getMessage() or secret in str(r.exc_info) for r in caplog.records), (
-        "and it must still be in the LOG -- an operator debugging needs it"
-    )
+    # Row 1241 (R1112): the error can quote the page's title, so the log keeps its class and where it was raised, not its words
+    said = "\n".join(caplog.handler.format(r) for r in caplog.records)
+    assert "could not pin a page (length=" in said and "RuntimeError" in said, "the LOG still says what failed: an operator needs it"
+    assert secret not in said and "Rome" not in said, "a log line quotes typed text or the words of an error raised over it"
 
 
 def test_an_ABSENT_lane_says_so_without_naming_the_database_file(tmp_path, monkeypatch):

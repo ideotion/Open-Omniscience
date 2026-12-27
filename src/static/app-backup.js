@@ -3984,6 +3984,8 @@
         }
         rows.push(row);
       }
+      const kept = _uxKeptCopiesLine(((d && d.kept) || {}).n, ((d && d.kept) || {}).bytes);
+      if (kept) rows.push(kept);
       // Row 1048 (R1036, R1039): copies an interrupted encryption left beside a store; what each is comes from its own first bytes
       for (const c of ((d && d.leftovers) || [])) {
         const row = document.createElement("div");
@@ -4011,7 +4013,174 @@
       if (d && d.unrecorded > 0) {
         rows.push(_uxSafetyCopiesLine(tf("{n} more could not be identified as copies this app made, so they are not offered here. You can delete them by hand from your data folder.", { n: fmtNum(d.unrecorded, 0) }), "hint"));
       }
+      // Row 1497: what else is unencrypted, from the same list as the encryption panel; the two kinds above are not said twice
+      let more = null;
+      try { more = await api("/api/backup/unencrypted-files"); } catch (_e) { more = null; }
+      if (!more || more.unread == null) rows.push(_uxSafetyCopiesLine(t("The app could not look for unencrypted copies."), "card-caveat"));
+      else {
+        const files = (more.files || []).filter((f) => f.kind !== "pre_restore" && f.kind !== "export");
+        if (files.length || more.unread > 0) {
+          const head = _uxSafetyCopiesLine(tf("Other files that are not encrypted, or whose encryption could not be checked: {n}", { n: fmtNum(files.length, 0) }));
+          head.style.fontWeight = "600";
+          rows.push(head, ..._unencryptedRows(more, files, _uxSafetyCopiesLoad));
+        }
+      }
       list.replaceChildren(...rows);
+    }
+
+    // Row 1497: the unencrypted files the app finds, one line each, from the one list both places draw (the encryption panel, and
+    // Import, Safety copies, which already lists a restore's copies and an unfinished encryption's above). Nothing is selected
+    // beforehand and there is no "erase all": each file has its own button, only where the server offers it, and its own question.
+    function _unencryptedKind(f) {
+      const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
+      const words = {
+        pre_encrypt: t("copy made just before an encryption"), pre_restore: t("safety copy made before an import or a restore"),
+        damaged: t("the database as it was before a repair"), pre_rebuild: t("the database as it was before a rebuild"),
+        repair_work: t("working file of a repair"), rebuild_work: t("working file of a rebuild"),
+        replaced: t("the unencrypted database an encryption replaced"), export: t("copy left by an encryption that did not finish"),
+        copy_work: t("copy left by an encryption that did not finish"),
+        old_part: t("earlier copy of a library part"), work_folder: t("working folder of a backup, a restore or a snapshot that was cut short"),
+        anchors: t("the custody log's local anchor book"), key: t("a signing key"),
+      };
+      const store = f.store && !["pre_restore", "old_part"].includes(f.kind) ? " · " + _atRestStoreLabel(f.store) : "";
+      return (words[f.kind] || String(f.kind)) + store;
+    }
+
+    function _unencryptedRows(d, files, reload) {
+      const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
+      const tf = (window.OOI18N && OOI18N.tf)
+        ? OOI18N.tf
+        : ((s, vars) => s.replace(/\{(\w+)\}/g, (m, k) => (vars && vars[k] != null) ? String(vars[k]) : m));
+      const busy = !!(d.busy && d.busy.length);
+      const rows = files.map((f) => {
+        const row = document.createElement("div");
+        row.className = "row";
+        row.style.gap = "8px";
+        row.style.alignItems = "center";
+        row.style.flexWrap = "wrap";
+        const name = document.createElement("bdi");
+        name.setAttribute("translate", "no");
+        name.dir = "ltr";
+        name.style.overflowWrap = "anywhere";
+        name.textContent = String(f.name);
+        const facts = document.createElement("span");
+        facts.className = "muted";
+        facts.textContent = _unencryptedKind(f) + " · " + tf("{size} · changed {date}", { size: humanBytes(f.bytes || 0), date: _unencryptedDate(f) }) + " · "
+          + (f.state === "plaintext" ? t("not encrypted") : t("whether it is encrypted could not be read"));
+        row.append(name, facts);
+        if (f.encrypt && !busy) {  // row 1497, second part: kept, and no longer readable by anyone who can read the disk
+          const enc = document.createElement("button");
+          enc.className = "tiny";
+          enc.type = "button";
+          enc.textContent = t("Encrypt");
+          enc.setAttribute("aria-label", t("Encrypt") + " " + String(f.name));
+          enc.addEventListener("click", () => _unencryptedEncrypt(enc, f, reload));
+          row.append(enc);
+        }
+        if (f.erase && !busy) {
+          const btn = document.createElement("button");
+          btn.className = "tiny danger";
+          btn.type = "button";
+          btn.textContent = t("Erase");
+          btn.setAttribute("aria-label", t("Erase") + " " + String(f.name));
+          btn.addEventListener("click", () => _unencryptedErase(btn, f, reload));
+          row.append(btn);
+        } else if (f.why) {
+          const why = document.createElement("span");
+          why.className = "hint";
+          why.textContent = t(String(f.why));
+          row.append(why);
+        }
+        return row;
+      });
+      if (busy && files.some((f) => f.erase)) rows.unshift(_uxSafetyCopiesLine(t("Nothing can be erased while an import, restore, backup, encryption, repair, rebuild or erase is running."), "card-caveat"));
+      else if (busy && files.some((f) => f.encrypt)) rows.unshift(_uxSafetyCopiesLine(t("Nothing can be encrypted while an import, restore, backup, encryption, repair, rebuild or erase is running."), "card-caveat"));
+      if (d.unread > 0) rows.push(_uxSafetyCopiesLine(tf("Files or folders that could not be looked at: {n}", { n: fmtNum(d.unread, 0) }), "card-caveat"));
+      return rows;
+    }
+
+    // What the copies kept until a later import or restore is checked cost in room (row 1497), or null when there is none.
+    function _uxKeptCopiesLine(n, bytes) {
+      const tf = (window.OOI18N && OOI18N.tf)
+        ? OOI18N.tf
+        : ((s, vars) => s.replace(/\{(\w+)\}/g, (m, k) => (vars && vars[k] != null) ? String(vars[k]) : m));
+      return n > 0 ? _uxSafetyCopiesLine(tf("Safety copies kept until a later import or restore has completed and been checked: {n} ({size}).", { n: fmtNum(n, 0), size: humanBytes(bytes || 0) }), "hint") : null;
+    }
+
+    function _unencryptedDate(f) {
+      return String(f.changed_at || "").replace("T", " ").replace("+00:00", " UTC");
+    }
+
+    // The encryption panel's list: shown for a library that is not plaintext, and always with where the app looks and what it
+    // cannot find, so an empty list is never read as "no unencrypted copy exists".
+    let _unencryptedSeq = 0;
+    async function _unencryptedPanel() {
+      const box = $("atrest-unencrypted"), doc = _atRestDoc;
+      if (!box) return;
+      const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
+      const tf = (window.OOI18N && OOI18N.tf)
+        ? OOI18N.tf
+        : ((s, vars) => s.replace(/\{(\w+)\}/g, (m, k) => (vars && vars[k] != null) ? String(vars[k]) : m));
+      const mine = ++_unencryptedSeq;
+      if (!doc || !doc.corpus || ["plaintext", "absent", "n/a"].includes(doc.corpus.state)) { box.replaceChildren(); return; }
+      let d = null;
+      try { d = await api("/api/backup/unencrypted-files"); } catch (_e) { d = null; }
+      if (mine !== _unencryptedSeq) return;  // a newer read draws the list
+      const where = _uxSafetyCopiesLine(t("The app looks in the data folder, beside each database, in the keys and library parts folders, and in the backup folders it remembers that are connected now. It cannot find a copy that was moved or made elsewhere. If a database was a link to a file elsewhere, versions up to 0.7.0 replaced the link with the encrypted database, and the old unencrypted file may still be where the link led: the app cannot name it, so look for it there."), "caveat");
+      if (!d || d.unread == null) {
+        box.replaceChildren(_uxSafetyCopiesLine(t("The app could not look for unencrypted copies."), "caveat"), where);
+        return;
+      }
+      const files = d.files || [];
+      const head = _uxSafetyCopiesLine(files.length ? tf("Files that are not encrypted, or whose encryption could not be checked: {n}", { n: fmtNum(files.length, 0) })
+        : t("No unencrypted copy was found in the places the app looks."));
+      head.style.fontWeight = "600";
+      const kept = _uxKeptCopiesLine((d.kept || {}).n, (d.kept || {}).bytes);
+      const rows = _unencryptedRows(d, files, _unencryptedPanel);
+      box.replaceChildren(head, ...rows, ...(kept ? [kept] : []), where);
+    }
+
+    async function _unencryptedEncrypt(btn, f, reload) {
+      const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
+      const tf = (window.OOI18N && OOI18N.tf)
+        ? OOI18N.tf
+        : ((s, vars) => s.replace(/\{(\w+)\}/g, (m, k) => (vars && vars[k] != null) ? String(vars[k]) : m));
+      if (!confirm(tf("Encrypt {name} ({size}, changed {date}) with the passphrase your library is open with? It keeps its name. The encrypted version is made and checked first, then the unencrypted one is deleted, and overwritten first where the system allows it (not on Windows). It needs about as much free space as the file, and a large file can take a while.", { name: String(f.name), size: humanBytes(f.bytes || 0), date: _unencryptedDate(f) })
+        + "\n\n" + t("On an SSD or a copy-on-write file system (APFS, btrfs, ZFS), the drive may still keep old copies of its blocks."))) return;
+      btn.disabled = true;
+      try {
+        const r = await api("/api/backup/unencrypted-files/encrypt", { method: "POST",
+          body: JSON.stringify({ place: String(f.place), name: String(f.name), id: String(f.id), confirm: true }) });
+        const said = t(String((r && r.message) || "It could not be encrypted."));
+        if (r && r.encrypted) toast(said + (r.note ? " " + t(String(r.note)) : ""));
+        else toast(said, "err");
+      } catch (e) {
+        toast(t("It could not be encrypted.") + " " + String((e && e.message) || e), "err");
+      }
+      reload();
+    }
+
+    async function _unencryptedErase(btn, f, reload) {
+      const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
+      const tf = (window.OOI18N && OOI18N.tf)
+        ? OOI18N.tf
+        : ((s, vars) => s.replace(/\{(\w+)\}/g, (m, k) => (vars && vars[k] != null) ? String(vars[k]) : m));
+      let msg = tf("Erase {name} ({size}, changed {date})? It is overwritten, then deleted. This cannot be undone.", { name: String(f.name), size: humanBytes(f.bytes || 0), date: _unencryptedDate(f) })
+        + "\n\n" + _unencryptedKind(f);
+      if (f.kind === "damaged") msg += "\n\n" + t("It may hold rows the repair could not read, which are then nowhere else.");
+      if (f.checks_store) msg += "\n\n" + t("The database it is a copy of is checked first, which can take minutes for a large one. If the check finds a problem, nothing is erased.");
+      msg += "\n\n" + t("On an SSD or a copy-on-write file system (APFS, btrfs, ZFS), the drive may still keep old copies of its blocks.");
+      if (!confirm(msg)) return;
+      btn.disabled = true;
+      try {
+        const r = await api("/api/backup/unencrypted-files/erase", { method: "POST",
+          body: JSON.stringify({ place: String(f.place), name: String(f.name), id: String(f.id), confirm: true }) });
+        if (r && r.removed) _uxDeletedToast(r);
+        else toast(t(String((r && r.message) || "It could not be erased.")) + (r && r.reason ? " (" + String(r.reason) + ")" : ""), "err");
+      } catch (e) {
+        toast(t("It could not be erased.") + " " + String((e && e.message) || e), "err");
+      }
+      reload();
     }
 
     function _uxLeftoverKind(kind) {
@@ -4217,6 +4386,43 @@
       if (typeof openTaskManager === "function") openTaskManager();
     }
 
+    // Row 1556: the signing keys this run placed still encrypted, because the app held no passphrase: said in the import's own
+    // result, with what stops meanwhile and what opens each, and not only in the saved report. A held or discarded backup
+    // placed its keys too, so this does not ask how the item ended. Built when drawn, so a language switch re-words it.
+    const _UX_KEYS_LOCKED = "Signing keys restored from this backup are still encrypted, because the app held no passphrase:";
+    const _UX_KEY_OPENS = {
+      "backup": "{name}: opens with the backup's passphrase",
+      "corpus": "{name}: opens with the passphrase of the library in the backup",
+      "backup and corpus": "{name}: opens with the passphrase given for both the backup and its library",
+      "given": "{name}: opens with a passphrase given for this import",
+    };
+    const _UX_KEYS_LOCKED_EVIDENCE = "Until the evidence key is unlocked, backups and evidence bundles cannot be exported.";
+    const _UX_KEYS_LOCKED_CUSTODY = "Until the custody key is unlocked, no new custody record can be signed; while automatic logging is " +
+      "on, the records of newly collected articles wait in a queue.";
+    const _UX_KEYS_LOCKED_MIXED = "The app uses one passphrase for all its signing keys, so only the keys that one opens can be used at a time.";
+    const _UX_KEYS_LOCKED_WHO = "Once unlocked, this installation signs with the backup's keys, as the installation that made it; whoever has " +
+      "that backup and its passphrase can sign with them too.";
+    const _UX_KEYS_LOCKED_HOW = "To unlock them, set OO_KEY_PASSPHRASE to that passphrase and restart the app. Check it before you export " +
+      "anything: the app also encrypts its other signing keys with it at their next use, so a mistyped one would lock them too. Keep " +
+      "it set at every start.";
+    // ``groups``: per backup of the run, its title and the report's ``still_encrypted`` rows. Each backup has its own passphrases,
+    // so with several backups in the run each one's keys stand under its title.
+    function _uxLockedKeyLines(groups, t) {
+      const found = groups.map((g) => ({ title: g.title, keys: (Array.isArray(g.entries) ? g.entries : []).filter((e) => e && e.name)
+        .map((e) => ({ name: String(e.name).replace(/\\/g, "/").split("/").pop(),
+          role: Object.prototype.hasOwnProperty.call(_UX_KEY_OPENS, e.opened_with) ? e.opened_with : "given" })) }))
+        .filter((g) => g.keys.length);
+      if (!found.length) return [];
+      const keys = found.flatMap((g) => g.keys);
+      const has = (name) => keys.some((k) => k.name === name);
+      const lines = found.flatMap((g) => [...(groups.length > 1 ? [String(g.title || "")] : []), t(_UX_KEYS_LOCKED),
+        ...g.keys.map((k) => t(_UX_KEY_OPENS[k.role]).replace("{name}", () => k.name))]);
+      if (has("evidence_ed25519.pem")) lines.push(t(_UX_KEYS_LOCKED_EVIDENCE));
+      if (has("custody_ed25519.pem")) lines.push(t(_UX_KEYS_LOCKED_CUSTODY));
+      if (found.length > 1 || new Set(keys.map((k) => k.role)).size > 1) lines.push(t(_UX_KEYS_LOCKED_MIXED));
+      return lines.concat(t(_UX_KEYS_LOCKED_HOW), t(_UX_KEYS_LOCKED_WHO));
+    }
+
     // Extra, honest post-import signals a merge-restore's REPORT carries beyond the
     // per-table plan (corpus-delta 2026-07-20) -- pulled out once so every call site
     // (a live run, the legacy-restore loop, and the recovered last-completed-run) feeds
@@ -4238,6 +4444,7 @@
         // precisely because this helper exists so every one of them feeds the same
         // shape; adding it at a call site would have fixed one path and left the others.
         reindex_deferred: r.reindex_deferred || null,
+        locked_keys: ((r.side_files || {}).keys || {}).still_encrypted || null,  // row 1556
       };
     }
 
@@ -4970,7 +5177,8 @@
       // reads afterwards, and a restore that discarded three rotted files is not a
       // clean one. Built from the summaries' own `caveat` arrays, so a producer that
       // has nothing to say adds nothing.
-      const _refusals = summaries.flatMap((s2) => (s2 && s2.caveat) || []);
+      const _refusals = summaries.flatMap((s2) => (s2 && s2.caveat) || [])
+        .concat(_uxLockedKeyLines(summaries.map((s2) => ({ title: s2 && s2.title, entries: s2 && s2.locked_keys })), t));
       const refusalLine = _refusals.length
         ? `<div class="card-caveat" style="margin-top:6px">${_refusals.map(esc).join("<br>")}</div>` : "";
 
@@ -5246,6 +5454,11 @@
       html += `</tbody></table>`;
       if (!active.length) html = `<div class="hint">${esc(t("Nothing new: every row in this archive is already in your corpus."))}</div>` ;
       if (quiet > 0) html += `<div class="muted" style="font-size:12px;margin-top:4px">${quiet} ${esc(t("further table(s) with no changes."))}</div>`;
+      const autoOff = Number(plan && plan.ai_custom_prompt && plan.ai_custom_prompt.auto_off) || 0;  // row 1512
+      if (autoOff > 0) {
+        const tf = (window.OOI18N && OOI18N.tf) ? OOI18N.tf : ((s, v) => String(s).replace("{n}", () => v.n));
+        html += `<div class="card-caveat" style="margin-top:4px">${esc(tf("AI extractors from this backup that no longer run by themselves on new articles: {n}. To turn one on, edit it under “Custom extractors” in Settings.", {n: fmtNum(autoOff, 0)}))}</div>`;
+      }
       return html;
     }
     // Encryption auto-detect (field test 2026-06-22 #10): read the chosen file's
@@ -5365,6 +5578,7 @@
         _renderAtRest();
       } catch (e) { box.textContent = e.message; }
       _renderAtStartRequest();
+      _unencryptedPanel();
     }
     // Row 1021 (R1062): a request to encrypt at the next start is said in the panel, with a button that withdraws it.
     let _atStartSeq = 0;
@@ -5420,6 +5634,22 @@
       } catch (e) { ooLive(msg, () => (ooServerText(String(e.message || "")) !== String(e.message || "") ? ooServerText(String(e.message || "")) : t(String(e.message || "")))); }
       _renderAtStartRequest();
     }
+    // A store named as its own line names it (row 153), never by its raw id. A lane is named in the user's words, the same name
+    // Settings → Storage and the consent popup use (x12); an unknown kind (a newer build's lane) still shows, by its kind.
+    function _atRestLaneWord(k) {
+      const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
+      return ({ wiki: t("Wikipedia / Wikimedia"), law: t("Law"), osm: t("Maps / OpenStreetMap"),
+                medical: t("Medical papers (PubMed)") })[k] || k;
+    }
+    function _atRestStoreLabel(id) {
+      const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
+      const tfw = (window.OOI18N && OOI18N.tf)
+        ? OOI18N.tf
+        : ((str, vars) => str.replace(/\{(\w+)\}/g, (m, k) => (vars && vars[k] != null) ? String(vars[k]) : m));
+      return id === "corpus" ? t("Corpus") : id === "custody" ? t("Custody log") : id === "anchors" ? t("Anchor book")
+        : String(id).startsWith("lane:") ? tfw("Source store ({kind})", { kind: _atRestLaneWord(String(id).slice(5)) })
+        : String(id).startsWith("corpus:seg-") ? tfw("Library part {n}", { n: String(id).slice(11) }) : String(id);
+    }
     function _renderAtRest() {
       const box = $("atrest-state"), d = _atRestDoc;
       if (!box || !d) return;
@@ -5439,33 +5669,24 @@
         : s.state === "unreadable" ? tfw("Cannot be read: {why}", { why: t(why[s.reason] || why.io) })
         : s.state === "busy" ? t("In use right now, try again in a moment")
         : t("not created yet");
-      // A store named as its own line names it (row 153), never by its raw id.
-      // A lane is named in the user's words, the same name Settings → Storage and the consent popup use (x12), never by its
-      // internal kind; an unknown kind (a newer build's lane) still shows, by its kind.
-      const laneWord = (k) => ({ wiki: t("Wikipedia / Wikimedia"), law: t("Law"), osm: t("Maps / OpenStreetMap"),
-                                 medical: t("Medical papers (PubMed)") })[k] || k;
-      const storeLabel = (id) => id === "corpus" ? t("Corpus") : id === "custody" ? t("Custody log")
-        : String(id).startsWith("lane:") ? tfw("Source store ({kind})", { kind: laneWord(String(id).slice(5)) })
-        : String(id).startsWith("corpus:seg-") ? tfw("Library part {n}", { n: String(id).slice(11) }) : String(id);
-      const names = (ids) => ids.map(storeLabel).join(", ");
+      const names = (ids) => ids.map(_atRestStoreLabel).join(", ");
       const ar = d.at_rest || { complete: false, pending: [], not_this_key: [], plaintext_snapshots: [] };
       const pending = Array.isArray(ar.pending) ? ar.pending : [];
       const foreign = Array.isArray(ar.not_this_key) ? ar.not_this_key : [];
       // A busy store whose header could not be read is in "busy" but not in "unchecked": both are "not checked yet".
       const unchecked = [...new Set([].concat(Array.isArray(ar.unchecked) ? ar.unchecked : [], Array.isArray(ar.busy) ? ar.busy : []))];
-      const snaps = Array.isArray(ar.plaintext_snapshots) ? ar.plaintext_snapshots : [];
-      // R742: the whole set first, and never "encrypted" while one of its stores is not; a plaintext pre-encrypt copy still on
-      // the disk is said beside it, so "encrypted" is never read as "no plaintext anywhere".
+      // R742: the whole set first, and never "encrypted" while one of its stores is not; the
+      // unencrypted copies still on the disk are listed below it (row 1497), so "encrypted" is never read as "no plaintext anywhere".
       let overall = "";
       if (d.corpus.state === "encrypted" && pending.length) {
         overall = `<div class="caveat"><b>${esc(tfw("Not finished: {n} store(s) still unencrypted beside the encrypted library. They are finished at the next unlock, or type your passphrase below and press the encrypt button to finish now.", { n: fmtNum(pending.length, 0) }))}</b></div>`;
       } else if (ar.complete) {
         overall = `<div><b>${esc(t("Your library, its custody log and its source stores are encrypted."))}</b></div>`;
       }
-      // Row 1390: "encrypted" above is about those stores only. Older copies are not looked for, and ordinary files are never
-      // encrypted, so an encrypted library always says both, never behind a click.
-      const besides = ["plaintext", "absent", "n/a"].includes(d.corpus.state) ? "" :
-        `<div class="caveat">${esc(t("The app does not look for every older copy. If your library was ever unencrypted, unencrypted copies of it may still be in the data folder: files named pre-encrypt-….db and pre-restore-….db, and copies left by a repair or a rebuild. A backup or restore that was cut short can also have left one, there or in the backup's folder. Delete a pre-encrypt file only when the store it is a copy of is shown above as encrypted; its name ends with that store's own file name, for example open_omniscience.db for your library. For the pre-restore files, see Import, Safety copies: keep every one made since the last import that completed and whose check found no problem. Deleted files can stay recoverable on the disk. Keep anchors.db and the keys folder: the app uses them, and they may be unencrypted too."))}</div>` +
+      // Row 1390: "encrypted" above is about those stores only: ordinary files are never encrypted, and an encrypted library always
+      // says so, never behind a click. Row 1497: the older copies are looked for and listed just below (_unencryptedLoad).
+      const outside = !["plaintext", "absent", "n/a"].includes(d.corpus.state);
+      const besides = !outside ? "" :
         `<div class="caveat">${esc(t("Not encrypted: ordinary files in the app's folders, which anyone who can read this disk can read. They are your annotations; bulletins and drafts; the Home briefing (article titles and links); your word lists and calendars, and some settings files; files saved by Diagnostics; logs, reports and working files, which can name sources and articles; and downloads such as Wikipedia dumps, maps and AI models, with the sign-in token for model downloads if one was saved. Only full-disk encryption protects these files."))}</div>`;
       // R821: a library that only LOOKS encrypted while a key is held is "not checked yet" too, never counted as encrypted
       if (ar.key_held && d.corpus.state === "looks_encrypted" && !unchecked.includes("corpus")) unchecked.unshift("corpus");
@@ -5475,9 +5696,6 @@
       }
       if (foreign.length) {
         overall += `<div class="caveat">${esc(tfw("These stores do not open with this passphrase (another passphrase, or a damaged file) and are left as they are: {names}.", { names: names(foreign) }))}</div>`;
-      }
-      if (snaps.length) {
-        overall += `<div class="caveat">${esc(tfw("Plaintext pre-encrypt copies still on the disk: {names}. Delete one only when the store it is a copy of is shown below as encrypted.", { names: snaps.join(", ") }))}</div>`;
       }
       // Row 1048 (R1036): what an interrupted encryption left; the stores' own state is read from their files on the lines below
       const leftovers = Array.isArray(ar.export_leftovers) ? ar.export_leftovers : [];
@@ -5490,11 +5708,14 @@
         `<div>${ooLabelHtml(esc(t("Corpus")), `<b>${esc(word(d.corpus))}</b>`)}` +
         (d.corpus.cipher ? ` <span class="muted">${esc(d.corpus.cipher)}</span>` : "") + `</div>` +
         `<div>${ooLabelHtml(esc(t("Custody log")), `<b>${esc(word(d.custody_log))}</b>`)}</div>` +
-        lanes.map((k) => `<div>${ooLabelHtml(esc(tfw("Source store ({kind})", { kind: laneWord(k) })), `<b>${esc(word(d.lanes[k]))}</b>`)}</div>`).join("") + besides;
+        (d.anchor_book && d.anchor_book.state !== "absent" ? `<div>${ooLabelHtml(esc(t("Anchor book")), `<b>${esc(word(d.anchor_book))}</b>`)}</div>` : "") +
+        lanes.map((k) => `<div>${ooLabelHtml(esc(tfw("Source store ({kind})", { kind: _atRestLaneWord(k) })), `<b>${esc(word(d.lanes[k]))}</b>`)}</div>`).join("") + besides;
       // The panel stays for a plaintext library, and (R742) for an encrypted one whose other stores are not finished.
       $("atrest-encrypt").style.display = (d.corpus.state === "plaintext" || (d.corpus.state === "encrypted" && pending.length)
         || (ar.key_held && d.corpus.state === "looks_encrypted")) ? "" : "none";
     }
+    const _OTHER_NAME_BEFORE = "One of your databases has another name on this disk (a hard link). That other name will still lead to the unencrypted file after the encryption, and you will have to delete it yourself.";
+    const _OTHER_NAME_AFTER = "Another name on this disk (a hard link) still leads to the unencrypted file of one of your databases. Delete that other name yourself.";
     async function encryptCorpus(btn) {
       const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
       // The fields come from the encrypt panel the pressed button sits in (never a bare id lookup:
@@ -5506,12 +5727,17 @@
       const field = (id) => box.querySelector("#" + id);
       const msg = field("atrest-msg");
       if (!field("atrest-consent").checked) { ooLive(msg, () => t("Tick the consent box first.")); return; }
-      if (!confirm(t("Encrypt the corpus with this passphrase? It will be required at every start and there is no recovery."))) return;
+      // Row 1505 (3): a database with a second name (a hard link): that name keeps the unencrypted file, said before and after
+      const linked = ((_atRestDoc && _atRestDoc.at_rest && _atRestDoc.at_rest.other_names) || []).length > 0;
+      if (!confirm(t("Encrypt the corpus with this passphrase? It will be required at every start and there is no recovery.")
+        + (linked ? "\n\n" + t(_OTHER_NAME_BEFORE) : ""))) return;
       btn.disabled = true; ooLive(msg, () => t("Encrypting — this rewrites the whole database…"));
       try {
         const r = await api("/api/system/encrypt-db", { method: "POST", body: JSON.stringify({
           passphrase: field("atrest-pw1").value, confirm: field("atrest-pw2").value, consent: true })});
-        ooLive(msg, () => "");
+        const named = Object.values((r && r.reports) || {}).some((x) => x && x.other_names > 0);
+        const keysLeft = (((r && r.reports) || {})["signing keys"] || {}).left || [];  // row 1497
+        ooLive(msg, () => [named ? t(_OTHER_NAME_AFTER) : "", keysLeft.length ? t("A signing key could not be encrypted and is still stored in plain form. It still works, and the app tries again at the next unlock.") : ""].filter(Boolean).join(" "));
         // "Encrypted" only when every store is (R742); the panel below says which are not.
         if (r && r.encrypted) toast(t("Encrypted. Your passphrase is now required at every start — there is no recovery."), "ok");
         loadAtRestState();
@@ -5522,8 +5748,8 @@
         const partial = "The library is now encrypted with this passphrase and stays open with it: keep the passphrase, it is required at every start. Some other stores could not be encrypted yet and are still unencrypted; they are finished at the next unlock, or press the encrypt button again now. Settings shows which.";
         // Drawn through ooLive (row 366(c)): the refusal follows a language switch.
         ooLive(msg, () => said.startsWith(partial) && said.length > partial.length
-          ? t(partial) + " " + ooServerText(said.slice(partial.length).trim())
-          : (ooServerText(said) !== said ? ooServerText(said) : t(said)));
+          ? t(partial) + " " + ooServerText(said.slice(partial.length).trim()) + (linked ? " " + t(_OTHER_NAME_AFTER) : "")
+          : (ooServerText(said) !== said ? ooServerText(said) : t(said)) + (linked && said === partial ? " " + t(_OTHER_NAME_AFTER) : ""));
         loadAtRestState();  // a partial run changed the state: the library is encrypted and open with its key
         // Row 1021: a refusal for room before anything was encrypted may be met at the next start with two copies instead of three
         if (said.startsWith("Not enough free space to encrypt the store")) _offerAtNextStart(msg);
@@ -5590,6 +5816,9 @@
         // Row 1027 (R1021): what this page kept in the browser goes first (the Climate place, R683, the search tabs and the
         // rest of _wipePageStorage's list), so a failed or refused server wipe still removes it.
         _wipePageStorage();
+        // Row 1610: the answer comes only once every unencrypted database is overwritten in full, so the page says that it is running.
+        _panicPaint = null;
+        ooLiveHtml($("panic-result"), () => `<span class="hint">${esc(t("The erase is running. It can take several minutes when a database is not encrypted. Closing this page does not stop it; quitting the app does."))}</span>`);
         // Phase 1 — instant crypto-erase (destroys the SQLCipher salt; fast at any size).
         const r = await api("/api/safety/panic", {method: "POST", headers: await _wipeHeaders(), body: JSON.stringify({confirm: true})});
         _wipePageStorage();   // once more: another open window of the app may have written in between
@@ -5657,7 +5886,9 @@
         // Security reads (row 402): a corpus folder that could not be reached counts too (the server says "not_overwritten" with no file)
         const segShort = Math.max((Number(seg.partially_overwritten) || 0) + (Number(seg.not_overwritten) || 0) + (Number(seg.left) || 0),
           (seg.corpus === "not_overwritten" || seg.corpus === "partially_overwritten") ? 1 : 0);
-        const clean = holder === "none" && unlisted === 0 && partial === 0 && failed === 0 && !back && !notRemoved && !keysLink && !leftOver && !shapedN && !hfTokenLeft.length && !mountsLeft.length && !linkedLeft && !linkedRefused && !linkedKeys && !driveAbsent && !driveLost && !plaintext && !keyLeft && !recordLeft && !copiesShort && !segShort && !auditLeft.length && !auditUnwritten.length;
+        // Row 1610: each database kept apart from the library (the custody log, a lane) that was not encrypted, or not shown to be: one line per store.
+        const separate = Array.isArray(r.separate_stores) ? r.separate_stores.filter((s) => s && typeof s === "object") : [];
+        const clean = holder === "none" && unlisted === 0 && partial === 0 && failed === 0 && !back && !notRemoved && !keysLink && !leftOver && !shapedN && !hfTokenLeft.length && !mountsLeft.length && !linkedLeft && !linkedRefused && !linkedKeys && !driveAbsent && !driveLost && !plaintext && !keyLeft && !recordLeft && !copiesShort && !segShort && !auditLeft.length && !auditUnwritten.length && !separate.length;
         // R815 (2)/(4): the plaintext main database kept outside the data folder, said apart from the file count, never in it.
         const tfwNow = (window.OOI18N && OOI18N.tf)
           ? OOI18N.tf
@@ -5682,7 +5913,7 @@
           not_encrypted: "The main database was not encrypted.",
           unknown: "Whether the main database was encrypted could not be determined.",
         }[r.corpus_encryption] || "";
-        const psReason = ps ? {
+        const storeReason = {
           absent: "It was no longer there.",
           unidentified: "It could not be identified, so nothing there was touched.",
           changed: "Another file was at its place, so nothing there was touched.",
@@ -5691,19 +5922,31 @@
           write_failed: "A write to it failed.",
           stopped: "The overwrite was stopped before it finished.",
           pool: "The app's own connection to it could not be confirmed closed.",
-        }[ps.reason] : null;
+        };
         // R818 (c): once overwritten in full, its other names lead to the overwritten content; in part, to partly overwritten content.
         // Row 366(c): the words below are functions, so the result's render (ooLiveHtml) translates them again on a switch.
-        const psWords = () => !psState ? "" : [t(psState)]
-          .concat(ps.state === "first_page" ? [t("The rest was not overwritten.")] : [])  // row 610: always, Windows' fallback too
-          .concat(psReason ? [t(psReason)] : [])
-          .concat(ps.touched === true ? [t(ps.deleted === true ? "It was deleted." : "It could not be deleted: remove it by hand.")] : [])
-          .concat(Number(ps.other_names) > 0 ? [tfwNow(ps.state === "overwritten"
+        const storeWords = (first, st) => [first]
+          .concat(st.state === "first_page" ? [t("The rest was not overwritten.")] : [])  // row 610: always, Windows' fallback too
+          .concat(storeReason[st.reason] ? [t(storeReason[st.reason])] : [])
+          .concat(st.touched === true ? [t(st.deleted === true ? "It was deleted." : "It could not be deleted: remove it by hand.")] : [])
+          .concat(Number(st.other_names) > 0 ? [tfwNow(st.state === "overwritten"
             ? "Other names for it remain on the disk and now lead to the overwritten content, so a copy kept under another name is no longer usable (count: {n})."
-            : ps.state === "partially_overwritten"
+            : st.state === "partially_overwritten"
               ? "Other names for it remain on the disk and now lead to partly overwritten content; parts of the old content may still be readable through them (count: {n})."
-              : "Other names for it remain on the disk and lead to the same file (count: {n}).", { n: fmtNum(Number(ps.other_names), 0) })] : [])
+              : "Other names for it remain on the disk and lead to the same file (count: {n}).", { n: fmtNum(Number(st.other_names), 0) })] : [])
           .join(" ");
+        const psWords = () => !psState ? "" : storeWords(t(psState), ps);
+        // Row 1610: the same words for each separate store, its file name first (kept left-to-right).
+        const separateHtml = () => separate.map((st) => {
+          const first = tfwNow(st.form === "plain" ? "{store}: this database was not encrypted." : "{store}: this database could not be confirmed as encrypted.",
+            { store: "\u0001store\u0002" });
+          const state = {
+            overwritten: "It was overwritten in full.",
+            partially_overwritten: "It was only partially overwritten.",
+            first_page: "Its first page was overwritten.",
+          }[st.state] || "It was not overwritten.";
+          return `<div class="card-caveat">${esc(storeWords(first + " " + t(state), st)).replace("\u0001store\u0002", () => `<bdi translate="no" dir="ltr">${esc(String(st.store))}</bdi>`)}</div>`;
+        }).join("") + (separate.length ? `<div class="card-caveat">${esc(t("Old pages of these databases may remain on the disk after the overwrite and delete. Full-disk encryption is the remedy."))}</div>` : "");
         // R815 (3): said plainly, visible beside the result, whenever there was a main database that is not known to be encrypted.
         const plainNote = plaintext && (driveAbsent ? !!ps : (r.encrypted_corpus === false || Number(r.files_seen) > 0 || !!ps));
         // Phase 2 — OPTIONAL full free-space overwrite, offered honestly per store state. When the erase may be incomplete, the
@@ -5755,6 +5998,7 @@
           (plainNote ? `<div class="card-caveat">${esc(r.encrypted_corpus === false
             ? t("The main database was not encrypted, so no key was destroyed: old pages of it may remain on the disk after the overwrite and delete. Full-disk encryption is the remedy.")
             : t("The main database could not be confirmed as encrypted, so this erase cannot promise it is unreadable: old pages of it may remain on the disk after the overwrite and delete. Full-disk encryption is the remedy."))}</div>` : "") +
+          separateHtml() +
           (clean ? `${esc(t("The corpus key is destroyed — the encrypted store is now permanently unrecoverable."))} ` : "") +
           `<span class="muted">${esc(r.limit)}</span>` +
           // Row 1337: the app went offline when the wipe was asked for, and stays so whatever the erase answered.
@@ -5821,6 +6065,8 @@
           : driveAbsent ? t("The erase failed. Read the notice under the wipe button.")  // R809: a failure, never "may be incomplete"
           : t("The erase may be incomplete. Read the notice under the wipe button."), clean ? "warn" : "err");
       } catch (e) {
+        _panicPaint = null;
+        ooLiveHtml($("panic-result"), () => "");  // it is not running any more: the failure is said below
         toast(_failMsg("Panic wipe failed: {error}", e), "err");
         // Row 1337: a wipe that failed after it was accepted leaves the app offline; one refused before that changed nothing. Read, never assumed.
         try {
@@ -5910,7 +6156,18 @@
         : (mode === "secure");
       const passesRaw = (($("uninstall-passes-select") || {}).value) || "";
       const passes = (wipe_data && passesRaw) ? parseInt(passesRaw, 10) : null;
-      return {mode, remove_folder, wipe_data, passes};
+      // R1208: the box for a library outside the data folder counts only while it is shown, for the path the page named with it.
+      const wipe_library = wipe_data && _uninstallLibPath && ($("uninstall-library") || {}).checked ? _uninstallLibPath : "";
+      return {mode, remove_folder, wipe_data, wipe_library, passes};
+    }
+    let _uninstallLibPath = "";   // the library outside the data folder that the box is for, as the last preview named it
+    const _uninstallPlanUrl = (sel) => `/api/safety/uninstall/plan?mode=${encodeURIComponent(sel.mode)}&remove_folder=${sel.remove_folder}&wipe_data=${sel.wipe_data}&wipe_library=${!!sel.wipe_library}`;
+    function _offerUninstallLibrary(p) {   // shown only when that library can be erased; hidden, it is unticked: off by default each time
+      const lib = p && p.library, path = lib && lib.can_erase && lib.path || "";
+      const box = $("uninstall-library-box"), tick = $("uninstall-library");
+      if (box) box.style.display = path ? "" : "none";
+      if (tick && path !== _uninstallLibPath) tick.checked = false;
+      _uninstallLibPath = path;
     }
 
     // Show the Customize checkboxes + a live preview of the EXACT paths a mode removes
@@ -5921,11 +6178,11 @@
       const pdiv = $("uninstall-passes"); if (pdiv) pdiv.style.display = sel.wipe_data ? "" : "none";
       const box = $("uninstall-preview"); if (!box) return;
       try {
-        const qs = `mode=${encodeURIComponent(sel.mode)}&remove_folder=${sel.remove_folder}&wipe_data=${sel.wipe_data}`;
-        const p = await api(`/api/safety/uninstall/plan?${qs}`);
+        const p = await api(_uninstallPlanUrl(sel));
+        _offerUninstallLibrary(p);
         // Row 501: drawn through ooLiveHtml from the SAME plan, so a language switch redraws it (no re-fetch).
         ooLiveHtml(box, () => _uninstallPreviewHtml(p));
-      } catch (e) { ooLiveHtml(box, null); box.textContent = ""; }
+      } catch (e) { _offerUninstallLibrary(null); ooLiveHtml(box, null); box.textContent = ""; }
     }
 
     // Row 1288: why the app folder asked for is kept (src/safety/uninstall.py NOTE_APP_FOLDER_REFUSED, the same keys).
@@ -5945,18 +6202,47 @@
       unreadable: "{path} could not be looked at: it is kept, untouched.",
       holds_wiped: "{path} is on another disk or is a mount point, and holds your data folder or columnar store: those are wiped as planned, and everything else in it is kept, untouched.",
     };
+    // Row 1499: a library outside the data folder (src/safety/uninstall_library.py, held together by a test).
+    const _LIBRARY_LINES = {
+      erase: "Your library file {path} is outside the data folder: it and its log files will be overwritten and deleted too.",
+      keep: "Your library file {path} is outside the data folder and is kept.",
+      not_ticked: "Your library file {path} is outside the data folder and will NOT be erased, because this was not asked for. You can delete the file by hand.",
+      not_opened: "Your library file {path} is outside the data folder and will NOT be erased: the app has not opened it since it started, so it cannot confirm that this is your library. Unlock the app and try again, or delete the file by hand.",
+      other_name: "Your library file {path} is outside the data folder and will NOT be erased: it also has another name on the disk (a hard link), and your articles would stay readable under that name. Delete the file by hand under each of its names.",
+      not_found: "The library file {path} was not found or could not be looked at, so it will NOT be erased. If it is on a drive that is not connected, connect the drive, start the app again and come back here, or delete the file by hand.",
+      venv_kept: "Your library file {path} is inside the app's .venv folder: that folder is kept, with everything in it.",
+      not_local: "Your library is not a file on this computer (DATABASE_URL names a database server): this uninstall does not erase it.",
+      not_known: "The app could not find out where its library file is: if it is outside the data folder, it will NOT be erased.",
+    };
+    // R1208: the data is wiped and a file of the library is not, or may not be: "your data will be overwritten" is then never said.
+    const _DATA_BUT_LIBRARY = "The app's files and keys in the data folder {path} will be overwritten and deleted (irreversible), but not every file of your library will be: see below.";
+    const _VENV_DATA = "The virtualenv {path} is kept: some of your data is inside it.";   // row 1506; a library kept with the data says it itself
+    const _uninstallVenvData = (p) => p.venv_data && !(p.library && p.library.why === "venv_kept") ? p.venv_data : null;
+    const _uninstallLibraryLeft = (p) => !!(p && p.wipe_data && p.library && (p.library.what === "not_erased" || p.library.copies.length));
+    function _uninstallLibraryParts(p, tf2) {   // the same sentences for the confirm, as plain text (row 1506: named where the question is asked)
+      const lib = p.library, out = _uninstallVenvData(p) ? [tf2(_VENV_DATA, { path: p.venv_data })] : [];
+      if (!lib) return out;
+      const inside = !p.app_folder_kept && (p.kept_inside || []).some((k) => k.what === "library");
+      if (inside) out.push(tf2("Your library file {path} is inside the app folder and is kept: the rest of the app folder is deleted around it.", { path: lib.path }));
+      if (lib.what !== "copies" && !(lib.what === "keep" && inside)) out.push(tf2(_LIBRARY_LINES[lib.why || lib.what], { path: lib.path }));
+      if (p.wipe_data && lib.copies.length) {
+        out.push(tf2("Copies of your library beside {path} will NOT be erased: {n}. The uninstall log names them.", { path: lib.path, n: fmtNum(lib.copies.length, 0) }));
+      }
+      return out;
+    }
     function _uninstallPreviewHtml(p) {
       // Rows 499/501 (R861 e): every sentence is keyed and says what WILL be done; a folder rides as a value, isolated so a
       // right-to-left line cannot reorder it (R835), and the caveat never says "encrypted" or "destroyed" in advance.
       const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
       const tfp = (window.OOI18N && OOI18N.tf) ? OOI18N.tf : ((tpl, v) => tpl.replace(/\{(\w+)\}/g, (_m, k) => v[k]));
-      const withPath = (key, path) => esc(tfp(key, { path: "\u0000" })).replace("\u0000",
+      const withPath = (key, path, more) => esc(tfp(key, { ...more, path: "\u0000" })).replace("\u0000",
         () => `<bdi translate="no" dir="ltr"><code>${esc(String(path || ""))}</code></bdi>`);  // a function: "$&" in a folder name stays text
       const nL = (p.launchers || []).length;
       const lines = [
         // row 1288: a .venv that is there but kept is said, with why, never "No virtualenv found."
         // row 1289: a venv on another disk or at a mount point is named below with the other items kept untouched
-        p.venv_boundary ? null : (p.venv || p.venv_in_folder) ? esc(t("Will remove the virtualenv.")) : p.venv_kept ? withPath("The virtualenv {path} is kept: the folder it is in is not the app's own install folder.", p.venv_kept)
+        p.venv_boundary || (p.library && p.library.why === "venv_kept") ? null : (p.venv || p.venv_in_folder) ? esc(t("Will remove the virtualenv.")) : p.venv_kept ? withPath("The virtualenv {path} is kept: the folder it is in is not the app's own install folder.", p.venv_kept)
+          : p.venv_data ? withPath(_VENV_DATA, p.venv_data)
           : p.venv_link ? withPath("{path} is a link: the virtualenv it points to is not removed.", p.venv_link) : esc(t("No virtualenv found.")),
         esc(nL === 0 ? t("No desktop launchers found.")
           : nL === 1 ? tfp("Will remove {n} desktop launcher.", { n: fmtNum(1, 0) })
@@ -5968,15 +6254,26 @@
       // Row 1288: the folder asked for is kept when it is not positively the app's own install (a pip install's packages folder)
       const refused = p.app_folder_refused && _APP_FOLDER_REFUSED[p.app_folder_refused.why];
       if (refused) lines.push(`<strong>${withPath(refused, p.app_folder_refused.path)}</strong>`);
-      if (p.wipe_data_dir) lines.push(`<strong>${withPath("Will overwrite and delete your data and keys at {path}.", p.wipe_data_dir)}</strong>`);
+      if (p.wipe_data_dir) lines.push(`<strong>${withPath(_uninstallLibraryLeft(p) ? _DATA_BUT_LIBRARY : "Will overwrite and delete your data and keys at {path}.", p.wipe_data_dir)}</strong>`);
       for (const w of (Array.isArray(p.also_wiped) ? p.also_wiped : [])) lines.push(`<strong>${withPath("Will overwrite and delete your data and keys at {path}.", w)}</strong>`);
       // Row 524 (R867): a data folder or columnar store inside the app folder is kept, and the line says where, before confirming.
       const inside = Array.isArray(p.kept_inside) && !p.app_folder_kept ? p.kept_inside : [];
       const dataInside = inside.some((k) => k.what === "data" && k.path === p.data_dir);
       if (!p.wipe_data_dir && p.data_dir && !dataInside) lines.push(withPath("Your data at {path} is kept.", p.data_dir));
+      const lib = p.library, libInside = inside.some((k) => k.what === "library");
+      if (lib && lib.what !== "copies" && !(lib.what === "keep" && libInside)) lines.push(`<strong>${withPath(_LIBRARY_LINES[lib.why || lib.what], lib.path)}</strong>`);
+      if (lib && p.wipe_data && lib.copies.length) {
+        lines.push(`<strong>${withPath("Copies of your library beside {path} will NOT be erased: {n}. The uninstall log names them.", lib.path, { n: fmtNum(lib.copies.length, 0) })}</strong>`);
+      }
+      for (const [f, erased] of (lib && lib.files || []).slice(0, 24)) lines.push(`<br>${withPath(erased ? "Will be erased: {path}" : "Not erased, still at {path}", f)}`);   // R1208: each file
+      if (lib && (lib.files || []).length) lines.push("<br>");
       for (const k of inside) {
         lines.push(`<strong>${withPath(k.wiped
           ? "The folder {path} inside the app folder is kept after the wipe, with anything in it the app did not write: the rest of the app folder is deleted around it."
+          : k.library_erased
+          ? "The folder {path} is inside the app folder and is kept, except your library file, which is erased: the rest of the app folder is deleted around it."
+          : k.what === "library"
+          ? "Your library file {path} is inside the app folder and is kept: the rest of the app folder is deleted around it."
           : k.what === "store"
           ? "Your columnar store at {path} is inside the app folder and is kept: the rest of the app folder is deleted around it."
           : "Your data at {path} is inside the app folder and is kept: the rest of the app folder is deleted around it.", k.path)}</strong>`);
@@ -6002,27 +6299,35 @@
     async function uninstallApp() {
       const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
       const sel = _uninstallSel();
-      // Only the data-wiping modes risk losing the corpus — offer a backup there first.
-      // Row 366(c): every line in the operator's language; the typed words stay the literal ASCII WIPE / UNINSTALL.
-      if (sel.wipe_data) {
-        const backFirst = confirm(t("This mode WIPES your data and keys — IRREVERSIBLE.") + "\n\n" +
-          t("Create an encrypted backup first?") + "\n\n" + t("OK = back up now (then click Uninstall again)") + "\n" +
-          t("Cancel = continue WITHOUT a backup"));
-        if (backFirst) { openUnifiedExport(); return; }
-      }
       // Row 1288: the confirm never says a folder or the virtualenv goes when the plan keeps it: the plan is read again here (the
       // preview may be stale) and its reasons said in it; when it cannot be read the confirm says only what the server does in
       // every case.
       let plan = null;
-      try { plan = await api(`/api/safety/uninstall/plan?mode=${encodeURIComponent(sel.mode)}&remove_folder=${sel.remove_folder}&wipe_data=${sel.wipe_data}`); }
+      try { plan = await api(_uninstallPlanUrl(sel)); }
       catch (_e) { plan = null; }
+      // R1208: a wipe is asked for only with what it takes and leaves said here, and a library outside the data folder only at the path
+      // its box was ticked for: with no plan, or another path since, nothing is asked and the preview is drawn again.
+      if (sel.wipe_data && (!plan || (sel.wipe_library && !(plan.library && plan.library.what === "erase" && plan.library.path === sel.wipe_library)))) {
+        ooLive($("uninstall-result"), () => ((window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s))("What would be removed could not be read, or has changed since it was shown. Nothing was removed: check the preview and try again."));
+        onUninstallMode();
+        return;
+      }
+      const tfr = (window.OOI18N && OOI18N.tf) ? OOI18N.tf : ((tpl, v) => tpl.replace(/\{(\w+)\}/g, (_m, k) => v[k]));
+      const wipes = _uninstallLibraryLeft(plan) && plan.wipe_data_dir ? tfr(_DATA_BUT_LIBRARY, { path: plan.wipe_data_dir }) : null;
+      // Only the data-wiping modes risk losing the corpus — offer a backup there first.
+      // Row 366(c): every line in the operator's language; the typed words stay the literal ASCII WIPE / UNINSTALL.
+      if (sel.wipe_data) {
+        const backFirst = confirm((wipes ? [wipes, ..._uninstallLibraryParts(plan, tfr)].join("\n\n") : t("This mode WIPES your data and keys — IRREVERSIBLE.")) + "\n\n" +
+          t("Create an encrypted backup first?") + "\n\n" + t("OK = back up now (then click Uninstall again)") + "\n" +
+          t("Cancel = continue WITHOUT a backup"));
+        if (backFirst) { openUnifiedExport(); return; }
+      }
       if (plan && plan.removable === false) {
         // Row 1288: nothing would go: said with its reasons, as the server says it, and no confirm asks to go ahead with it.
-        const tfr = (window.OOI18N && OOI18N.tf) ? OOI18N.tf : ((tpl, v) => tpl.replace(/\{(\w+)\}/g, (_m, k) => v[k]));
         const say = () => {   // computed at each render, so a language switch says it again in the new language (ooLive)
           const kept = plan.app_folder_refused || plan.install_refused;
           const why = kept && _APP_FOLDER_REFUSED[kept.why];
-          const parts = (why || plan.venv_kept || plan.venv_link || plan.venv_boundary) ? [t("Nothing will be removed.")]
+          const parts = (why || plan.venv_kept || plan.venv_link || plan.venv_boundary || plan.venv_data || plan.folder_holds_data) ? [t("Nothing will be removed.")]
             : [t("Nothing to remove (no virtualenv or launchers found). Delete the app folder manually if needed.")];
           if (why) parts.push(tfr(why, { path: kept.path }));
           if (plan.venv_kept) parts.push(tfr("The virtualenv {path} is kept: the folder it is in is not the app's own install folder.", { path: plan.venv_kept }));
@@ -6030,13 +6335,14 @@
           // row 1289: a venv on another disk or at a mount point, kept untouched, said with why
           const vb = plan.venv_boundary && (plan.boundary_kept || []).find((b) => b.path === plan.venv_boundary);
           if (vb && _BOUNDARY_KEPT[vb.why]) parts.push(tfr(_BOUNDARY_KEPT[vb.why], { path: vb.path }));
+          parts.push(..._uninstallLibraryParts(plan, tfr));
           return parts.join(" ");
         };
         ooLive($("uninstall-result"), say);
         return;
       }
       let msg = !plan ? t("UNINSTALL: remove the desktop launchers and the virtualenv if it is the app's own, then stop the server.")
-        : (plan.venv_kept || plan.venv_link || plan.venv_boundary) ? t("UNINSTALL: remove the desktop launchers, then stop the server.")
+        : (plan.venv_kept || plan.venv_link || plan.venv_boundary || plan.venv_data) ? t("UNINSTALL: remove the desktop launchers, then stop the server.")
         : t("UNINSTALL: remove the virtualenv and desktop launchers, then stop the server.");
       if (sel.remove_folder) {
         let folderLine = t("Also delete the app folder.");
@@ -6045,8 +6351,9 @@
         else if (why) { const where = plan.app_folder_refused.path; folderLine = t(why).replace("{path}", () => where); }
         msg += "\n" + folderLine;
       }
-      if (sel.wipe_data) msg += "\n" + t("Also WIPE your data and keys — IRREVERSIBLE.") + "\n\n" + t("Your browser's own history and cache are outside the app's reach: its history keeps the addresses of the pages you opened here, searches included, and versions up to 0.6.0 also let its cache keep the articles you read. Clear them in your browser (Clear browsing data: browsing history and cached files).");
+      if (sel.wipe_data) msg += "\n" + (wipes || t("Also WIPE your data and keys — IRREVERSIBLE.")) + "\n\n" + t("Your browser's own history and cache are outside the app's reach: its history keeps the addresses of the pages you opened here, searches included, and versions up to 0.6.0 also let its cache keep the articles you read. Clear them in your browser (Clear browsing data: browsing history and cached files).");
       else msg += "\n" + t("Your data is KEPT.");
+      if (plan) for (const line of _uninstallLibraryParts(plan, tfr)) msg += "\n\n" + line;   // row 1506
       if (!confirm(msg + "\n\n" + t("Continue?"))) return;
       const want = sel.wipe_data ? "WIPE" : "UNINSTALL";
       if (prompt(want === "WIPE" ? t("To confirm, type WIPE in capitals:") : t("To confirm, type UNINSTALL in capitals:")) !== want) {
@@ -6054,7 +6361,7 @@
       try {
         const r = await api("/api/safety/uninstall", {method: "POST", headers: await _wipeHeaders(),
           body: JSON.stringify({confirm: true, mode: sel.mode,
-            remove_folder: sel.remove_folder, wipe_data: sel.wipe_data, passes: sel.passes})});
+            remove_folder: sel.remove_folder, wipe_data: sel.wipe_data, wipe_library: sel.wipe_library, passes: sel.passes})});
         // Row 499 (R861 e): the server sends its note as keyed sentences (note_parts), so it is translated and follows a language
         // switch (ooLive, row 366(c)); the path rides as a value. An older server's English note is shown as it said it.
         const tfu = (window.OOI18N && OOI18N.tf) ? OOI18N.tf : ((tpl, v) => tpl.replace(/\{(\w+)\}/g, (_m, k) => v[k]));

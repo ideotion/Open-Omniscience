@@ -70,7 +70,12 @@ installed with the app (it is a core dependency — no separate install).
   ```
   and check the generated file — autogenerate misses FTS virtual tables (those live in
   `src/database/fts.py`, applied at startup).
-- **Rolling back:** `alembic downgrade -1`.
+- **Rolling back:** do not run `alembic downgrade` on a library you want to keep. A step
+  back discards what that step added, and some older steps also delete records that belong
+  to the table they change, or stop with an error. Updating never does this. To go back,
+  install the earlier version with an empty data folder and restore there a backup made
+  before the update. The command is only for contributors who test a migration on a database
+  they can lose.
 
 ---
 

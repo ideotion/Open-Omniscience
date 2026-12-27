@@ -72,7 +72,12 @@ instalado com o aplicativo (é uma dependência central — não há instalaçã
   ```
   e revise o arquivo gerado — a geração automática não detecta as tabelas virtuais FTS (elas ficam em
   `src/database/fts.py`, aplicadas na inicialização).
-- **Reverter:** `alembic downgrade -1`.
+- **Reverter:** não execute `alembic downgrade` em uma biblioteca que você queira manter. Um
+  passo atrás descarta o que esse passo adicionou, e alguns passos mais antigos também
+  excluem registros que pertencem à tabela que alteram, ou param com um erro. Atualizar
+  nunca faz isso. Para voltar atrás, instale a versão anterior com uma pasta de dados vazia
+  e restaure nela um backup feito antes da atualização. O comando é só para contribuidores
+  que testam uma migração em um banco de dados que podem perder.
 
 ---
 

@@ -43,7 +43,6 @@ passes with --accept-unendorsed-rotation, named). To prove the bundle came from 
 signer, compare the printed signer public keys to that signer's known keys.
 """
 
-import json
 import sys
 from pathlib import Path
 
@@ -57,6 +56,7 @@ from src.reporting.console_text import (  # noqa: E402
     result_line,
     use_stream,
 )
+from src.utils.unique_json import RepeatedFieldError, loads_unique  # noqa: E402
 
 
 def _say(line: object, *, file=None) -> None:
@@ -84,7 +84,14 @@ def main(argv: list[str]) -> int:
         return 2
 
     try:
-        bundle = json.loads(Path(args[0]).read_text(encoding="utf-8-sig"))  # UTF-8 as saved; never the locale's codec
+        bundle = loads_unique(Path(args[0]).read_text(encoding="utf-8-sig"))  # UTF-8 as saved; never the locale's codec
+    except RepeatedFieldError as exc:  # row 1489
+        _say("VERIFIED       : False")
+        _say("ISSUES:")
+        for line in console_wrap(str(exc), first="  - ", rest="    "):
+            _say(line)
+        _say(result_line(1, "NOT VERIFIED"))
+        return 1
     except (OSError, ValueError, RecursionError) as exc:  # ValueError: JSONDecodeError, UnicodeDecodeError, >4300-digit ints
         # A file cut mid-record is not JSON at all: refused by name, never a traceback.
         _say("VERIFIED       : False")

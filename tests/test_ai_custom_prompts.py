@@ -86,6 +86,70 @@ def test_custom_prompt_crud():
     assert c.delete(f"/api/ai/prompts/{pid}").status_code == 404  # already gone
 
 
+def test_a_row_that_holds_no_text_hides_neither_the_list_nor_its_own_delete():
+    """Row 1512: one row that holds no text; the others stay listed as they are, and it can be deleted."""
+    from sqlalchemy import text
+
+    from src.database.session import SessionLocal
+
+    c = _client()
+    mine = c.post("/api/ai/prompts", json={"label": "Mine", "output_kind": "figure", "prompt_text": "List.", "run_on_ingest": True}).json()
+    with SessionLocal() as s:
+        s.execute(text("INSERT INTO ai_custom_prompt (id, label, output_kind, prompt_text, run_on_ingest, enabled, created_at) "
+                       "VALUES (990001, CAST(x'ff61' AS TEXT), 'figure', 'x', 2, 1, 'no date')"))
+        s.commit()
+    listed = {p["id"]: p for p in c.get("/api/ai/prompts").json()["prompts"]}
+    assert listed[mine["id"]] == mine, "the list and the save answer the same"
+    assert listed[990001]["label"] == "\ufffda" and listed[990001]["created_at"] is None and listed[990001]["run_on_ingest"] is False
+    fixed = c.put("/api/ai/prompts/990001", json={"label": "Now", "output_kind": "figure", "prompt_text": "y", "run_on_ingest": True})
+    assert fixed.status_code == 200 and fixed.json()["label"] == "Now" and fixed.json()["run_on_ingest"] is True
+    assert {p["id"]: p for p in c.get("/api/ai/prompts").json()["prompts"]}[mine["id"]] == mine, "the others are untouched"
+    assert c.delete("/api/ai/prompts/990001").status_code == 200
+    assert {p["id"]: p for p in c.get("/api/ai/prompts").json()["prompts"]}[mine["id"]] == mine, "the others are untouched"
+    assert c.put("/api/ai/prompts/990001", json={"label": "X", "output_kind": "figure", "prompt_text": "y"}).status_code == 404
+    assert 990001 not in {p["id"] for p in c.get("/api/ai/prompts").json()["prompts"]}
+    c.delete(f"/api/ai/prompts/{mine['id']}")
+
+
+def test_a_row_that_cannot_be_read_stops_no_other_extractor():
+    from sqlalchemy import text
+
+    from src.ai_layer.auto import due_auto_prompts
+
+    c, article = _client(), _seed_article()
+    pid = c.post("/api/ai/prompts", json={"label": "Mine", "output_kind": "figure", "prompt_text": "List.", "run_on_ingest": True}).json()["id"]
+    with session_scope() as s:
+        s.execute(text("UPDATE ai_custom_prompt SET created_at = 'no date' WHERE id = :i"), {"i": pid})
+        s.execute(text("INSERT INTO ai_custom_prompt (id, label, output_kind, prompt_text, run_on_ingest, enabled, created_at) "
+                       "VALUES (990002, 'No text', 'figure', CAST(x'ff61' AS TEXT), 1, 1, CURRENT_TIMESTAMP)"))
+    with session_scope() as s:
+        assert (pid, "figure", "List.") in [(p.id, p.output_kind, p.prompt_text) for p in due_auto_prompts(s)]
+        assert 990002 not in [p.id for p in due_auto_prompts(s)]
+    fake = _FakeOllama("five million")
+    app.dependency_overrides[get_llm_client] = lambda: fake
+    r = c.post(f"/api/ai/prompts/{pid}/run", json={"article_ids": [article], "model": "m"})
+    assert r.status_code == 200 and fake.calls
+    c.delete(f"/api/ai/prompts/{pid}")
+    c.delete("/api/ai/prompts/990002")
+
+
+def test_a_deleted_extractor_leaves_no_mark_on_the_next_one():
+    """The next extractor made here may get the same id, and no import brought it."""
+    from sqlalchemy import text
+
+    c = _client()
+    pid = c.post("/api/ai/prompts", json={"label": "Came", "output_kind": "figure", "prompt_text": "List."}).json()["id"]
+    held = text("SELECT table_name FROM merged_rows WHERE batch_id = 990001 ORDER BY table_name")
+    with session_scope() as s:
+        s.execute(text("PRAGMA foreign_keys=OFF"))
+        for t in ("ai_custom_prompt", "watches"):
+            s.execute(text("INSERT INTO merged_rows (batch_id, table_name, row_id) VALUES (990001, :t, :i)"), {"t": t, "i": pid})
+    c.delete(f"/api/ai/prompts/{pid}")
+    with session_scope() as s:
+        assert [r[0] for r in s.execute(held)] == ["watches"]
+        s.execute(text("DELETE FROM merged_rows WHERE batch_id = 990001"))
+
+
 def test_custom_prompt_validation():
     c = _client()
     assert c.post("/api/ai/prompts", json={

@@ -11,8 +11,9 @@ been up in total, or how long its longest uninterrupted stretch was. The maintai
 question was exactly that: *"what if I don't know when the machine stopped?"*
 
 WHAT IS RECORDED, one JSON line each in ``data/session_history.jsonl``:
-- ``boot``    -- this process started (session id, time, pid, app version, and the
-                 previous session's sentinel state as forensics read it);
+- ``boot``    -- this process started (session id, time, pid, app version, the
+                 versions of the two libraries that read a page, and the previous
+                 session's sentinel state as forensics read it);
 - ``end``     -- a session ended: at a clean shutdown its own record; for a session
                  that died, the record the NEXT boot writes for it, dated from the
                  LIVENESS file (see below) and saying so in ``basis``;
@@ -68,6 +69,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import sys
 import threading
 import time
@@ -750,6 +752,34 @@ def _bind_hwm(sid: str) -> None:
         _LOG.debug("session ledger: the sidecar was not bound (%s)", type(exc).__name__)
 
 
+#: What a package version may look like when it is copied from a file on disk: anything else is not carried on.
+_VERSION = re.compile(r"[0-9][0-9A-Za-z.+!-]{0,31}\Z")
+
+
+def _page_libraries() -> dict[str, str | None]:
+    """The installed versions of the two libraries that read a page's text and date (package metadata, no import), so a
+    later reader can say which ones an install ran with, and when. None when a version cannot be read. Never raises."""
+    out: dict[str, str | None] = {"htmldate": None, "trafilatura": None}
+    try:
+        from src.monitoring.native_libs import _dist_version
+
+        for name in out:
+            got = _dist_version(name)
+            out[name] = got if isinstance(got, str) else None
+    except Exception as exc:  # noqa: BLE001 - a missing version never breaks a boot
+        log_failure(_LOG, "session ledger: page library versions unavailable", exc, level=logging.DEBUG)
+    return out
+
+
+def _previous_trafilatura(prev_state: Any) -> str | None:
+    """The trafilatura version the PREVIOUS session ran with, from its sentinel, which this start overwrites. It is how the
+    first start after an update learns it: older builds wrote no :func:`_page_libraries`. None when it is not there."""
+    got: Any = prev_state
+    for key in ("native_libs", "installed", "trafilatura"):
+        got = got.get(key) if isinstance(got, dict) else None
+    return got if isinstance(got, str) and _VERSION.match(got) else None
+
+
 def record_boot(prev_state: dict[str, Any] | None = None) -> dict[str, Any]:
     """Called once per process from ``forensics.record_session_start`` (after the
     sentinel is read). Closes the previous session's record if it could not, appends
@@ -784,6 +814,8 @@ def record_boot(prev_state: dict[str, Any] | None = None) -> dict[str, Any]:
         "env_take": _boot_env_take(),
         "build": _boot_build(),
         "code": _code_markers(),
+        "page_libraries": _page_libraries(),
+        "previous_trafilatura": _previous_trafilatura(prev_state),
     }
     _append(rec)
     _bind_hwm(sid)

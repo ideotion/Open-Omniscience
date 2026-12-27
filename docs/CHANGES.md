@@ -2,6 +2,150 @@
 
 > The repository’s **default branch is `main`** (permanently, since 2026-07-15 — the branch name and the version number are independent). Historically each cycle branch `0.0N` produced release `0.0.N`, the consolidated `0.09` cycle produced **`0.1.0`, the first alpha**, and since then each `0.N` cycle has closed with **`v0.N.0`** — the `0.2` cycle produced **`0.2.0`, data safety at scale** (tagged `v0.2.0` after the live-corpus P0 validation), the `0.3` cycle produced **`0.3.0`, measured & verified** (tagged `v0.3.0`), the `0.4` cycle produced **`0.4.0`, living sources** (tagged `v0.4.0`), the `0.5` cycle produced **`0.5.0`, the investigator's desk** (tagged `v0.5.0`), the `0.6` cycle produced **`0.6.0`, elections and climate, plus breadth** (its `v0.6.0` tag commit is `a5dd03dd1`, on its release line), and the `0.7` cycle produces **`0.7.0`, medical papers, subnational law and the widening** (see the README’s version note and CONTRIBUTING’s cycle↔version table).
 
+## 0.7.1 — the fixes that were ready just after 0.7.0
+
+0.7.1 is a fix release on top of 0.7.0. It adds no analysis and asks for no re-analysis. It makes uninstalling safer
+for a library kept in an unusual place, finishes what "Encrypt this corpus" covers, reads signed files, backups and
+settings more strictly, and takes typed text out of most of the logs and newsletter senders out of the files made to
+be sent.
+
+**How to get it.** The update inside the app does not install this version, because a dependency range changed (row
+1588): if you press Update, the app stops, installs nothing and starts your version again. Do this instead. Close the
+app. In the app's folder, run `git fetch origin tag v0.7.1`, then `git merge --ff-only v0.7.1`, then `./install.sh`
+(on Windows `.\install.ps1`, from that same folder). The first command can download about 200 MB. Do not use `git
+pull`, even where the app's own message names it: it can give you unfinished work for the next version.
+
+**What this release does not claim.** Rows A to C of [the 0.7 gate](product/RELEASE_0.7_GATE.md) are still open on the
+same operator steps as in 0.7.0. The translated text is written by AI and says so.
+**The two per-release checks:** they ran on this release's code (`544b5ec9e`, 2026-12-25), in a sandbox. The
+no-telemetry claim was re-checked: the socket-importer ratchet, the airplane socket guard and the guard against
+private addresses pass (101 tests); no entry joined the ratchet's allowlist since 0.7.0, and the app reaches no new
+host. The update check can make one more request to `api.github.com`, which it already asked (row 1384). The encrypted
+click-through walked two seeded encrypted states in through the real unlock screen, each measured encrypted at rest
+before and after; 173 of 176 coverage rows verified and 3 blocked, the same three as in 0.7.0, none of them a failure.
+
+The per-item lines are in `docs/process/release-notes-0.7.1-lines.md`.
+
+### Known in this release
+
+What 0.7.0 lists as known still applies, except what is fixed below: typed text in the other local logs (row 1241), a
+signed file made while articles change (row 1525), encrypting a database reached through a link (row 1505), an
+uninstall and a library placed by hand (rows 1499 and 1506), an AI extractor in an imported backup (row 1512) and an
+old settings file (row 1513). The app now lists the unencrypted copies left after encrypting a library (row 1497); it
+removes one only when you ask, except old `pre-restore` safety copies, which it still clears by itself once a later
+import was checked. The update check now compares commits when the version numbers are equal (row 1384).
+
+- **The setting `OO_NO_SCHEDULER=1` starts the app online** (row 1578): with this setting the app starts online
+  instead of in airplane mode and does not ask the usual question about going online. Only a computer where someone
+  set this variable is affected. Remove the setting; if you need it, switch airplane mode on right after each start.
+  Affected: 0.2.0 to 0.7.1.
+- **A data folder inside `.venv`, in earlier versions** (row 1506): 0.2.0 to 0.7.0 delete a library or a data folder
+  placed by hand inside the app's `.venv` folder on every uninstall, although the page can say it is kept. If you have
+  one, install 0.7.1 before you uninstall, or first move it out of the app folder and set `OO_DATA_DIR` or
+  `DATABASE_URL` to the new place.
+- **Stepping the database back by hand can delete records** (row 1586): going back nine steps or more with `alembic
+  downgrade`, a command for developers, can delete records such as the stored revisions of tracked Wikipedia pages.
+  Updating the app never does this. To go back, use a backup.
+- **UK laws added by the address of their XML file** (row 1602): If you added a UK law by the address of its XML file
+  (ending in data.xml), its stored text can be the file read as if it were a web page, with the publisher's own data
+  mixed in or part of the law missing, and a change in its history can come from that and not from an amendment. In
+  0.2.0 and 0.3.0 this is so for every such file; from 0.4.0 to 0.7.1 only when the app could not read the file in
+  full. Check such a law on legislation.gov.uk before quoting it. The UK laws the app ships with are not concerned.
+  0.8.0 no longer stores such a file; a text already stored stays until the app can read the publisher's file in full,
+  and that reading can then show as a change.
+- **Some pages are read less fully** (row 1588): Some pages are read less fully than before on installs whose
+  installer last ran after 31 July 2026, which is when the newer page-reading library came out. A page that carries
+  its article only in its machine-readable data (JSON-LD, inside a list or an FAQ) now gives no article, and a forum
+  thread gives its first post only. Installs made before that date, and installs made on Linux or macOS with the core
+  or analysis parts only, already worked this way and lose nothing. Articles already stored are unchanged. How many
+  real pages this concerns is not known.
+- **The panic erase and someone who knows your passphrase** (row 1579): The app says after a panic erase that the
+  encrypted library is permanently unrecoverable. That is too strong. The erase destroys the key data in the library's
+  files and deletes them, but it does not overwrite the articles, and older copies of the key data can remain in the
+  free space of the disk. Without the passphrase the library stays unreadable, but a weak passphrase can be guessed.
+  In our test on a small made-up library, someone with both the disk and the passphrase could still read almost all of
+  it after the erase. This stays possible until the free space has been overwritten, or the disk has discarded the
+  freed blocks (many SSDs do this after a while). When the disk discarded them at once, nothing was left in our test.
+  Do not count on the app's own overwrite for this: after the erase of an encrypted library, the "Single pass",
+  "Triple pass" and "Octuple pass" buttons do not work, because the app goes back to its start page. If someone may
+  get both the disk and the passphrase, treat the library as readable. Full-disk encryption that was on from the start
+  protects against someone who does not also have its key. The Secure uninstall has the same limit, and its optional
+  overwrite was not tested. Tested on Linux with the ext4 file system only, not on Windows, macOS or a real SSD.
+  Affected: 0.2.0 to 0.7.1 (the older versions from reading their code).
+
+### Fixed and improved
+
+**Uninstall, start and update**
+
+- The Secure uninstall names a library kept outside the data folder before you confirm, and has a separate box, off by
+  default, to erase it too (row 1499). If you also choose the overwrite of the free space, it runs before that library
+  is erased and does not cover it. Until that overwrite has finished, the library is still there in full. To have it
+  erased sooner, choose no overwrite.
+- Uninstalling no longer deletes a library or data folder placed by hand inside the app's `.venv` folder unless you
+  choose to erase your data; it is then overwritten first (rows 1506, 1547).
+- On Linux and macOS the desktop icon no longer starts the app from a settings file `oo.env` that is damaged or
+  unclear; it names the file and what to look for (row 1548). After an update from Settings the app opens the same
+  library as before (row 1554).
+- When the newest release has the same version number as your install, the update check compares the commits, and says
+  so when it cannot tell (row 1384).
+- On the page that asks for the terms or the passphrase, the notice about a data folder that also holds other files is
+  part of the page, above the controls (row 1559). There, a button sends only its own answer, and what a start asked
+  to encrypt ended with stays on the page until you press Continue (row 1604).
+- A short program that opens the library and ends at once waits for the start to finish (rows 1562, 1563).
+
+**Encryption and privacy**
+
+- "Encrypt this corpus" also covers the custody log's anchor book and the app's signing keys; on a library already
+  encrypted this happens at the next unlock. The app lists the unencrypted files it finds, says what each is, and
+  offers to erase or encrypt one only where that is safe (row 1497). A database reached through a link is encrypted
+  where its file is (row 1505).
+- The panic erase now overwrites in full the databases kept beside the library when they are not encrypted (the
+  custody log, and the Wikipedia, law, maps and medical papers stores), once the keys are gone, and names each one
+  with what became of it. Before, they got only their first page overwritten and the result did not say so: 0.6.0 and
+  0.7.0, and in 0.2.0 to 0.5.0 the main library too. If you erased an unencrypted library with one of these versions,
+  its content may still be recoverable from that disk, unless the whole disk was encrypted. On Windows an unencrypted
+  main library still gets only its first page overwritten, and the result says so (row 1610).
+- A panic erase in a data folder that also holds other things removes every working folder the app may have left there
+  after a stop (row 1615).
+- The app's other logs (the source, group, discovery and keyword logs, and `audit/api.log`) no longer write what you
+  type or choose, and the lines older versions wrote are cleaned at the start (row 1241). The error log, which the
+  diagnostics archive holds, can still name a page title or the words of a search after a failure.
+- The diagnostics archive, its reports and the Field data files leave out newsletter senders, addresses and subjects,
+  folder paths with your computer's user name, and the names you typed for merged keywords. Make an older archive
+  again before you send it (rows 1370, 1371).
+
+**Signed files and custody**
+
+- A signed evidence file, a methods appendix, a dossier file and a claim trail are each read from one state of the
+  library and say when that state was read (row 1525); figures from the Wikipedia and map stores and calendar events
+  are read apart, and the file says so. A very broad search stops at the app's time limit and says so (row 1179).
+  Invisible control characters are shown as codes (row 1261).
+- The checks of signed files read them more strictly and say why when they refuse one. Files the app writes are never
+  refused (row 1489).
+- The Custody tab says why its signing key cannot be used, and an import names the signing keys it placed that are
+  still encrypted (row 1556).
+
+**Backups and imports**
+
+- A backup with a damaged country value can be imported (row 1369), an import plans its work from its own figures, not
+  the backup's (row 1500), and a backup with many versions of tracked laws imports faster (row 1502). Imported map
+  data is checked cell by cell (row 1545).
+- Cancelling a backup removes the files that backup wrote and its log (row 1576).
+- AI extractors that come with an imported backup stay off for new articles until you turn them on (row 1512). Saved
+  settings always win over a settings file left in the data folder (row 1513).
+
+**Reading and exports**
+
+- New articles are stored with the publication date their page states (row 1588). This needs the installer, not the
+  update inside the app. The app notes in its own session record, on your computer only, which versions of those two
+  libraries each start used (row 1594).
+- Sitemaps, law texts, OpenStreetMap change files, PubMed files and Wikipedia dumps are read through one reader with
+  limits (row 1574).
+- The page asks whether an article export can be made before the download starts, and says on the page when it cannot
+  (row 1557).
+- The technical guide no longer recommends `alembic downgrade` as the way back after an update: install the earlier
+  version with an empty data folder and restore a backup made before the update (row 1586).
+
 ## 0.7.0 — medical papers, subnational law and the widening (the `0.7` cycle, version set 2026-12-19)
 
 The `0.7` cycle adds a retraction check for the medical papers your articles cite, lets laws be filed under a
@@ -49,8 +193,8 @@ early 0.8 work below); the release notes generated from `docs/ledger/shipped.csv
   (`audit/duckduckgo.log`), the words of errors over text sent to the keyword tools (`audit/api.keyword.log`,
   `audit/api.log`), and a tracked Wikipedia page's title and the data folder's path (`audit/api.log`). These files are
   not encrypted. The panic wipe removes them from 0.7.0 on (row 1238), not before; to remove them yourself, close the
-  app and delete the log files in its `audit` folder. The words stay in the old logs until 0.8, which rewrites past
-  lines without them. Affected: 0.2.0 to 0.7.0.
+  app and delete the log files in its `audit` folder. The words stay in the old logs until 0.7.1, which rewrites
+  past lines without them. Affected: 0.2.0 to 0.7.0.
 - **Changes in tracked laws that are not listed** (R1136): a change that keeps the size of a law's text (say, one year
   replaced by another) is left out of the lists of changes, and a version recorded by an earlier release is not
   recognised as having only moved text. Compare the two versions in the reader to see such a change.
@@ -857,6 +1001,12 @@ the per-item PR numbers; the per-item lines this section is drawn from are in
 - **Search text in a local log** (row 1237; added after the release commit): searches and exports write the search
   text into the local log file `audit/api.log` (fixed in 0.7.0, which also removes past lines). This is in 0.2.0 to
   0.6.0.
+- **Typed text in the other local logs** (row 1241; added after the release commit): the app's other logs write what
+  you type or choose: source searches, discovery topics, group and source names, tag patterns, tags and metadata
+  (`audit/source_management_api.log`, `audit/source_manager.log`), the discovery topic and the addresses it found
+  (`audit/duckduckgo.log`), the words of errors over text sent to the keyword tools (`audit/api.keyword.log`,
+  `audit/api.log`), and a tracked Wikipedia page's title and the data folder's path (`audit/api.log`). They stay in the
+  old logs until the update that fixes it (0.7.1), which rewrites past lines without them. This is in 0.2.0 to 0.6.0.
 - **Offline checkers misled on screen** (rows 1227, 1228; added after the release commit): the offline checkers can be
   misled on screen by a crafted bundle. In 0.2.0 to 0.6.0 (`scripts/verify_custody.py`, `scripts/verify_evidence.py`)
   and in 0.5.0 and 0.6.0 (`scripts/verify_claim_trail.py`), a crafted bundle can make the output show a line that

@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-25,backup,row 1545 map data from a backup is checked cell by cell,shipped,PR #2816,src/backup/merge.py,Map data from a backup is checked cell by cell while it is imported.

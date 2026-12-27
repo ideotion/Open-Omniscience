@@ -352,6 +352,7 @@
       not_zip: (t, tf, p) => t("This is not a ZIP file."),
       no_manifest: (t, tf, p) => t("The manifest or the signature file is missing."),
       unreadable_manifest: (t, tf, p) => t("The manifest or the signature file cannot be read."),
+      repeated_field: (t, tf, p) => t("The file gives the same field twice, so two programs could read different content in it. It is refused, whatever its signature says."),  // row 1489
       unknown_schema: (t, tf, p) => tf("Unknown bundle format: {detail}", {detail: p.detail}),
       member_missing: (t, tf, p) => tf("Missing file: {member}", {member: p.member}),
       member_altered: (t, tf, p) => tf("Changed since it was signed: {member}", {member: p.member}),
@@ -468,7 +469,7 @@
         if (out) out.innerHTML = claimExportDoneHtml(rep, t, tf);
       } catch (e) {
         const msg = (e && e.message) || String(e);
-        status.textContent = t("The bundle could not be written:") + " " + msg;
+        status.textContent = t("The bundle could not be written:") + " " + ooServerText(msg);
       } finally {
         if (btn) btn.disabled = false;
       }

@@ -28,6 +28,7 @@ naively (a funded wallet, a logged RPC endpoint), can deanonymise a source.
 from __future__ import annotations
 
 import json
+import threading
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -94,6 +95,11 @@ class AnchorProvider(ABC):
 # --------------------------------------------------------------------------- #
 
 
+#: Held by every read and write of the local anchor book, and by the encryption around its swap of that file (row 1497), so no root
+#: is ever written into the file the encryption replaced.
+BOOK_LOCK = threading.RLock()
+
+
 class LocalAnchorProvider(AnchorProvider):
     name = "local"
 
@@ -111,6 +117,11 @@ class LocalAnchorProvider(AnchorProvider):
         # encrypted under THE SAME passphrase when the corpus is encrypted +
         # unlocked; a FRESH anchor book follows the main store's own at-rest
         # state, so a plaintext-opt-out setup never hits a lock on first use.
+        with BOOK_LOCK:
+            self._open()
+
+    def _open(self) -> None:
+        """Open the book and make its table. ``BOOK_LOCK`` held."""
         from src.database.connect import connect as _db_connect
         from src.database.connect import get_passphrase, is_encrypted_file
 
@@ -120,7 +131,9 @@ class LocalAnchorProvider(AnchorProvider):
 
             if is_encrypted_file(_dd() / "open_omniscience.db") is False:
                 create_enc = False
-        self.conn = _db_connect(db_path, create_encrypted=create_enc)
+        from src.database.file_identity import open_pinned
+
+        self.conn, self._file = open_pinned(self.db_path, lambda: _db_connect(self.db_path, create_encrypted=create_enc))
         self.conn.execute(
             """
             CREATE TABLE IF NOT EXISTS anchors (
@@ -132,13 +145,23 @@ class LocalAnchorProvider(AnchorProvider):
         )
         self.conn.commit()
 
+    def _current(self) -> None:
+        """Open the book again when its file was replaced since (it was encrypted). ``BOOK_LOCK`` held."""
+        from src.database.file_identity import same
+
+        if not same(self.db_path, self._file):
+            self.conn.close()
+            self._open()
+
     def anchor(self, merkle_root: str, metadata: dict | None = None) -> AnchorReceipt:
         created = datetime.now(UTC).isoformat()
-        self.conn.execute(
-            "INSERT OR IGNORE INTO anchors (merkle_root, created_at, metadata_json) VALUES (?, ?, ?)",
-            (merkle_root, created, json.dumps(metadata or {}, sort_keys=True)),
-        )
-        self.conn.commit()
+        with BOOK_LOCK:
+            self._current()
+            self.conn.execute(
+                "INSERT OR IGNORE INTO anchors (merkle_root, created_at, metadata_json) VALUES (?, ?, ?)",
+                (merkle_root, created, json.dumps(metadata or {}, sort_keys=True)),
+            )
+            self.conn.commit()
         return AnchorReceipt(
             provider=self.name,
             merkle_root=merkle_root,
@@ -149,9 +172,11 @@ class LocalAnchorProvider(AnchorProvider):
         )
 
     def verify(self, receipt: AnchorReceipt) -> tuple[bool, str]:
-        row = self.conn.execute(
-            "SELECT created_at FROM anchors WHERE merkle_root = ?", (receipt.merkle_root,)
-        ).fetchone()
+        with BOOK_LOCK:
+            self._current()
+            row = self.conn.execute(
+                "SELECT created_at FROM anchors WHERE merkle_root = ?", (receipt.merkle_root,)
+            ).fetchone()
         if not row:
             return False, "merkle root not present in the local anchor book"
         return True, f"present in local anchor book since {row[0]} (local-only evidence)"

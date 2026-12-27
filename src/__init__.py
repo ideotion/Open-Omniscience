@@ -41,6 +41,11 @@ def _read_version() -> str:
         return "0+unknown"
 
 
+# A library built for a newer processor ends the process with SIGILL: what this one cannot run is marked before any module can import it.
+from . import cpu_fit as _cpu_fit
+
+_cpu_fit.install()
+
 # Row 1021 (R1062): the record of standard-library SQLite opens, installed before any module of the app can open a file.
 from . import sqlite_opens as _sqlite_opens
 

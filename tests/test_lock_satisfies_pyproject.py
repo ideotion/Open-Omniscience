@@ -15,8 +15,8 @@ What it checks, and what it deliberately does not (a ratchet, not a policy):
   * the lock pins each package once, because two pins are two installs.
 A requirement whose environment marker leaves out the platform the lock is generated on (Linux, x86_64, the header's Python) is not
 asked to be pinned: pip-compile resolves for the machine it runs on and drops it, and no lock install can need it (R602: windows-curses,
-``sys_platform == 'win32'``; Windows installs resolve pyproject directly, install.ps1). It never asks for a pin to be NEWER, never reads the registry and never edits a range. 39 of today's 60 requirements are pinned (all satisfied);
-the other 21 are in extras the lock is not generated for.
+``sys_platform == 'win32'``; Windows installs resolve pyproject directly, install.ps1). It never asks for a pin to be NEWER, never reads the registry and never edits a range. 42 of today's 65 requirements are pinned (all satisfied);
+the other 23 are in extras the lock is not generated for.
 
 The parser reads ``lxml[html-clean]==6.1.1`` and ``uvicorn[standard]==0.49.0`` (pip-compile writes the extras into the pin line). A parser that
 stops at the name misses exactly those two core pins: ``test_a_pin_line_with_extras_is_a_pin`` fails without the extras group.

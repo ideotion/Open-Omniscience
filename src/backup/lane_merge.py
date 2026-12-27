@@ -64,10 +64,12 @@ import contextlib
 import hashlib
 import json
 import logging
+import re
 import sqlite3
 import threading
 import time
-from collections.abc import Iterable
+from collections import Counter
+from collections.abc import Callable, Iterable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -298,6 +300,27 @@ _READ_TABLES = frozenset(
 )
 
 
+def _sql_function(conn: Any, name: str, args: int, answer: Callable[..., int]) -> None:
+    try:
+        conn.create_function(name, args, answer, deterministic=True)
+    except TypeError:  # an older DB-API without the keyword
+        conn.create_function(name, args, answer)
+
+
+_TIME = re.compile(rb"\d{4}-\d\d-\d\d (?:[01]\d|2[0-3]):\d\d:\d\d(\.\d{1,9})?(\+00:00)?")
+
+
+def _is_time(raw: object) -> int:
+    """Whether a cell's bytes are a time as this app stores it, which its columns can read back: to the second or finer, in UTC."""
+    if not isinstance(raw, bytes) or _TIME.fullmatch(raw) is None:
+        return 0
+    try:
+        datetime.fromisoformat(raw.decode("ascii"))
+    except ValueError:
+        return 0
+    return 1
+
+
 def _refuse_unsafe_inc(conn: Any) -> None:
     """Refuse a member whose tables the merge reads are not plain tables.
 
@@ -315,6 +338,7 @@ def _refuse_unsafe_inc(conn: Any) -> None:
     if conn.execute("SELECT 1 FROM inc.sqlite_master WHERE type = 'view' LIMIT 1").fetchone() is not None:
         raise LaneMergeError("the lane member holds a view, which no lane this build writes has; refusing to merge it")
     rows = conn.execute("SELECT type, name, sql FROM inc.sqlite_master WHERE lower(name) IN ({})".format(",".join("?" * len(_READ_TABLES))), tuple(sorted(_READ_TABLES))).fetchall()  # noqa: S608  # nosec B608 # placeholders only
+    _sql_function(conn, "oo_is_time", 1, _is_time)
     for typ, name, sql in rows:
         if typ != "table" or str(sql or "").lstrip().upper().startswith("CREATE VIRTUAL"):
             raise LaneMergeError("the lane member holds a table this build does not merge from (not a plain table); refusing to merge it")
@@ -328,15 +352,20 @@ def _refuse_unsafe_inc(conn: Any) -> None:
             raise LaneMergeError("the lane member holds a table with computed columns; refusing to merge it")
         # Timestamps are copied as they are stored, so one this build could not read back
         # (an integer, a 13th month) would be committed and break every later read of the
-        # table. Any such value refuses the member before anything is written.
+        # table. Any such value refuses the member before anything is written. The whole value is
+        # looked at, by the reader the columns use and not by SQLite's own datetime(), whose
+        # answer near the end of a month depends on the library's version.
         live_types = {str(r[1]): str(r[2] or "").upper() for r in conn.execute(f'PRAGMA main.table_info("{name}")')}
         inc_cols = {str(r[1]) for r in conn.execute(f'PRAGMA inc.table_info("{name}")')}
+        # SQLite reads a column whatever its letter case, and the checks here go by its exact name.
+        if {c.lower() for c in inc_cols - set(live_types)} & {c.lower() for c in live_types}:
+            raise LaneMergeError("the lane member holds a column spelled otherwise than this build spells it; refusing to merge it")
         for col, typ_ in live_types.items():
             if col not in inc_cols or not ("DATE" in typ_ or "TIME" in typ_):
                 continue
             bad = conn.execute(
-                f'SELECT 1 FROM inc."{name}" WHERE "{col}" IS NOT NULL AND (typeof("{col}") != \'text\' '  # noqa: S608  # nosec B608 # names are the live schema's own, filtered to _READ_TABLES
-                f'OR datetime("{col}") IS NULL OR substr("{col}", 1, 19) != datetime("{col}")) LIMIT 1'
+                f'SELECT 1 FROM inc."{name}" NOT INDEXED WHERE "{col}" IS NOT NULL AND (typeof("{col}") != \'text\' '  # noqa: S608  # nosec B608 # names are the live schema's own, filtered to _READ_TABLES
+                f'OR length(CAST("{col}" AS BLOB)) > 35 OR NOT oo_is_time(CAST("{col}" AS BLOB))) LIMIT 1'
             ).fetchone()
             if bad is not None:
                 raise LaneMergeError("the lane member holds a timestamp this build cannot read; refusing to merge it")
@@ -1139,6 +1168,17 @@ _OSM_COUNTRY_JSON = ("counts_json", "blob_json", "border_json")
 # country for a bad note about the machine that cut it would cost the data.
 
 
+#: The error classes of the standard driver and of sqlcipher3, which an encrypted store is read through: they share no base class.
+_DB_ERRORS: tuple[type[BaseException], ...] = (sqlite3.Error,)
+_OPERATIONAL_ERRORS: tuple[type[BaseException], ...] = (sqlite3.OperationalError,)
+with contextlib.suppress(ImportError):  # a build without SQLCipher opens no encrypted store
+    from sqlcipher3.dbapi2 import Error as _SqlcipherError  # type: ignore[import-not-found,unused-ignore]
+    from sqlcipher3.dbapi2 import OperationalError as _SqlcipherOperationalError  # type: ignore[import-not-found,unused-ignore]
+
+    _DB_ERRORS = (*_DB_ERRORS, _SqlcipherError)
+    _OPERATIONAL_ERRORS = (*_OPERATIONAL_ERRORS, _SqlcipherOperationalError)
+
+
 class _OsmRefused(Exception):
     """One country of the backup is not copied; ``reason`` is the report's counter name."""
 
@@ -1147,11 +1187,16 @@ class _OsmRefused(Exception):
         self.reason = reason
 
 
+#: What ends one country of the backup and not the whole maps part.
+_COUNTRY_ERRORS: tuple[type[BaseException], ...] = (_OsmRefused, ValueError, OverflowError, *_DB_ERRORS)
+
+
 def _osm_position(conn: Any, schema: str, alpha3: str) -> tuple[str | None, int | None, str | None]:
     """``(time, sequence, status)`` of where a country's objects stand (``apply._position``'s rule)."""
     row = conn.execute(
         "SELECT datetime(CASE WHEN diff_sequence IS NOT NULL THEN diff_timestamp ELSE extract_vintage END), "  # noqa: S608  # nosec B608 # schema is a module literal
-        "CASE WHEN diff_sequence IS NOT NULL THEN diff_sequence ELSE extract_sequence END, status "
+        "CASE WHEN typeof(diff_sequence) = 'integer' THEN diff_sequence WHEN diff_sequence IS NULL AND typeof(extract_sequence) = 'integer' "
+        "THEN extract_sequence END, status "
         f"FROM {schema}.osm_countries WHERE alpha3 = ?",
         (alpha3,),
     ).fetchone()
@@ -1196,8 +1241,105 @@ def _osm_text(col: str, alias: str) -> str:
     return f'({alias}."{col}" IS NULL OR typeof({alias}."{col}") = \'text\')'
 
 
+#: The longest text or JSON a copy takes in one cell (the members of the largest relation OpenStreetMap allows are about a sixth of it),
+#: and how deep its JSON nests.
+_OSM_TEXT_BYTES = 8 << 20
+_OSM_JSON_DEPTH = 32
+
+
+def _each_key_once(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    out = dict(pairs)
+    if len(out) != len(pairs):
+        raise ValueError("a key twice")
+    return out
+
+
+def _nests_within(value: Any, levels: int) -> bool:
+    if not isinstance(value, (list, dict)):
+        return True
+    return levels > 0 and all(_nests_within(v, levels - 1) for v in (value.values() if isinstance(value, dict) else value))
+
+
+def _is_text(raw: object, json_too: object) -> int:
+    """Whether a cell's bytes are text this app can read and send: UTF-8, no longer than any this app writes, and for JSON (1: strings
+    only, 2: any JSON) JSON whose own content is UTF-8, with finite numbers, each key once, and no deeper than any this app writes."""
+    if not isinstance(raw, bytes) or len(raw) > _OSM_TEXT_BYTES or (json_too and b"\0" in raw):
+        return 0
+    try:
+        text = raw.decode("utf-8")
+        if json_too == 2:
+            value = json.loads(text, object_pairs_hook=_each_key_once)
+            if not _nests_within(value, _OSM_JSON_DEPTH):
+                return 0
+            json.dumps(value, ensure_ascii=False, allow_nan=False).encode("utf-8")
+        elif json_too and "\\ud" in text.lower():
+            json.dumps(json.loads(text), ensure_ascii=False).encode("utf-8")
+    except (ValueError, RecursionError):
+        return 0
+    return 1
+
+
+def _osm_is_text(cell: str, json_too: int = 0) -> str:
+    return f"(typeof({cell}) = 'text' AND length(CAST({cell} AS BLOB)) <= {_OSM_TEXT_BYTES} AND oo_is_text(CAST({cell} AS BLOB), {json_too}))"
+
+
+#: The JSON columns of the maps lane outside ``osm_objects``' tag columns.
+_OSM_WHOLE_JSON = frozenset({"counts_json", "blob_json", "border_json", "machine_json", "span_json", "members"})
+
+
+def _osm_sound(conn: Any, table: str, alias: str, tag_maps: Iterable[str] = ()) -> dict[str, str]:
+    """For every column the copy of ``table`` takes from the backup: the condition that its cell holds what the LIVE column's type says.
+
+    SQLite stores any kind of value in any column, so the type is asked of each cell; one call a filled cell. Times are not here:
+    ``_refuse_unsafe_inc`` has read each of them."""
+    inc = set(_columns(conn, "inc", table))
+    maps = set(tag_maps)
+    out: dict[str, str] = {}
+    for _, col, declared, *_rest in conn.execute(f'PRAGMA main.table_info("{table}")').fetchall():
+        kind, cell = str(declared or "").upper(), f'{alias}."{col}"'
+        if col == "id" or col not in inc or "DATE" in kind or "TIME" in kind:
+            continue
+        if "BLOB" in kind:
+            holds = f"typeof({cell}) = 'blob'"
+        elif "INT" in kind or "BOOL" in kind:
+            holds = f"typeof({cell}) = 'integer'"
+        elif "FLOA" in kind or "REAL" in kind:
+            holds = f"(typeof({cell}) IN ('integer', 'real') AND {cell} BETWEEN -1e15 AND 1e15)"
+        else:
+            holds = _osm_is_text(cell, 1 if col in maps else 2 if col in _OSM_WHOLE_JSON else 0)
+        out[col] = f"({cell} IS NULL OR {holds})"
+    return out
+
+
+def _osm_needs(sound: dict[str, str], *cols: str) -> str:
+    """The condition that the cells a record cannot do without are sound; a backup without such a column is refused."""
+    if not set(cols) <= set(sound):
+        raise _OsmRefused("refused_unreadable")
+    return " AND ".join(sound[c] for c in cols)
+
+
+def _osm_or_empty(sound: dict[str, str], alias: str) -> dict[str, str]:
+    """Overrides of a copy: a cell that does not hold what its column says arrives empty, and its row still comes."""
+    return {c: f'CASE WHEN {holds} THEN {alias}."{c}" END' for c, holds in sound.items()}
+
+
 def _osm_int(col: str, alias: str) -> str:
     return f'({alias}."{col}" IS NULL OR typeof({alias}."{col}") = \'integer\')'
+
+
+def _osm_pick(conn: Any, table: str, alpha3: str) -> None:
+    """Note which rows of ``table`` the backup lists for the country, for :func:`_osm_rows`."""
+    sql = str(conn.execute("SELECT sql FROM inc.sqlite_master WHERE type = 'table' AND lower(name) = ?", (table,)).fetchone()[0])
+    if "ROWID" in sql.upper():
+        raise _OsmRefused("refused_unreadable")  # no table this app writes keeps its rows, or names a column, that way
+    conn.execute(f"DROP TABLE IF EXISTS temp.lm_{table}")
+    conn.execute(f"CREATE TEMP TABLE lm_{table} (id INTEGER PRIMARY KEY)")
+    conn.execute(f"INSERT INTO temp.lm_{table} SELECT _rowid_ FROM inc.{table} WHERE country_alpha3 = ?", (alpha3,))  # noqa: S608  # nosec B608 # table is a module literal
+
+
+def _osm_rows(table: str, alias: str) -> str:
+    """The country's rows of ``table``, each read from the table itself, so that what is checked is what is copied."""
+    return f"temp.lm_{table} picked CROSS JOIN inc.{table} {alias} NOT INDEXED ON {alias}._rowid_ = picked.id"
 
 
 def _osm_check_country(conn: Any, alpha3: str) -> None:
@@ -1217,6 +1359,7 @@ def _osm_check_country(conn: Any, alpha3: str) -> None:
         *(_osm_int(c, "i") for c in _OSM_COUNTRY_INTS if c in cols),
         *(_osm_text(c, "i") for c in _OSM_COUNTRY_TEXTS if c in cols),
         *(_osm_json_object(c, "i") for c in _OSM_COUNTRY_JSON if c in cols),
+        *(holds for c, holds in _osm_sound(conn, "osm_countries", "i").items() if c != "machine_json"),
     ]
     if "border_json" in cols:
         # The border's box is read as four numbers (``wiki/located.py``); anything else there
@@ -1230,12 +1373,12 @@ def _osm_check_country(conn: Any, alpha3: str) -> None:
         # The daily update moves the cursor forward from the extract's own header, never back.
         checks.append("(i.diff_sequence IS NULL OR i.extract_sequence IS NULL OR i.diff_sequence >= i.extract_sequence)")
     ok = conn.execute(
-        f"SELECT 1 FROM inc.osm_countries i WHERE i.alpha3 = :a AND {' AND '.join(checks)}",  # noqa: S608  # nosec B608 # module literals and the inc schema's own column names
+        f"SELECT 1 FROM inc.osm_countries i NOT INDEXED WHERE i.alpha3 = :a AND {' AND '.join(checks)}",  # noqa: S608  # nosec B608 # module literals and the inc schema's own column names
         {"a": alpha3, "a2": alpha2},
     ).fetchone()
     if ok is None:
         raise _OsmRefused("refused_unreadable")
-    rings = conn.execute("SELECT border_rings FROM inc.osm_countries WHERE alpha3 = ?", (alpha3,)).fetchone()[0]
+    rings = conn.execute("SELECT border_rings FROM inc.osm_countries NOT INDEXED WHERE alpha3 = ?", (alpha3,)).fetchone()[0]
     if rings is not None:
         try:
             decoded = decode_rings(bytes(rings))
@@ -1278,14 +1421,16 @@ def _osm_check_objects(conn: Any, alpha3: str, live: set[str]) -> None:
         checks.append("(o.notable IS NULL OR o.notable IN (0, 1))")
     for c in sorted(cols - structural):
         checks.append(_osm_tag_map(c, "o") if c in json_cols else _osm_text(c, "o"))
+    checks.extend(_osm_sound(conn, "osm_objects", "o", json_cols).values())
     bad = conn.execute(
-        f"SELECT 1 FROM inc.osm_objects o WHERE o.country_alpha3 = :a AND NOT ({' AND '.join(checks)}) LIMIT 1",  # noqa: S608  # nosec B608 # module literals and the LIVE schema's own column names
+        f"SELECT 1 FROM {_osm_rows('osm_objects', 'o')} WHERE o.country_alpha3 = :a AND NOT ({' AND '.join(checks)}) LIMIT 1",  # noqa: S608  # nosec B608 # module literals and the LIVE schema's own column names
         {"a": alpha3},
     ).fetchone()
     if bad is not None:
         raise _OsmRefused("refused_unreadable")
     cur = conn.execute(
-        "SELECT geom, node_count FROM inc.osm_objects WHERE country_alpha3 = ? AND geom IS NOT NULL", (alpha3,)
+        f"SELECT o.geom, o.node_count FROM {_osm_rows('osm_objects', 'o')} WHERE o.country_alpha3 = ? AND o.geom IS NOT NULL",  # noqa: S608  # nosec B608 # module literals
+        (alpha3,),
     )
     for geom, n in cur:
         try:
@@ -1305,7 +1450,7 @@ def _osm_check_inside(conn: Any, alpha3: str) -> None:
     """
     from src.osm.geometry import Border, decode_rings
 
-    rings = conn.execute("SELECT border_rings FROM inc.osm_countries WHERE alpha3 = ?", (alpha3,)).fetchone()[0]
+    rings = conn.execute("SELECT border_rings FROM inc.osm_countries NOT INDEXED WHERE alpha3 = ?", (alpha3,)).fetchone()[0]
     if rings is None:
         raise _OsmRefused("not_copied_no_border")
     try:
@@ -1313,7 +1458,8 @@ def _osm_check_inside(conn: Any, alpha3: str) -> None:
     except Exception:  # noqa: BLE001 - a border that does not build is a refusal
         raise _OsmRefused("refused_unreadable") from None
     cur = conn.execute(
-        "SELECT lat, lon FROM inc.osm_objects WHERE country_alpha3 = ? AND osm_type IN ('n', 'w')", (alpha3,)
+        f"SELECT o.lat, o.lon FROM {_osm_rows('osm_objects', 'o')} WHERE o.country_alpha3 = ? AND o.osm_type IN ('n', 'w')",  # noqa: S608  # nosec B608 # module literals
+        (alpha3,),
     )
     for lat, lon in cur:
         if not border.contains(float(lat), float(lon)):
@@ -1325,13 +1471,14 @@ def _osm_check_counts(conn: Any, alpha3: str) -> None:
     from src.osm import tags as T
 
     row = conn.execute(
-        "SELECT counts_json, diff_sequence FROM inc.osm_countries WHERE alpha3 = ?", (alpha3,)
+        "SELECT counts_json, diff_sequence FROM inc.osm_countries NOT INDEXED WHERE alpha3 = ?", (alpha3,)
     ).fetchone()
     if row is None or row[0] is None or row[1] is not None:
         return  # a daily update moves objects without recounting the cut
     counts = json.loads(row[0])
     held = dict(conn.execute(
-        "SELECT kind, count(*) FROM inc.osm_objects WHERE country_alpha3 = ? GROUP BY kind", (alpha3,)
+        f"SELECT o.kind, count(*) FROM {_osm_rows('osm_objects', 'o')} WHERE o.country_alpha3 = ? GROUP BY o.kind",  # noqa: S608  # nosec B608 # module literals
+        (alpha3,),
     ).fetchall())
     for kind in T.KINDS:
         want = counts.get(kind)
@@ -1343,17 +1490,23 @@ def _osm_check_history(conn: Any, alpha3: str) -> bool:
     """Whether the backup holds a finished history cut of the country that passes the checks; refuses a damaged one."""
     if not (_has(conn, "inc", "osm_history_cuts") and _has(conn, "inc", "osm_history_changes")):
         return False
-    row = conn.execute("SELECT status FROM inc.osm_history_cuts WHERE alpha3 = ?", (alpha3,)).fetchone()
-    if row is None or row[0] != "complete":
+    row = conn.execute("SELECT status = 'complete' FROM inc.osm_history_cuts NOT INDEXED WHERE alpha3 = ?", (alpha3,)).fetchone()
+    if row is None or not row[0]:
         return False  # an unfinished history cut is never copied; the country still is
     cut_cols = set(_columns(conn, "inc", "osm_history_cuts"))
-    checks = ["c.finished_at IS NOT NULL", *(_osm_json_object(c, "c") for c in ("counts_json", "span_json") if c in cut_cols)]
+    checks = [
+        "c.finished_at IS NOT NULL",
+        *(_osm_json_object(c, "c") for c in ("counts_json", "span_json") if c in cut_cols),
+        *_osm_sound(conn, "osm_history_cuts", "c").values(),
+    ]
     ok = conn.execute(
-        f"SELECT 1 FROM inc.osm_history_cuts c WHERE c.alpha3 = ? AND {' AND '.join(checks)}",  # noqa: S608  # nosec B608 # module literals
+        f"SELECT 1 FROM inc.osm_history_cuts c NOT INDEXED WHERE c.alpha3 = ? AND {' AND '.join(checks)}",  # noqa: S608  # nosec B608 # module literals
         (alpha3,),
     ).fetchone()
+    every = " AND ".join(_osm_sound(conn, "osm_history_changes", "h").values())
+    _osm_pick(conn, "osm_history_changes", alpha3)
     bad = conn.execute(
-        "SELECT 1 FROM inc.osm_history_changes h WHERE h.country_alpha3 = ? AND NOT ("
+        f"SELECT 1 FROM {_osm_rows('osm_history_changes', 'h')} WHERE h.country_alpha3 = ? AND NOT ({every} AND "  # noqa: S608  # nosec B608 # the live schema's own column names
         "h.osm_type IN ('n', 'w', 'r') AND typeof(h.osm_id) = 'integer' AND h.osm_id > 0 "
         "AND (h.object_version IS NULL OR typeof(h.object_version) = 'integer') "
         "AND typeof(h.change) = 'text' AND length(h.change) BETWEEN 1 AND 8 "
@@ -1386,6 +1539,9 @@ def _osm_validate(conn: Any, alpha3: str, live_objects: set[str]) -> bool:
     update or a cut must not wait behind them.
     """
     _osm_check_country(conn, alpha3)
+    _osm_pick(conn, "osm_objects", alpha3)
+    if _has(conn, "inc", "osm_tag_changes"):
+        _osm_pick(conn, "osm_tag_changes", alpha3)
     _osm_check_objects(conn, alpha3, live_objects)
     _osm_check_inside(conn, alpha3)
     _osm_check_counts(conn, alpha3)
@@ -1406,7 +1562,7 @@ def _osm_copy_country(conn: Any, alpha3: str, with_history: bool, tables: dict[s
     if _osm_partly_here(conn, alpha3):
         raise _OsmRefused("refused_partly_here")
     clash = conn.execute(
-        "SELECT 1 FROM inc.osm_objects o JOIN main.osm_objects m ON m.osm_type = o.osm_type AND m.osm_id = o.osm_id "
+        f"SELECT 1 FROM {_osm_rows('osm_objects', 'o')} JOIN main.osm_objects m ON m.osm_type = o.osm_type AND m.osm_id = o.osm_id "  # noqa: S608  # nosec B608 # module literals
         "WHERE o.country_alpha3 = ? LIMIT 1",
         (alpha3,),
     ).fetchone()
@@ -1420,28 +1576,32 @@ def _osm_copy_country(conn: Any, alpha3: str, with_history: bool, tables: dict[s
         slot[key] = slot.get(key, 0) + n
 
     _insert_select(
-        conn, "osm_countries", source_from="inc.osm_countries i",
-        overrides={"started_at": "MIN(i.started_at, :horizon)", "finished_at": "MIN(i.finished_at, :horizon)", "alpha3": ":a"},
+        conn, "osm_countries", source_from="inc.osm_countries i NOT INDEXED",
+        overrides={"started_at": "MIN(i.started_at, :horizon)", "finished_at": "MIN(i.finished_at, :horizon)", "alpha3": ":a"}
+        | {c: v for c, v in _osm_or_empty(_osm_sound(conn, "osm_countries", "i"), "i").items() if c == "machine_json"},
         where="i.alpha3 = :a", source_alias="i", params=params,
     )
     add("osm_objects", "inserted", _insert_select(
-        conn, "osm_objects", source_from="inc.osm_objects o", overrides={"country_alpha3": ":a"}, where="o.country_alpha3 = :a",
+        conn, "osm_objects", source_from=_osm_rows("osm_objects", "o"), overrides={"country_alpha3": ":a"}, where="o.country_alpha3 = :a",
         source_alias="o", params=params,
     ))
     if _has(conn, "inc", "osm_tag_changes"):
+        sound = _osm_sound(conn, "osm_tag_changes", "c")
         add("osm_tag_changes", "inserted", _insert_select(
-            conn, "osm_tag_changes", source_from="inc.osm_tag_changes c",
-            overrides={"recorded_at": "MIN(c.recorded_at, :horizon)", "country_alpha3": ":a"},
+            conn, "osm_tag_changes", source_from=_osm_rows("osm_tag_changes", "c"),
+            overrides=_osm_or_empty(sound, "c") | {"recorded_at": "MIN(c.recorded_at, :horizon)", "country_alpha3": ":a"},
             where=(
                 "c.country_alpha3 = :a AND c.osm_type IN ('n', 'w', 'r') AND typeof(c.osm_id) = 'integer' "
-                "AND typeof(c.key) = 'text' AND typeof(c.change) = 'text' AND length(c.change) BETWEEN 1 AND 8"
+                "AND typeof(c.key) = 'text' AND typeof(c.change) = 'text' AND length(c.change) BETWEEN 1 AND 8 "
+                f"AND {_osm_needs(sound, 'key', 'change')}"
             ),
             source_alias="c", params=params,
         ))
     if _has(conn, "inc", "osm_diff_runs"):
         add("osm_diff_runs", "inserted", _insert_select(
-            conn, "osm_diff_runs", source_from="inc.osm_diff_runs r",
-            overrides={"applied_at": "MIN(r.applied_at, :horizon)", "alpha3": ":a"},
+            conn, "osm_diff_runs", source_from="inc.osm_diff_runs r NOT INDEXED",
+            overrides=_osm_or_empty(_osm_sound(conn, "osm_diff_runs", "r"), "r")
+            | {"applied_at": "MIN(r.applied_at, :horizon)", "alpha3": ":a"},
             where="r.alpha3 = :a AND typeof(r.sequence) = 'integer'", source_alias="r", params=params,
         ))
     if _has(conn, "inc", "versioned_changes"):
@@ -1449,34 +1609,38 @@ def _osm_copy_country(conn: Any, alpha3: str, with_history: bool, tables: dict[s
         # machine's own bookmark (L5) and stays behind; the update re-derives it from the
         # copied country row (``apply._sync_cursor``).
         live_vc = set(_columns(conn, "main", "versioned_changes"))
+        sound = _osm_sound(conn, "versioned_changes", "c")
         add("versioned_changes", "inserted", _insert_select(
-            conn, "versioned_changes", source_from="inc.versioned_changes c",
-            overrides={k: "NULL" for k in ("entity_id", "ingested_revision_id") if k in live_vc}
+            conn, "versioned_changes", source_from="inc.versioned_changes c NOT INDEXED",
+            overrides=_osm_or_empty(sound, "c")
+            | {k: "NULL" for k in ("entity_id", "ingested_revision_id") if k in live_vc}
             | ({"recorded_at": "MIN(c.recorded_at, :horizon)"} if "recorded_at" in live_vc else {})
             | {"feed": ":feed"},
             where=(
-                "c.feed = :feed AND typeof(c.change_ref) = 'text' AND typeof(c.change_kind) = 'text' "
+                "c.feed = :feed AND typeof(c.change_ref) = 'text' AND typeof(c.change_kind) = 'text' "  # nosec B608 # module literals
+                f"AND {_osm_needs(sound, 'change_ref', 'change_kind')} "
                 "AND NOT EXISTS (SELECT 1 FROM main.versioned_changes m WHERE m.feed = c.feed AND m.change_ref = c.change_ref)"
             ),
             source_alias="c", params=params,
         ))
     if _has(conn, "inc", "versioned_gaps"):
+        sound = _osm_sound(conn, "versioned_gaps", "g")
         # A gap the country's feed PUBLISHED (a re-baseline, a re-cut) is never healed; readers
         # count them, so they travel with the runs they explain.
         add("versioned_gaps", "inserted", _insert_select(
-            conn, "versioned_gaps", source_from="inc.versioned_gaps g",
-            overrides={"detected_at": "MIN(g.detected_at, :horizon)", "feed": ":feed"},
-            where="g.feed = :feed AND typeof(g.reason) = 'text'", source_alias="g", params=params,
+            conn, "versioned_gaps", source_from="inc.versioned_gaps g NOT INDEXED",
+            overrides=_osm_or_empty(sound, "g") | {"detected_at": "MIN(g.detected_at, :horizon)", "feed": ":feed"},
+            where=f"g.feed = :feed AND typeof(g.reason) = 'text' AND {_osm_needs(sound, 'reason')}", source_alias="g", params=params,
         ))
     if with_history:
         _insert_select(
-            conn, "osm_history_cuts", source_from="inc.osm_history_cuts c",
+            conn, "osm_history_cuts", source_from="inc.osm_history_cuts c NOT INDEXED",
             overrides={"started_at": "MIN(c.started_at, :horizon)", "finished_at": "MIN(c.finished_at, :horizon)", "alpha3": ":a"},
             where="c.alpha3 = :a", source_alias="c", params=params,
         )
         add("osm_history_cuts", "inserted", 1)
         add("osm_history_changes", "inserted", _insert_select(
-            conn, "osm_history_changes", source_from="inc.osm_history_changes h", overrides={"country_alpha3": ":a"},
+            conn, "osm_history_changes", source_from=_osm_rows("osm_history_changes", "h"), overrides={"country_alpha3": ":a"},
             where="h.country_alpha3 = :a", source_alias="h", params=params,
         ))
 
@@ -1508,14 +1672,17 @@ def _merge_osm(conn: Any, out: dict[str, Any]) -> None:
     tables["osm_countries"] = counts
     if not all(_has(conn, "inc", t) for t in ("osm_countries", "osm_objects")):
         return
+    _sql_function(conn, "oo_is_text", 2, _is_text)
     live_objects = set(_columns(conn, "main", "osm_objects"))
     # A tag column a NEWER build added would have nowhere to go here, and the object would
     # come out with a tag missing. Such a backup's countries wait for a build that knows it.
     newer_format = bool(set(_columns(conn, "inc", "osm_objects")) - live_objects)
-    rows = conn.execute("SELECT alpha3, status FROM inc.osm_countries ORDER BY alpha3").fetchall()
-    for alpha3, status in rows:
-        if not (isinstance(alpha3, str) and len(alpha3) == 3 and alpha3.isascii() and alpha3.isalpha() and alpha3.isupper()):
-            _osm_count(counts, "refused_unreadable")
+    named = ", ".join(f"CASE WHEN {_osm_is_text(c)} THEN {c} END" for c in ("alpha3", "status"))
+    rows = conn.execute(f"SELECT {named} FROM inc.osm_countries NOT INDEXED ORDER BY alpha3").fetchall()  # noqa: S608  # nosec B608 # module literals
+    listed = Counter(alpha3 for alpha3, _ in rows)
+    for alpha3, status in dict(rows).items():
+        if listed[alpha3] > 1 or not (isinstance(alpha3, str) and len(alpha3) == 3 and alpha3.isascii() and alpha3.isalpha() and alpha3.isupper()):
+            _osm_count(counts, "refused_unreadable")  # a name listed twice has no one row to check, and is refused once
             continue
         try:
             here = conn.execute("SELECT status FROM main.osm_countries WHERE alpha3 = ?", (alpha3,)).fetchone()
@@ -1528,7 +1695,7 @@ def _merge_osm(conn: Any, out: dict[str, Any]) -> None:
                 elif status == "complete" and _osm_backup_is_newer(conn, alpha3):
                     out["osm_newer_in_backup"].append(alpha3)
                 continue
-        except sqlite3.Error as exc:
+        except _DB_ERRORS as exc:
             _LOG.warning("a country of the maps backup could not be compared (%s); it is tried again on the next import", type(exc).__name__)
             _osm_count(counts, "not_copied_database_error")
             out["owed"] = True
@@ -1542,17 +1709,17 @@ def _merge_osm(conn: Any, out: dict[str, Any]) -> None:
         staged: dict[str, dict[str, int]] = {}
         try:
             history = _osm_validate(conn, alpha3, live_objects)
-        except sqlite3.OperationalError as exc:
+        except _OPERATIONAL_ERRORS as exc:
             _LOG.warning("a country of the maps backup could not be read (%s); it is tried again on the next import", type(exc).__name__)
             _osm_count(counts, "not_copied_database_error")
             out["owed"] = True
             continue
-        except (_OsmRefused, sqlite3.Error, ValueError, OverflowError) as exc:
+        except _COUNTRY_ERRORS as exc:
             _osm_count(counts, exc.reason if isinstance(exc, _OsmRefused) else "refused_unreadable")
             continue
         try:
             conn.execute("BEGIN IMMEDIATE")
-        except sqlite3.OperationalError as exc:
+        except _OPERATIONAL_ERRORS as exc:
             # A writer (the daily update, a cut) held the store past the wait. The countries
             # already copied stay copied; this one is owed, and the next import copies it.
             _LOG.warning("the maps store was busy; a country of the backup was not copied (%s)", type(exc).__name__)
@@ -1562,14 +1729,14 @@ def _merge_osm(conn: Any, out: dict[str, Any]) -> None:
         try:
             _osm_copy_country(conn, alpha3, history, staged)
             conn.execute("COMMIT")
-        except sqlite3.OperationalError as exc:
+        except _OPERATIONAL_ERRORS as exc:
             # This machine's state (busy, interrupted, disk full), not the backup's content.
             _osm_rollback(conn)
             _LOG.warning("a country of the maps backup was not copied (%s); nothing of it was kept", type(exc).__name__)
             _osm_count(counts, "not_copied_database_error")
             out["owed"] = True
             continue
-        except (_OsmRefused, sqlite3.Error, ValueError) as exc:
+        except _COUNTRY_ERRORS as exc:
             _osm_rollback(conn)
             if not isinstance(exc, _OsmRefused):
                 _LOG.warning("a country of the maps backup was not copied (%s); nothing of it was kept", type(exc).__name__)
@@ -1577,7 +1744,7 @@ def _merge_osm(conn: Any, out: dict[str, Any]) -> None:
             _osm_count(counts, reason)
             if reason == "kept_here":
                 # A cut of this country started here meanwhile: reported as any country both hold.
-                with contextlib.suppress(sqlite3.Error):
+                with contextlib.suppress(*_DB_ERRORS):
                     now = conn.execute("SELECT status FROM main.osm_countries WHERE alpha3 = ?", (alpha3,)).fetchone()
                     if now is not None and now[0] != "complete":
                         out["osm_unfinished_here"].append(alpha3)
@@ -2101,7 +2268,7 @@ def merge_staged_lanes(
             # This module's own sentences, and the lane store's named refusals (locked; a
             # plaintext lane beside an encrypted corpus): scrubbed all the same.
             report["lanes"].append({"kind": kind, "state": "failed", "reason": record_text(exc, *keys, limit=_REASON_LIMIT)})
-        except sqlite3.Error as exc:
+        except _DB_ERRORS as exc:
             _LOG.warning("merging the %s lane failed (%s); the lane is unchanged", kind, type(exc).__name__)
             report["lanes"].append({"kind": kind, "state": "failed", "reason": f"database error ({type(exc).__name__}); the lane is unchanged"})
         except Exception as exc:  # noqa: BLE001 - one lane's failure never costs the import; the class only

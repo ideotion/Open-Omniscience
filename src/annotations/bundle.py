@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
 from src.custody.signing import HybridSigner, PublicIdentity, canonical_bytes, verify
+from src.utils.unique_json import REPEATED_FIELD, gives_a_field_twice
 
 BUNDLE_VERSION = "oo-annotations-1"
 
@@ -115,6 +116,8 @@ def verify_bundle(bundle: dict) -> tuple[bool, str, dict]:
     manifest = bundle.get("manifest")
     identity = bundle.get("identity") or {}
     signature = bundle.get("signature")
+    if gives_a_field_twice(bundle, identity, signature):  # row 1489: the parts the signature does not cover
+        return False, REPEATED_FIELD, {}
     if not all(isinstance(x, dict) for x in (manifest, identity, signature)):
         return False, "malformed bundle (missing manifest/identity/signature)", {}
     if not manifest or not signature or not identity.get("ed25519_pub"):

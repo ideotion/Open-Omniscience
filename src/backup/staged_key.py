@@ -810,6 +810,14 @@ def check_staged_schema(conn: Any, schema: str = "main") -> None:
                 raise StagedSchemaRefused("the backup's corpus holds a virtual table this app does not make; it was not read")
 
 
+#: The tables SQLite keeps its planner statistics in, in every version of it.
+_PLANNER_STATISTICS = frozenset({"sqlite_stat1", "sqlite_stat2", "sqlite_stat3", "sqlite_stat4"})
+
+
+def _planner_statistics(tables: list[tuple]) -> list[str]:
+    return [str(name) for (name,) in tables if str(name).lower() in _PLANNER_STATISTICS]
+
+
 def disarm_staged(path: os.PathLike[str] | str) -> int:
     """Check a staged copy's schema (:func:`check_staged_schema`), then DROP every trigger and view in it (row 432). Returns
     how many went.
@@ -820,7 +828,11 @@ def disarm_staged(path: os.PathLike[str] | str) -> int:
     and the newsletter filter deletes every dependent row itself. So they are removed from the copy (ours, discarded after
     the import) before anything writes to it, and no imported trigger or view body ever runs, whatever its text, while a
     backup made by an older build, whose triggers read differently, still imports. A schema upgrade of an older copy
-    re-creates the app's own triggers from this build's text. Called once the copy is staged, before the newsletter filter,
+    re-creates the app's own triggers from this build's text.
+
+    The copy's planner statistics (``sqlite_stat1`` and its like) go too (row 1500). They are the backup's own words about how many
+    rows it holds, SQLite believes them, and false ones made a merge step read a whole table for every article. Without them SQLite
+    plans from the schema, which took about as long as with true ones. Called once the copy is staged, before the newsletter filter,
     the upgrade and the merge, and before the integrity walk starts beside the merge (R834)."""
     if not Path(path).is_file():
         raise StagedKeyError("the staged copy of the backup is missing")  # never created by a read-write open here
@@ -848,6 +860,10 @@ def disarm_staged(path: os.PathLike[str] | str) -> int:
                 kind = "TRIGGER" if typ == "trigger" else "VIEW"
                 conn.execute(f'DROP {kind} IF EXISTS main."{name}"')
             left = int(conn.execute(count).fetchone()[0])
+            tables = conn.execute("SELECT name FROM main.sqlite_master WHERE type = 'table'").fetchall()
+            for name in _planner_statistics(tables):
+                conn.execute(f'DROP TABLE main."{name}"')
+            tables = conn.execute("SELECT name FROM main.sqlite_master WHERE type = 'table'").fetchall()
         except db_errors():
             with suppress(Exception):
                 conn.rollback()
@@ -859,6 +875,10 @@ def disarm_staged(path: os.PathLike[str] | str) -> int:
             with suppress(Exception):
                 conn.rollback()
             raise StagedSchemaRefused("the backup's corpus holds a trigger or view that could not be removed; it was not read")
+        if _planner_statistics(tables):  # a row under another spelling of the name than its own SQL: no DROP matches it
+            with suppress(Exception):
+                conn.rollback()
+            raise StagedSchemaRefused(_DEFINITION_UNKNOWN_KIND)
         try:
             conn.commit()
         except db_errors():

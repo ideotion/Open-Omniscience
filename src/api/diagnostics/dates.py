@@ -25,6 +25,20 @@ from src.utils.export_envelope import envelope
 from ._base import router
 
 
+def _text_shown(row: dict, content: str, canonical_url: str, chars: int) -> dict:
+    """``row`` of the sample with what it shows of the article's text. A newsletter's is withheld, as the Field data files withhold it (R655):
+    a mail holds its sender's signature and what its reader follows. The dates found stay, without the words around them."""
+    from src.ingest.email import EMAIL_CANONICAL_PREFIX
+
+    from .source_samples import include_newsletter_text
+
+    if not canonical_url.startswith(EMAIL_CANONICAL_PREFIX) or include_newsletter_text():
+        return {**row, "content_excerpt": content[:chars], "content_truncated": len(content) > chars}
+    said = {k: [{f: x for f, x in found.items() if f != "snippet"} if isinstance(found, dict) else found for found in v] if isinstance(v, list) else v
+            for k, v in row.items()}
+    return {**said, "content_excerpt": "", "content_truncated": False, "content_withheld": "newsletter"}
+
+
 @router.get("/dates")
 def date_extraction_log(
     db: Session = Depends(get_db),
@@ -133,6 +147,7 @@ def date_extraction_log(
                 Article.published_at,
                 Article.created_at,
                 Article.content,
+                Article.canonical_url,
             ).filter(Article.id.in_(chosen_ids))
         }
         for aid in chosen_ids:  # preserve the worst-first order
@@ -142,7 +157,7 @@ def date_extraction_log(
             anchor_dt = r.published_at or r.created_at
             anchor = anchor_dt.date() if anchor_dt else None
             a = datediag.analyze_article(r.content, language=r.language, anchor=anchor, today=today)
-            sample_rows.append(
+            sample_rows.append(_text_shown(
                 {
                     "id": r.id,
                     "title": r.title,
@@ -155,10 +170,9 @@ def date_extraction_log(
                     "extracted": a["extracted"],
                     "stored_tags": datestore.for_article(db, r.id),
                     "date_like_in_text": a["date_like_in_text"],
-                    "content_excerpt": (r.content or "")[:content_chars],
-                    "content_truncated": bool(r.content and len(r.content) > content_chars),
-                }
-            )
+                },
+                r.content or "", r.canonical_url or "", content_chars,
+            ))
 
     per_language = {
         lg: {

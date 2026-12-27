@@ -157,6 +157,7 @@ from .sources import (
     source_quality,
 )
 from .dates import (
+    _text_shown,
     date_extraction_log,
 )
 from .performance import (
@@ -319,6 +320,7 @@ from .bundle import (
     _fixity_bundle_member,
     _hardware_profile,
     _keyword_digest_need_mb,
+    _masked_bytes,
     _member_bytes,
     _member_default,
     _member_touches_db,
@@ -896,6 +898,8 @@ __all__ = [
     "_parts_root",
     "_leads_quality_budget_s",
     "_bulletin_layer_a_payload",
+    "_masked_bytes",
+    "_text_shown",
     "_member_bytes",
     "_member_default",
     "_member_touches_db",

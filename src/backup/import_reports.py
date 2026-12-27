@@ -535,6 +535,17 @@ def render_import_report_markdown(report: dict[str, Any]) -> str:
             lines.append(f"- and {_fmt_count(len(refused_side) - _REFUSED_SIDE_LISTED)} more, not listed one by one")
         lines.append("")
 
+    prompts = plan.get("ai_custom_prompt") if isinstance(plan, dict) else None
+    auto_off = prompts.get("auto_off") if isinstance(prompts, dict) else None
+    if isinstance(auto_off, int) and auto_off > 0:  # row 1512
+        lines.append("## AI extractors that no longer run by themselves")
+        lines.append("")
+        lines.append(
+            f"The backup had {_fmt_count(auto_off)} set to run by themselves on new articles. They are in your list with that "
+            'turned off. To turn one on, edit it under "Custom extractors" in Settings.'
+        )
+        lines.append("")
+
     # Row 1487 (R1188): an import never changes this computer's settings, so the settings files it left are named
     left_settings = _settings_files_left(side if isinstance(side, dict) else {})
     if left_settings:

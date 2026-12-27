@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 from collections.abc import Iterator, Sequence
 
@@ -39,8 +40,17 @@ from src.database.fts import (
     search_ids,
     search_total,
 )
+from src.database.maintenance import (
+    MemoryShort,
+    StatementTimeout,
+    _deadline_seconds,
+    deadline_expired,
+    deadline_left_s,
+    statement_deadline,
+)
 from src.database.models import Article
 from src.database.stand_in import not_a_stand_in_article
+from src.monitoring.secret_scrub import http_detail
 
 #: R856 (4)'s half of the search gate in the form ``fts._user_gate`` writes it (an article with no source is kept).
 # Row 1178 (lane R's read): filtered on the row's own source_id, so each chunk reads only the (tiny) open-delete intent
@@ -135,6 +145,34 @@ def refuse_not_text(*values: object) -> None:
             raise HTTPException(status_code=422, detail=NOT_TEXT)
 
 
+SCOPE_COUNT_TIMEOUT = (
+    "Counting the articles this search matches took too long, so nothing was written. "
+    "Narrow the search (more words, or source: for one source) and try again."
+)
+
+
+def _count_limit_s(db: Session) -> float:
+    """The statement limit, but never past an enclosing one (row 1525: a file's whole read): the inner block replaces it while
+    it runs. 0 (the statement limit is off) leaves the enclosing one in force."""
+    own, left = _deadline_seconds(), deadline_left_s(db)
+    if left is None or own <= 0:
+        return own
+    if left <= 0:
+        raise StatementTimeout("the read of a signed file ran past its limit")
+    return min(own, left) if math.isfinite(own) else left
+
+
+def _scope_deadline_refusal(exc: StatementTimeout, said: str = SCOPE_COUNT_TIMEOUT) -> HTTPException:
+    """Row 1179: a scope count stopped by the statement deadline (or the memory stop) is a 503 that says so; nothing is
+    written, as for every other refusal before the key. ``said``: the sentence for the time limit (row 1525 has its own)."""
+    if isinstance(exc, MemoryShort):
+        # its message is our own text (the reason and the memory figures, no query, no SQL), but http_detail reduces
+        # it to the class name when the stop came mid-read, because the driver's interrupt is chained under it: an
+        # unchained copy keeps the words and still passes the scrub
+        return HTTPException(status_code=503, detail=http_detail(MemoryShort(f"{exc}. Nothing was written.")))
+    return HTTPException(status_code=503, detail=said)
+
+
 def query_scope_ids(
     db: Session,
     query: str,
@@ -156,7 +194,10 @@ def query_scope_ids(
     Row 1223 (R1091): ``conditions`` are the filters Search or the analysis window applied beside the query (source,
     language, publication dates and the advanced set), as SQLAlchemy conditions over ``Article`` built exactly as the
     search builds them. With them the scope is every article the query matches that every condition keeps: the matches
-    are read unranked and in full, then kept in chunks, and the count and the refusal are of the kept set."""
+    are read unranked and in full, then kept in chunks, and the count and the refusal are of the kept set.
+
+    Row 1179: every one of these reads runs under the statement deadline (``OO_STATEMENT_TIMEOUT_S``) and the memory
+    stop; past either, a 503 refusal, never a hung request."""
     cap = MAX_ARTICLES if limit is None else limit
     conds = list(conditions or ())
     try:
@@ -165,27 +206,40 @@ def query_scope_ids(
         fo = field_only_where(query, near_default=near_default, exact=exact)
     except SearchQueryError as exc:  # row 1198: the same named refusal as the search below
         raise search_query_http_error(exc, "Invalid query: ") from exc
-    if fo is not None:
-        return _field_only_scope_ids(db, fo, cap, conds)
-    if conds:
-        return _filtered_scope_ids(db, query, cap, conds, expand=expand, near_default=near_default, exact=exact)
+    if fo is not None or conds:
+        try:
+            with statement_deadline(db, seconds=_count_limit_s(db)):
+                if fo is not None:
+                    return _field_only_scope_ids(db, fo, cap, conds)
+                return _filtered_scope_ids(db, query, cap, conds, expand=expand, near_default=near_default, exact=exact)
+        except StatementTimeout as exc:
+            raise _scope_deadline_refusal(exc) from exc
     try:
-        total = search_total(db, query, exclude_quarantined=True, expand=expand, near_default=near_default, exact=exact)
-        if total is None:
-            return []
-        if total > cap:
-            raise too_large(total, cap)
-        # cap + 1: an article stored between the count and this read cannot slip a cut set past the check below
-        ids = search_ids(db, query, limit=cap + 1, ranked=False, exclude_quarantined=True, expand=expand,
-                         near_default=near_default, exact=exact) or []
+        with statement_deadline(db, seconds=_count_limit_s(db)):
+            total = search_total(db, query, exclude_quarantined=True, expand=expand, near_default=near_default,
+                                 exact=exact)
+            if total is None:
+                return []
+            if total > cap:
+                raise too_large(total, cap)
+            # cap + 1: an article stored between the count and this read cannot slip a cut set past the check below
+            ids = search_ids(db, query, limit=cap + 1, ranked=False, exclude_quarantined=True, expand=expand,
+                             near_default=near_default, exact=exact) or []
     except SearchQueryError as exc:  # row 1198: too long / too deep is the named 422, as on every search route
         raise search_query_http_error(exc, "Invalid query: ") from exc
+    except StatementTimeout as exc:
+        raise _scope_deadline_refusal(exc) from exc
     if len(ids) > cap:
         # articles were stored between the count and the read: count again, so the refusal names the exact number
         try:
-            recount = search_total(db, query, exclude_quarantined=True, expand=expand, near_default=near_default, exact=exact)
+            with statement_deadline(db, seconds=_count_limit_s(db)):
+                recount = search_total(db, query, exclude_quarantined=True, expand=expand, near_default=near_default,
+                                       exact=exact)
         except SearchQueryError:  # pragma: no cover - the same query parsed a moment ago
             recount = None
+        except StatementTimeout as exc:
+            # the recount ran past the deadline: cap + 1 is only a lower bound, and the 413 promises the exact count
+            raise _scope_deadline_refusal(exc) from exc
         raise too_large(max(recount or 0, len(ids)), cap)
     return sorted(ids)
 
@@ -322,6 +376,8 @@ def iter_articles(
     source whose delete is open, R856 (4)), so an article set aside or leaving after the ids were read is not written as
     a match; the caller then sees fewer articles than ids and refuses (:data:`SCOPE_CHANGED`)."""
     for start in range(0, len(ids), chunk):
+        if deadline_expired(db):  # row 1525: SQLite is not interrupted between short statements
+            raise StatementTimeout("the read of the chosen articles ran past its limit")
         part = list(ids[start : start + chunk])
         q = db.query(Article).filter(Article.id.in_(part), not_a_stand_in_article())
         if regate:

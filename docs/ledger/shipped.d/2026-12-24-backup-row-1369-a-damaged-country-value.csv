@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-24,backup,row 1369 a damaged country value no longer stops an import,shipped,PR #2811,src/backup/country_codes.py;tests/test_country_codes_no_inc_write_row439.py,"The country-code step of a restore reads its nine columns as bytes. A value that is not UTF-8 text, or is stored as a blob, is imported in a readable spelling and listed in the report; it stopped the whole import before."

@@ -156,7 +156,7 @@ def test_a_bad_qid_is_refused_and_a_plain_bundle_is_unchanged(client, seeded, la
     assert client.post("/api/reports/evidence/plan", json={"dossier_qid": "Q"}).status_code == 400
     plain = client.post("/api/reports/evidence", json={"article_ids": [seeded["a1"]]}).json()
     assert "dossier" not in plain["manifest"]
-    assert set(plain["manifest"]) == {"bundle_version", "case_name", "generated_at", "item_count", "merkle_root", "items"}
+    assert set(plain["manifest"]) == {"bundle_version", "case_name", "generated_at", "item_count", "merkle_root", "items", "library_read"}
     assert "dossier" not in client.post("/api/reports/evidence/plan", json={"article_ids": [seeded["a1"]]}).json()
 
 

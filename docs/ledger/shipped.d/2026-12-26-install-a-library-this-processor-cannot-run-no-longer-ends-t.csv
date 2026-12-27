@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-26,install,a library this processor cannot run no longer ends the app (exit 132),shipped,PR #2818,src/cpu_fit.py;install.sh;scripts/launch.sh;configs/older_cpu_duckdb.txt;configs/older_cpu_numpy.txt;tests/test_cpu_fit.py,"duckdb 2 needs AVX2 and numpy 2.4 SSE4.2: on an older Linux processor the app marks them as not importable and starts, install.sh installs duckdb 1.5.6 or numpy 2.3.5, and the launcher names the library after an exit 132."
