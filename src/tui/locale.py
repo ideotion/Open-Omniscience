@@ -140,7 +140,7 @@ class Translator:
         forms = _plural_forms(value)
         return value if forms is None else _plural_fallback(self.code, forms)
 
-    def tf(self, text: str, **values: object) -> str:
+    def tf(self, text: str, /, **values: object) -> str:
         """``t`` then ``{name}`` filled from ``values``. A placeholder with no value is left as written, as in the browser's ``tf``;
         never ``str.format``, so a brace in a translation or in a value (a host name, a job label) cannot raise."""
         out = self._table.get(text, text)

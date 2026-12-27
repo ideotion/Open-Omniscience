@@ -51,7 +51,7 @@ APP_FILES: frozenset[str] = frozenset({
     "session_liveness.json", "session_pressure.json", "session_pressure_light.json", "session_state.json",
     "source_enrich.json", "source_preflight.jsonl", "source_tags_progress_state.json", "stoplist_recompute.json",
     "storage_events.json", "translation-sweep-coverage.json", "triage_progress_state.json", "update-plan.json",
-    "update-result.json", "update.lock", "vitals_history.json", "vllm_start_attempts.jsonl", "volumes.json",
+    "update-result.json", "update-server.pid", "update.lock", "vitals_history.json", "vllm_start_attempts.jsonl", "volumes.json",
     "volumes.building.json", "volumes-readme.json", "weather_signals.json", "world_discovery.json",
     "calendar_autoimport.json", "calendar_feed_attempts.json", "calendar_feed_checks.json", "calendar_feed_imports.json",
     "calendar_feeds.yml", ".oos-volume",

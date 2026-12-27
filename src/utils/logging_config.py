@@ -35,6 +35,7 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
 from src.monitoring.secret_scrub import protect_handler
+from src.utils.console_hold import HeldConsoleHandler
 
 # Ensure audit directory exists. Row 1238: ``OO_AUDIT_DIR`` moves it (the test suite points it at a folder of its own, so a panic
 # wipe a test makes never reaches the real logs); the panic wipe erases this same folder, wherever it is.
@@ -95,8 +96,8 @@ def setup_logging(
     )
     file_handler.setLevel(level)
 
-    # Console handler
-    console_handler = logging.StreamHandler()
+    # Console handler: held while the terminal panel is drawn in this window (console_hold)
+    console_handler = HeldConsoleHandler()
     console_handler.setLevel(level)
 
     # Formatter
@@ -189,6 +190,8 @@ def uvicorn_log_config() -> dict:
     config.setdefault("filters", {})["oo_passphrase"] = {"()": "src.monitoring.secret_scrub.SecretFilter"}
     for handler in config["handlers"].values():
         handler["filters"] = [*handler.get("filters", []), "oo_passphrase"]
+        if handler.get("class") == "logging.StreamHandler":
+            handler["class"] = "src.utils.console_hold.HeldConsoleHandler"  # the window is the terminal panel's while it draws
     config["formatters"]["access"]["()"] = "src.utils.access_log.AccessFormatter"
     return config
 

@@ -276,9 +276,20 @@ key shown on each:
 - **Open UI (o)** opens the app in your browser again.
 - **Pause collection (p)** stops collecting and puts the app in airplane mode. To resume,
   open the UI: going online always passes through its consent window, never the terminal.
-- **Server messages (l)** shows the server's own messages (not on Windows); press any key
-  to come back.
+- **Server messages (l)** shows the server's own messages, which are kept off the panel meanwhile
+  (not on Windows, nor after an update made from Settings); press any key to come back.
 - **Stop app (s)** stops the app, after a second press. It names the jobs that would end.
+
+Between the status at the top and the activity log, **Processes** lists the jobs as the browser's task
+manager does: collection, imports, downloads, backups and the AI jobs, each with its progress, its
+counts, a download's measured speed, and the reason when it is paused or has failed. When the app is too
+busy to answer, the last list stays, with the time it was read.
+
+The panel is there however the app was started, also right after an install or an update with the `curl`
+command. On Linux and macOS, after an update made from Settings, keep the window open: it waits while the
+app is updated and then shows the new version, and closing it stops the app, as before. (On Windows that
+update opens a new window.) If the app was started without a window, opening it again from its icon shows a
+panel that only watches: closing that one leaves the app running, and it says so.
 
 The panel does not close on its own while the app runs, even when the app is busy or the
 computer was asleep and the app takes a while to answer: it says how long the app has been
@@ -292,9 +303,7 @@ on its row in the task manager, or **Cancel** in the page (the panel's own Stop 
 the whole app): it stops after the article in flight, and the articles already done stay
 stored. The keyword index of articles Insights has not indexed yet also catches up on
 its own while the app is idle. Only two things need the tab to stay open: an upload you are
-sending from the browser, and a file the browser is downloading. On
-Windows the panel opens in a window of its own (closing it does not stop the app). It needs
-Python's curses module, which Windows gets from the windows-curses package: the installer
+sending from the browser, and a file the browser is downloading. The panel needs Python's curses module, which Windows gets from the windows-curses package: the installer
 adds it on Intel and AMD PCs, and on an install made before this version you can add it with
 `.venv\Scripts\python -m pip install windows-curses` in the app's folder. Windows on ARM has
 no build of it yet, so there the app starts without the panel.
