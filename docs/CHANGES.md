@@ -2,6 +2,11 @@
 
 > The repository’s **default branch is `main`** (permanently, since 2026-07-15 — the branch name and the version number are independent). Historically each cycle branch `0.0N` produced release `0.0.N`, the consolidated `0.09` cycle produced **`0.1.0`, the first alpha**, and since then each `0.N` cycle has closed with **`v0.N.0`** — the `0.2` cycle produced **`0.2.0`, data safety at scale** (tagged `v0.2.0` after the live-corpus P0 validation), the `0.3` cycle produced **`0.3.0`, measured & verified** (tagged `v0.3.0`), the `0.4` cycle produced **`0.4.0`, living sources** (tagged `v0.4.0`), the `0.5` cycle produced **`0.5.0`, the investigator's desk** (tagged `v0.5.0`), the `0.6` cycle produced **`0.6.0`, elections and climate, plus breadth** (its `v0.6.0` tag commit is `a5dd03dd1`, on its release line), and the `0.7` cycle produces **`0.7.0`, medical papers, subnational law and the widening** (see the README’s version note and CONTRIBUTING’s cycle↔version table).
 
+## 0.7.2 — in progress
+
+0.7.2 is a fix release on top of 0.7.1 and is still being built. Its lines are kept, one per change, in
+`docs/process/release-notes-0.7.2-lines.md`; this section is written from them before the release.
+
 ## 0.7.1 — the fixes that were ready just after 0.7.0
 
 0.7.1 is a fix release on top of 0.7.0. It adds no analysis and asks for no re-analysis. It makes uninstalling safer
