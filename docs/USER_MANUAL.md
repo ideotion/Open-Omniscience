@@ -3655,10 +3655,10 @@ in the same amendment is reported as one removal plus one addition, because matc
 its former self would mean guessing which of two differently-numbered sections is "the
 same one, edited".
 
-**What is not there yet:** nothing yet fetches those XML documents automatically. Reading
-a jurisdiction's full legal corpus means walking the publisher's own list of it (the UK
-lists every Act; France lists 76 codes), and that enumeration is not built. Until it is,
-the tracked set stays the curated one, and the coverage report honestly says
+**What is not there yet:** the app reads a publisher's own list of all its laws for one country only, Germany's
+federal laws (see above). Reading the full legal corpus of another jurisdiction means walking its publisher's list too (the UK
+lists every Act; France lists 76 codes), and that is not built. There, the tracked set stays the laws that ship with the app
+and those you add, and the coverage report honestly says
 "coverage unknown" rather than presenting a tracked-document count as if it were the
 whole corpus.
 

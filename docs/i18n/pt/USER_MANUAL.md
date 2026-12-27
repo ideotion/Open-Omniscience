@@ -3650,10 +3650,10 @@ na mesma emenda é relatada como uma remoção mais uma adição, porque associ�
 sua versão anterior significaria adivinhar qual de duas seções com números diferentes é "a
 mesma, editada".
 
-**O que ainda não existe:** nada busca esses documentos XML automaticamente ainda. Ler
-o corpus jurídico completo de uma jurisdição significa percorrer a lista do próprio editor (o Reino Unido
-lista todas as Leis; a França lista 76 códigos), e essa enumeração não foi construída. Até que seja,
-o conjunto rastreado continua sendo o curado, e o relatório de cobertura diz honestamente
+**O que ainda não existe:** o aplicativo lê a lista que o próprio editor publica de todas as suas leis para um único país: as leis
+federais da Alemanha (veja acima). Ler o corpus jurídico completo de outra jurisdição significa percorrer também a lista do seu editor (o Reino Unido
+lista todas as Leis; a França lista 76 códigos), e isso não foi construído. Nesses casos,
+o conjunto rastreado continua sendo o das leis que vêm com o aplicativo e das que você adiciona, e o relatório de cobertura diz honestamente
 "cobertura desconhecida" em vez de apresentar uma contagem de documentos rastreados como se fosse o
 corpus inteiro.
 

@@ -173,6 +173,7 @@ app-gov-law.js _govRepaintCountryPickers 1
 app-gov-law.js _lawCollectDraw 1
 app-gov-law.js _lawListDraw 1
 app-gov-law.js _renderLawCoverage 1
+app-gov-law.js lawReturnWords 1
 app-gov-law.js lawSummarize 1
 app-gov-law.js loadGovAggregate 1
 app-gov-law.js loadGovAggregates 1

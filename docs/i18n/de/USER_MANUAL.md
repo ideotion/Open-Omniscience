@@ -3689,10 +3689,10 @@ derselben Änderung *neu nummeriert und umgeschrieben* wird, wird als eine Entfe
 Hinzufügung gemeldet, denn ihn seinem früheren Ich zuzuordnen hieße zu raten, welcher von zwei
 unterschiedlich nummerierten Abschnitten „derselbe, bearbeitet“ ist.
 
-**Was es noch nicht gibt:** Bisher ruft nichts diese XML-Dokumente automatisch ab. Das gesamte
-Rechtskorpus einer Rechtsordnung zu lesen bedeutet, die eigene Liste des Herausgebers
-durchzugehen (das Vereinigte Königreich listet jedes Gesetz auf; Frankreich listet 76 Gesetzbücher),
-und diese Aufzählung ist nicht gebaut. Bis dahin bleibt die verfolgte Menge die kuratierte, und
+**Was es noch nicht gibt:** Die eigene Liste eines Herausgebers mit all seinen Gesetzen liest die App nur für ein Land: die
+deutschen Bundesgesetze (siehe oben). Das gesamte Rechtskorpus einer anderen Rechtsordnung zu lesen bedeutet, auch die Liste ihres
+Herausgebers durchzugehen (das Vereinigte Königreich listet jedes Gesetz auf; Frankreich listet 76 Gesetzbücher), und das ist nicht
+gebaut. Dort bleibt die verfolgte Menge bei den mit der App gelieferten und den von Ihnen hinzugefügten Gesetzen, und
 der Abdeckungsbericht sagt ehrlich „Abdeckung unbekannt“ (coverage unknown), statt eine Anzahl
 verfolgter Dokumente so darzustellen, als wäre sie das gesamte Korpus.
 

@@ -3720,10 +3720,10 @@ en la misma modificación se notifica como una supresión más una adición, por
 su versión anterior obligaría a adivinar cuál de dos secciones con números distintos es "la
 misma, editada".
 
-**Lo que todavía no existe:** nada descarga aún esos documentos XML automáticamente. Leer
-el corpus jurídico completo de una jurisdicción supone recorrer la lista que publica el propio editor
-(el Reino Unido enumera todas sus leyes; Francia enumera 76 códigos), y esa enumeración no está construida.
-Mientras no lo esté, el conjunto rastreado sigue siendo el seleccionado, y el informe de cobertura indica
+**Lo que todavía no existe:** la aplicación lee la lista que el propio editor publica de todas sus leyes para un solo país: las leyes
+federales de Alemania (véase más arriba). Leer el corpus jurídico completo de otra jurisdicción supone recorrer también la lista de su
+editor (el Reino Unido enumera todas sus leyes; Francia enumera 76 códigos), y eso no está construido. Allí, el conjunto rastreado
+sigue siendo el de las leyes que vienen con la aplicación y las que usted añade, y el informe de cobertura indica
 con honestidad "cobertura desconocida" en lugar de presentar un recuento de documentos rastreados como
 si fuera el corpus entero.
 

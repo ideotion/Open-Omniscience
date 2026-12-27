@@ -3656,10 +3656,10 @@ dalam amendemen yang sama dilaporkan sebagai satu penghapusan ditambah satu pena
 dirinya yang lama berarti menebak mana dari dua pasal bernomor berbeda yang merupakan "pasal
 yang sama, yang disunting".
 
-**Yang belum ada:** belum ada yang mengambil dokumen-dokumen XML tersebut secara otomatis. Membaca
-seluruh korpus hukum suatu yurisdiksi berarti menelusuri daftar milik penerbit itu sendiri (Inggris
-mendaftar setiap undang-undangnya; Prancis mendaftar 76 kitab undang-undang), dan penyusunan daftar itu belum dibuat. Sampai saat itu,
-kumpulan yang dilacak tetap kumpulan yang dikurasi, dan laporan cakupan dengan jujur menyatakan
+**Yang belum ada:** aplikasi membaca daftar milik penerbit yang memuat semua undang-undangnya hanya untuk satu negara: undang-undang
+federal Jerman (lihat di atas). Membaca seluruh korpus hukum yurisdiksi lain berarti menelusuri daftar penerbitnya juga (Inggris
+mendaftar setiap undang-undangnya; Prancis mendaftar 76 kitab undang-undang), dan itu belum dibuat. Di sana,
+kumpulan yang dilacak tetap undang-undang yang disertakan bersama aplikasi dan yang Anda tambahkan, dan laporan cakupan dengan jujur menyatakan
 "cakupan tidak diketahui" alih-alih menyajikan jumlah dokumen yang dilacak seolah-olah itu adalah
 seluruh korpus.
 
