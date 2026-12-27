@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-27,release,Version 0.7.1 to 0.7.2 on main (R1257),shipped,PR #2821,pyproject.toml;docs/CHANGES.md;docs/product/RELEASE_0.7_GATE.md;README.md;CLAUDE.md;docs/ROADMAP.md;docs/i18n,"pyproject reads 0.7.2 while v0.6.0, v0.7.0 and v0.7.1 are not tagged. 0.7.1 is tagged from a release line of its own, which joins main before the v0.7.2 tag, so an install at v0.7.1 can go forward."

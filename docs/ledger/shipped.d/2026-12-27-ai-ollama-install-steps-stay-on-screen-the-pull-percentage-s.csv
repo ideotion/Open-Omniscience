@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-27,ai,Ollama install steps stay on screen; the pull percentage says what it is of,shipped,PR #2820,src/llm/installer.py;src/llm/ollama_lifecycle.py;src/llm/pull_queue.py;src/static/app-settings.js;src/static/app-ai-tools.js,"The install box survives a panel refresh, names programs the official script lacks (zstd), says when Ollama is installed despite a late error, and recognises Ollama run as a background service; a pull shows its file, its bytes and why its figure can fall."
