@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-27,ui,"live statistics in the task manager, folded behind a click (R1256, first part)",shipped,PR #2822,src/monitoring/live_stats.py; src/api/system.py; src/static/taskmanager.js; tests/test_live_stats.py,"Last 60 seconds, average while active, highest and total for collection, engine, downloads, backup import and this computer; numbers only, in memory; what cannot be measured says so. Served at /api/system/live-stats."
