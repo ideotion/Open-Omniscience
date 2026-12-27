@@ -16,6 +16,7 @@ from src.briefing import producers
 from src.database.models import Base, CompressedText, LawDocument, LawRevision
 from src.law import collect
 from tests._app_engine import app_sqlite_engine
+from tests.js_source_helper import function_body
 
 ROOT = Path(__file__).resolve().parent.parent
 NOW = datetime.now(UTC)
@@ -158,7 +159,7 @@ def test_both_views_open_the_list_of_changes_and_not_a_text_search():
     assert 'peekFull("law", window.openLawChanges)' in simple
     assert 'x.card.type === "law_new_text"' in simple, "Today shows it even when six other leads come first"
     law = (ROOT / "src/static/app-gov-law.js").read_text(encoding="utf-8")
-    opens = law.split("function openLawChanges()")[1].split("\n    }")[0]
+    opens = function_body(law, "openLawChanges")
     assert "box.checked = false" in opens, "a box left ticked would hide the small changes the card is about"
     for kind in ("law_change", "law_new_text"):
         assert f'c.type === "{kind}"' in home and f'c.type === "{kind}"' in simple and kind in _OPENS_ELSEWHERE
