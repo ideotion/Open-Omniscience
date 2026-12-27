@@ -266,3 +266,121 @@ def test_the_newer_folder_is_the_apps_own_to_erase():
     [ollama] = [s for s in SHAPED_DIRS["models"] if s["re"] == "ollama"]
     assert second_level_ok(ollama, [("blobs", "dir"), ("manifests", "dir"), ("manifests-v2", "dir")])
     assert not second_level_ok(ollama, [("manifests-v2", "file")])
+
+
+# --- the faults four reads found ------------------------------------------------------------------------------------------
+
+LIST = "application/vnd.ollama.manifest.list.v2+json"
+
+
+def _manifest(store: Path, weights: bytes) -> dict:
+    return {"schemaVersion": 2, "config": {"digest": _blob(store, b"config of " + weights)},
+            "layers": [{"digest": _blob(store, weights)}]}
+
+
+def test_an_empty_config_still_makes_a_list_entry_a_reference(only):
+    src, dst = only / "home" / ".ollama" / "models", model_store.ollama_store()
+    child = _blob(src, json.dumps(_manifest(src, b"weights")).encode())
+    _name(src, f"{V2}/m/1b", {"mediaType": LIST, "manifests": [{"digest": child, "config": {"digest": ""}}]})
+    files = {p.name for p in (src / "blobs").iterdir()}
+    assert model_store.migrate_ollama_store(src, dst, delete_source=True)["ok"]
+    assert {p.name for p in (dst / "blobs").iterdir()} == files and _tree(src) == set()
+
+
+def test_a_list_names_its_childrens_own_files_last(only):
+    """The removal follows this order: after a stop the child is still there to say which files are its own."""
+    src = only / "home" / ".ollama" / "models"
+    child = _blob(src, json.dumps(_manifest(src, b"weights")).encode())
+    own = _name(src, f"{V2}/m/1b", {"mediaType": LIST, "manifests": [{"digest": child}]})
+    [m] = om.list_models(src)
+    assert m.blobs[-2:] == [child.replace(":", "-"), f"sha256-{own}"] and len(m.blobs) == 4
+
+
+@pytest.mark.parametrize("depth", [1, 3000])
+def test_a_list_inside_a_list_is_no_model(only, depth):
+    src = only / "home" / ".ollama" / "models"
+    inner = json.dumps(_manifest(src, b"weights"))
+    p = src / V2 / "m" / "1b"
+    p.parent.mkdir(parents=True)
+    head = f'{{"mediaType": "{LIST}", "manifests": ['
+    p.write_text(head * (depth + 1) + inner + "]}" * (depth + 1))
+    assert om.list_models(src) == [] and om.left_out(src)["models"] == 1
+
+
+def test_a_list_with_no_child_here_is_left_out_and_said(only):
+    src = only / "home" / ".ollama" / "models"
+    _name(src, f"{V2}/m/1b", {"mediaType": LIST, "manifests": [{"digest": "sha256:" + "a" * 64}]})
+    assert om.list_models(src) == [] and om.left_out(src)["models"] == 1
+
+
+def test_a_child_is_read_once_and_never_whole_when_it_is_no_manifest(only, monkeypatch):
+    src = only / "home" / ".ollama" / "models"
+    monkeypatch.setattr(om, "_MANIFEST_MAX_BYTES", 4096)
+    seen = []
+    read = om._read_manifest
+    monkeypatch.setattr(om, "_read_manifest", lambda path: seen.append(path.name) or read(path))
+    child = _blob(src, json.dumps(_manifest(src, b"weights")).encode())
+    _name(src, f"{V2}/m/1b", {"mediaType": LIST, "manifests": [{"digest": child}] * 20})
+    assert len(om.list_models(src)) == 1 and seen.count(child.replace(":", "-")) == 1
+    big = _blob(src, json.dumps({"layers": [], "x": "y" * 5000}).encode())
+    _name(src, f"{V2}/m/2b", {"mediaType": LIST, "manifests": [{"digest": big}]})
+    assert [m.path_rel for m in om.list_models(src)] == [f"{V2}/m/1b"]
+
+
+def test_names_that_differ_only_by_case_are_two_models(only):
+    app = model_store.ollama_store()
+    _model(app, f"{V2}/m/1b", b"small")
+    _model(app, f"{OLD}/M/1b", b"capital")
+    assert {m.path_rel for m in om.named_models(app)} == {f"{V2}/m/1b", f"{OLD}/M/1b"}
+
+
+def test_a_damaged_newer_entry_at_the_destination_stops_the_move_of_that_name(only):
+    src, dst = only / "home" / ".ollama" / "models", model_store.ollama_store()
+    _model(src, f"{OLD}/m/1b", b"whole")
+    (dst / V2 / "m").mkdir(parents=True)
+    (dst / V2 / "m" / "1b").write_text("{torn")
+    before = _tree(src)
+    out = model_store.migrate_ollama_store(src, dst, delete_source=True)
+    assert out["why"] == "manifest-differs" and out["removed"] == 0 and _tree(src) == before
+
+
+def test_ollamas_other_public_host_is_the_same_name(only):
+    src, dst = only / "home" / ".ollama" / "models", model_store.ollama_store()
+    _model(src, f"{OLD}/m/1b", b"theirs")
+    _model(dst, "manifests/ollama.com/library/m/1b", b"mine")
+    before = _tree(src)
+    out = model_store.migrate_ollama_store(src, dst, delete_source=True)
+    assert out["why"] == "manifest-differs" and _tree(src) == before
+
+
+def test_a_move_stopped_between_two_entries_of_one_name_goes_on(only):
+    src, dst = only / "home" / ".ollama" / "models", model_store.ollama_store()
+    _model(src, f"{OLD}/m/1b", b"old")
+    _model(src, f"{V2}/m/1b", b"new")
+    assert model_store.migrate_ollama_store(src, dst)["ok"]
+    (src / V2 / "m" / "1b").unlink()  # what a stop after the first of the two leaves
+    out = model_store.migrate_ollama_store(src, dst, delete_source=True)
+    assert out["ok"] and not (src / OLD / "m" / "1b").exists()
+
+
+def test_a_folder_of_a_later_ollama_keeps_every_original_and_is_said(only):
+    src, dst = only / "home" / ".ollama" / "models", model_store.ollama_store()
+    _model(src, f"{V2}/m/1b", b"weights")
+    (src / "manifests-v3").mkdir()
+    before = _tree(src)
+    out = model_store.migrate_ollama_store(src, dst, delete_source=True)
+    assert out["why"] == "manifest-unread" and _tree(src) == before
+    assert om.left_out()["models"] is None
+
+
+def test_another_version_of_a_name_and_a_stray_file(only):
+    app, other = model_store.ollama_store(), only / "home" / ".ollama" / "models"
+    _model(app, f"{V2}/m/1b", b"mine")
+    _model(other, f"{V2}/m/1b", b"another version")
+    (other / V2 / "Thumbs.db").write_bytes(b"x")
+    assert om.left_out() == {"models": 1, "protected": False}
+
+
+@pytest.mark.parametrize("rel", ["ollama.com", "ollama.com/library/m", "ollama.com/library/m/1b/x"])
+def test_a_restore_never_puts_a_file_where_ollama_expects_a_folder(rel):
+    assert not member_shape_ok("models", f"manifests-v2/{rel}")

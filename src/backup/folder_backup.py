@@ -275,11 +275,11 @@ def collect_model_items(store: Path | None = None) -> list[BackupItem]:
 
 
 def _model_name_taken(store: Path, rel: str) -> bool:
-    """Whether ``rel`` is a model's entry and the store already names that model in its OTHER manifests folder: placed
-    beside it, the backup's entry would take the name over (or never be seen), so the one that is there is kept."""
+    """Whether ``rel`` is a model's entry and the store already names that model in another place: placed beside it, the
+    backup's entry would take the name over (or never be seen), so the one that is there is kept."""
     from src.backup.ollama_models import same_name_paths
 
-    return any(os.path.lexists(store / other) for other in same_name_paths(rel))
+    return any(os.path.exists(store / other) for other in same_name_paths(rel))
 
 
 #: Files huggingface_hub leaves behind mid-download or for locking. Never model data.

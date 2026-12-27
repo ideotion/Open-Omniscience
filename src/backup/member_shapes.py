@@ -43,7 +43,8 @@ def _ollama_member(rel: str) -> bool:
     if _OLLAMA_BLOB_RE.fullmatch(rel):
         return True
     parts = rel.split("/")
-    return (parts[0] in ("manifests", "manifests-v2") and 2 <= len(parts) <= _MANIFEST_MAX_PARTS + 1
+    # In ``manifests-v2`` exactly the four: Ollama looks there first, so a file where it expects a folder would hide models.
+    return ((parts[0] == "manifests" and 2 <= len(parts) <= _MANIFEST_MAX_PARTS + 1 or parts[0] == "manifests-v2" and len(parts) == 5)
             and _MANIFEST_HOST_RE.fullmatch(parts[1]) is not None
             and all(_MANIFEST_PART_RE.fullmatch(p) for p in parts[2:]))
 

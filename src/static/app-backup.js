@@ -452,7 +452,7 @@
           const lo = d.left_out || {models: 0};
           const leftNote = [lo.models === null ? t("Whether this backup leaves out some of your Ollama models could not be checked.")
               : lo.models ? tf("Ollama models this backup leaves out: {n}. They are in another model folder, their entry could not be read, or some of their files are missing.", {n: fmtNum(lo.models, 0)}) : "",
-            lo.protected ? t("Ollama also keeps models in a folder this app is not allowed to read. This backup leaves them out.") : ""]
+            lo.protected ? t("Ollama may also keep models in a folder this app is not allowed to read. This backup leaves out any that are there.") : ""]
             .filter(Boolean).map((s) => `<div class="card-caveat" data-left-out="1" style="margin:0 0 4px 28px">${esc(s)}</div>`).join("");
           return `<label class="switch" style="margin:0"${title ? ` title="${esc(title)}"` : ""}><input type="checkbox" id="ux-c-${id}" data-cats="${esc((Array.isArray(d.categories) ? d.categories : []).join(","))}"${needs} ${state}> ${esc(label)} <span class="muted">${esc(tf("({text})", { text: `${files(d.count || 0)} · ${humanBytes(d.bytes || 0)}` }))}</span></label>${waitingNote}${leftNote}`;
         };

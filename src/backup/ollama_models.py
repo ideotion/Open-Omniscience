@@ -253,8 +253,8 @@ class ModelEntry:
 
     @property
     def key(self) -> str:
-        """The name as Ollama compares it: without case, and one name for its two public hosts."""
-        return self.ref.lower()
+        """The name as Ollama tells models apart: with case, and one name for its two public hosts."""
+        return self.ref
 
     def to_dict(self) -> dict:
         return {"ref": self.ref, "manifest_rel": self.manifest_rel, "blobs": self.blobs, "bytes": self.bytes}
@@ -273,6 +273,8 @@ def _never_a_tag(name: str) -> bool:
 
 _PUBLIC_HOSTS = ("registry.ollama.ai", "ollama.com")  # Ollama's old and new spelling of its own registry
 _MANIFEST_LIST = "application/vnd.ollama.manifest.list.v2+json"
+_NAME_PARTS = 4  # <host>/<namespace>/<model>/<tag>
+_MANIFEST_MAX_BYTES = 16 << 20  # far above a real one, which is a few kilobytes
 
 
 def _ref_of(parts: tuple[str, ...]) -> str:
@@ -287,56 +289,69 @@ def _ref_of(parts: tuple[str, ...]) -> str:
 
 
 def same_name_paths(path_rel: str) -> list[str]:
-    """Where the OTHER manifests folder would hold the model that ``path_rel`` (POSIX, under the store) names. Empty for
-    anything that is not a manifest."""
+    """The OTHER places a store could name the model that ``path_rel`` (POSIX, under the store) names: in the other
+    manifests folder, or under Ollama's other public host. Empty for anything that is not a manifest."""
     tree, *parts = path_rel.split("/")
-    if tree not in TREES or len(parts) != 4:
+    if tree not in TREES or len(parts) != _NAME_PARTS:
         return []
-    other = _MANIFESTS if tree == _MANIFESTS_V2 else _MANIFESTS_V2
     host = parts[0].replace("%3A", ":").replace("%3a", ":")
-    if host.lower() in _PUBLIC_HOSTS:
-        hosts = list(_PUBLIC_HOSTS)
-    else:
-        hosts = [host if other == _MANIFESTS else host.replace(":", "%3A")]
-    return ["/".join((other, h, *parts[1:])) for h in hosts]
+    hosts = _PUBLIC_HOSTS if host.lower() in _PUBLIC_HOSTS else (host,)
+    places = ["/".join((t, h.replace(":", "%3A") if t == _MANIFESTS_V2 else h, *parts[1:])) for t in TREES for h in hosts]
+    return [p for p in places if p != path_rel]
+
+
+def _read_manifest(path: Path) -> tuple[bytes, dict] | None:
+    """The manifest at ``path``, or None when it is not one: a manifest is small, and a file that is not is never read whole."""
+    try:
+        with open(path, "rb") as f:
+            raw = f.read(_MANIFEST_MAX_BYTES + 1)
+        data = json.loads(raw.decode("utf-8")) if len(raw) <= _MANIFEST_MAX_BYTES else None
+    except Exception:  # noqa: BLE001 - unreadable, partial or not JSON
+        return None
+    return (raw, data) if isinstance(data, dict) else None
 
 
 def _digests(data: dict, broot: Path) -> tuple[list, int] | None:
-    """The blob digests a manifest names and how many entries gave none, or None when it is no manifest. A list of
-    manifests (one model for several runners) names its children: those that are here, with what they name in turn. A
-    child that was never downloaded is not here, and Ollama does without it."""
-    if data.get("mediaType") == _MANIFEST_LIST:
-        children = data.get("manifests") or []
-        if not isinstance(children, list):
+    """The blob digests a manifest names and how many entries gave none, or None when it is no manifest Ollama would run. A
+    list of manifests (one model for several runners) names its children: those that are here, with what they name. A child
+    that was never downloaded is not here, and Ollama does without it, but not without all of them; it refuses a list
+    inside a list. The children's own blobs come LAST: a removal in this order never leaves files that nothing names."""
+    if data.get("mediaType") != _MANIFEST_LIST:
+        return _own_digests(data)
+    children = data.get("manifests") or []
+    if not isinstance(children, list):
+        return None
+    named: list = []  # the children's own blobs, each once
+    out: list = []
+    unmapped = usable = 0
+    for child in children:
+        if not isinstance(child, dict) or child.get("mediaType") == _MANIFEST_LIST:
             return None
-        out: list = []
-        unmapped = 0
-        for child in children:
-            if not isinstance(child, dict):
+        cfg, digest = child.get("config"), child.get("digest")
+        if digest and not (isinstance(cfg, dict) and cfg.get("digest")) and not child.get("layers"):
+            if digest in named:
+                continue
+            name = _digest_to_blob(digest) if isinstance(digest, str) else None
+            if name is None:
                 return None
-            digest = child.get("digest")
-            if digest and not child.get("config") and not child.get("layers"):
-                name = _digest_to_blob(digest) if isinstance(digest, str) else None
-                if name is None:
-                    unmapped += 1
-                    continue
-                if not (broot / name).is_file():
-                    continue
-                try:
-                    child = json.loads((broot / name).read_text(encoding="utf-8"))
-                except Exception:  # noqa: BLE001 - what it names is not known
-                    unmapped += 1
-                    continue
-                out.append(digest)
-                if not isinstance(child, dict) or child.get("mediaType") == _MANIFEST_LIST:
-                    unmapped += 1
-                    continue
-            got = _digests(child, broot)
-            if got is None:
+            if not (broot / name).is_file():
+                continue
+            named.append(digest)
+            read = _read_manifest(broot / name)
+            if read is None or read[1].get("mediaType") == _MANIFEST_LIST:
                 return None
-            out += got[0]
-            unmapped += got[1]
-        return out, unmapped
+            child = read[1]
+        got = _own_digests(child)
+        if got is None:
+            return None
+        usable += 1
+        out += got[0]
+        unmapped += got[1]
+    return (out + named, unmapped) if usable else None
+
+
+def _own_digests(data: dict) -> tuple[list, int] | None:
+    """:func:`_digests` of one manifest that is not a list of them."""
     # A manifest is a JSON object whose layers, when it has any, are a list: anything else is skipped like a
     # manifest that does not parse (``[]`` used to raise here).
     layers = data.get("layers") or []
@@ -360,13 +375,13 @@ def _digests(data: dict, broot: Path) -> tuple[list, int] | None:
 
 def _entry(mf: Path, mroot: Path, broot: Path) -> ModelEntry | None:
     """The model ``mf`` names, or None when it names none this module can read."""
-    try:
-        raw = mf.read_bytes()
-        data = json.loads(raw.decode("utf-8"))
-    except Exception:  # noqa: BLE001 - skip unreadable/partial manifests
+    rel = mf.relative_to(mroot)
+    if mroot.name == _MANIFESTS_V2 and len(rel.parts) != _NAME_PARTS:
+        return None  # Ollama looks nowhere else in this folder
+    read = _read_manifest(mf)
+    if read is None:
         return None
-    if not isinstance(data, dict):
-        return None
+    raw, data = read
     got = _digests(data, broot)
     if got is None:
         return None
@@ -383,14 +398,14 @@ def _entry(mf: Path, mroot: Path, broot: Path) -> ModelEntry | None:
             return None
         own = own if here else None
     blobs, total, missing = [], 0, 0
-    names = [own] if own else []
+    names: list[str] = []
     for d in digests:
         fn = _digest_to_blob(d) if isinstance(d, str) else None
         if fn:
             names.append(fn)
         else:
             unmapped += 1
-    for fn in names:
+    for fn in (*names, *((own,) if own else ())):
         if fn not in blobs:
             blobs.append(fn)
             bp = broot / fn
@@ -398,7 +413,6 @@ def _entry(mf: Path, mroot: Path, broot: Path) -> ModelEntry | None:
                 total += bp.stat().st_size
             else:
                 missing += 1
-    rel = mf.relative_to(mroot)
     return ModelEntry(ref=_ref_of(rel.parts), manifest_rel=rel.as_posix(), blobs=blobs, bytes=total, unmapped=unmapped,
                       tree=mroot.name, digest=digest, manifest_blob=own, missing=missing)
 
@@ -427,9 +441,10 @@ def list_models(store: Path) -> list[ModelEntry]:
             # this into honest, actionable guidance rather than a silent empty result.
             continue
         found = [m for mf in files if (m := _entry(mf, mroot, store / _BLOBS)) is not None]
-        for m in found:
+        # Under one name Ollama takes its old host's entry first.
+        for m in sorted(found, key=lambda m: not m.manifest_rel.startswith(_PUBLIC_HOSTS[0] + "/")):
             m.shadowed = m.key in seen
-        seen.update(m.key for m in found)
+            seen.add(m.key)
         out += found
     return out
 
@@ -439,25 +454,47 @@ def named_models(store: Path) -> list[ModelEntry]:
     return [m for m in list_models(store) if not m.shadowed]
 
 
-def left_out(store: Path | None = None) -> dict:
-    """What a backup of ``store`` (the one a backup takes) does not carry, so that it can be said before it is made:
-    ``models``, how many are only in another readable store, name nothing this app could read, or have files that are not
-    there; ``protected``, whether some store may not be read at all."""
-    store = store or default_store()
-    taken = list_models(store)
-    listed = {m.path_rel for m in taken}
-    count = sum(1 for m in taken if not m.shadowed and (m.missing or m.unmapped))
+def _unlisted(store: Path, listed: list[ModelEntry]) -> list[str]:
+    """The names in the store's manifests folders that :func:`list_models` (``listed``) could not read as a model."""
+    known = {m.path_rel for m in listed}
+    out: list[str] = []
     for tree in TREES:
         for dirpath, _dirs, files in os.walk(store / tree):
-            here = Path(dirpath)
-            count += sum(1 for f in files if not _never_a_tag(f) and (here / f).relative_to(store).as_posix() not in listed)
+            for f in files:
+                rel = (Path(dirpath) / f).relative_to(store)
+                parts = rel.parts[1:]
+                if len(parts) == _NAME_PARTS and not _never_a_tag(f) and rel.as_posix() not in known:
+                    out.append(_ref_of(parts))
+    return out
+
+
+def unknown_indexes(store: Path) -> bool:
+    """Whether the store holds another folder that looks like one that names models: a later Ollama's, which this module does
+    not read. What it names is not known."""
+    try:
+        return any(p.name.startswith(_MANIFESTS) and p.name not in TREES for p in store.iterdir())
+    except OSError:
+        return False
+
+
+def left_out(store: Path | None = None) -> dict:
+    """What a backup of ``store`` (the one a backup takes) does not carry, so that it can be said before it is made:
+    ``models``, how many are only in another readable store (or another version of one is), name nothing this app could
+    read, or have files that are not there (None: a store has a folder this app does not know, so it cannot be said);
+    ``protected``, whether some store may not be read at all."""
+    store = store or default_store()
+    taken = list_models(store)
+    whole = {(m.key, m.digest) for m in taken}
     names = {m.key for m in taken}
-    protected = is_protected(store)
+    left = {(m.key, m.digest) for m in taken if not m.shadowed and (m.missing or m.unmapped)}
+    left |= {(name, "") for name in _unlisted(store, taken) if name not in names}
+    protected, unknown = is_protected(store), unknown_indexes(store)
     for other in candidate_stores():
         if str(other) == str(store):
             continue
         protected = protected or is_protected(other)
-        more = {m.key for m in named_models(other)} - names
-        count += len(more)
-        names |= more
-    return {"models": count, "protected": protected}
+        unknown = unknown or unknown_indexes(other)
+        there = list_models(other)
+        left |= {(m.key, m.digest) for m in there if not m.shadowed} - whole
+        left |= {(name, "") for name in _unlisted(other, there) if name not in names}
+    return {"models": None if unknown else len(left), "protected": protected}

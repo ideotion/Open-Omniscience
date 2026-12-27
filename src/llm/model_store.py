@@ -962,13 +962,18 @@ def _trees_of(store: Path) -> list[str]:
     return [tree for tree in _TREES if os.path.lexists(store / tree)]
 
 
-def _another_of_that_name(entry: Any, ours: dict, theirs: dict) -> bool:
-    """Whether the destination names ``entry``'s model in its OTHER manifests folder, by a manifest this store does not
-    hold there: placed beside it, one of the two would hide the other from Ollama. ``ours``: the source's manifest digests
-    by (folder, name); ``theirs``: the destination's (folder, digest) pairs by name."""
+def _another_of_that_name(entry: Any, dst: Path, ours: dict[str, str], theirs: dict[str, str]) -> bool:
+    """Whether the destination already names ``entry``'s model in another place (its other manifests folder, or Ollama's
+    other public host) by a manifest that this store does not hold there, or by one that cannot be read: placed beside it,
+    one of the two would hide the other from Ollama. ``ours`` and ``theirs``: the manifest digests by place. A copy that is
+    already at its own place changes nothing (a move that stopped part-way goes on)."""
+    from src.backup.ollama_models import same_name_paths
+
+    if theirs.get(entry.path_rel) == entry.digest:
+        return False
     return any(
-        tree != entry.tree and digest != entry.digest and digest != ours.get((tree, entry.key))
-        for tree, digest in theirs.get(entry.key, ())
+        os.path.exists(dst / other) and theirs.get(other) not in (entry.digest, ours.get(other, entry.digest))
+        for other in same_name_paths(entry.path_rel)
     )
 
 
@@ -1121,7 +1126,7 @@ def migrate_ollama_store(
     Never raises for an ordinary problem: an unreadable source (the protected
     systemd store) comes back as a refusal with a reason.
     """
-    from src.backup.ollama_models import list_models
+    from src.backup.ollama_models import list_models, unknown_indexes
 
     dst = Path(dest) if dest else ollama_store()
 
@@ -1261,14 +1266,11 @@ def migrate_ollama_store(
                 out["why"] = view
                 return out
             unknown = unknown or bool(view)
-        ours = {(m.tree, m.key): m.digest for m in models}
-        theirs: dict[str, list[tuple[str, str]]] = {}
-        for m in list_models(dst):
-            theirs.setdefault(m.key, []).append((m.tree, m.digest))
+        ours, theirs = ({m.path_rel: m.digest for m in found} for found in (models, list_models(dst)))
         for entry in models:
             mf_src = src / entry.path_rel
             mf_dst = dst / entry.path_rel
-            if _another_of_that_name(entry, ours, theirs):
+            if _another_of_that_name(entry, dst, ours, theirs):
                 out["not_verified"] += 1
                 differs = differs or "manifest-differs"
                 continue
@@ -1294,6 +1296,7 @@ def migrate_ollama_store(
                     differs = differs or ("same-file" if why == "same-file" else "manifest-differs")
                     continue
                 confirmed[mf_src] = (mf_dst, *pair)
+            theirs[entry.path_rel] = entry.digest  # there now, and by this store's own word
             blobs: list[Path] = []
             plan.append((mf_src, blobs))
             for blob in entry.blobs:
@@ -1349,7 +1352,7 @@ def migrate_ollama_store(
         out["why"] = differs
         return out  # the two stores disagree: nothing is removed, whatever was asked
 
-    if delete_source and _manifests_not_listed(src, models):
+    if delete_source and (_manifests_not_listed(src, models) or unknown_indexes(src)):
         out["why"] = "manifest-unread"  # what such a manifest names is not known: no removal for this store
         return out
     if delete_source and not_copied:
