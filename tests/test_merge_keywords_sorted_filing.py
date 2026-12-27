@@ -256,61 +256,26 @@ def test_a_wide_window_is_taken_only_when_its_text_fits(tmp_path, monkeypatch) -
         assert hi - lo <= 200 or held <= 100_000, (lo, hi, held)
 
 
-def _forged(pair, rows: list[tuple]) -> sqlite3.Connection:
-    """A step ready to run against a backup whose ``keywords.id`` is a plain indexed column, which the app never makes."""
+@pytest.mark.parametrize("key", ["id INT", "id INT PRIMARY KEY", "id INTEGER PRIMARY KEY DESC"])
+@pytest.mark.parametrize("ids", [(1, 2, 3), (1, 2, 2), (1, None, 3)])
+def test_a_backup_whose_id_is_not_the_row_id_is_refused_before_anything_is_written(pair, key, ids) -> None:
+    """The app never makes one. Its ids then live in an index, which can be forged apart from the rows it names."""
+    if "PRIMARY" in key and ids != (1, 2, 3):
+        pytest.skip("SQLite itself keeps such ids apart, or numbers the empty one")
     con = sqlite3.connect(pair / "lib-plain.db")
     con.isolation_level = None
     con.execute("ATTACH ':memory:' AS inc")
     cols = [r[1] for r in con.execute("PRAGMA main.table_info(keywords)")]
-    con.execute(f"CREATE TABLE inc.keywords (id INT, {', '.join(c for c in cols if c != 'id')})")
+    con.execute(f"CREATE TABLE inc.keywords ({key}, {', '.join(c for c in cols if c != 'id')})")
     con.execute("CREATE INDEX inc.k ON keywords(id)")
     con.executemany("INSERT INTO inc.keywords (id, term, normalized_term, language, mention_count, article_count)"
-                    " VALUES (?, ?, ?, 'en', 0, 0)", rows)
+                    " VALUES (?, 'w', 'w' || ?, 'en', 0, 0)", [(i, n) for n, i in enumerate(ids)])
     con.execute("CREATE TEMP TABLE map_kwcat (old INTEGER PRIMARY KEY, new INTEGER)")
+    held = con.execute("SELECT COUNT(*) FROM main.keywords").fetchone()
     con.execute("BEGIN IMMEDIATE")
-    return con
-
-
-def test_a_backup_of_one_wide_window_is_split_too_when_its_text_does_not_fit(tmp_path, monkeypatch) -> None:
-    con = sqlite3.connect(tmp_path / "w.db")
-    con.isolation_level = None
-    con.execute("ATTACH ':memory:' AS inc")
-    for schema in ("main", "inc"):
-        con.execute(f"CREATE TABLE {schema}.keywords (id INTEGER PRIMARY KEY, normalized_term TEXT, language TEXT)")
-    con.execute("CREATE TABLE merged_rows (batch_id, table_name, row_id)")
-    con.executemany("INSERT INTO inc.keywords VALUES (?, ?, 'en')",
-                    [(i, f"{i:04d}" + ("x" * 500 if 100 < i <= 240 else "")) for i in range(1, 501)])
-    monkeypatch.setattr(merge_mod, "_MERGE_WINDOW_MIN_IDS", 1)
-    monkeypatch.setattr(merge_mod, "_MERGE_WINDOW_MAX_IDS", 200)
-    monkeypatch.setattr(merge_mod, "_MERGE_WINDOW_BYTES", 50_000)
-    windows: list = []
-    con.execute("BEGIN")
-    sql = "INSERT INTO main.keywords SELECT i.* FROM inc.keywords i WHERE true" + merge_mod._WINDOW_MARK
-    assert merge_mod._insert_tracked(con, 1, "keywords", sql, src="keywords",
-                                     after_window=lambda lo, hi: windows.append((lo, hi))) == 500
-    assert windows == [(0, 200), (200, 500)]
-
-
-def test_one_id_twice_in_the_backup_is_refused_in_words(pair) -> None:
-    con = _forged(pair, [(1, "a", "a"), (2, "b", "b"), (2, "B", "b")])
-    with pytest.raises(merge_mod.MergeError, match=r"one row of the backup matches two rows here \(keywords\)"):
+    with pytest.raises(merge_mod.MergeError, match=r"table keywords has no index on id, which this app always makes"):
         merge_mod._merge_keywords(con, 1, {})
-
-
-def test_a_row_no_window_sees_refuses_the_backup_and_is_never_passed_over(pair) -> None:
-    con = _forged(pair, [(1, "a", "a"), (None, "lost", "lost"), (3, "c", "c")])
-    with pytest.raises(merge_mod.MergeError, match="keywords holds a row whose id is not a whole number"):
-        merge_mod._merge_keywords(con, 1, {})
-
-
-def test_a_backup_whose_id_is_not_the_row_id_is_walked_by_its_index(pair) -> None:
-    con = _forged(pair, [(i, f"w{i}", f"w{i}") for i in range(1, 50)])
-    seen: list[str] = []
-    con.set_trace_callback(seen.append)
-    results: dict = {}
-    merge_mod._merge_keywords(con, 1, results)
-    assert results["keywords"].new == 49
-    assert [s for s in seen if s.startswith("INSERT INTO temp.kw_found") and 'inc.keywords INDEXED BY "k"' in s]
+    assert con.execute("SELECT COUNT(*) FROM main.keywords").fetchone() == held
 
 
 def test_the_two_ways_to_read_the_language_agree_on_every_kind_of_value() -> None:

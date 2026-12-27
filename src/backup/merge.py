@@ -3648,13 +3648,8 @@ def _build_map(con: sqlite3.Connection, name: str, select_old_new: str) -> None:
     try:
         con.execute(f'INSERT INTO temp."{name}" (old, new) {select_old_new}')  # noqa: S608
     except Exception:
-        _refuse_doubled_map_id(con, name, select_old_new)
-        raise
-
-
-def _refuse_doubled_map_id(con: sqlite3.Connection, name: str, select_old_new: str) -> None:
-    """After a map failed to build: say which table holds one id twice, when that is why; otherwise return and let the failure stand."""
-    if _q(con, f"SELECT old FROM (SELECT NULL AS old, NULL AS new UNION ALL {select_old_new}) GROUP BY old HAVING COUNT(*) > 1 LIMIT 1"):  # noqa: S608  # nosec B608 # as above
+        if not _q(con, f"SELECT old FROM (SELECT NULL AS old, NULL AS new UNION ALL {select_old_new}) GROUP BY old HAVING COUNT(*) > 1 LIMIT 1"):  # noqa: S608  # nosec B608 # as above
+            raise
         # Every other map matches on a key both schemas keep unique, so this is a store whose unique index is gone, not a user's data.
         raise MergeError(
             sentence.said(
@@ -6104,6 +6099,15 @@ def _keyword_match_sql(con: sqlite3.Connection) -> str:
 
 def _merge_keywords(con, batch_id, results) -> None:
     r = DomainResult()
+    # Every row landing in exactly one window, and a row read back by its id being the row that was looked up, rest on ``id``
+    # being the table's own row id, as the app always makes it. A forged table can keep its ids in a separate index instead,
+    # and that index can name one row twice and another never: one word would be filed for another. Refused before the step writes.
+    if _key_walk(con, "keywords", "id") != "NOT INDEXED":
+        raise MergeError(sentence.said(
+            "the backup's corpus table {table} has no index on {column}, which this app always makes; it was not read",
+            table="keywords",
+            column="id",
+        ))
     # THE DUPLICATE COUNT IS READ OFF map_keywords BELOW, not from a pass of its own. It used to
     # be a separate `SELECT COUNT(*) FROM inc.keywords i WHERE EXISTS (... same key)`: one more probe
     # of the target per incoming keyword, for a number and nothing else. On two field imports
@@ -6164,9 +6168,8 @@ def _merge_keywords(con, batch_id, results) -> None:
     # The map may be read window by window because no later window adds a second row for a key an earlier one holds, and an
     # incoming double's kept row (its group's lowest id) is in its own window or an earlier one.
     match = _keyword_match_sql(con)
-    walk = _key_walk(con, "keywords", "id") or "NOT INDEXED"  # how the windows themselves walk the ids; the table, on the app's own schema
     in_term_order = (
-        f"(SELECT id, normalized_term, language FROM inc.keywords {walk} WHERE id > ? AND id <= ?"  # noqa: S608  # nosec B608 # the walk names an index of the backup's, quoted there
+        "(SELECT id, normalized_term, language FROM inc.keywords NOT INDEXED WHERE id > ? AND id <= ?"
         " ORDER BY normalized_term LIMIT -1) i"
     )
     for table, columns in (
@@ -6197,38 +6200,25 @@ def _merge_keywords(con, batch_id, results) -> None:
             (lo, hi),
         )
 
-    try:
-        r.new = _insert_tracked(
-            con, batch_id, "keywords",
-            "INSERT INTO main.keywords (id, term, normalized_term, language, frequency, category_id,"  # nosec B608 # table/column names come from the app's OWN fixed schema maps (design doc D3), never input
-            " is_ngram, ngram_size, is_entity, entity_type, relevance_score, extractor,"
-            " created_at, updated_at)"
-            " SELECT s.new, i.term, i.normalized_term, i.language, i.frequency, mc.new,"
-            " i.is_ngram, i.ngram_size, i.is_entity, i.entity_type, i.relevance_score,"
-            " i.extractor, i.created_at, i.updated_at"
-            " FROM (SELECT n.old, n.new FROM temp.kw_new n CROSS JOIN inc.keywords i ON i.id = n.old WHERE true"
-            + _WINDOW_MARK
-            + " ORDER BY i.normalized_term LIMIT -1) s"
-            " CROSS JOIN inc.keywords i ON i.id = s.old"
-            " LEFT JOIN temp.map_kwcat mc ON mc.old = i.category_id",
-            src="keywords",
-            before_window=_number_new_words,
-            after_window=_map_window,
-        )
-    except Exception as exc:
-        if type(exc).__name__ == "IntegrityError":  # by name: sqlcipher3 raises its own classes, not the standard driver's
-            _refuse_doubled_map_id(con, "map_keywords", "SELECT id AS old, 1 AS new FROM inc.keywords")
-        raise
+    r.new = _insert_tracked(
+        con, batch_id, "keywords",
+        "INSERT INTO main.keywords (id, term, normalized_term, language, frequency, category_id,"  # nosec B608 # table/column names come from the app's OWN fixed schema maps (design doc D3), never input
+        " is_ngram, ngram_size, is_entity, entity_type, relevance_score, extractor,"
+        " created_at, updated_at)"
+        " SELECT s.new, i.term, i.normalized_term, i.language, i.frequency, mc.new,"
+        " i.is_ngram, i.ngram_size, i.is_entity, i.entity_type, i.relevance_score,"
+        " i.extractor, i.created_at, i.updated_at"
+        " FROM (SELECT n.old, n.new FROM temp.kw_new n CROSS JOIN inc.keywords i ON i.id = n.old WHERE true"
+        + _WINDOW_MARK
+        + " ORDER BY i.normalized_term LIMIT -1) s"
+        " CROSS JOIN inc.keywords i ON i.id = s.old"
+        " LEFT JOIN temp.map_kwcat mc ON mc.old = i.category_id",
+        src="keywords",
+        before_window=_number_new_words,
+        after_window=_map_window,
+    )
     for table in ("kw_found", "kw_new"):
         con.execute(f'DROP TABLE temp."{table}"')
-    # A forged table can hold a row no window sees (its id NULL, or not the one its index says). The map read from every row of
-    # the table refused such a backup; read window by window it would pass over the row, so the rows are counted.
-    if _count(con, "SELECT COUNT(*) FROM temp.map_keywords") != _count(con, "SELECT COUNT(*) FROM inc.keywords NOT INDEXED"):
-        raise MergeError(sentence.said(
-            "the backup's corpus table {table} holds a row whose {column} is not a whole number; it was not read",
-            table="keywords",
-            column="id",
-        ))
     r.duplicate = _count(con, 'SELECT COUNT(*) FROM temp."map_keywords" WHERE new <= ?', (pre_max,))
     results["keywords"] = r
 
