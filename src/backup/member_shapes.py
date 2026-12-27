@@ -24,8 +24,9 @@ from src.backup.hf_layout import hf_member_allowed
 _OSM_MEMBER_RE = re.compile(r"(?=[a-z-]{1,64}-latest\.)[a-z]+(?:-[a-z]+)*-latest\.osm\.pbf")  # codes: 64 at most
 _OLLAMA_BLOB_RE = re.compile(r"blobs/sha256-[0-9a-fA-F]{64}")
 _MANIFEST_PART_RE = re.compile(r"[A-Za-z0-9_](?:[A-Za-z0-9._-]{0,126}[A-Za-z0-9_])?")  # never ending in a dot
-#: The registry host may carry a port (``localhost:5000``), as Ollama writes it on a system that allows the colon.
-_MANIFEST_HOST_RE = re.compile(r"[A-Za-z0-9_](?:[A-Za-z0-9._-]{0,126}[A-Za-z0-9_])?(?::[0-9]{1,5})?")
+#: The registry host may carry a port (``localhost:5000``), as Ollama writes it on a system that allows the colon;
+#: ``manifests-v2`` writes that colon ``%3A`` everywhere.
+_MANIFEST_HOST_RE = re.compile(r"[A-Za-z0-9_](?:[A-Za-z0-9._-]{0,126}[A-Za-z0-9_])?(?:(?::|%3[Aa])[0-9]{1,5})?")
 _MANIFEST_MAX_PARTS = 8  # a manifest is <host>/<namespace>/<model>/<tag>: four, with room to spare
 
 
@@ -42,7 +43,7 @@ def _ollama_member(rel: str) -> bool:
     if _OLLAMA_BLOB_RE.fullmatch(rel):
         return True
     parts = rel.split("/")
-    return (parts[0] == "manifests" and 2 <= len(parts) <= _MANIFEST_MAX_PARTS + 1
+    return (parts[0] in ("manifests", "manifests-v2") and 2 <= len(parts) <= _MANIFEST_MAX_PARTS + 1
             and _MANIFEST_HOST_RE.fullmatch(parts[1]) is not None
             and all(_MANIFEST_PART_RE.fullmatch(p) for p in parts[2:]))
 

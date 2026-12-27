@@ -448,7 +448,13 @@
           // R746: a store the backup does not carry yet is said in plain, VISIBLE words under
           // its row (never only in a hover), with why that costs little.
           const waitingNote = d.waiting_note ? `<div class="muted" data-waiting-note="1" style="font-size:12px;margin:0 0 4px 28px">${esc(t(d.waiting_note))}</div>` : "";
-          return `<label class="switch" style="margin:0"${title ? ` title="${esc(title)}"` : ""}><input type="checkbox" id="ux-c-${id}" data-cats="${esc((Array.isArray(d.categories) ? d.categories : []).join(","))}"${needs} ${state}> ${esc(label)} <span class="muted">${esc(tf("({text})", { text: `${files(d.count || 0)} · ${humanBytes(d.bytes || 0)}` }))}</span></label>${waitingNote}`;
+          // Ollama models that are here and that the tick does not carry: said in words, never by a smaller count alone.
+          const lo = d.left_out || {models: 0};
+          const leftNote = [lo.models === null ? t("Whether this backup leaves out some of your Ollama models could not be checked.")
+              : lo.models ? tf("Ollama models this backup leaves out: {n}. They are in another model folder, their entry could not be read, or some of their files are missing.", {n: fmtNum(lo.models, 0)}) : "",
+            lo.protected ? t("Ollama also keeps models in a folder this app is not allowed to read. This backup leaves them out.") : ""]
+            .filter(Boolean).map((s) => `<div class="card-caveat" data-left-out="1" style="margin:0 0 4px 28px">${esc(s)}</div>`).join("");
+          return `<label class="switch" style="margin:0"${title ? ` title="${esc(title)}"` : ""}><input type="checkbox" id="ux-c-${id}" data-cats="${esc((Array.isArray(d.categories) ? d.categories : []).join(","))}"${needs} ${state}> ${esc(label)} <span class="muted">${esc(tf("({text})", { text: `${files(d.count || 0)} · ${humanBytes(d.bytes || 0)}` }))}</span></label>${waitingNote}${leftNote}`;
         };
         // ONE ordered list from the server drives the rows AND the categories each one
         // exports (`data-cats`), so a lane that lands later becomes a row with a real

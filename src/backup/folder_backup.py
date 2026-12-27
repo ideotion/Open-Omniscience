@@ -252,17 +252,19 @@ def needed_bytes(dest_root: str | os.PathLike, items: list[BackupItem]) -> int:
 
 def collect_model_items(store: Path | None = None) -> list[BackupItem]:
     """Items for the Ollama model store: every model's manifest + its referenced blobs,
-    DEDUPED by blob filename (= by sha256). Reuses the models-backup enumerator."""
-    from src.backup.ollama_models import default_store, list_models
+    DEDUPED by blob filename (= by sha256). Reuses the models-backup enumerator. A model's entry
+    under ``manifests-v2`` is a link in Ollama's store and a plain file in the backup, which Ollama
+    reads the same. What is NOT taken is counted by ``ollama_models.left_out``."""
+    from src.backup.ollama_models import default_store, named_models
 
     store = store or default_store()
     if not store.is_dir():
         return []
     items: dict[str, BackupItem] = {}
-    for m in list_models(store):
-        mf = store / "manifests" / Path(m.manifest_rel)
+    for m in named_models(store):
+        rel = m.path_rel
+        mf = store / Path(rel)
         if mf.is_file():
-            rel = f"manifests/{m.manifest_rel}"
             items[rel] = BackupItem("models", rel, mf, mf.stat().st_size)
         for fn in m.blobs:  # content-addressed: dedup by filename
             bp = store / "blobs" / fn
@@ -270,6 +272,14 @@ def collect_model_items(store: Path | None = None) -> list[BackupItem]:
                 rel = f"blobs/{fn}"
                 items[rel] = BackupItem("models", rel, bp, bp.stat().st_size)
     return list(items.values())
+
+
+def _model_name_taken(store: Path, rel: str) -> bool:
+    """Whether ``rel`` is a model's entry and the store already names that model in its OTHER manifests folder: placed
+    beside it, the backup's entry would take the name over (or never be seen), so the one that is there is kept."""
+    from src.backup.ollama_models import same_name_paths
+
+    return any(os.path.lexists(store / other) for other in same_name_paths(rel))
 
 
 #: Files huggingface_hub leaves behind mid-download or for locking. Never model data.
@@ -1328,7 +1338,7 @@ def place_artifact_file_members(
             # that names a member the artifact does not carry -- reported, never invented.
             missing.append({"category": category, "rel": rel})
             continue
-        if dst.exists():
+        if dst.exists() or (category == "models" and _model_name_taken(root, rel)):
             skipped += 1  # never overwrite a local file
             continue
         # Row 607 (R899): in the model cache, the COPIED bytes are judged before they take the live name (the same
@@ -2170,7 +2180,7 @@ def restore_folder_backup(
                 if len(refused_reserved_list) < _PROBLEM_CAP:
                     refused_reserved_list.append({"category": cat, "rel": _shown(rel.as_posix()), "into": reserved})
                 continue
-            if os.path.islink(dst) or dst.exists():
+            if os.path.islink(dst) or dst.exists() or (cat == "models" and _model_name_taken(dest_dir, rel.as_posix())):
                 skipped += 1  # never overwrite a local file
                 continue
             want = recorded.get((cat, rel.as_posix(), seen.st_size))

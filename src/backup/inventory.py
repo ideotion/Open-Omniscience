@@ -19,7 +19,12 @@ backup for blobs); this only reports what they would carry.
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
+
+from src.monitoring.secret_scrub import log_failure
+
+_LOG = logging.getLogger(__name__)
 
 
 def _db_bytes() -> int:
@@ -170,8 +175,21 @@ def _members(blobs: dict[str, dict]) -> list[dict]:
                 "breakdown": parts,
             }
         )
+    out[0]["left_out"] = _models_left_out()
     out.append(_lane_member())
     return out
+
+
+def _models_left_out() -> dict:
+    """The Ollama models on this computer that the "LLM models" row does not carry, said beside it: a backup never leaves a
+    model out in silence. ``models`` is None when they could not be counted."""
+    try:
+        from src.backup.ollama_models import left_out
+
+        return left_out()
+    except Exception as exc:  # noqa: BLE001 - the dialog still opens, and says that it does not know
+        log_failure(_LOG, "the Ollama models a backup leaves out could not be counted", exc, level=logging.WARNING)
+        return {"models": None, "protected": False}
 
 
 def _library_encrypted() -> bool:

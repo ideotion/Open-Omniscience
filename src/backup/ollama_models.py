@@ -11,7 +11,10 @@ DESIGN (ledger, the wiki-dump-inclusion family):
     OUTSIDE the app's data_dir — so this is a SEPARATE, OPT-IN companion artifact,
     never woven into the signed oo-backup-2 (which stays small + quick).
   * Ollama's store is content-addressed: ``manifests/<host>/<ns>/<model>/<tag>`` is
-    a JSON manifest referencing ``blobs/sha256-<hex>`` files. So DEDUP BY CHECKSUM is
+    a JSON manifest referencing ``blobs/sha256-<hex>`` files. Newer versions (seen in
+    0.40.26) record a pulled model under ``manifests-v2/`` instead, as a link to its
+    manifest among the blobs (a plain copy on Windows), and take the old entry away;
+    a name in both folders is the newer one's. So DEDUP BY CHECKSUM is
     INHERENT (a blob shared by two models is stored once, by its sha256 name) and
     "never overwrite a differing blob" is automatic (same name ⇒ identical content).
   * Restore = copy the manifests + the missing blobs into the target store; existing
@@ -24,6 +27,7 @@ member is validated before extraction.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -32,6 +36,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 _MANIFESTS = "manifests"
+_MANIFESTS_V2 = "manifests-v2"
+#: The folders that name models, in the order Ollama looks a name up: the newer one wins.
+TREES = (_MANIFESTS_V2, _MANIFESTS)
 _BLOBS = "blobs"
 
 # The Linux systemd default. The official `curl | sh` install runs Ollama as a
@@ -93,11 +100,13 @@ def candidate_stores() -> list[Path]:
 def _has_manifests(store: Path) -> bool:
     """True if the store holds at least one manifest we can SEE (readable). A
     PermissionError (the protected service store) reads as 'not here for us'."""
-    mroot = store / _MANIFESTS
-    try:
-        return mroot.is_dir() and any(mroot.iterdir())
-    except (OSError, PermissionError):
-        return False
+    for tree in TREES:
+        try:
+            if (store / tree).is_dir() and any((store / tree).iterdir()):
+                return True
+        except (OSError, PermissionError):
+            continue
+    return False
 
 
 def default_store() -> Path:
@@ -131,7 +140,7 @@ def default_store() -> Path:
 
 
 def _read_refused(mroot: Path) -> bool:
-    """True when reading ``manifests/`` (any folder, any manifest) is refused, as the service install's store is."""
+    """True when reading a manifests folder (any folder, any manifest) is refused, as the service install's store is."""
     if not os.access(mroot, os.R_OK | os.X_OK):
         return True
     refused: list[OSError] = []
@@ -151,6 +160,19 @@ def _read_refused(mroot: Path) -> bool:
     return bool(refused)
 
 
+def is_protected(store: Path) -> bool:
+    """True when the store names models in a folder this app is refused to read."""
+    for tree in TREES:
+        mroot = store / tree
+        try:
+            present = mroot.is_dir()
+        except OSError:
+            present = True  # a stat error usually means a permission wall
+        if present and _read_refused(mroot):
+            return True
+    return False
+
+
 def store_status(store: Path | None = None) -> dict:
     """Honest status of the model store for the backup UI.
 
@@ -160,22 +182,15 @@ def store_status(store: Path | None = None) -> dict:
     OLLAMA_MODELS to a path you own), never a silent "no models". No network.
     """
     store = store or default_store()
-    models = list_models(store)
+    models = named_models(store)
     # Look for a candidate that exists but is unreadable to us (protected), so we can
     # explain WHERE the models are and HOW to make them backup-able.
     protected_path: str | None = None
     for p in candidate_stores():
-        mroot = p / _MANIFESTS
-        try:
-            present = mroot.is_dir()
-        except OSError:
-            present = True  # a stat error usually means a permission wall
-        if not present:
-            continue
         # Protected means a read was REFUSED, never merely empty: a readable store with no models
         # (an empty manifests folder, or every model removed) is a real zero, not a protected one
         # (row 277 -- the Library counts a protected store as "not read").
-        if not _read_refused(mroot) or (str(p) == str(store) and models):
+        if not is_protected(p) or (str(p) == str(store) and models):
             continue
         protected_path = str(p)
         break
@@ -196,7 +211,7 @@ def store_status(store: Path | None = None) -> dict:
             )
     return {
         "store": str(store),
-        "store_present": (store / _MANIFESTS).is_dir(),
+        "store_present": any((store / tree).is_dir() for tree in TREES),
         "models": [m.to_dict() for m in models],
         "total_bytes": sum(m.bytes for m in models),
         "protected_store": protected_path,
@@ -218,12 +233,28 @@ def _digest_to_blob(digest: str) -> str | None:
 @dataclass
 class ModelEntry:
     ref: str                       # host/ns/model:tag (display)
-    manifest_rel: str              # POSIX path under manifests/
+    manifest_rel: str              # POSIX path under its manifests folder (``tree``)
     blobs: list[str] = field(default_factory=list)   # blob filenames (sha256-...)
     bytes: int = 0
     #: How many blob entries of the manifest (its config, a layer) gave no blob name: no digest, or one this module
     #: does not map. Such a model's files are not all known. Not part of ``to_dict``.
     unmapped: int = 0
+    tree: str = _MANIFESTS         # the folder that names it: ``manifests`` or ``manifests-v2``
+    digest: str = ""               # sha256 of the manifest's bytes: two entries of one name agree when it is the same
+    #: The manifest's own blob, which a ``manifests-v2`` entry leads to (also in ``blobs``). None: it has none.
+    manifest_blob: str | None = None
+    missing: int = 0               # blobs it lists that are not in the store
+    shadowed: bool = False         # the newer folder holds the same name: Ollama does not see this entry
+
+    @property
+    def path_rel(self) -> str:
+        """POSIX path under the store."""
+        return f"{self.tree}/{self.manifest_rel}"
+
+    @property
+    def key(self) -> str:
+        """The name as Ollama compares it: without case, and one name for its two public hosts."""
+        return self.ref.lower()
 
     def to_dict(self) -> dict:
         return {"ref": self.ref, "manifest_rel": self.manifest_rel, "blobs": self.blobs, "bytes": self.bytes}
@@ -240,63 +271,193 @@ def _never_a_tag(name: str) -> bool:
     return name.startswith(".") or name.endswith("~") or _PER_COPY_TEMP.fullmatch(name) is not None
 
 
-def list_models(store: Path) -> list[ModelEntry]:
-    """Enumerate installed models by walking ``manifests/``; resolve each one's blobs
-    + total size. Malformed/half-written manifests are skipped (best-effort, never
-    raises). Returns [] when the store has no manifests. A file named like a copy's
-    per-copy temporary file (``<name>.<8 hex>.oopart``: a manifest that was being
-    placed), or whose name starts with a dot or ends with ``~``, is not a model and is
-    passed over (:func:`_never_a_tag`). A tag that ends in a plain ``.oopart`` is a model."""
-    mroot = store / _MANIFESTS
-    broot = store / _BLOBS
-    out: list[ModelEntry] = []
-    if not mroot.is_dir():
-        return out
-    try:
-        files = sorted(p for p in mroot.rglob("*") if p.is_file() and not _never_a_tag(p.name))
-    except (OSError, PermissionError):
-        # A protected store (e.g. the ollama-user-owned service dir): we can see the
-        # directory but not its contents. Report nothing here; store_status() turns
-        # this into honest, actionable guidance rather than a silent empty result.
-        return out
-    for mf in files:
-        try:
-            data = json.loads(mf.read_text(encoding="utf-8"))
-        except Exception:  # noqa: BLE001 - skip unreadable/partial manifests
-            continue
-        rel_parts = mf.relative_to(mroot).parts
-        # <host>/<ns>/<model>/<tag>  ->  host/ns/model:tag
-        ref = "/".join(rel_parts[:-1]) + ":" + rel_parts[-1] if len(rel_parts) >= 2 else "/".join(rel_parts)
-        # A manifest is a JSON object whose layers, when it has any, are a list: anything else is skipped like a
-        # manifest that does not parse (``[]`` used to raise here).
-        if not isinstance(data, dict):
-            continue
-        layers = data.get("layers") or []
-        if not isinstance(layers, list):
-            continue
-        digests: list = []
+_PUBLIC_HOSTS = ("registry.ollama.ai", "ollama.com")  # Ollama's old and new spelling of its own registry
+_MANIFEST_LIST = "application/vnd.ollama.manifest.list.v2+json"
+
+
+def _ref_of(parts: tuple[str, ...]) -> str:
+    """``<host>/<ns>/<model>/<tag>`` as ``host/ns/model:tag``. Its public registry has one spelling here, whichever folder
+    names the model; a port is written ``%3A`` in the newer one."""
+    if len(parts) < 2:
+        return "/".join(parts)
+    host = parts[0].replace("%3A", ":").replace("%3a", ":")
+    if len(parts) == 4 and host.lower() in _PUBLIC_HOSTS:
+        host = _PUBLIC_HOSTS[0]
+    return "/".join((host, *parts[1:-1])) + ":" + parts[-1]
+
+
+def same_name_paths(path_rel: str) -> list[str]:
+    """Where the OTHER manifests folder would hold the model that ``path_rel`` (POSIX, under the store) names. Empty for
+    anything that is not a manifest."""
+    tree, *parts = path_rel.split("/")
+    if tree not in TREES or len(parts) != 4:
+        return []
+    other = _MANIFESTS if tree == _MANIFESTS_V2 else _MANIFESTS_V2
+    host = parts[0].replace("%3A", ":").replace("%3a", ":")
+    if host.lower() in _PUBLIC_HOSTS:
+        hosts = list(_PUBLIC_HOSTS)
+    else:
+        hosts = [host if other == _MANIFESTS else host.replace(":", "%3A")]
+    return ["/".join((other, h, *parts[1:])) for h in hosts]
+
+
+def _digests(data: dict, broot: Path) -> tuple[list, int] | None:
+    """The blob digests a manifest names and how many entries gave none, or None when it is no manifest. A list of
+    manifests (one model for several runners) names its children: those that are here, with what they name in turn. A
+    child that was never downloaded is not here, and Ollama does without it."""
+    if data.get("mediaType") == _MANIFEST_LIST:
+        children = data.get("manifests") or []
+        if not isinstance(children, list):
+            return None
+        out: list = []
         unmapped = 0
-        cfg = data.get("config") or {}
-        if isinstance(cfg, dict):
-            if cfg.get("digest"):
-                digests.append(cfg["digest"])
+        for child in children:
+            if not isinstance(child, dict):
+                return None
+            digest = child.get("digest")
+            if digest and not child.get("config") and not child.get("layers"):
+                name = _digest_to_blob(digest) if isinstance(digest, str) else None
+                if name is None:
+                    unmapped += 1
+                    continue
+                if not (broot / name).is_file():
+                    continue
+                try:
+                    child = json.loads((broot / name).read_text(encoding="utf-8"))
+                except Exception:  # noqa: BLE001 - what it names is not known
+                    unmapped += 1
+                    continue
+                out.append(digest)
+                if not isinstance(child, dict) or child.get("mediaType") == _MANIFEST_LIST:
+                    unmapped += 1
+                    continue
+            got = _digests(child, broot)
+            if got is None:
+                return None
+            out += got[0]
+            unmapped += got[1]
+        return out, unmapped
+    # A manifest is a JSON object whose layers, when it has any, are a list: anything else is skipped like a
+    # manifest that does not parse (``[]`` used to raise here).
+    layers = data.get("layers") or []
+    if not isinstance(layers, list):
+        return None
+    digests: list = []
+    unmapped = 0
+    cfg = data.get("config") or {}
+    if isinstance(cfg, dict):
+        if cfg.get("digest"):
+            digests.append(cfg["digest"])
+    else:
+        unmapped += 1
+    for layer in layers:
+        if isinstance(layer, dict) and layer.get("digest"):
+            digests.append(layer["digest"])
         else:
             unmapped += 1
-        for layer in layers:
-            if isinstance(layer, dict) and layer.get("digest"):
-                digests.append(layer["digest"])
+    return digests, unmapped
+
+
+def _entry(mf: Path, mroot: Path, broot: Path) -> ModelEntry | None:
+    """The model ``mf`` names, or None when it names none this module can read."""
+    try:
+        raw = mf.read_bytes()
+        data = json.loads(raw.decode("utf-8"))
+    except Exception:  # noqa: BLE001 - skip unreadable/partial manifests
+        return None
+    if not isinstance(data, dict):
+        return None
+    got = _digests(data, broot)
+    if got is None:
+        return None
+    digests, unmapped = got
+    digest = hashlib.sha256(raw).hexdigest()
+    own: str | None = None
+    if mroot.name == _MANIFESTS_V2:
+        own = f"sha256-{digest}"
+        try:
+            here = (broot / own).is_file()
+            if mf.is_symlink() and not (here and os.path.samefile(mf, broot / own)):
+                return None  # a link that does not lead to the blob of its own bytes: Ollama refuses it
+        except OSError:
+            return None
+        own = own if here else None
+    blobs, total, missing = [], 0, 0
+    names = [own] if own else []
+    for d in digests:
+        fn = _digest_to_blob(d) if isinstance(d, str) else None
+        if fn:
+            names.append(fn)
+        else:
+            unmapped += 1
+    for fn in names:
+        if fn not in blobs:
+            blobs.append(fn)
+            bp = broot / fn
+            if bp.is_file():
+                total += bp.stat().st_size
             else:
-                unmapped += 1
-        blobs, total = [], 0
-        for d in digests:
-            fn = _digest_to_blob(d) if isinstance(d, str) else None
-            if not fn:
-                unmapped += 1
+                missing += 1
+    rel = mf.relative_to(mroot)
+    return ModelEntry(ref=_ref_of(rel.parts), manifest_rel=rel.as_posix(), blobs=blobs, bytes=total, unmapped=unmapped,
+                      tree=mroot.name, digest=digest, manifest_blob=own, missing=missing)
+
+
+def list_models(store: Path) -> list[ModelEntry]:
+    """Enumerate installed models by walking both manifests folders; resolve each one's blobs
+    + total size. Malformed/half-written manifests are skipped (best-effort, never
+    raises; :func:`left_out` counts them). Returns [] when the store has no manifests. A file named like a copy's
+    per-copy temporary file (``<name>.<8 hex>.oopart``: a manifest that was being
+    placed), or whose name starts with a dot or ends with ``~``, is not a model and is
+    passed over (:func:`_never_a_tag`). A tag that ends in a plain ``.oopart`` is a model.
+
+    EVERY entry is here, one that the newer folder's entry of the same name hides included (``shadowed``): a move must know
+    all of them. :func:`named_models` is the list a person is shown."""
+    out: list[ModelEntry] = []
+    seen: set[str] = set()
+    for tree in TREES:
+        mroot = store / tree
+        try:
+            if not mroot.is_dir():
                 continue
-            if fn not in blobs:
-                blobs.append(fn)
-                bp = broot / fn
-                if bp.is_file():
-                    total += bp.stat().st_size
-        out.append(ModelEntry(ref=ref, manifest_rel=mf.relative_to(mroot).as_posix(), blobs=blobs, bytes=total, unmapped=unmapped))
+            files = sorted(p for p in mroot.rglob("*") if p.is_file() and not _never_a_tag(p.name))
+        except (OSError, PermissionError):
+            # A protected store (e.g. the ollama-user-owned service dir): we can see the
+            # directory but not its contents. Report nothing here; store_status() turns
+            # this into honest, actionable guidance rather than a silent empty result.
+            continue
+        found = [m for mf in files if (m := _entry(mf, mroot, store / _BLOBS)) is not None]
+        for m in found:
+            m.shadowed = m.key in seen
+        seen.update(m.key for m in found)
+        out += found
     return out
+
+
+def named_models(store: Path) -> list[ModelEntry]:
+    """The models Ollama itself would list: :func:`list_models` without the entries a newer one of the same name hides."""
+    return [m for m in list_models(store) if not m.shadowed]
+
+
+def left_out(store: Path | None = None) -> dict:
+    """What a backup of ``store`` (the one a backup takes) does not carry, so that it can be said before it is made:
+    ``models``, how many are only in another readable store, name nothing this app could read, or have files that are not
+    there; ``protected``, whether some store may not be read at all."""
+    store = store or default_store()
+    taken = list_models(store)
+    listed = {m.path_rel for m in taken}
+    count = sum(1 for m in taken if not m.shadowed and (m.missing or m.unmapped))
+    for tree in TREES:
+        for dirpath, _dirs, files in os.walk(store / tree):
+            here = Path(dirpath)
+            count += sum(1 for f in files if not _never_a_tag(f) and (here / f).relative_to(store).as_posix() not in listed)
+    names = {m.key for m in taken}
+    protected = is_protected(store)
+    for other in candidate_stores():
+        if str(other) == str(store):
+            continue
+        protected = protected or is_protected(other)
+        more = {m.key for m in named_models(other)} - names
+        count += len(more)
+        names |= more
+    return {"models": count, "protected": protected}
