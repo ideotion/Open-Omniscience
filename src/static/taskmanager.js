@@ -633,7 +633,7 @@
       el.innerHTML = '<div class="muted">' + esc(t(_liveFailed ? "The live statistics could not be read." : "Loading…")) + "</div>";
       return;
     }
-    var head = "<thead><tr><th scope=\"col\"></th>" + ["Last 60 seconds", "Average", "Highest", "Since the start", "Last 15 minutes"].map(function (h) {
+    var head = '<thead><tr><th scope="col"><span class="sr-only">' + esc(t("Measure")) + "</span></th>" + ["Last 60 seconds", "Average", "Highest", "Since the start", "Last 15 minutes"].map(function (h) {
       return '<th scope="col">' + esc(t(h)) + "</th>"; }).join("") + "</tr></thead>";
     var parts = _live.groups.map(function (g) { return { step: liveStep(g.step), rows: g.rows.map(liveRow).join("") }; });
     var note = _liveFailed ? esc(t("The live statistics could not be read just now; these are the last ones.")) : "";
