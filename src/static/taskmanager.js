@@ -615,6 +615,7 @@
   }
   function liveStep(s) {
     if (!s) return "";
+    if (s.done == null) return '<div class="vnote">' + esc(tf("{step}: how far it is and the time left are not measured.", { step: t(s.label) })) + "</div>";
     var vars = { step: t(s.label), pct: fmtNum(Math.floor(100 * s.done / Math.max(1, s.total)), 0) };
     if (s.eta_seconds != null) vars.time = fmtDur(s.eta_seconds);
     return '<div class="vnote">' + esc(tf(s.eta_seconds == null ? "{step}: {pct}% done. The time left is not measured yet."
@@ -639,7 +640,7 @@
       }).join("") +
         '<div class="vnote">' + ["The app counts these as they happen; only the time left is an estimate, from the speed just measured. They are kept in memory only, so a restart begins them again.",
           "The average leaves out the time in which nothing was counted. For the processor and the memory it is the average of all readings.",
-          "Not included: sources that a backup import brings, and the helper processes that analyse the articles again after an import."].map(function (s) { return esc(t(s)); }).join("<br>") + "</div>";
+          "Sources that a backup import brings are not counted. The processor, memory and disk figures of the app leave out the helper processes that analyse articles again."].map(function (s) { return esc(t(s)); }).join("<br>") + "</div>";
       el.setAttribute("data-shape", shape);
     }
     // Only the figures are drawn again on a reading, so a table keeps its scroll position and the keyboard's focus.

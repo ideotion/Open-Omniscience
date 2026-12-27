@@ -1604,9 +1604,10 @@ class _RedirectChain:
 def _counts_failures[**P, R](fetch: Callable[P, R]) -> Callable[P, R]:
     """Count a download that failed, for the task manager's live statistics (R1256), and raise it on unchanged.
 
-    Failed: the host or its robots.txt could not be reached, the answer broke off, or it was no usable page. Not failed: what the
-    app itself refused (a rule of the site, a non-public address, a hop out of scope), and any request that shared its time with
-    a Stop or a change of the fetch mode."""
+    Failed: the host could not be reached, the answer broke off, or it was no usable page. A robots.txt that could not be read is
+    counted where it is read, once per request, and not each time its remembered answer refuses a page. Not failed: what the app
+    itself refused (a rule of the site, a non-public address, a hop out of scope), and any request that shared its time with a
+    Stop or a change of the fetch mode."""
 
     @functools.wraps(fetch)
     def counted(*args: P.args, **kwargs: P.kwargs) -> R:
@@ -1617,10 +1618,6 @@ def _counts_failures[**P, R](fetch: Callable[P, R]) -> Callable[P, R]:
             raise
         except (FetchFailed, requests.RequestException):
             if not kill_switch_engaged_since(epoch):
-                live_stats.bump("fetches_failed")
-            raise
-        except RobotsUnavailable as unavailable:
-            if unavailable.cause == "unreachable" and not kill_switch_engaged_since(epoch):
                 live_stats.bump("fetches_failed")
             raise
 
@@ -2977,6 +2974,8 @@ class EthicalFetcher:
             fails = self._robots_fails.get(host_key, 0) + 1
             self._robots_fails[host_key] = fails
             self._robots_cause[host_key] = cause
+            if cause != "refused":  # the host or its robots.txt failed; a 401/403 is the site's own answer (R1256)
+                live_stats.bump("fetches_failed")
         else:
             fails = 0
             self._robots_fails.pop(host_key, None)

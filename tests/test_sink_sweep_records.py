@@ -172,10 +172,8 @@ NOT_RECORDS: dict[str, dict[str, int]] = {
     # RobotsUnavailable's own ``cause`` word, not an exception; and ``_carries_airplane_refusal(exc)`` (R620), which walks the exception's
     # ``__cause__``/``__context__``/``args``/``MaxRetryError.reason`` links for the guard's class: it reads no text, stores nothing and logs
     # nothing (the call at the handler, and the walk's start inside the helper, whose parameter is read as bound)
-    # R1256: ``unavailable.cause`` is one of RobotsUnavailable's own fixed words, compared to choose whether a failed download is counted; the exception is re-raised unchanged
     "src/ingest/__init__.py": {
         "the caught exception 'cause' is used outside a scrubbing call": 2,
-        "the caught exception 'unavailable' is used outside a scrubbing call": 1,
         "the caught exception 'exc' is used outside a scrubbing call": 2,
     },
     "src/ingest/airplane.py": {

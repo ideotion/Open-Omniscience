@@ -229,9 +229,9 @@ def test_a_failed_download_is_counted_and_a_refusal_or_a_stop_is_not(clock):
             fetch()
         return total() - before
 
-    failed = [ing.FetchFailed("HTTP 500"), ing.RobotsUnavailable("down"), requests.exceptions.ChunkedEncodingError("cut")]
-    refused = [ing.BlockedTarget("x"), ing.RedirectOutOfScope("x"), ing.RobotsDisallowed("x"), ing.RobotsUnavailable("x", cause="refused")]
-    assert [run(e) for e in failed] == [1, 1, 1]
+    failed = [ing.FetchFailed("HTTP 500"), requests.exceptions.ChunkedEncodingError("cut")]
+    refused = [ing.BlockedTarget("x"), ing.RedirectOutOfScope("x"), ing.RobotsDisallowed("x"), ing.RobotsUnavailable("x")]
+    assert [run(e) for e in failed] == [1, 1]
     assert [run(e) for e in refused] == [0, 0, 0, 0]
 
     def stop():  # engaged and cleared again before the failure arrives
@@ -239,6 +239,44 @@ def test_a_failed_download_is_counted_and_a_refusal_or_a_stop_is_not(clock):
         ing.clear_kill_switch()
 
     assert run(ing.FetchFailed("cut by the stop"), stop) == 0
+
+
+@pytest.mark.parametrize(("answer", "want"), [(503, 1), (403, 0), ("down", 1)])
+def test_a_robots_txt_that_fails_counts_once_and_its_remembered_answer_does_not(clock, monkeypatch, answer, want):
+    import requests
+
+    import src.ingest as ing
+
+    def robots(*a, **k):
+        if answer == "down":
+            raise requests.ConnectionError("down")
+        return answer, ""
+
+    monkeypatch.setattr(ing, "robots_get", robots)
+    monkeypatch.setattr(ing, "_robots_persist_enabled", lambda: False)
+    f = ing.EthicalFetcher()
+    monkeypatch.setattr(f, "_guard_target", lambda host: None)
+    for _ in range(3):
+        with pytest.raises(ing.RobotsUnavailable):
+            f.fetch("https://a.example/x")
+    assert ls._RATES["fetches_failed"].read()["total"] == want
+
+
+def test_a_gap_ahead_leaves_the_steps_progress_unmeasured(clock):
+    import bisect
+
+    def after(ids):
+        return lambda past: ids[i] if (i := bisect.bisect_right(ids, past)) < len(ids) else None
+
+    dense, thinned = list(range(1, 100_001)), list(range(1, 100_001, 3))
+    holed = list(range(1, 5_001)) + list(range(1_000_001, 1_005_001))
+    assert [ls.any_gap(after(ids), 0, ids[-1]) for ids in (dense, thinned, holed)] == [False, False, True]
+    assert ls.any_gap(lambda past: 1 // 0, 0, 10) is True
+    ls.import_step("keywords", 0, 1_005_000, gaps=True)
+    clock.t += 30
+    ls.import_step("keywords", 1_000, 1_005_000, 1_000)
+    step = _groups()["import"]["step"]
+    assert step["done"] is None and step["eta_seconds"] is None
 
 
 def test_the_fetcher_counts_a_host_that_does_not_resolve(clock, monkeypatch):

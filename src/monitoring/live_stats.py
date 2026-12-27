@@ -301,17 +301,29 @@ def import_batch(table: str, rows: int, seconds: float) -> None:
         _LOG.debug("live statistics: an import batch was not counted", exc_info=False)
 
 
-def import_step(table: str | None, done: int = 0, total: int = 0, batch: int = 0) -> None:
+def any_gap(next_after: Callable[[int], int | None], first: int, last: int) -> bool:
+    """Whether the record numbers of ``first``..``last`` hold a gap of about a sixteenth of them or more: 32 lookups in the
+    key's own index, spread evenly. Never raises."""
+    try:
+        span = last - first
+        points = (first + span * i // 32 for i in range(32))
+        return any((after if (after := next_after(p)) is not None else last) - p > max(1, span // 32) for p in points)
+    except Exception:  # noqa: BLE001 - see bump
+        return True
+
+
+def import_step(table: str | None, done: int = 0, total: int = 0, batch: int = 0, gaps: bool = False) -> None:
     """Where the import's current table is: ``done`` of ``total`` record numbers read. ``None`` when the table is finished.
 
-    ``batch`` is how many records one batch reads. Record numbers with large gaps (deleted rows) go by faster than records do,
-    so once a batch has skipped more than half of them there is no time left to give."""
+    Record numbers with a large gap (deleted rows) say neither how far the copy is nor how long it takes, so ``gaps``
+    (:func:`any_gap`), or a batch that skips more than half of its numbers (``batch``: how many records one reads), leaves
+    both unmeasured."""
     global _STEP
     with _STEP_LOCK:
         if table is None or done >= total:
             _STEP = None
         elif _STEP is None or _STEP["table"] != table or done == 0:
-            _STEP = {"table": table, "total": total, "marks": deque([(_clock(), done)], maxlen=11), "gaps": False}
+            _STEP = {"table": table, "total": total, "marks": deque([(_clock(), done)], maxlen=11), "gaps": gaps}
             if table in _BATCHES:
                 _BATCHES[table].begin()
         else:
@@ -327,7 +339,9 @@ def _read_step() -> dict[str, Any] | None:
         table, total, marks, gaps = _STEP["table"], _STEP["total"], list(_STEP["marks"]), _STEP["gaps"]
     (t0, d0), (t1, d1) = marks[0], marks[-1]
     eta = None
-    if d1 > d0 and t1 > t0 and not gaps:
+    if gaps:
+        d1 = None
+    elif d1 > d0 and t1 > t0:
         # At the speed of the last batches (up to ten), less the time already spent on the batch in hand.
         eta = max(0.0, (total - d1) * (t1 - t0) / (d1 - d0) - (_clock() - t1))
     return {"label": STEP_LABELS.get(table, STEP_OTHER), "done": d1, "total": total, "eta_seconds": eta}

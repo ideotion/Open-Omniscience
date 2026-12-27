@@ -3354,10 +3354,12 @@ def _insert_tracked(
     # Row 1193: a window ends at the key of the step-th row past its floor (KEYSET, ``_keyset_hi``), never at floor + step.
     # On a dense unique key the two are the same window; on a sparse one (a forged 1 and 2**62) the arithmetic span made
     # one empty window per step ids, an effectively endless loop, where the keyset makes one window per step ROWS.
-    live_stats.import_step(table, 0, hi_max - lo_min)
     if hi_max - lo_min <= step or _keyset_hi(con, src, src_key, lo_min, hi_max, step + 1, walk) is None:
+        live_stats.import_step(table, 0, hi_max - lo_min)
         return _insert_window(con, batch_id, table, sql, (lo_min, hi_max))  # one window holds every row
 
+    gaps = live_stats.any_gap(lambda past: _keyset_hi(con, src, src_key, past, hi_max, 1, walk), lo_min, hi_max)
+    live_stats.import_step(table, 0, hi_max - lo_min, gaps=gaps)
     total, lo = 0, lo_min
     while lo < hi_max:
         hi = _keyset_hi(con, src, src_key, lo, hi_max, step, walk)
