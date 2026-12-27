@@ -1639,7 +1639,7 @@ def test_the_download_and_local_kinds_are_the_task_managers():
     for name, kinds in (("isDl", P._DOWNLOADS), ("isLocal", P._LOCAL_JOBS)):
         body = re.search(rf"var {name} = function \(k\) \{{(.*?)\}};", js).group(1)
         assert set(re.findall(r'"([\w-]+)"', body)) == set(kinds), name
-    row = js[js.index("var sa = Array.isArray") - 300:js.index("var sa = Array.isArray")]
+    row = next(line for line in js.splitlines() if 'if (j.kind === "llm-bulk-queue" ||' in line)
     assert all(f'j.kind === "{k}"' in row for k in P._LISTED_JOBS) and row.count("j.kind ===") == len(P._LISTED_JOBS)
 
 
