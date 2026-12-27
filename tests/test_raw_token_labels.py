@@ -28,8 +28,8 @@ move the pin AND say below which kind it is. What the pinned remainder is (read,
 * THE "SHOWN AS SENT" BRANCH OF A CLOSED MAP: app-ai-tools.js ``custodyEntryTimeHtml`` (row 326) words an unconfirmed
   OpenTimestamps proof and prints any other ``ts.kind`` as code, exactly as the server sent it.
 * OTHER LANES' FILES, NOT CLASSIFIED HERE: app-backup.js, app-settings.js, taskmanager.js. They are pinned so that they cannot grow, not declared correct.
-* COUNTED ONLY SINCE THE PRINTS WITH A FALLBACK ARE (row 1316): app-diagnostics.js ``j.state`` (the last migration's state) and
-  app-settings.js ``active.status``. Not classified yet either.
+* COUNTED ONLY SINCE THE PRINTS WITH A FALLBACK ARE (row 1316): app-diagnostics.js ``j.state`` (the last migration's state). Not
+  classified yet either. (app-settings.js ``active.status`` left this list in PR #2820: the download line says the step in words.)
 """
 
 from __future__ import annotations
@@ -46,7 +46,7 @@ _RAW = re.compile(r"""esc\(\s*[A-Za-z_][\w.]*\.(?:state|status|kind)\s*(?:\|\|\s
 
 _PINS = {
     "app-ai-tools.js": 1, "app-backup.js": 1, "app-diagnostics.js": 2, "app-home.js": 2, "app-insights.js": 2, "app-map.js": 2,
-    "app-settings.js": 2, "ooversions.js": 1, "reader.js": 1,
+    "app-settings.js": 1, "ooversions.js": 1, "reader.js": 1,
     "taskmanager.js": 2,
 }
 
