@@ -343,14 +343,18 @@ def _epoch(v: Any) -> float | None:
     return (d if d.tzinfo else d.replace(tzinfo=UTC)).timestamp()
 
 
+def _dict(v: Any) -> dict[str, Any]:
+    return v if isinstance(v, dict) else {}
+
+
 def _read_import(job: Job, status: Any) -> None:
     """What the import run's own status says about the step under way, on the run's row: the step's counters, never a figure for the
     whole run (its parts are different kinds of work, so the run's percentage counts its steps, as in the import window)."""
     if not isinstance(status, dict) or status.get("state") != "running":
         return
     job.elapsed_s = _num(status.get("elapsed_s"))
-    live = status.get("live") if isinstance(status.get("live"), dict) else {}
-    p = live["progress"] if isinstance(live.get("progress"), dict) else live
+    live = _dict(status.get("live"))
+    p = _dict(live.get("progress")) or live
     bits = []
     if _num(p.get("phase_index")) and _num(p.get("phase_total")):
         bits.append(_tf("phase {n} of {total}", n=p["phase_index"], total=p["phase_total"]))
