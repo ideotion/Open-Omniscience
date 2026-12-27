@@ -86,11 +86,49 @@ open_browser() {
     fi
 }
 
+# --- the terminal panel's window (R600, R658; always there since 27 Dec) ---------------------------------------------------------------------
+PANEL=""
+PANEL_PY="$DIR/.venv/bin/python"
+# Whether this window can show the panel, and its keyboard on descriptor 9 when it can. The keyboard is this shell's own input when that is a
+# terminal; when it is not, it is the terminal this window PRINTS to: started by `curl ... | bash` the input is the pipe the installer came
+# through, and the panel was skipped there after every install and update. The terminal is opened by its own name (`tty` on the output) because
+# macOS cannot wait for a key on /dev/tty. Tried in a group first: a redirection that fails on a bare `exec` ends the shell.
+oo_panel_input() {
+    local t=""
+    [ "${OO_PANEL:-1}" != "0" ] && [ -t 1 ] && [ -f "$DIR/src/tui/panel.py" ] && [ -x "$PANEL_PY" ] || return 1
+    if [ -t 0 ]; then
+        exec 9<&0
+        return 0
+    fi
+    { t="$(tty <&8 2>/dev/null || true)"; } 8>&1
+    [ -c "$t" ] || t=/dev/tty
+    { : < "$t"; } 2>/dev/null || return 1
+    exec 9< "$t"
+    [ -t 9 ] || { exec 9<&-; return 1; }
+}
+# Show the panel until it ends, with the arguments given. In the BACKGROUND and waited for, never in the foreground: bash runs a trap only after
+# a foreground command ends. `<&9` is needed for another reason too: without an input of its own bash gives a background command /dev/null.
+# env -u: the panel never needs the passphrases, and a browser it opens must not inherit them (secret_scrub.HELD_ENV_VARS).
+oo_panel_show() {
+    [ -t 2 ] || set -- "$@" --no-messages  # the server's messages go to a file or a pipe: they are not held back, and there is nothing to show
+    env -u OO_DB_PASSPHRASE -u OO_KEY_PASSPHRASE "$PANEL_PY" -m src.tui.panel --port "$PORT" --url "$URL" "$@" <&9 9<&- &
+    PANEL=$!
+    exec 9<&-
+    while kill -0 "$PANEL" 2>/dev/null; do
+        wait "$PANEL" 2>/dev/null || true
+    done
+    PANEL=""
+}
+
 # If a server is already healthy, just open the browser and exit -- never
-# start a second one.
+# start a second one. When no window shows its panel (it was started without a terminal), this one does, and only watches: closing it leaves
+# the app running, and the panel says so. With a panel open elsewhere this window ends as before: ONE window (R658).
 if curl -fsS "${BASE}/api/health" >/dev/null 2>&1; then
     echo "Open Omniscience is already running -- opening it in your browser."
     open_browser "$URL"
+    if ! pgrep -u "$(id -u)" -f -- "-m src\.tui\.panel --port $PORT( |\$)" >/dev/null 2>&1 && oo_panel_input; then
+        oo_panel_show
+    fi
     exit 0
 fi
 
@@ -771,10 +809,10 @@ fi
 # died of SIGTERM one second after a stop it should have waited out. Now HUP and TERM are trapped first. A stop that arrives before SERVER holds the
 # server's pid (the start is a fork, and the trap can run before `SERVER=$!`) is remembered in STOP_SIGNAL and carried out once the pid is known.
 # INT keeps its own trap below, set where it always was: it is not forwarded, and the terminal's Ctrl-C reaches the server by itself.
+UPDATE_WINDOW="${OO_UPDATE_WINDOW:-}"; unset OO_UPDATE_WINDOW  # for this launcher only, never handed on to the server
 STOP_REQUESTED=0
 STOP_SIGNAL=""
 SERVER=""
-PANEL=""
 oo_stop() {
     STOP_REQUESTED=1
     if [ -n "$SERVER" ]; then
@@ -806,6 +844,13 @@ if [ -n "$STOP_SIGNAL" ]; then
     record_stop "$STOP_SIGNAL"
     kill "$SERVER" 2>/dev/null || true
 fi
+# Started by scripts/apply_update.py after an update asked for in the app: this launcher has no terminal, and the window the app was started in is
+# waiting for this pid to become the app's window again (oo_update_window at the end of this file). The file says which server ended for it
+# ("<old pid> <new pid>"), so only the window that server had takes the new one.
+case "$UPDATE_WINDOW" in
+    ''|*[!0-9]*) ;;
+    *) { printf '%s %s\n' "$UPDATE_WINDOW" "$SERVER" > "$_dd/update-server.pid"; } 2>/dev/null || true ;;
+esac
 # A failed write here (disk full, a pid file that is not ours) must never end the launcher.
 [ -z "$STDERR_PIDFILE" ] || { printf '%s\n' "$SERVER" > "$STDERR_PIDFILE"; } 2>/dev/null || true
 SERVER_STARTED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
@@ -842,7 +887,7 @@ open_browser "$URL"
 
 # THE TERMINAL PANEL (R600, 8 Nov; R658, 11 Nov): while the server runs, this window shows src/tui/panel.py -- status, an activity log
 # that grows for as long as the app runs, and Open UI / Pause collection / Stop app, clickable where the terminal sends mouse clicks -- so the browser can be closed on an instance left running
-# and reopened from here. It starts only in a real terminal (stdin AND stdout), only when this install has it and its own Python, and
+# and reopened from here. It starts only in a real terminal (oo_panel_input above), only when this install has it and its own Python, and
 # never when OO_PANEL=0; anything else keeps the window exactly as before. It is an ordinary child of this launcher and changes no stop path:
 #   * it runs in cbreak mode, so a Ctrl-C is still ONE terminal SIGINT to the whole group (the server takes its graceful path, the INT trap
 #     records it); the panel only restores the terminal and ends;
@@ -852,17 +897,9 @@ open_browser "$URL"
 #   * the panel ends by itself when the server ends (by the server's identity, never because it was quiet: R658), and it has no close
 #     button, so it stays for the life of the app; the launcher waits for it BEFORE reading the server's status, so the crash
 #     message below is never drawn under a curses screen.
-# `<&0` keeps the terminal as its input: without an explicit redirection bash gives a background command /dev/null.
 # It never sees the passphrase: unlocking stays in the browser (R601 keeps going online there too).
-PANEL_PY="$DIR/.venv/bin/python"
-if [ "${OO_PANEL:-1}" != "0" ] && [ -t 0 ] && [ -t 1 ] && [ -f "$DIR/src/tui/panel.py" ] && [ -x "$PANEL_PY" ]; then
-    # env -u: the panel never needs the passphrases, and a browser it opens must not inherit them (secret_scrub.HELD_ENV_VARS)
-    env -u OO_DB_PASSPHRASE -u OO_KEY_PASSPHRASE "$PANEL_PY" -m src.tui.panel --port "$PORT" --server-pid "$SERVER" --url "$URL" <&0 &
-    PANEL=$!
-    while kill -0 "$PANEL" 2>/dev/null; do
-        wait "$PANEL" 2>/dev/null || true
-    done
-    PANEL=""
+if oo_panel_input; then
+    oo_panel_show --server-pid "$SERVER"
 fi
 
 # Keep running (and holding the server) until the user closes the window.
@@ -920,4 +957,91 @@ if { [ "$STOP_REQUESTED" = 0 ] || [ "$crashed_in_stop" = 1 ]; } && [ "$status" -
             ;;
     esac
 fi
+# AN UPDATE STARTED FROM THE APP (27 Dec): scripts/apply_update.py waits for the server to end, changes the version and starts this launcher again
+# with no terminal at all, so the app came back with no window. This window stays instead: while the helper that serves THIS server works
+# (update.lock holds "<server pid> <helper pid>") it waits, then takes the new server as its own: the panel is back, and closing this window or
+# Ctrl-C stops the app, as before the update. The new server is a child of the launcher the helper started, which stays its parent and records how it
+# ends; this window signals it by the pid that launcher wrote (update-server.pid).
+oo_update_works() {
+    local app="" helper=""
+    { read -r app helper < "$_dd/update.lock"; } 2>/dev/null || true
+    [ "$app" = "$1" ] || return 1
+    case "$helper" in ''|*[!0-9]*) return 1 ;; esac
+    kill -0 "$helper" 2>/dev/null
+}
+# The pid of the server the update of server $1 brought, once its launcher has written it and while it lives (empty otherwise).
+oo_update_server() {
+    local old="" pid=""
+    { read -r old pid < "$_dd/update-server.pid"; } 2>/dev/null || true
+    [ "$old" = "$1" ] || return 0
+    case "$pid" in ''|*[!0-9]*) return 0 ;; esac
+    if kill -0 "$pid" 2>/dev/null; then printf '%s' "$pid"; fi
+}
+# Whether an update of server $1 is under way, or already over with its server running (the helper can be done before this window has looked).
+oo_update_of() {
+    oo_update_works "$1" || [ -n "$(oo_update_server "$1")" ]
+}
+# Wait for that server to answer, and set SERVER to its pid. Waited for: the helper while it works, the new server while it starts (a first start
+# can take long), and 90 s more, for the case where the new version did not start and the helper started the old one again as its last act.
+oo_update_window() {
+    local left=90 pid="" n=0
+    while [ "$STOP_REQUESTED" = 0 ] && [ "$left" -gt 0 ]; do
+        pid="$(oo_update_server "$1")"
+        if curl -fsS "${BASE}/api/health" >/dev/null 2>&1 && [ -n "$pid" ]; then
+            # The helper looks every 2 s whether the app answers, and takes an app that ended before it looked as a version that does not
+            # start (it would put the old one back): a stop asked here waits until it has seen it.
+            while oo_update_works "$1" && [ "$n" -lt 10 ]; do sleep 1; n=$((n + 1)); done
+            SERVER="$pid"
+            return 0
+        fi
+        [ -n "$pid" ] || oo_update_works "$1" || left=$((left - 1))
+        sleep 1
+    done
+    return 1
+}
+# The new server ended and nobody here asked for it: its own launcher, which has no window, wrote how. A crash is said here, as for the first server.
+oo_update_ended() {
+    local n=0 row="" st=""
+    while [ "$n" -lt 10 ] && [ -z "$row" ]; do
+        sleep 0.2
+        n=$((n + 1))
+        row="$(tail -n 5 "$_dd/diagnostics/launcher_exits.jsonl" 2>/dev/null | grep "\"pid\":$1," | tail -n 1 || true)"
+    done
+    st="${row##*\"status\":}"
+    st="${st%%[!0-9]*}"
+    case "$st" in ''|0|129|130|143) return 0 ;; esac  # stopped by its own Stop button, or by a signal somebody sent: the window closes
+    status="$st"
+    echo
+    echo "${bold}Open Omniscience stopped unexpectedly (exit status $st).${rst}"
+    echo "Recorded in $_dd/diagnostics/launcher_exits.jsonl for the app's diagnostics."
+    echo
+    printf 'Press Enter to close this window...'
+    { read -r _ < /dev/tty; } 2>/dev/null || true
+}
+while [ "$STOP_REQUESTED" = 0 ] && oo_update_of "$SERVER" && oo_panel_input; do
+    old="$SERVER"
+    SERVER=""  # ended: while there is none, a stop only ends this window
+    echo
+    echo "Open Omniscience is being updated. Keep this window open: it shows the app again when the new version has started."
+    # The new server is not in this window's process group, so a Ctrl-C here does not reach it by itself, as it does on the first one.
+    trap 'STOP_REQUESTED=1; oo_stop INT' INT
+    if ! oo_update_window "$old"; then
+        [ "$STOP_REQUESTED" = 0 ] || break
+        if curl -fsS "${BASE}/api/health" >/dev/null 2>&1; then
+            oo_panel_show  # somebody else started it: this window only watches it, and the panel says so
+        else
+            echo "The app has not started again. Start it from its icon, or with: $DIR/scripts/launch.sh"
+        fi
+        break
+    fi
+    status=0
+    if [ "$STOP_REQUESTED" = 0 ]; then
+        oo_panel_show --server-pid "$SERVER" --no-messages
+    else  # asked between the server's answer and its pid being known here: carried out now (R674's case, for this server)
+        kill "$SERVER" 2>/dev/null || true
+    fi
+    # Not a child of this shell: `wait` does not know it. Its teardown is bounded (30 s, then its last writes).
+    while kill -0 "$SERVER" 2>/dev/null; do sleep 0.2; done
+    [ "$STOP_REQUESTED" = 1 ] || oo_update_of "$SERVER" || oo_update_ended "$SERVER"
+done
 exit "$status"
