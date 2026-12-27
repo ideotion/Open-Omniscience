@@ -42,13 +42,12 @@ from datetime import UTC, datetime
 from importlib.metadata import PackageNotFoundError
 from importlib.metadata import version as _pkg_version
 from pathlib import Path
-from typing import Annotated
 
 # isort: off
 # R809: before any import below opens the data folder (see the module's docstring).
 import src.api._panic_precheck  # noqa: F401
 # isort: on
-from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
@@ -1773,7 +1772,7 @@ wire(app)
 
 # General health check endpoint
 @app.get("/api/health")
-async def health_check(x_oo_panel: Annotated[str | None, Header(include_in_schema=False)] = None):
+async def health_check(request: Request = None):  # type: ignore[assignment]  # None only when called in-process
     """Check API health status.
 
     R805 (d): after an erase in this process the answer stays a 200 (the launcher reads any other as "no server" and would start a
@@ -1781,7 +1780,7 @@ async def health_check(x_oo_panel: Annotated[str | None, Header(include_in_schem
     from src.paths import data_dir_path, erased_folder_of
 
     # The terminal panel's word on the window it shares with this server: while it draws, console lines are kept, not written over it.
-    HOLD.panel_says(x_oo_panel)
+    HOLD.panel_says(request.headers.get("x-oo-panel") if request is not None else None)
     out: dict[str, object] = {
         "status": "healthy",
         "version": APP_VERSION,

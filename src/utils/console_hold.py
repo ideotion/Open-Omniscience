@@ -4,7 +4,7 @@ The server's console lines, held while the terminal panel is drawn in the same w
 Open Omniscience - Global Intelligence Platform for Investigative Journalism
 Copyright (C) 2026 Ideotion. GPL-3.0-or-later.
 
-The launcher's window holds two things: the server, whose log handlers write to it, and the terminal panel (``src/tui/panel.py``),
+The launcher's window holds two things: the server, whose log handlers write to it, and the terminal panel (the ``src/tui`` package),
 which draws the whole of it. Each request wrote an access line at the bottom of the window, the terminal scrolled the panel up by one
 line, and the panel repainted itself: the flicker the user reported on 2026-12-27. The panel's own reads (five every three seconds)
 were enough to cause it with no browser open.
