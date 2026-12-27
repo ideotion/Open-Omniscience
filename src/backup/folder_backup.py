@@ -278,20 +278,22 @@ class _ModelNames:
     """What a restore must know of the names a store ALREADY held when it began. Listed once, at its first model."""
 
     def __init__(self) -> None:
-        self._by_store: dict[Path, dict[tuple[str, ...], set[str]]] = {}
+        self._by_store: dict[Path, tuple[dict[tuple[str, ...], set[str]], set[str]]] = {}
 
     def held(self, store: Path, rel: str) -> str | None:
-        """Why a backup's entry for a model is not placed, or None: ``"taken"`` when the store names that model in another place
-        (its other manifests folder, Ollama's other public host, other letters' case), ``"denied"`` when it may, in a folder
-        this app may not look into. Placed beside it, the backup's entry could be opened in its place."""
+        """Why a backup's entry for a model is not placed, or None: ``"taken"`` when the store names that model already, here or
+        in another place (its other manifests folder, Ollama's other public host, other letters' case), ``"closed"`` when it
+        may, in a folder this app may not look into. Placed beside it, the backup's entry could be opened in its place."""
         from src.backup.ollama_models import names_a_model, other_places, places_by_name
 
         if store not in self._by_store:
-            self._by_store[store] = places_by_name(store)
-        there = other_places(self._by_store[store], rel)
-        if not there:
-            return None
-        return "taken" if any(names_a_model(p) for p in there) else "denied"
+            listed = places_by_name(store)
+            self._by_store[store] = (listed, set().union(*listed.values()))
+        names, places = self._by_store[store]
+        there = other_places(names, rel)
+        if rel in places or any(names_a_model(p) for p in there):
+            return "taken"
+        return "closed" if there else None
 
 
 #: Files huggingface_hub leaves behind mid-download or for locking. Never model data.
@@ -1258,6 +1260,7 @@ def place_artifact_file_members(
     territories = _Territories(tgt)
     refused_overlap = 0  # row 613
     refused_shape = refused_reserved = 0  # row 621
+    refused_closed = 0  # models a closed folder of the live store may already hold
     if place_hf and tgt.get("hf_models") is not None and not hf_target_refusal(tgt["hf_models"]):
         hf_plan = [(r, HF_NOT_RESTORED) for fm in file_members
                    if str(fm.get("category") or "") == "hf_models" and hf_live_rel(r := str(fm.get("rel") or ""))]
@@ -1352,11 +1355,12 @@ def place_artifact_file_members(
             missing.append({"category": category, "rel": rel})
             continue
         held = model_names.held(root, rel) if category == "models" else None
-        if dst.exists() or held == "taken":
-            skipped += 1  # never overwrite a local file
+        if held == "closed":
+            refused_closed += 1
+            refused.append({"category": category, "rel": rel, "why": "perhaps in a closed model folder"})
             continue
-        if held:
-            refused.append({"category": category, "rel": rel, "why": "permission denied in your model folder"})
+        if held == "taken" or dst.exists():
+            skipped += 1  # never overwrite a local file
             continue
         # Row 607 (R899): in the model cache, the COPIED bytes are judged before they take the live name (the same
         # hook as the folder path), and a file that cannot be judged is never placed.
@@ -1405,6 +1409,8 @@ def place_artifact_file_members(
         # Row 621: of those, members not of their category's own shape, and members whose place is a reserved folder.
         "refused_shape_total": refused_shape,
         "refused_reserved_total": refused_reserved,
+        # Of those, models that a folder of the live store, which this app may not look into, may already hold.
+        "refused_closed_total": refused_closed,
         "missing": missing[:_PROBLEM_CAP],
         "missing_total": len(missing),
         "stopped": stopped,
@@ -2043,8 +2049,9 @@ def restore_folder_backup(
     refused_overlap_list: list[dict] = []
     refused_shape = 0  # row 621
     refused_shape_list: list[dict] = []
-    refused_reserved = 0
+    refused_reserved = refused_closed = 0
     refused_reserved_list: list[dict] = []
+    refused_closed_list: list[dict] = []
     changed_after_placing = 0  # placed, then found with other bytes when read again: never removed by this restore
     changed_after_placing_list: list[dict] = []
     placed_not_read_back = 0  # placed (its bytes matched before the rename), but it could not be read again
@@ -2199,11 +2206,13 @@ def restore_folder_backup(
                     refused_reserved_list.append({"category": cat, "rel": _shown(rel.as_posix()), "into": reserved})
                 continue
             held = model_names.held(dest_dir, rel.as_posix()) if cat == "models" else None
-            if os.path.islink(dst) or dst.exists() or held == "taken":
-                skipped += 1  # never overwrite a local file
+            if held == "closed":
+                refused_closed += 1
+                if len(refused_closed_list) < _PROBLEM_CAP:
+                    refused_closed_list.append({"category": cat, "rel": _shown(rel.as_posix())})
                 continue
-            if held:
-                _unread(cat, rel.as_posix(), held)
+            if held == "taken" or os.path.islink(dst) or dst.exists():
+                skipped += 1  # never overwrite a local file
                 continue
             want = recorded.get((cat, rel.as_posix(), seen.st_size))
             # VERIFY WHILE COPYING, and only commit the copy if it matches. The bytes
@@ -2338,7 +2347,7 @@ def restore_folder_backup(
         # Row 497 (R861, R778): a file refused for its checksum was not restored either, so it makes the restore incomplete.
         "incomplete": bool(refused_categories or refused_targets or refused_dest_links or refused_symlinks or unread_total or unread_folders
                            or refused_layout or corrupt_total or refused_format_total or refused_overlap
-                           or refused_shape or refused_reserved or changed_after_placing or placed_not_read_back),
+                           or refused_shape or refused_reserved or refused_closed or changed_after_placing or placed_not_read_back),
         # Row 613 (R904): members whose place lies inside ANOTHER category's live folder (the person pointed two of
         # them at overlapping places). Never placed there; each named with the folder it would have entered.
         "refused_overlap": refused_overlap,
@@ -2350,6 +2359,9 @@ def restore_folder_backup(
         "refused_shape_list": refused_shape_list,
         "refused_reserved": refused_reserved,
         "refused_reserved_list": refused_reserved_list,
+        # Models that a folder of the live store, which this app may not look into, may already hold: never placed.
+        "refused_closed": refused_closed,
+        "refused_closed_list": refused_closed_list,
         # R777: files in the model-cache folder outside the shape the backup writes there (hidden names,
         # anything outside hub/models--*/refs|snapshots). Never placed in the Hugging Face home.
         "refused_layout": refused_layout,
@@ -3534,6 +3546,7 @@ class FolderBackupManager:
                     refused_overlap=res.get("refused_overlap"),  # row 613: a count, never a path
                     refused_shape=res.get("refused_shape"),  # row 621: counts, never a path
                     refused_reserved=res.get("refused_reserved"),
+                    refused_closed=res.get("refused_closed"),
                     restored_unlisted=sum((res.get("restored_unlisted") or {}).values()),
                     # counts and fixed reason codes only, never a name
                     changed_after_placing=res.get("changed_after_placing"),

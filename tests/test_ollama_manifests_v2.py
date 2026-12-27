@@ -12,6 +12,8 @@ import contextlib
 import hashlib
 import json
 import os
+import shutil
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -554,6 +556,34 @@ def test_a_restore_places_no_model_a_closed_folder_may_name(only, tmp_path, monk
         members.append({"category": "models", "rel": rel, "name": f"m{i}"})
     out = fb.place_artifact_file_members(stage, members, targets={"models": store})
     assert [r["rel"] for r in out["refused"]] == left and out["incomplete"] and out["placed"] == int(free)
+    assert out["refused_closed_total"] == len(left)
     out = fb.restore_folder_backup(bk, categories=["models"], targets={"models": store})
-    assert sorted((u["rel"], u["why"]) for u in out["unread"]) == [(rel, "denied") for rel in left] and out["incomplete"]
+    assert sorted(u["rel"] for u in out["refused_closed_list"]) == left and out["refused_closed"] == len(left)
+    assert out["incomplete"] and not out["unread_total"]
     assert not (store / V2 / "Llama3").exists() and (store / V2 / "other" / "latest").exists() is free
+
+
+@pytest.mark.skipif(sys.platform == "win32" or not hasattr(os, "geteuid") or os.geteuid() == 0, reason="needs a folder closed to this user")
+@pytest.mark.parametrize("mode", [0o000, 0o444])
+def test_a_restore_into_a_closed_folder_goes_on_with_the_others(only, tmp_path, mode):
+    """The backup's entry has its own place in the closed folder: it is left out, not an error that ends the restore."""
+    store, bk = tmp_path / "live", tmp_path / "bk"
+    _model(store, f"{OLD}/llama3/latest", b"mine")
+    for name in ("llama3", "other"):
+        _name(bk / "models", f"{OLD}/{name}/latest", _manifest(bk / "models", name.encode()))
+    (bk / "folder_backup_manifest.json").write_text("{}", encoding="utf-8")
+    os.chmod(store / OLD / "llama3", mode)
+    try:
+        out = fb.restore_folder_backup(bk, categories=["models"], targets={"models": store})
+    finally:
+        os.chmod(store / OLD / "llama3", 0o755)
+    assert (store / OLD / "other" / "latest").exists() and out["refused_closed"] + out["skipped"] >= 1
+
+
+def test_the_page_says_which_models_a_closed_folder_may_hold():
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node is not installed")
+    js = Path(__file__).with_name("restore_closed_folder_node_test.js")
+    r = subprocess.run([node, str(js)], capture_output=True, text=True, encoding="utf-8", timeout=60)
+    assert r.returncode == 0, r.stdout + r.stderr

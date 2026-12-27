@@ -5245,6 +5245,7 @@
   "Restore incomplete — files that would have landed inside another kind of data's folder (two of your data folders overlap), never placed there": "恢复不完整 — 这些文件会落入另一类数据的文件夹（您的两个数据文件夹相互重叠），从未放置在那里",
   "Restore incomplete — files whose names are not ones the app writes for that kind of data, never placed": "恢复不完整 — 文件名不是应用为该类数据写入的名称，从未放置",
   "Restore incomplete — folders in the backup that could not be listed, so whatever they hold was not restored": "恢复未完成 — 备份中有无法列出内容的文件夹，其中的内容未恢复",
+  "Restore incomplete — models not restored, because a model of that name may already be in a folder of Ollama's models on this computer that this app is not allowed to open. Let the app read that folder, then import again": "恢复不完整——有模型未恢复，因为此计算机上某个本应用无权打开的 Ollama 模型文件夹中可能已有同名模型。请允许本应用读取该文件夹，然后重新导入",
   "Restore incomplete — not restored, because a link stands on the way to their place in your data folder, and a restore never writes through a link": "恢复不完整——未恢复，因为在通往其在您数据文件夹中位置的路径上有一个链接，而恢复从不通过链接写入",
   "Restore incomplete — some files were changed by another program after they were placed. They were left as found and are not counted as restored.": "恢复未完成 — 部分文件在放置后被其他程序更改。这些文件已按发现时的状态保留，不计入已恢复的文件。",
   "Restore incomplete — some files were placed but could not be read again to check them. They were left in place and are not counted as restored.": "恢复未完成 — 部分文件已放置，但无法再次读取以进行核对。这些文件已留在原处，不计入已恢复的文件。",
