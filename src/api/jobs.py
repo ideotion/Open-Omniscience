@@ -24,6 +24,7 @@ import threading
 import time
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Literal
 
 import anyio
 from fastapi import APIRouter, HTTPException
@@ -1405,11 +1406,16 @@ def reorder_osm(body: ReorderBody) -> dict:
     return {"queue_order": get_manager().reorder(body.keys)}
 
 
+class CancelJobBody(BaseModel):
+    #: "pause": stop the job only if it can be resumed from where it is, never discard what it saved (the terminal panel's Pause, R1255).
+    only: Literal["pause"] | None = None
+
+
 @router.post("/{job_id}/cancel")
-async def cancel_job_route(job_id: str) -> dict:
+async def cancel_job_route(job_id: str, body: CancelJobBody | None = None) -> dict:
     """Cancel a job. The collection's is the task manager's Stop, which, like ``POST /api/scheduler/stop``, waits behind no other request (row 1337)."""
     if job_id != "collect:current":
-        return await anyio.to_thread.run_sync(cancel_job, job_id)
+        return await anyio.to_thread.run_sync(cancel_job, job_id, body)
     from src.ingest import end_what_the_switch_stops, engage_kill_switch
     from src.llm.install_transport import AI_INSTALL_STILL_RUNNING
 
@@ -1435,7 +1441,7 @@ def _stop_collection(job_id: str) -> dict:
     }
 
 
-def cancel_job(job_id: str) -> dict:
+def cancel_job(job_id: str, body: CancelJobBody | None = None) -> dict:
     """Cancel/stop a job via its OWNING system, honestly named per kind."""
     if job_id.startswith("dump:"):
         from src.wiki.dumps import get_manager
@@ -1530,6 +1536,8 @@ def cancel_job(job_id: str) -> dict:
 
         fmgr = get_fold_manager()
         if fmgr.status().get("state") in ("paused", "error"):
+            if body is not None and body.only == "pause":  # R1255: a Pause that comes late finds nothing to pause and discards nothing
+                return {"cancelled": job_id, "detail": "keyword fold paused (resumable; it survives a restart)"}
             fmgr.cancel()
             return {
                 "cancelled": job_id,
@@ -1620,7 +1628,8 @@ def resume_job(job_id: str) -> dict:
             raise HTTPException(status_code=409, detail=http_detail(exc)) from exc
         if resumed is None:
             raise HTTPException(status_code=404, detail=f"unknown dump {key!r}")
-        return {"resumed": job_id, "detail": "download resumed"}
+        # ``status`` and ``held_by``: what became of it (start() leaves it paused in airplane mode, and holds it after a transport change).
+        return {"resumed": job_id, "detail": "download resumed", "status": resumed.get("status"), "held_by": resumed.get("held_by")}
     if job_id.startswith("osm:"):
         from src.geo.osm_downloads import get_manager as get_osm_manager
 
@@ -1632,7 +1641,8 @@ def resume_job(job_id: str) -> dict:
             raise HTTPException(status_code=409, detail=http_detail(exc)) from exc
         if resumed is None:
             raise HTTPException(status_code=404, detail=f"unknown OSM download {key!r}")
-        return {"resumed": job_id, "detail": "download resumed"}
+        # ``status`` and ``held_by``: what became of it (start() leaves it paused in airplane mode, and holds it after a transport change).
+        return {"resumed": job_id, "detail": "download resumed", "status": resumed.get("status"), "held_by": resumed.get("held_by")}
     if job_id == "folder-backup":
         # Local disk copy — no network/airplane gate (the frontend's ensureOnline is a
         # no-op when offline); resume re-plans + skips already-copied files.

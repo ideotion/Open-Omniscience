@@ -8,6 +8,7 @@ running (a TERM to the launcher still stops the server at once; the server's exi
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import inspect
 import json
@@ -51,7 +52,7 @@ def test_it_never_goes_online_or_resumes_collection_r601():
     posts = set(re.findall(r'fetch\(port, "(?:POST|PUT|DELETE|PATCH)",\s*([^,]+),', SRC))
     assert posts == {'"/api/scheduler/stop"', '"/api/system/shutdown"', '"/api/scheduler/config"', "where"}, posts
     # what a job's control may send (R1255): the job's own cancel and resume, and the two download queues' order
-    assert set(re.findall(r"^\s+post\(([^,]+),", SRC, re.M)) == {'f"{path}/cancel"', 'f"{path}/resume"', "_REORDER[job.kind]"}
+    assert set(re.findall(r"^\s+post\(([^,]+),", SRC, re.M)) == {'f"/api/jobs/{job_id}/cancel"', 'f"/api/jobs/{job_id}/resume"', "_REORDER[job.kind]"}
     assert set(P._REORDER.values()) == {"/api/jobs/dumps/reorder", "/api/jobs/osm/reorder"}
     assert "/api/jobs/queue/resume" not in SRC, "a held queue is resumed in the browser, whose button names the transport (R772)"
     assert not re.search(r"/api/(llm|ai)/(?!health|interface-language)", SRC), "no engine start or stop, no model download"
@@ -174,7 +175,7 @@ def test_stop_needs_a_second_press_and_any_other_key_cancels():
     assert f.calls == [] and st.stop_confirm_until > 100.0
     lines, _ = P.build_screen(snap, 200, st, "u", 101.0, windows=False)
     assert any("These jobs end: Volume backup" in t for t, _ in lines)
-    P.do_action("stop", st, snap, 8000, "u", 101.0, fetch=f)
+    P.do_action("stop", st, snap, 8000, "u", 101.2, fetch=f)
     assert f.calls == [("POST", "/api/system/shutdown", {"confirm": True})]
     # a confirmation that expired, or was cancelled by another action, does not stop
     f2, st2 = _Fetch(), P.PanelState()
@@ -1614,7 +1615,7 @@ def test_the_download_and_local_kinds_are_the_task_managers():
 
 def test_pause_is_one_press_and_cancel_and_stop_need_a_second_that_names_the_job():
     _, sent = _act("halt-pause", {**_DUMP, "state": "running"})
-    assert sent == [("POST", "/api/jobs/dump:enwiki:pages/cancel", {})]
+    assert sent == [("POST", "/api/jobs/dump:enwiki:pages/cancel", {"only": "pause"})]
     for control, row, word in (("cancel", {**_OSM, "state": "queued", "queue_position": 1}, "Cancel Belgium?"),
                                ("halt", {"id": "task:7", "kind": "x", "label": "Summaries", "state": "running", "actions": ["stop"]}, "Stop Summaries?")):
         st, sent = _act(control, row)
@@ -1657,12 +1658,17 @@ def test_a_waiting_download_moves_one_place_in_its_own_queue():
 def test_a_download_is_resumed_only_online_on_the_approved_transport():
     row = {**_DUMP, "state": "paused", "resume_as_approved": True}
     opened: list[str] = []
-    _, sent = _act("resume", row, answers=_ONLINE, opened=opened)
-    assert sent == [("POST", "/api/jobs/dump:enwiki:pages/resume", {})] and opened == []
-    for answer in ({"online": False}, {"online": None}, {"online": 1}, {}, {"_error": 503}, None):
+    route = "/api/jobs/dump:enwiki:pages/resume"
+    for became, said in (({"status": "downloading", "held_by": None}, "Resumed."), ({"status": "queued", "held_by": None}, "Resumed."),
+                         ({"status": "queued", "held_by": "proxy"}, "did not go through"), ({"status": "paused", "held_by": None}, "did not go through")):
+        st, sent = _act("resume", row, answers={**_ONLINE, route: became}, opened=opened)
+        assert sent == [("POST", route, {})] and opened == []
+        assert said in st.notice, "a change between the read and the click leaves it held or paused, and the panel does not say otherwise"
+    for answer, page in (({"online": False}, "?resume=dump%3Aenwiki%3Apages"), ({"online": None}, "tasks"), ({"online": 0}, "tasks"),
+                         ({"online": 1}, "tasks"), ({}, "tasks"), ({"_error": 503}, "tasks"), (None, "tasks")):
         opened = []
         st, sent = _act("resume", row, answers={"/api/scheduler/status": answer}, opened=opened)
-        assert sent == [] and opened == ["http://127.0.0.1:8000/?resume=dump%3Aenwiki%3Apages"], answer
+        assert sent == [] and opened == [f"http://127.0.0.1:8000/{page}"], (answer, "/?resume= asks only while the app is offline")
         assert "nothing was sent" in st.notice
     for word in (False, None, "yes", 1):
         opened = []
@@ -1755,9 +1761,9 @@ class _LoopScreen:
     """A terminal with a clock of its own: ``keys`` are ``(second, key)``, a read of the app takes ``slow`` seconds, and what is typed
     during it waits in the queue, as in a real one. Runs the panel's own loop."""
 
-    def __init__(self, monkeypatch, jobs, keys, slow=0.0, until=25.0, size=(30, 100), answers=None):
+    def __init__(self, monkeypatch, jobs, keys, slow=0.0, until=25.0, size=(30, 100), answers=None, becomes=None):
         self.at, self.keys, self.size, self.sent, self.slow, self.jobs = 1000.0, sorted(((1000.0 + t, k) for t, k in keys), key=lambda e: e[0]), size, [], slow, jobs
-        self.answers = answers or {}
+        self.answers, self.becomes = answers or {}, becomes
         self.frames: list[tuple[float, list[str]]] = []
         monkeypatch.setattr(P, "time", SimpleNamespace(monotonic=lambda: self.at, time=lambda: self.at, strftime=lambda *_a: "00:00:00",
                                                        localtime=lambda *_a: None))
@@ -1777,6 +1783,8 @@ class _LoopScreen:
         self.at += self.slow
         if method != "GET":
             self.sent.append(path)
+        if self.becomes and self.at >= 1000.0 + self.becomes[0]:
+            self.jobs = self.becomes[1]
         return {"/api/health": {"version": "1"}, "/api/jobs": {"jobs": self.jobs}, **self.answers}.get(path, {"ok": True})
 
     def flush(self):
@@ -1826,10 +1834,10 @@ def test_two_separate_presses_answer_and_a_double_tap_does_not(monkeypatch, slow
     answered = 0
     for start in range(20):
         first = 9.0 + start * 0.37
-        for gap in (1.1, 1.6, 2.9, 4.9):
+        for gap in (1.4, 1.9, 2.9, 4.9):
             s = _LoopScreen(monkeypatch, [_WAITING], [(first, "s"), (first + gap, "s")], slow=slow)
             asked = next((t - 1000.0 for t, f in s.frames if any("Stop the app?" in ln for ln in f)), 99.0)
-            if asked < first + gap - 0.9:  # else the first press fell in a read of the app that froze the screen, and no question was up
+            if asked < first + gap - 1.2:  # else the first press fell in a read of the app that froze the screen, and no question was up
                 answered += 1
                 assert s.sent == ["/api/system/shutdown"], (first, gap, "a busy app is when Stop is wanted: the answer is not lost to a read")
             tap = _LoopScreen(monkeypatch, [_WAITING], [(first, "s"), (first + 0.1, "s")], slow=slow)
@@ -1861,37 +1869,77 @@ def test_tab_a_click_and_esc_choose_and_let_go_in_the_real_loop(monkeypatch):
     assert unknown.session.state.ask_until == 0.0, "a key the terminal does not know arrives as Esc and letters: they are not controls"
 
 
+@pytest.mark.parametrize("key", ["x", "s"])
+def test_one_press_that_repeats_once_is_still_one_press(monkeypatch, key):
+    for delay in (0.4, 0.55, 0.6, 0.66, 0.7, 0.75, 0.79, 0.9, 1.0, 1.05):
+        for every in (0.03, 0.3):
+            s = _LoopScreen(monkeypatch, [_WAITING], [(6.0, "\t"), *_hold(key, 8.0, delay + 0.04, delay, every), (8.0 + delay, key)])
+            assert s.sent == [], (delay, every)
+
+
+def test_a_click_meant_for_the_screen_before_is_dropped(monkeypatch):
+    running = {**_DUMP, "state": "running"}
+    paused = [{**_DUMP, "state": "paused"}]
+    drawn, build = [], P.build_screen
+
+    def building(*a, **kw):
+        lines, buttons = build(*a, **kw)
+        drawn.append((a[4] - 1000.0, {b.action: (b.row, b.col + 1) for b in buttons}))
+        return lines, buttons
+
+    monkeypatch.setattr(P, "build_screen", building)
+    _LoopScreen(monkeypatch, [running], [(6.0, "\t")], slow=0.1, until=15.0, becomes=(8.1, paused))
+    pause = next(b["halt-pause"] for _, b in drawn if "halt-pause" in b)
+    changed, resume = next((t, b["resume"]) for t, b in drawn if "resume" in b)
+    assert pause == resume, "the two take the same place"
+    sent = [_LoopScreen(monkeypatch, [running], [(6.0, "\t"), (changed + after, pause)], slow=0.1, until=15.0, becomes=(8.1, paused)).sent
+            for after in (-0.05, 0.5)]
+    assert sent[0] == [], "clicked while the list was being read, on the button that was still drawn"
+    assert len(sent[1]) == 1, "clicked once it could be seen"
+
+
+def test_a_stop_goes_to_the_run_that_was_named_and_a_repaired_store_is_said():
+    row = {"id": "task:3", "kind": "x", "label": "Summarizing 3", "state": "running", "actions": ["stop"]}
+    st, sent = _act("halt", row, twice=True, fresh={"jobs": [{**row, "label": "Translating 900"}]})
+    assert sent == [] and "changed in the meantime" in st.notice
+    f = lambda _p, method, _path, body=None, timeout=3.0: {"collect_rate_mode": "target" if method == "PUT" else "maximum", "reset": ["x"]}  # noqa: E731
+    st = P.PanelState()
+    P.do_action("speed", st, P.Snapshot(reachable=True), 8000, "u", 100.0, fetch=f)
+    assert "went back to their defaults" in st.notice
+
+
 def test_a_held_control_is_sent_once(monkeypatch):
     fold = {"id": "keyword-fold", "kind": "keyword-fold", "label": "Fold", "state": "running", "actions": ["pause", "cancel"]}
     for slow in (0.0, 0.1):
         for delay in (0.25, 0.5, 1.0):
-            s = _LoopScreen(monkeypatch, [fold], [(6.0, "\t"), *_hold("a", 8.0, 6.0, delay), (20.0, "a")], slow=slow, until=30.0)
-            assert s.sent == ["/api/jobs/keyword-fold/cancel"], "Pause and Cancel are one route: a second Pause on a paused fold drops its place"
+            s = _LoopScreen(monkeypatch, [fold], [(6.0, "\t"), *_hold("a", 8.0, 6.0, delay)], slow=slow, until=30.0)
+            assert s.sent == ["/api/jobs/keyword-fold/cancel"]
             s = _LoopScreen(monkeypatch, [{**_DUMP, "state": "paused"}], [(6.0, "\t"), *_hold("r", 8.0, 6.0, delay)], slow=slow, until=30.0)
-            assert len(s.sent) == 1 and "?resume=" in s.sent[0], "one browser tab"
+            assert len(s.sent) == 1 and s.sent[0].endswith("/tasks"), "one browser tab"
             assert len(_LoopScreen(monkeypatch, [], _hold("o", 8.0, 6.0, delay), slow=slow).sent) == 1
             s = _LoopScreen(monkeypatch, [], _hold("m", 8.0, 6.0, delay), slow=slow, answers={"/api/scheduler/config": {"collect_rate_mode": "maximum"}})
             assert s.sent == ["/api/scheduler/config"], "the speed is turned once, not there and back"
 
 
-def test_a_sent_pause_is_forgotten_when_the_job_is_seen_stopped_and_a_refusal_can_be_retried():
+def test_a_late_pause_finds_nothing_to_pause_and_keeps_a_folds_place(monkeypatch):
     fold = {"id": "keyword-fold", "kind": "keyword-fold", "label": "Fold", "state": "running", "actions": ["pause"]}
     st, sent = _act("halt-pause", fold)
-    assert len(sent) == 1 and st.notice == "Fold: Paused."
-    st, sent = _act("halt-pause", fold, state=st, now=110.0)
-    assert sent == [] and st.notice == "Fold: Stopping…"
-    P.still_pausing(st, P.read_jobs({"jobs": [{**fold, "state": "paused"}]}))
-    assert len(_act("halt-pause", fold, state=st, now=120.0)[1]) == 1, "resumed in the browser since: a new Pause"
-    route = "/api/jobs/keyword-fold/cancel"
-    st, _ = _act("halt-pause", fold, answers={route: None})
-    st, sent = _act("halt-pause", fold, state=st, now=110.0)
-    assert sent == [] and "No answer yet." in st.notice, "nobody knows whether the first one arrived"
-    st, _ = _act("halt-pause", fold, answers={route: {"_error": 500}})
+    assert sent == [("POST", "/api/jobs/keyword-fold/cancel", {"only": "pause"})] and st.notice == "Fold: Paused."
+    st, _ = _act("halt-pause", fold, answers={"/api/jobs/keyword-fold/cancel": {"_error": 500}})
     assert len(_act("halt-pause", fold, state=st, now=101.0)[1]) == 1, "refused: asked again at once"
-    row = {**_DUMP, "state": "running"}
-    st, _ = _act("halt-pause", row)
-    assert len(_act("halt-pause", row, state=st, now=110.0)[1]) == 1, "a download's Pause changes nothing when sent twice"
-    assert "still_pausing(session.state, snap.jobs)" in inspect.getsource(P.refresh)
+    from src.analytics import keyword_fold
+    from src.api import jobs as J
+
+    done = []
+    for state in ("running", "paused", "error"):
+        mgr = SimpleNamespace(status=lambda state=state: {"state": state}, pause=lambda: done.append("pause"), cancel=lambda: done.append("cancel"))
+        monkeypatch.setattr(keyword_fold, "get_fold_manager", lambda mgr=mgr: mgr)
+        J.cancel_job("keyword-fold", J.CancelJobBody(only="pause"))
+    assert done == ["pause"], "one route pauses a running fold and drops the place of a stopped one: a Pause that comes late does neither"
+    asyncio.run(J.cancel_job_route("keyword-fold", J.CancelJobBody(only="pause")))
+    assert done == ["pause"], "the route passes it on"
+    J.cancel_job("keyword-fold")
+    assert done == ["pause", "cancel"], "Cancel is as before"
 
 
 def test_what_cancel_says_is_what_the_server_did():

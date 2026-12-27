@@ -106,9 +106,8 @@ NOTICE_LINES = 4  # a question or an answer above the buttons takes up to this m
 #: it never answers a question and never repeats an action (a held key's repeats came 0.03 s apart and one of them confirmed Stop).
 KEY_QUIET_S = 0.3
 KEY_REPEAT_S = 1.2  # the first repeat of a held key comes later than the others: the same key sooner than this is not a second "speed" or "open"
-PAUSING_S = 60.0  # how long a Pause sent to a keyword fold is trusted to be under way
 SAME_AGAIN_S = 3.0  # the same control on the same job sooner than this is not sent twice
-STOP_MIN_GAP_S = 0.8  # a confirming press sooner than this after the question is ignored
+STOP_MIN_GAP_S = 1.1  # longer than the wait before a held key repeats (0.25 to 1 s): a confirming press sooner than this after the question is ignored
 #: ONLY when the server's identity cannot be pinned (a pid given but psutil missing or refused): a pid can be REUSED by another process
 #: once the server has ended, so a long silence still ends the panel there. With the identity pinned, silence never ends it (R658).
 GONE_WITH_PID_S = 300.0
@@ -863,7 +862,6 @@ class PanelState:
     asked_at: float = 0.0
     sent: tuple[str, str] = ("", "")  # the last control sent and its job
     sent_at: float = 0.0
-    pausing: dict[str, tuple[float, str]] = field(default_factory=dict)  # a keyword fold told to pause (when, and what to say), until it has
     job_lines: dict[int, str] = field(default_factory=dict)  # the job drawn on each line of the screen
     log_rows: int = 10  # the log's height as last drawn: a page of PgUp / PgDn
 
@@ -1128,11 +1126,6 @@ def open_ui(url: str) -> bool:
         return False
 
 
-def still_pausing(state: PanelState, jobs: list[Job]) -> None:
-    """Forget a sent Pause once a read shows its job stopped (or gone): the next Pause is a new one."""
-    state.pausing = {k: v for k, v in state.pausing.items() if any(j.key == k and j.state == "running" for j in jobs)}
-
-
 def do_control(control: str, state: PanelState, snap: Snapshot, port: int, url: str, now: float, *, fetch: Fetch, opener: Callable[[str], bool],
                say: Callable[..., None]) -> None:
     """Apply one control to the chosen job, through the route its row uses in the task manager. The job is read again first: a control is
@@ -1150,9 +1143,8 @@ def do_control(control: str, state: PanelState, snap: Snapshot, port: int, url: 
             state.asked_at = now
             return
         state.ask_until = 0.0
-    elif control not in ("earlier", "later"):
-        if state.sent == (control, shown.key) and 0 <= now - state.sent_at < SAME_AGAIN_S:
-            return
+    elif control not in ("earlier", "later") and state.sent == (control, shown.key) and 0 <= now - state.sent_at < SAME_AGAIN_S:
+        return
     state.sent, state.sent_at = (control, shown.key), now
 
     failed = _t("That did not go through. Do it in the UI.")
@@ -1161,37 +1153,29 @@ def do_control(control: str, state: PanelState, snap: Snapshot, port: int, url: 
         state.sent = ("", "")
         say(failed, "warn")
         return
-    still_pausing(state, jobs)
     job = next((j for j in jobs if j.key == shown.key), None)
-    if job is None or control not in job_controls(job, jobs):
+    if job is None or control not in job_controls(job, jobs) or (control == "halt" and job.label != shown.label):  # not the run that was named
         say(_tf("{job}: it changed in the meantime, so nothing was sent.", job=shown.label), "warn")
         return
-    sent_at, words = state.pausing.get(job.key, (-PAUSING_S, ""))
-    if control == "halt-pause" and 0 <= now - sent_at < PAUSING_S:
-        # Sent already and still ending its batch. Not sent again: the route that pauses a running keyword fold cancels a paused one.
-        say(_tf("{prefix}: {text}", prefix=job.label, text=words))
-        return
-    path = f"/api/jobs/{quote(job.id, safe=':')}"
+    job_id = quote(job.id, safe=":")
 
-    def post(where: str, body: dict[str, Any], done: str) -> str:
-        """What to say if the same is asked again while it is under way; "" when it was refused."""
+    def post(where: str, body: dict[str, Any], done: str) -> None:
         r = fetch(port, "POST", where, body)
-        if isinstance(r, dict) and "_error" not in r:
+        refused = not isinstance(r, dict) or "_error" in r
+        if not refused and control == "resume" and job.kind in _DOWNLOADS:  # answered, and yet left paused or held: the app went offline since
+            refused = r.get("status") not in ("downloading", "queued") or bool(r.get("held_by"))
+        if not refused:
             say(_tf("{prefix}: {text}", prefix=job.label, text=done))
-            return _t("Stopping…")
+            return
         state.sent = ("", "")  # it may be asked again at once
-        unsure = _t("No answer yet. The list shows whether it went through.") if r is None else ""
-        say(unsure or failed, "warn")
-        return unsure
+        say(_t("No answer yet. The list shows whether it went through.") if r is None else failed, "warn")
 
     def in_browser(rest: str, text: str) -> None:
         there = urljoin(url, rest)
         say(text if opener(there) else _tf("Could not open a browser. Open this address yourself: {url}", url=there), "warn")
 
     if control == "halt-pause":
-        under_way = post(f"{path}/cancel", {}, _t("Paused."))
-        if under_way and job.kind == "keyword-fold":
-            state.pausing[job.key] = (now, under_way)
+        post(f"/api/jobs/{job_id}/cancel", {"only": "pause"}, _t("Paused."))
     elif control == "cancel":
         if job.kind in _DOWNLOADS:
             done = _t("Paused.")  # what the server does with a waiting download: it leaves the queue and can be resumed
@@ -1199,9 +1183,9 @@ def do_control(control: str, state: PanelState, snap: Snapshot, port: int, url: 
             done = _t("Waiting runs cancelled; finished articles stay stored.")
         else:
             done = _t("Cancelled.")
-        post(f"{path}/cancel", {}, done)
+        post(f"/api/jobs/{job_id}/cancel", {}, done)
     elif control == "halt":
-        post(f"{path}/cancel", {}, _t("Stopping after the articles in flight; finished articles stay stored."))
+        post(f"/api/jobs/{job_id}/cancel", {}, _t("Stopping after the articles in flight; finished articles stay stored."))
     elif control in ("earlier", "later"):
         keys = queue_of(jobs, job.kind)
         me = keys.index(job.id.split(":", 1)[-1])
@@ -1211,9 +1195,12 @@ def do_control(control: str, state: PanelState, snap: Snapshot, port: int, url: 
     elif control == "resume":
         if job.kind in _DOWNLOADS or job.held:  # it opens a connection (R601, R1255): sent from here only on what the user already approved
             net = fetch(port, "GET", "/api/scheduler/status")
-            if not isinstance(net, dict) or net.get("online") is not True:
-                in_browser("/tasks" if job.held else f"/?resume={quote(job.id, safe='')}",
-                           _t("The app is offline, or its state could not be read, so nothing was sent. The browser opens and asks first."))
+            online = net.get("online") if isinstance(net, dict) else None
+            if online is False and not job.held:
+                in_browser(f"/?resume={quote(job.id, safe='')}", _t("The app is offline, so nothing was sent. The browser opens and asks first."))
+                return
+            if online is not True and not job.held:  # not that page: it asks only when the app is offline, and resumes at once when it is not
+                in_browser("/tasks", _t("The app's state could not be read, so nothing was sent. The browser opens the task manager: resume it there."))
                 return
             if job.held or not job.as_approved:
                 in_browser("/tasks", _t("The connection settings changed since this download was approved, so nothing was sent. The browser opens the "
@@ -1224,7 +1211,7 @@ def do_control(control: str, state: PanelState, snap: Snapshot, port: int, url: 
             if not isinstance(ai, dict) or ai.get("available") is not True:
                 say(_t("The local AI is not running, so nothing was sent. Start it in the UI, then resume."), "warn")
                 return
-        post(f"{path}/resume", {}, _t("Resumed."))
+        post(f"/api/jobs/{job_id}/resume", {}, _t("Resumed."))
 
 
 def do_speed(port: int, fetch: Fetch, say: Callable[..., None]) -> None:
@@ -1234,6 +1221,9 @@ def do_speed(port: int, fetch: Fetch, say: Callable[..., None]) -> None:
     if mode in ("maximum", "target"):
         wanted = "target" if mode == "maximum" else "maximum"
         r = fetch(port, "PUT", "/api/scheduler/config", {"collect_rate_mode": wanted})
+        if isinstance(r, dict) and r.get("collect_rate_mode") == wanted and (r.get("reset") or r.get("written_off")):
+            say(_t("Your collection settings were rebuilt and some went back to their defaults. Open the UI to check them."), "warn")
+            return
         if isinstance(r, dict) and r.get("collect_rate_mode") == wanted:
             say(_t("Collection speed set to Maximum — applies from the next pass.") if wanted == "maximum"
                 else _t("Collection speed set to the 500 kbit/s target — applies from the next pass."))
@@ -1557,7 +1547,6 @@ def refresh(session: Session, now_mono: float, fetch: Fetch = api) -> None:
     session.snap = snap = take_snapshot(session.port, fetch)
     if snap.jobs_known:
         session.jobs_read_at = time.time()
-        still_pausing(session.state, snap.jobs)
     elif before_snap.jobs and not snap.locked:
         # A read the busy app did not answer: the last rows stay, with the time they were read, rather than vanish and come back.
         snap.jobs, snap.jobs_at = before_snap.jobs, session.jobs_read_at
@@ -1612,6 +1601,8 @@ def run(scr: Any, session: Session) -> int:
     next_repaint = 0.0
     clear = True  # the first frame of a screen, and the one after its size changed or the server's messages were shown
     buttons: list[Button] = []
+    before: Any = None  # where the buttons and the jobs were in the last frame, and when that last changed
+    moved_at = 0.0
     last_ch, last_at = -1, 0.0  # the last key read, and when keys were last read or dropped
     while not session.stopping[0]:
         now = time.monotonic()
@@ -1642,6 +1633,9 @@ def run(scr: Any, session: Session) -> int:
         lines, buttons = build_screen(session.snap, w, state, session.url, time.time(), log=session.activity,
                                       starting=not session.watcher.ever, height=h, silent_for=session.watcher.silent_for(now),
                                       watched=bool(session.server.pid), windows=not session.messages)
+        there = ([(b.action, b.row, b.col) for b in buttons], state.job_lines)
+        if there != before:
+            before, moved_at = there, time.monotonic()
         _draw(scr, lines, buttons, attrs, full, clear)
         clear = False
         session.drawn = True
@@ -1653,6 +1647,7 @@ def run(scr: Any, session: Session) -> int:
             continue
         since = time.monotonic() - last_at
         quiet, same = since >= KEY_QUIET_S, ch == last_ch
+        pressed = time.time()  # before the wait for what follows it, which is no part of the pause since the question
         last_ch, last_at = ch, time.monotonic()
         click = None
         if ch == curses.KEY_MOUSE:
@@ -1668,6 +1663,8 @@ def run(scr: Any, session: Session) -> int:
                 continue
             if not bstate & curses.BUTTON1_PRESSED:
                 continue
+            if time.monotonic() - moved_at < KEY_QUIET_S:
+                continue  # clicked on the screen as it was before this one: the button under it may be another by now
             click = (x, y)
         elif ch == curses.KEY_RESIZE:
             if IS_WINDOWS:  # PDCurses reports the new size only after resize_term; ncurses does it on its own
@@ -1703,15 +1700,18 @@ def run(scr: Any, session: Session) -> int:
             after = scr.getch() if open_question else -1  # a press on its own is followed by nothing for a moment; a held key by itself
             held = same and since < (KEY_REPEAT_S if action in ("speed", "open") else KEY_QUIET_S)
             if held or (open_question and (after != -1 or not quiet)):
-                state.stop_armed_at = state.asked_at = time.time()
+                state.stop_armed_at = state.asked_at = pressed
                 last_at = time.monotonic()
                 if IS_WINDOWS and after == 3:
                     _console_ctrl_c()
                 if after not in (-1, ch):  # another key was typed: that withdraws the question, as it does on its own
                     state.stop_confirm_until = state.ask_until = 0.0
                     clear = clear or after == curses.KEY_RESIZE
+                if after == 27:
+                    with contextlib.suppress(CursesError):  # an unknown key arrives as Esc and letters: not controls
+                        curses.flushinp()
                 continue
-        result = do_action(action, state, session.snap, session.port, session.url, time.time(), log=session.activity)
+        result = do_action(action, state, session.snap, session.port, session.url, pressed, log=session.activity)
         if action == "stop" and state.stop_confirm_until:
             state.scroll = 0  # the question is at the bottom, beside the newest lines
         with contextlib.suppress(CursesError):
