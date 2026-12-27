@@ -323,6 +323,18 @@ la plus récente. Cliquez sur les boutons, ou appuyez sur la touche indiquée su
 - **Arrêter l'application (Stop app) (s)** arrête l'application, après un second appui.
   Il nomme les tâches qui prendraient fin.
 
+Entre l'en-tête et le journal d'activité, **Processus (Processes)** liste les tâches comme le gestionnaire de tâches du
+navigateur : collecte, importations, téléchargements, sauvegardes et tâches d'IA, chacune avec sa progression, ses
+chiffres, la vitesse mesurée d'un téléchargement et la raison quand elle est en pause ou a échoué. Quand l'application est
+trop occupée pour répondre, la dernière liste reste affichée, avec l'heure à laquelle elle a été lue.
+
+Le panneau est toujours là, quelle que soit la façon dont l'application a été lancée, y compris juste après une
+installation ou une mise à jour avec la commande `curl`. Sous Linux et macOS, après une mise à jour faite depuis les
+Paramètres, gardez la fenêtre ouverte : elle attend pendant la mise à jour, puis affiche la nouvelle version, et la fermer
+arrête l'application, comme avant. (Sous Windows, cette mise à jour ouvre une nouvelle fenêtre.) Si l'application a été
+lancée sans fenêtre, la rouvrir depuis son icône affiche un panneau qui ne fait qu'observer : le fermer laisse
+l'application tourner, et il le dit.
+
 Le panneau ne se ferme pas de lui-même tant que l'application tourne, même lorsque
 l'application est occupée ou que l'ordinateur était en veille et que l'application met du
 temps à répondre : il indique depuis combien de temps l'application est silencieuse et
@@ -339,9 +351,8 @@ l'application) : il s'arrête après l'article en cours de traitement, et les ar
 traités restent enregistrés. L'index des mots-clés des articles qu'Analyses n'a pas encore
 indexés se met aussi à jour de lui-même quand l'application est inactive. Seules deux
 choses exigent que l'onglet reste ouvert : un envoi de fichier que vous faites depuis le
-navigateur, et un fichier que le navigateur est en train de télécharger. Sous Windows, le
-panneau s'ouvre dans une fenêtre à part (la fermer n'arrête pas l'application). Il a
-besoin du module curses de Python, que Windows obtient avec le paquet windows-curses :
+navigateur, et un fichier que le navigateur est en train de télécharger. Le
+panneau a besoin du module curses de Python, que Windows obtient avec le paquet windows-curses :
 l'installateur l'ajoute sur les PC Intel et AMD, et sur une installation antérieure à
 cette version vous pouvez l'ajouter avec
 `.venv\Scripts\python -m pip install windows-curses` dans le dossier de l'application.

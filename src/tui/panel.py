@@ -6,11 +6,17 @@ the diagnostics archive) runs inside the server whether a tab is open or not. Wh
 holds the server, and to get the browser back. This module is that view: a small curses screen, clickable where the terminal sends mouse
 clicks, readable with keys where it does not (an SSH session, a terminal with no mouse).
 
-WHAT IT SHOWS (R658). A status header, then an ACTIVITY LOG: one dated line per thing that happened (the app answered, collection started,
+WHAT IT SHOWS (R658, R1254). A status header; the jobs as the task manager lists them, one row each (a bar and a percentage, the counts,
+a download's own measured rate, what the job says about itself, and why it stands still), gone when there is none; then an ACTIVITY LOG: one dated line per thing that happened (the app answered, collection started,
 a download reached 40 %, a backup finished, the network went offline, the app stopped answering and answered again), appended one after
 the other for as long as the app runs, newest at the bottom, scrollable with the arrows, PgUp/PgDn and the mouse wheel. The lines are
 the differences between successive reads of the same endpoints the browser's task manager reads; nothing is written to disk and nothing
-new is asked of the server. The newest LOG_KEEP lines are kept in memory, and the header says how many older ones were let go.
+new is computed by the server for it. The newest LOG_KEEP lines are kept in memory, and the header says how many older ones were let go.
+
+IT DOES NOT FLICKER (R1254, the 2026-12-27 field report). The window is also the server's console: each request wrote a line at its bottom,
+which scrolled the panel up, and the panel then erased the window and drew itself again. Now it says on its health read that it is drawing
+(``X-OO-Panel``), and the server keeps its console lines in memory meanwhile (``src/utils/console_hold.py``; the "l" view brings them out);
+and a full repaint writes every row over what is there, without erasing first.
 
 IT DOES NOT CLOSE WHILE THE APP RUNS (R658, the 2026-11-11 field report: "the UI disappeared when I clicked on it after some time"). Three
 things used to end it: a "Close panel" button one click away from the others; a "Show log" button that left curses until Enter, which a
@@ -24,7 +30,7 @@ WHAT IT MAY DO, AND WHAT IT NEVER DOES.
   * It talks to ONE host, the literal loopback address below, on the launcher's port. It is not configurable: an address taken from the
     environment or the command line could point this at another machine, and nothing here should ever leave the computer.
   * It reads only what the browser's own task manager reads (``/api/health``, ``/api/system/lock-state``, ``/api/system/vitals``,
-    ``/api/scheduler/status``, ``/api/jobs``), plus the interface language the browser reported (``/api/ai/interface-language``, a
+    ``/api/scheduler/status``, ``/api/jobs``, and ``/api/backup/import-queue/status`` while an import runs), plus the interface language the browser reported (``/api/ai/interface-language``, a
     read-only GET, once a minute), and only while it is on screen.
   * It POSTs exactly two things: ``/api/scheduler/stop`` (pause collection, which engages airplane mode, a move TOWARD offline) and
     ``/api/system/shutdown`` (the app's own power button, after a second press). It NEVER resumes collection or brings the app online
@@ -61,6 +67,7 @@ import contextlib
 import http.client
 import json
 import locale
+import math
 import os
 import shutil
 import signal
@@ -87,8 +94,8 @@ HOST = "127.0.0.1"
 #: How often the data is read: faster while something runs, slower when the machine is idle.
 REFRESH_BUSY_S = 3.0
 REFRESH_IDLE_S = 8.0
-#: The whole screen is repainted this often, which also wipes any server log line printed over the panel.
-REPAINT_S = 1.0
+#: The whole screen is written again this often, over any line printed on it (never cleared first: a clear is a flicker).
+REPAINT_S = 2.0
 #: A second press of Stop within this many seconds confirms it; anything else cancels.
 STOP_CONFIRM_S = 10.0
 STOP_MIN_GAP_S = 0.8  # a confirming press sooner than this after the question is ignored
@@ -112,6 +119,12 @@ MILESTONE_PCT = 10
 #: Job kinds the log leaves to other lines: the collection loop has its own (from the scheduler), and the fetch in flight changes host
 #: every second, which would bury everything else (the header names the host instead).
 LOG_SKIP_KINDS = ("collect", "fetch")
+#: The activity log keeps at least this many rows, whatever the job rows above it need.
+LOG_MIN_ROWS = 5
+#: The width of a job's bar, in cells.
+BAR_COLS = 16
+#: The header that tells the server whether this panel draws the window they share (``src/utils/console_hold.py``).
+WINDOW_HEADER = "X-OO-Panel"
 
 IS_WINDOWS = os.name == "nt"
 #: How often the language the browser reported is read again (R665): a switch in the UI reaches the panel within this.
@@ -130,7 +143,7 @@ def _t(text: str) -> str:
     return _TR.t(text)
 
 
-def _tf(text: str, **values: object) -> str:
+def _tf(text: str, /, **values: object) -> str:
     return _TR.tf(text, **values)
 
 Fetch = Callable[..., Any]
@@ -163,6 +176,11 @@ def _action_token(port: int, timeout: float, again: bool = False) -> str:
     return _ACTION_TOKENS[port]
 
 
+#: What this panel tells the server about the window they share: "drawing", "messages", or None when the window is not the server's
+#: (a panel that only watches an app started elsewhere), which holds nothing back.
+_WINDOW: list[str | None] = [None]
+
+
 def api(port: int, method: str, path: str, body: dict[str, Any] | None = None, timeout: float = 3.0) -> Any:
     """One JSON request to the local app. Returns the decoded body, ``{"_error": status}`` for an HTTP error, or None when unreachable.
 
@@ -175,6 +193,8 @@ def api(port: int, method: str, path: str, body: dict[str, Any] | None = None, t
         if body is not None:
             data = json.dumps(body).encode("utf-8")
             headers["Content-Type"] = "application/json"
+        if path == "/api/health" and _WINDOW[0]:
+            headers[WINDOW_HEADER] = _WINDOW[0]
         changing = method.upper() in _STATE_CHANGING
         if changing:
             headers["X-OO-Action-Token"] = _action_token(port, timeout)
@@ -201,6 +221,13 @@ class Job:
     total: float | None = None
     unit: str = ""
     id: str = ""
+    detail: str = ""  # what the job says about itself, in the panel's language
+    why: str = ""  # why it is not moving, or how it failed
+    rate: float | None = None  # bytes a second, measured by the download itself
+    eta_s: float | None = None
+    idle_s: float | None = None
+    elapsed_s: float | None = None
+    queue_position: int | None = None
 
     @property
     def key(self) -> str:
@@ -223,6 +250,10 @@ class Snapshot:
     uptime_s: float | None = None
     jobs: list[Job] = field(default_factory=list)
     jobs_known: bool = False
+    fetched_bytes: float | None = None  # what the collector has received since the app started, and when that was read
+    fetched_at: float | None = None
+    fetch_rate: float | None = None  # bytes a second between two reads
+    jobs_at: float | None = None  # when ``jobs`` was read (wall clock), set when a later read could not list them and these are kept
 
     @property
     def running(self) -> list[Job]:
@@ -240,6 +271,121 @@ class Snapshot:
 
 def _num(v: Any) -> float | None:
     return float(v) if isinstance(v, int | float) and not isinstance(v, bool) else None
+
+
+def fmt_num(v: float) -> str:
+    """A whole number with its thousands grouped the way the panel's language writes them."""
+    sep = {"en": ",", "zh": ",", "ja": ",", "hi": ",", "bn": ",", "fr": " ", "ru": " "}.get(_TR.code, ".")
+    return f"{round(v):,}".replace(",", sep)
+
+
+def _printable(text: str) -> str:
+    """``text`` with nothing that could move the cursor: a file name or an error may hold a line end or an escape."""
+    return "".join(ch if ch.isprintable() else " " for ch in text)
+
+
+def server_text(text: Any, frame: Any = None, values: Any = None) -> str:
+    """A label or a detail of the jobs API in the panel's language, by the task manager's rules (``jobLabel`` in taskmanager.js): a
+    fixed text is a key; a text carrying values comes with its frame, a value that is itself ``{i18n, vars}`` is a phrase of the same
+    kind, a number is grouped, anything else is data. A frame that names a language by its code stays the server's English sentence:
+    a terminal has no table of language names."""
+    if not frame:
+        return _printable(_TR.t(str(text or "")))
+    out: dict[str, str] = {}
+    for k, v in (values if isinstance(values, dict) else {}).items():
+        if k == "language":
+            return _printable(_TR.t(str(text or "")))
+        if isinstance(v, dict) and v.get("i18n"):
+            out[k] = server_text(v["i18n"], v["i18n"], v.get("vars"))
+        else:
+            n = _num(v)
+            out[k] = fmt_num(n) if n is not None and n == round(n) else str("" if v is None else v)
+    return _printable(_TR.tf(str(frame), **out))
+
+
+#: Why a download stands still, in the task manager's own sentences (``jobWhy`` in taskmanager.js).
+_PAUSED_BY = {
+    "airplane": "Paused by airplane mode. Resume asks to go online first.",
+    "operator": "Paused by you.",
+    "restart": "Paused when the app stopped mid-download; the partial file is kept.",
+}
+#: Why collection is paused by the app itself (``storagePausedText`` there).
+_COLLECT_PAUSED = {
+    "paused-damaged": "Paused: the database reported damage",
+    "paused-verifying": "Paused: checking the data files after an unexpected stop",
+    "paused-low-memory": "Paused: low memory",
+    "paused-wal-pinned": "Paused: the database log has grown too large",
+    "paused-low-disk": "Paused: the data drive is nearly full",
+}
+
+
+def _job_why(j: dict[str, Any], state: str) -> str:
+    if state == "paused" and j.get("paused_by") in _PAUSED_BY:
+        return _TR.t(_PAUSED_BY[j["paused_by"]])
+    if state == "failed" and j.get("error"):
+        line = _tf("{prefix}: {text}", prefix=_t("Failed"), text=str(j["error"]))
+        wait = _num(j.get("retry_in_s"))
+        if wait is not None:
+            line += " · " + _tf("Retrying in {n} min (attempt {k} of {max})", n=max(1, math.ceil(wait / 60)), k=j.get("attempts") or 1,
+                                max=j.get("max_attempts") or "")
+        return _printable(line)
+    return ""
+
+
+def _epoch(v: Any) -> float | None:
+    """An ISO time of the scheduler as epoch seconds; None when there is none."""
+    from datetime import UTC, datetime
+
+    try:
+        d = datetime.fromisoformat(str(v))
+    except ValueError:
+        return None
+    return (d if d.tzinfo else d.replace(tzinfo=UTC)).timestamp()
+
+
+def _read_import(job: Job, status: Any) -> None:
+    """What the import run's own status says about the step under way, on the run's row: the step's counters, never a figure for the
+    whole run (its parts are different kinds of work, so the run's percentage counts its steps, as in the import window)."""
+    if not isinstance(status, dict) or status.get("state") != "running":
+        return
+    job.elapsed_s = _num(status.get("elapsed_s"))
+    live = status.get("live") if isinstance(status.get("live"), dict) else {}
+    p = live["progress"] if isinstance(live.get("progress"), dict) else live
+    bits = []
+    if _num(p.get("phase_index")) and _num(p.get("phase_total")):
+        bits.append(_tf("phase {n} of {total}", n=p["phase_index"], total=p["phase_total"]))
+    for done_key, total_key, frame in (("merge_step", "merge_steps", "steps"), ("reindex_done", "reindex_total", "articles")):
+        total = _num(p.get(total_key))
+        if total:
+            done = _num(p.get(done_key)) or 0.0
+            values = {"done": fmt_num(done), "total": fmt_num(total)}
+            bits.append(_tf("{done} of {total} steps", **values) if frame == "steps" else _tf("{done} of {total} articles", **values))
+            bits.append(f"{whole_pct(done, total, None)} %")
+    job.detail = " · ".join(bits)
+
+
+def whole_pct(done: float | None, total: float | None, percent: float | None) -> int | None:
+    """A whole percentage that never reads 100 while work is left, as the task manager writes it; None when there is none to write."""
+    if done is not None and total and done >= total:
+        return 100
+    raw = percent if percent is not None else (100 * (done or 0) / total if total else None)
+    return None if raw is None else min(99, max(0, round(raw)))
+
+
+def _collect_row(job: Job, snap: Snapshot, sch: dict[str, Any]) -> None:
+    """The collection row says how far the pass is, or when the next one starts, from the scheduler's own status."""
+    prog = sch.get("progress") if isinstance(sch.get("progress"), dict) else None
+    phase = str(sch.get("phase") or "")
+    if prog and _num(prog.get("total")) and snap.online is not False:
+        job.done, job.total, job.unit = _num(prog.get("done")) or 0.0, _num(prog.get("total")), "sources"
+        job.percent = None
+        job.detail = _printable(str(prog.get("current") or ""))
+    elif not sch.get("active"):
+        nxt = _epoch(sch.get("next_run"))
+        if nxt is not None and snap.online is not False:
+            job.detail = _tf("{prefix}: {text}", prefix=_t("Next pass"), text=time.strftime("%H:%M", time.localtime(nxt)))
+    if phase in _COLLECT_PAUSED:
+        job.why = _TR.t(_COLLECT_PAUSED[phase])
 
 
 def take_snapshot(port: int, fetch: Fetch = api) -> Snapshot:
@@ -263,6 +409,8 @@ def take_snapshot(port: int, fetch: Fetch = api) -> Snapshot:
         snap.rss_bytes = int(rss) if rss is not None else None
         snap.cpu_percent = _num(proc.get("cpu_percent"))
         snap.uptime_s = _num(vit.get("uptime_s"))
+        net = vit["scraping"] if isinstance(vit.get("scraping"), dict) else {}
+        snap.fetched_bytes, snap.fetched_at = _num(net.get("bytes_total")), _num(vit.get("at"))
     sch = fetch(port, "GET", "/api/scheduler/status")
     if isinstance(sch, dict) and "_error" not in sch:
         snap.online = bool(sch["online"]) if isinstance(sch.get("online"), bool) else None
@@ -275,16 +423,31 @@ def take_snapshot(port: int, fetch: Fetch = api) -> Snapshot:
             if not isinstance(j, dict):
                 continue
             prog: dict[str, Any] = j["progress"] if isinstance(j.get("progress"), dict) else {}
+            rate: dict[str, Any] = j["rate"] if isinstance(j.get("rate"), dict) else {}
+            state = str(j.get("state") or "")
+            pos = _num(j.get("queue_position"))
             snap.jobs.append(Job(
                 kind=str(j.get("kind") or ""),
-                label=str(j.get("label") or j.get("kind") or "job"),
-                state=str(j.get("state") or ""),
+                label=server_text(j.get("label") or j.get("kind") or "job", j.get("label_i18n"), j.get("label_vars")),
+                state=state,
                 percent=_num(prog.get("percent")),
                 done=_num(prog.get("done")),
                 total=_num(prog.get("total")),
                 unit=str(prog.get("unit") or ""),
                 id=str(j.get("id") or ""),
+                detail=server_text(j.get("detail"), j.get("detail_i18n"), j.get("detail_vars")),
+                why=_job_why(j, state),
+                rate=_num(rate.get("bytes_per_s")) if rate.get("measured") else None,
+                eta_s=_num(rate.get("eta_seconds")) if rate.get("measured") else None,
+                idle_s=_num(rate.get("idle_s")) if not rate.get("measured") else None,
+                elapsed_s=_num(j.get("elapsed_s")),
+                queue_position=int(pos) if pos else None,
             ))
+        for job in snap.jobs:
+            if job.id == "import-queue" and job.state == "running":
+                _read_import(job, fetch(port, "GET", "/api/backup/import-queue/status"))
+            elif job.kind == "collect" and isinstance(sch, dict):
+                _collect_row(job, snap, sch)
     return snap
 
 
@@ -498,6 +661,74 @@ class Watcher:
         return out
 
 
+# --------------------------------------------------------------------------- the jobs, as the task manager lists them
+
+#: The task manager's groups (GROUPS in taskmanager.js), as an order: collection, downloads, imports and backups, then the rest.
+_KIND_RANK = {"collect": 0, "wiki-walk": 1, "import": 2, "volume-backup": 3, "folder-backup": 3, "backup-export": 3,
+              "wiki-dump": 4, "osm-map": 4, "osm-update": 4}
+_STATE_RANK = {"running": 0, "failed": 1, "paused": 2, "scheduled": 3, "queued": 4}
+
+
+def job_order(jobs: list[Job]) -> list[Job]:
+    """Collection first, then what runs, then what needs a look, then what waits (in its queue's order). The fetch on the wire is in
+    the header (it changes every second) and a finished job is a line of the log."""
+    shown = [j for j in jobs if j.kind != "fetch" and j.state != "done"]
+    return sorted(shown, key=lambda j: (j.kind != "collect", _STATE_RANK.get(j.state, 3), _KIND_RANK.get(j.kind, 5), j.queue_position or 0))
+
+
+def job_figures(j: Job) -> str:
+    """The measured half of a job's row: the bar and the percentage, the counts with their unit, a download's own rate and time left.
+    What was not measured is left out, never shown as a zero."""
+    bits = []
+    if j.state != "running":
+        word = _t(j.state) if j.state in ("queued", "paused", "scheduled", "failed") else _printable(j.state)
+        bits.append(f"{word} #{j.queue_position}" if j.queue_position else word)
+    pct = whole_pct(j.done, j.total, j.percent)
+    if pct is not None and j.state != "queued":
+        filled = BAR_COLS * pct // 100
+        bits.insert(0, "[" + "#" * filled + "-" * (BAR_COLS - filled) + f"] {pct:3d} %")
+    if j.total and j.done is not None and j.state != "queued":
+        if j.unit == "bytes":
+            bits.append(f"{fmt_bytes(j.done)} / {fmt_bytes(j.total)}")
+        else:
+            bits.append(f"{fmt_num(j.done)} / {fmt_num(j.total)}" + (f" {_TR.t(j.unit)}" if j.unit else ""))
+    if j.state == "running":
+        if j.rate is not None:
+            bits.append(_tf("{rate}/s", rate=fmt_bytes(j.rate)))
+            if j.eta_s is not None:
+                bits.append(_tf("{time} left", time=fmt_duration(j.eta_s)))
+        elif j.idle_s is not None:
+            bits.append(_tf("no data for {time}", time=fmt_duration(j.idle_s)))
+        if not j.total and j.elapsed_s is not None:
+            bits.append(_tf("running for {t}", t=fmt_duration(j.elapsed_s)))
+    return "  ".join(bits)
+
+
+def job_rows(jobs: list[Job], width: int, room: int, *, dim: bool = False) -> list[Line]:
+    """The jobs as at most ``room`` lines: a row each, its figures in one column, with what the job says about itself under it while there
+    is room for that. What does not fit is counted, never dropped in silence."""
+    if room <= 0 or not jobs:
+        return []
+    ordered = job_order(jobs)
+    shown = ordered if len(ordered) <= room else ordered[: max(room - 1, 0)]
+    figures = [job_figures(j) for j in shown]
+    w = max(width - 1, 0)
+    widest = max((L.cols(f) for f in figures), default=0)
+    name_cols = min(max((L.cols(j.label) for j in shown), default=0), max(w - widest - 4, min(30, w)))
+    spare = room - len(shown) - (1 if len(shown) < len(ordered) else 0)
+    out: list[Line] = []
+    for j, fig in zip(shown, figures, strict=True):
+        style = "dim" if dim else {"running": "ok", "failed": "warn", "paused": "warn"}.get(j.state, "normal")
+        out.append((f"  {L.pad(j.label, name_cols)}  {fig}" if fig else f"  {j.label}", style))
+        under = " · ".join(x for x in (j.detail, j.why) if x)
+        if under and spare > 0:
+            out.append((f"      {under}", "dim" if dim or not j.why else "warn"))
+            spare -= 1
+    if len(shown) < len(ordered):
+        out.append(("  " + _tf("and {n} more", n=len(ordered) - len(shown)), "dim"))
+    return out
+
+
 # --------------------------------------------------------------------------- the screen
 
 
@@ -523,6 +754,8 @@ class PanelState:
     notice_until: float = 0.0
     scroll: int = 0  # lines back from the newest; 0 follows the log as it grows
     stop_armed_at: float = 0.0
+    stop_sent: bool = False  # the app took this panel's Stop
+    log_rows: int = 10  # the log's height as last drawn: a page of PgUp / PgDn
 
 
 def buttons_for(snap: Snapshot, *, windows: bool = IS_WINDOWS) -> list[Button]:
@@ -586,13 +819,11 @@ def build_screen(snap: Snapshot, width: int, state: PanelState, url: str, now: f
         elif not running and not queued:
             now_line = _t("Now: nothing running, the app is idle.")
         else:
-            listed = ", ".join(f"{j.label}{f' {_job_detail(j)}' if _job_detail(j) else ''}" for j in running[:3])
-            now_line = _tf("Now: {running} running, {queued} queued", running=len(running), queued=len(queued)) + (
-                f"  ·  {listed}" if listed else "")
-            if len(running) > 3:
-                now_line += " " + _tf("and {n} more", n=len(running) - 3)
+            now_line = _tf("Now: {running} running, {queued} queued", running=len(running), queued=len(queued))
         if snap.fetching:
             now_line += "  ·  " + _tf("fetching {host}", host=snap.fetching)
+        if snap.fetch_rate:
+            now_line += "  ·  ↓ " + _tf("{rate}/s", rate=fmt_bytes(snap.fetch_rate))
         head.append((now_line, "ok" if running else "dim"))
 
     # The bottom block: a rule, the notice, the buttons (wrapped to the width), the footer.
@@ -605,7 +836,7 @@ def build_screen(snap: Snapshot, width: int, state: PanelState, url: str, now: f
         notice = (state.notice, "warn")
     else:
         notice = (_t("You can close the browser: jobs keep running here. Reopen it with Open UI."), "dim")
-    btns = buttons_for(snap, windows=windows)
+    btns = buttons_for(snap, windows=windows or not watched)  # a panel that only watches has no server messages behind it
     brow, col = 0, 0
     for b in btns:
         if col and col + b.width > max(width - 1, 1):
@@ -619,8 +850,14 @@ def build_screen(snap: Snapshot, width: int, state: PanelState, url: str, now: f
         footer = _t("This panel only watches the app: Ctrl-C closes the panel and the app keeps running.")
     bottom_n = 2 + button_rows + 1  # rule + notice + buttons + footer
 
-    # The log fills what is left, newest at the bottom.
-    area = max(height - len(head) - 1 - bottom_n, 1)
+    # The jobs under their own rule, as the task manager lists them; the log fills what is left, newest at the bottom.
+    left = height - len(head) - 1 - bottom_n
+    rows = job_rows(snap.jobs, width, left - 1 - LOG_MIN_ROWS, dim=snap.jobs_at is not None)
+    if rows:
+        read_at = _tf("as of {time} (server busy)", time=time.strftime("%H:%M:%S", time.localtime(snap.jobs_at))) if snap.jobs_at is not None else ""
+        rows.insert(0, (_rule(_t("Processes"), width, read_at), "dim"))
+        head.extend(rows)
+    area = state.log_rows = max(height - len(head) - 1 - bottom_n, 1)
     total = len(log.lines)
     state.scroll = max(0, min(state.scroll, max(total - area, 0)))
     end = total - state.scroll
@@ -713,6 +950,7 @@ def do_action(action: str, state: PanelState, snap: Snapshot, port: int, url: st
             state.stop_confirm_until = 0.0
             r = fetch(port, "POST", "/api/system/shutdown", {"confirm": True})
             if isinstance(r, dict) and "_error" not in r:
+                state.stop_sent = True
                 say(_t("Stopping the app... running jobs end now."), "warn")
             else:
                 say(_t("The stop did not go through. Close this window or press Ctrl-C to stop the app."), "warn")
@@ -841,13 +1079,21 @@ def _attrs() -> dict[str, int]:
     return a
 
 
-def _draw(scr: Any, lines: list[Line], buttons: list[Button], attrs: dict[str, int], full: bool) -> None:
+def _draw(scr: Any, lines: list[Line], buttons: list[Button], attrs: dict[str, int], full: bool, clear: bool = False) -> None:
+    """Draw one frame. Only what changed reaches the terminal; ``full`` writes every row again, over anything else printed on the screen,
+    WITHOUT erasing it first (``clear()`` erased the window once a second, which was half of the flicker reported on 2026-12-27).
+    ``clear`` erases: for the first frame of a screen only."""
     assert curses is not None
     h, w = scr.getmaxyx()
-    if full:
-        scr.clear()  # a full repaint: a server log line printed over the panel is wiped here
+    if clear:
+        scr.clear()
     else:
         scr.erase()
+        if full:
+            if IS_WINDOWS:  # PDCurses compares even a "redrawn" row with what it believes is shown; its clear() rewrites without erasing
+                scr.clearok(True)
+            else:
+                scr.redrawwin()
     for y, (text, style) in enumerate(lines[: h]):
         with contextlib.suppress(CursesError):
             # Clipped in terminal CELLS (L.clip/L.pad); addnstr's count is in characters, so it is given the clipped text's length.
@@ -931,12 +1177,14 @@ class Session:
     url: str
     server: ServerProcess
     stopping: list[bool] = field(default_factory=lambda: [False])
+    messages: bool = not IS_WINDOWS  # whether the server's own messages reach this window
     activity: ActivityLog = field(default_factory=ActivityLog)
     watcher: Watcher = field(default_factory=Watcher)
     state: PanelState = field(default_factory=PanelState)
     snap: Snapshot = field(default_factory=Snapshot)
     started: float = field(default_factory=time.monotonic)
     last_ok: float = 0.0
+    jobs_read_at: float = 0.0
     drawn: bool = False
     #: The language (R665): the code the browser last reported (None: none, or not readable), when it is read next, and the code of
     #: the right-to-left notice already written, so it is said once per switch and not at every read.
@@ -974,8 +1222,18 @@ def read_reported_language(port: int, fetch: Fetch = api) -> tuple[bool, str | N
 
 def refresh(session: Session, now_mono: float, fetch: Fetch = api) -> None:
     """One read of the app, its lines appended to the log (kept anchored while the reader has scrolled back)."""
-    session.snap = take_snapshot(session.port, fetch)
-    if session.snap.reachable:
+    before_snap = session.snap
+    session.snap = snap = take_snapshot(session.port, fetch)
+    if snap.jobs_known:
+        session.jobs_read_at = time.time()
+    elif before_snap.jobs and not snap.locked:
+        # A read the busy app did not answer: the last rows stay, with the time they were read, rather than vanish and come back.
+        snap.jobs, snap.jobs_at = before_snap.jobs, session.jobs_read_at
+    if snap.fetched_bytes is not None and before_snap.fetched_bytes is not None and snap.fetched_at and before_snap.fetched_at:
+        got, span = snap.fetched_bytes - before_snap.fetched_bytes, snap.fetched_at - before_snap.fetched_at
+        if got > 0 and span >= 1:  # less than nothing: the app started again and counts from zero
+            snap.fetch_rate = got / span
+    if snap.reachable:
         session.last_ok = now_mono
         if now_mono >= session.lang_next:
             session.lang_next = now_mono + LANG_RECHECK_S
@@ -987,6 +1245,15 @@ def refresh(session: Session, now_mono: float, fetch: Fetch = api) -> None:
         session.activity.add(text, style)
     if session.state.scroll:
         session.state.scroll += session.activity.total - before
+
+
+def _tell_window(session: Session, word: str) -> None:
+    """Say on the health read whether this panel draws the window it shares with the server. Nothing is said by a panel that only watches
+    an app started elsewhere: that window is not this one."""
+    if _WINDOW[0] is None:
+        return
+    _WINDOW[0] = word
+    api(session.port, "GET", "/api/health", timeout=1.0)
 
 
 def run(scr: Any, session: Session) -> int:
@@ -1009,8 +1276,8 @@ def run(scr: Any, session: Session) -> int:
     state = session.state
     next_fetch = 0.0
     next_repaint = 0.0
+    clear = True  # the first frame of a screen, and the one after its size changed or the server's messages were shown
     buttons: list[Button] = []
-    area = 10
     while not session.stopping[0]:
         now = time.monotonic()
         if not session.server.alive():
@@ -1024,6 +1291,8 @@ def run(scr: Any, session: Session) -> int:
                 with contextlib.suppress(CursesError):
                     curses.flushinp()
             snap = session.snap
+            if state.stop_sent and not snap.reachable and session.server.pid is None:
+                return 0  # a panel that only watches an app its own Stop has ended
             if not snap.reachable and not session.server.pinned and server_silent_too_long(
                     session.server.pid, ever=session.watcher.ever, now=now, last_ok=session.last_ok, started=session.started):
                 return SILENT_EXIT
@@ -1033,9 +1302,9 @@ def run(scr: Any, session: Session) -> int:
         h, w = scr.getmaxyx()
         lines, buttons = build_screen(session.snap, w, state, session.url, time.time(), log=session.activity,
                                       starting=not session.watcher.ever, height=h, silent_for=session.watcher.silent_for(now),
-                                      watched=bool(session.server.pid))
-        area = max(h - 10, 1)
-        _draw(scr, lines, buttons, attrs, full)
+                                      watched=bool(session.server.pid), windows=not session.messages)
+        _draw(scr, lines, buttons, attrs, full, clear)
+        clear = False
         session.drawn = True
         ch = scr.getch()
         if ch == -1:
@@ -1062,10 +1331,10 @@ def run(scr: Any, session: Session) -> int:
             if IS_WINDOWS:  # PDCurses reports the new size only after resize_term; ncurses does it on its own
                 with contextlib.suppress(CursesError, AttributeError):
                     curses.resize_term(0, 0)
-            next_repaint = 0.0
+            clear = True
             continue
         else:
-            step = scroll_by(ch, area)
+            step = scroll_by(ch, state.log_rows)
             if step is not None:  # scrolling is reading, not answering: it leaves a pending Stop as it is
                 state.scroll = max(0, state.scroll + step)
                 continue
@@ -1080,9 +1349,11 @@ def run(scr: Any, session: Session) -> int:
             state.scroll = 0  # the question is at the bottom, beside the newest lines
         next_fetch = time.monotonic() + 0.5 if action in ("pause", "stop") else next_fetch
         if result == "log":
+            _tell_window(session, "messages")  # the server writes what it held back, and its next lines as they come
             if not _show_log(scr, session.server, session.stopping):
                 return 0
-            next_repaint = 0.0
+            _tell_window(session, "drawing")
+            clear = True
     return 0
 
 
@@ -1098,6 +1369,7 @@ def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="python -m src.tui.panel", description=__doc__.splitlines()[0])
     p.add_argument("--port", type=int, default=int(os.environ.get("OO_PORT") or 8000))
     p.add_argument("--server-pid", type=int, default=None, help="end the panel when this process ends (the launcher's server)")
+    p.add_argument("--no-messages", action="store_true", help="the server's messages do not reach this window: do not offer to show them")
     p.add_argument("--url", default="", help="the address Open UI opens (defaults to the loopback address and port)")
     for name in HELD_ENV_VARS:  # first: nothing the panel starts (a browser) may inherit them, and it never needs them itself
         os.environ.pop(name, None)
@@ -1113,7 +1385,8 @@ def main(argv: list[str] | None = None) -> int:
         locale.setlocale(locale.LC_CTYPE, "")  # curses draws the terminal's own characters only after this
     enc = (getattr(sys.stdout, "encoding", "") or "").lower().replace("-", "")
     RULE = "─" if enc.startswith("utf") else "-"
-    session = Session(port=args.port, url=url, server=ServerProcess(args.server_pid))
+    session = Session(port=args.port, url=url, server=ServerProcess(args.server_pid), messages=not (args.no_messages or IS_WINDOWS))
+    _WINDOW[0] = "drawing" if args.server_pid and not args.no_messages else None
     apply_language(session, None)  # the terminal's own language until the app says which one the person chose (R665)
     session.activity.add(_t("Panel started. It stays here while the app runs; the lines below are what happened, newest last."), "dim")
 

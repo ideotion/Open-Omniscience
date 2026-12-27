@@ -264,9 +264,14 @@ running. This is the way to leave a machine collecting for days while saving the
 browser takes (often 0.5 to 1 GB, which matters on a small VM).
 
 While the app runs, the launcher window shows a **panel**, and it stays there for as long as
-the app runs: there is one window, on Linux, macOS and Windows alike. At the top it shows
-whether the app is locked, the network and collection state, the server's memory and CPU,
-and what is running now. Below that is an **activity log**: one timed line for each thing
+the app runs: there is one window, on Linux, macOS and Windows alike. It is there however the
+app was started, also right after an install or an update with the `curl` command. At the top
+it shows whether the app is locked, the network and collection state, the server's memory and
+CPU, how much is being downloaded, and what is running now. Below that, **Processes** lists the
+jobs as the browser's task manager does: collection, imports, downloads, backups and the AI
+jobs, each with its progress, its counts, a download's measured speed, and the reason when it
+is paused or has failed. When the app is too busy to answer, the last list stays, with the time
+it was read. Then comes an **activity log**: one timed line for each thing
 that happens (collection starts or stops, a download reaches 40 %, a backup finishes, the
 network goes offline, the app stops answering and answers again), added one after the other
 for as long as the app runs, newest at the bottom. Scroll back with the arrow keys, PgUp and
@@ -276,25 +281,27 @@ key shown on each:
 - **Open UI (o)** opens the app in your browser again.
 - **Pause collection (p)** stops collecting and puts the app in airplane mode. To resume,
   open the UI: going online always passes through its consent window, never the terminal.
-- **Server messages (l)** shows the server's own messages (not on Windows); press any key
-  to come back.
+- **Server messages (l)** shows the server's own messages, which are kept off the panel meanwhile
+  (not on Windows, nor after an update made from Settings); press any key to come back.
 - **Stop app (s)** stops the app, after a second press. It names the jobs that would end.
 
 The panel does not close on its own while the app runs, even when the app is busy or the
 computer was asleep and the app takes a while to answer: it says how long the app has been
 quiet and keeps trying. It ends when the app ends.
 The panel never asks for your passphrase: if the app is locked, it says so, and you unlock
-it in the browser. Closing the launcher window or pressing Ctrl-C still stops the app, as
-before. Set `OO_PANEL=0` to start without the panel. The AI tools that answer in the page
+it in the browser. Closing the launcher window or pressing Ctrl-C stops the app. On Linux and
+macOS this stays so after an update made from Settings: keep the window open, it waits while
+the app is updated and then shows the new version. (On Windows that update opens a new window.)
+If the app was started without a window, opening it again from its icon shows a panel that only
+watches: closing that one leaves the app running, and it says so. Set `OO_PANEL=0` to start
+without the panel. The AI tools that answer in the page
 (bulk summarize or translate, AI keyword extraction, prompt runs) keep going too once the
 tab is closed, and show in the panel. To stop one, open the UI and press **Stop**
 on its row in the task manager, or **Cancel** in the page (the panel's own Stop app stops
 the whole app): it stops after the article in flight, and the articles already done stay
 stored. The keyword index of articles Insights has not indexed yet also catches up on
 its own while the app is idle. Only two things need the tab to stay open: an upload you are
-sending from the browser, and a file the browser is downloading. On
-Windows the panel opens in a window of its own (closing it does not stop the app). It needs
-Python's curses module, which Windows gets from the windows-curses package: the installer
+sending from the browser, and a file the browser is downloading. The panel needs Python's curses module, which Windows gets from the windows-curses package: the installer
 adds it on Intel and AMD PCs, and on an install made before this version you can add it with
 `.venv\Scripts\python -m pip install windows-curses` in the app's folder. Windows on ARM has
 no build of it yet, so there the app starts without the panel.

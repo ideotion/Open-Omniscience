@@ -85,6 +85,7 @@ def child_env() -> dict[str, str]:
         # launch.sh's own malloc default (R114), not the operator's: dropped, or the relaunched launcher would take it as a choice.
         env.pop("OO_ARENA_MAX_DEFAULTED", None)
         env.pop("MALLOC_ARENA_MAX", None)
+    env.pop("OO_UPDATE_WINDOW", None)
     env["GIT_TERMINAL_PROMPT"] = "0"
     env["NETRC"] = os.devnull
     return env
@@ -406,6 +407,8 @@ def relaunch(root: Path, *, popen=subprocess.Popen, watched: bool = False):
     env = child_env()
     if watched:
         env["OO_UPDATE_WATCH"] = "1"
+    if os.name != "nt":
+        env["OO_UPDATE_WINDOW"] = "1"  # the launcher writes its server's pid for the window that waits to show the app again (launch.sh)
     try:
         if os.name == "nt":
             # A console of its own: the launcher says "close this window to stop the app", so it needs a window (never DETACHED_PROCESS here).

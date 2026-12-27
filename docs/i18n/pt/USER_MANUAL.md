@@ -283,6 +283,17 @@ tecla indicada em cada um:
   para voltar.
 - **Parar o aplicativo (Stop app) (s)** para o aplicativo, após um segundo toque. Ele nomeia as tarefas que seriam encerradas.
 
+Entre o cabeçalho e o registro de atividade, **Processos (Processes)** lista as tarefas como o gerenciador de tarefas do
+navegador: coleta, importações, downloads, backups e tarefas de IA, cada uma com seu progresso, seus números, a velocidade
+medida de um download e o motivo quando está pausada ou falhou. Quando o aplicativo está ocupado demais para responder, a
+última lista permanece, com a hora em que foi lida.
+
+O painel está sempre lá, seja qual for a forma de iniciar o aplicativo, também logo após uma instalação ou atualização com o
+comando `curl`. No Linux e no macOS, depois de uma atualização feita nas Configurações, mantenha a janela aberta: ela
+espera enquanto o aplicativo é atualizado e depois mostra a nova versão, e fechá-la para o aplicativo, como antes. (No
+Windows, essa atualização abre uma nova janela.) Se o aplicativo foi iniciado sem janela, abri-lo de novo pelo ícone mostra
+um painel que só observa: fechá-lo deixa o aplicativo rodando, e o painel diz isso.
+
 O painel não se fecha sozinho enquanto o aplicativo roda, mesmo quando o aplicativo está ocupado ou o
 computador estava em suspensão e o aplicativo demora a responder: ele diz há quanto tempo o aplicativo está
 em silêncio e continua tentando. Ele termina quando o aplicativo termina.
@@ -295,8 +306,8 @@ na linha dela no gerenciador de tarefas, ou **Cancelar** na página (o Parar o a
 o aplicativo inteiro): ela para depois do artigo em andamento, e os artigos já concluídos continuam
 armazenados. O índice de palavras-chave dos artigos que as Análises ainda não indexaram também se atualiza
 sozinho enquanto o aplicativo está ocioso. Só duas coisas exigem que a aba continue aberta: um envio que você está
-fazendo pelo navegador e um arquivo que o navegador está baixando. No
-Windows, o painel abre em uma janela própria (fechá-la não para o aplicativo). Ele precisa
+fazendo pelo navegador e um arquivo que o navegador está baixando.
+O painel precisa
 do módulo curses do Python, que o Windows obtém do pacote windows-curses: o instalador
 o adiciona em PCs Intel e AMD, e em uma instalação feita antes desta versão você pode adicioná-lo com
 `.venv\Scripts\python -m pip install windows-curses` na pasta do aplicativo. O Windows em ARM

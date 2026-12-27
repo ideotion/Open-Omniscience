@@ -296,6 +296,17 @@ botones o pulse la tecla indicada en cada uno:
 - **Detener la aplicación (Stop app) (s)** detiene la aplicación, tras una segunda pulsación. Indica
   los trabajos que terminarían.
 
+Entre la cabecera y el registro de actividad, **Procesos (Processes)** enumera los trabajos como lo hace el
+administrador de tareas del navegador: recopilación, importaciones, descargas, copias de seguridad y trabajos de IA, cada
+uno con su avance, sus cifras, la velocidad medida de una descarga y el motivo si está en pausa o ha fallado. Cuando la
+aplicación está demasiado ocupada para responder, se conserva la última lista, con la hora en que se leyó.
+
+El panel está siempre ahí, sea cual sea la forma de iniciar la aplicación, también justo después de instalar o actualizar
+con el comando `curl`. En Linux y macOS, tras una actualización hecha desde Ajustes, deje la ventana abierta: espera
+mientras la aplicación se actualiza y luego muestra la nueva versión, y cerrarla detiene la aplicación, como antes. (En
+Windows esa actualización abre una ventana nueva.) Si la aplicación se inició sin ventana, al abrirla de nuevo desde su
+icono aparece un panel que solo observa: al cerrarlo la aplicación sigue en marcha, y el panel lo dice.
+
 El panel no se cierra por sí solo mientras la aplicación se ejecuta, ni siquiera cuando está
 ocupada o el equipo estuvo en suspensión y la aplicación tarda en responder: indica cuánto tiempo
 lleva la aplicación en silencio y sigue intentándolo. Termina cuando termina la aplicación.
@@ -310,8 +321,8 @@ aplicación): se detiene tras el artículo en curso, y los artículos ya procesa
 guardados. El índice de palabras clave de los artículos que Perspectivas aún no ha indexado también
 se pone al día por sí solo mientras la aplicación está inactiva. Solo dos cosas necesitan que la
 pestaña siga abierta: una subida que esté enviando desde el navegador y un archivo que el navegador
-esté descargando. En Windows el panel se abre en una ventana propia (cerrarla no detiene la
-aplicación). Necesita el módulo curses de Python, que Windows obtiene del paquete windows-curses: el
+esté descargando.
+El panel necesita el módulo curses de Python, que Windows obtiene del paquete windows-curses: el
 instalador lo añade en PC con Intel y AMD, y en una instalación hecha antes de esta versión puede
 añadirlo con `.venv\Scripts\python -m pip install windows-curses` en la carpeta de la aplicación.
 Windows en ARM aún no tiene una compilación de este paquete, así que allí la aplicación arranca sin

@@ -283,6 +283,17 @@ tombol keyboard yang tertera pada masing-masing:
   untuk kembali.
 - **Hentikan aplikasi (Stop app) (s)** menghentikan aplikasi, setelah ditekan kedua kalinya. Ia menyebutkan tugas-tugas yang akan berakhir.
 
+Di antara bagian atas dan log aktivitas, **Proses (Processes)** mencantumkan tugas-tugas seperti pengelola tugas di
+peramban: pengumpulan, impor, unduhan, cadangan, dan tugas AI, masing-masing dengan kemajuannya, angkanya, kecepatan
+unduhan yang terukur, dan alasannya bila dijeda atau gagal. Saat aplikasi terlalu sibuk untuk menjawab, daftar terakhir
+tetap ditampilkan, beserta waktu daftar itu dibaca.
+
+Panel selalu ada, bagaimanapun aplikasi dimulai, juga tepat setelah pemasangan atau pembaruan dengan perintah `curl`. Di
+Linux dan macOS, setelah pembaruan dari Pengaturan, biarkan jendela tetap terbuka: jendela itu menunggu selama aplikasi
+diperbarui lalu menampilkan versi baru, dan menutupnya menghentikan aplikasi, seperti sebelumnya. (Di Windows, pembaruan
+itu membuka jendela baru.) Bila aplikasi dimulai tanpa jendela, membukanya lagi dari ikonnya menampilkan panel yang hanya
+mengamati: menutupnya membiarkan aplikasi tetap berjalan, dan panel itu mengatakannya.
+
 Panel tidak tertutup dengan sendirinya selama aplikasi berjalan, bahkan saat aplikasi sibuk atau
 komputer sempat tertidur dan aplikasi butuh waktu untuk merespons: panel menyebutkan sudah berapa lama aplikasi
 diam dan terus mencoba. Panel berakhir ketika aplikasi berakhir.
@@ -295,8 +306,8 @@ pada barisnya di pengelola tugas, atau **Batal** di halaman (tombol Hentikan apl
 seluruh aplikasi): ia berhenti setelah artikel yang sedang diproses, dan artikel yang sudah selesai tetap
 tersimpan. Indeks kata kunci untuk artikel yang belum diindeks oleh Wawasan juga menyusul dengan
 sendirinya saat aplikasi menganggur. Hanya dua hal yang memerlukan tab tetap terbuka: unggahan yang sedang Anda
-kirim dari peramban, dan berkas yang sedang diunduh peramban. Di
-Windows, panel terbuka di jendelanya sendiri (menutupnya tidak menghentikan aplikasi). Panel memerlukan
+kirim dari peramban, dan berkas yang sedang diunduh peramban.
+Panel memerlukan
 modul curses milik Python, yang di Windows diperoleh dari paket windows-curses: pemasang
 menambahkannya di PC Intel dan AMD, dan pada pemasangan yang dibuat sebelum versi ini Anda dapat menambahkannya dengan
 `.venv\Scripts\python -m pip install windows-curses` di folder aplikasi. Windows di ARM belum
