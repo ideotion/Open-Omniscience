@@ -246,7 +246,72 @@ def test_a_failed_run_is_half_unpacked_only_when_it_stopped_there(monkeypatch, b
     p = _prepared(monkeypatch, b"#!/bin/sh\n" + body)
     out = list(installer.run_installer(p.path))
     assert out[-1] == "__exit__ 1"
-    assert ("failed" in marks) is interrupted, marks
+    assert marks == (["failed"] if interrupted else ["cleared"] if b"Creating" in body else []), marks
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the scripted Ollama install runs on Linux only (installer.platform_support)")
+@pytest.mark.parametrize("unpacked, marked", [(False, ["failed"]), (True, [])])
+def test_a_page_closed_in_the_middle_leaves_the_mark(monkeypatch, unpacked, marked):
+    from src.llm import install_transport as it
+
+    marks: list = []
+    monkeypatch.setattr(it, "mark_ollama_install_interrupted", lambda reason=None: marks.append(reason))
+    body = b"#!/bin/sh\necho '>>> Downloading ollama-linux-amd64.tar.zst'\n"
+    body += b"echo '>>> Creating ollama user...'\n" if unpacked else b""
+    p = _prepared(monkeypatch, body + b"while echo part; do sleep 0.05; done\nexit 1\n")
+    run = installer.run_installer(p.path)
+    for line in run:
+        if line == "part":
+            break
+    run.close()
+    assert marks == marked
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the scripted Ollama install runs on Linux only (installer.platform_support)")
+@pytest.mark.parametrize("unpacked, want", [(False, ["offline"]), (True, ["cleared"])])
+def test_a_stop_after_the_unpacking_leaves_ollama_installed(monkeypatch, unpacked, want):
+    from src.llm import install_transport as it
+
+    marks: list = []
+    monkeypatch.setattr(it, "mark_ollama_install_interrupted", lambda reason=None: marks.append(reason))
+    monkeypatch.setattr(it, "clear_ollama_install_interrupted", lambda: marks.append("cleared"))
+    stop: list = []
+    monkeypatch.setattr(it, "install_watch", lambda: type("W", (), {"stop_reason": lambda self: stop[0] if stop else None})())
+    body = b"#!/bin/sh\necho '>>> Downloading ollama-linux-amd64.tar.zst'\n"
+    body += b"echo '>>> Installing CUDA driver...'\n" if unpacked else b""
+    p = _prepared(monkeypatch, body + b"echo waiting\nsleep 20\n")
+    with pytest.raises(installer.InstallerUnavailable):
+        for line in installer.run_installer(p.path):
+            if line == "waiting":
+                stop.append("offline")
+    assert marks == want
+
+
+def test_the_newest_prepared_script_is_the_one_shown(monkeypatch):
+    import os
+
+    old, new = _prepared(monkeypatch, b"#!/bin/sh\necho one\n"), _prepared(monkeypatch, b"#!/bin/sh\necho two\n")
+    for newest, other in ((old, new), (new, old)):
+        os.utime(other.path, (1, 1))
+        os.utime(newest.path, (9, 9))
+        assert installer.install_status()["staged"]["path"] == newest.path
+
+
+def test_the_end_of_a_run_says_whether_ollama_is_there(monkeypatch):
+    import asyncio
+    import json
+
+    from src.api import llm as api
+
+    monkeypatch.setattr(api, "_refuse_protected_ai_install", lambda: None)
+    monkeypatch.setattr(installer, "run_installer", lambda path: iter(["ERROR: driver", "__exit__ 1"]))
+    monkeypatch.setattr(installer, "ollama_present", lambda: True)
+
+    async def read():
+        return [c async for c in api.llm_install_run(api.InstallRunRequest(path="x")).body_iterator]
+
+    said = "".join(c if isinstance(c, str) else c.decode() for c in asyncio.run(read()))
+    assert json.loads(said.strip().splitlines()[-1]) == {"event": "done", "exit_code": 1, "ollama_present": True}
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="the scripted Ollama install runs on Linux only (installer.platform_support)")

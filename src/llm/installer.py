@@ -365,7 +365,8 @@ _PACKAGE_MANAGERS = (
 
 def missing_tools(path: str) -> list[str]:
     """The programs the staged script names and this computer does not have. Read from the script itself, so a release that stops needing
-    one stops asking for it; a script that cannot be read reports none (the script then says it itself)."""
+    one stops asking for it; a script that cannot be read reports none (the script then says it itself). Looked for on the app's own PATH: a
+    program only sudo's PATH lacks (one from a conda environment) is not named here, and the script then says it itself."""
     try:
         text = Path(path).read_text(encoding="utf-8", errors="replace")
     except OSError:
@@ -523,6 +524,7 @@ def run_installer(path: str) -> Iterator[str]:
 
             _terminate(proc, group=root)
         unpacked = _Unpacked()
+        read_out = False  # the loop below ended by itself, not by a page that was closed
         ended_first: int | None = None  # the script's exit code when it had already exited as the stop was seen
         try:
             for line in _lines(proc.stdout.fileno(), lambda: watch.stop_reason() is not None):
@@ -535,6 +537,7 @@ def run_installer(path: str) -> Iterator[str]:
                 line = _ANSI.sub("", line)  # the script colours its errors with terminal codes, which a page would show as "[1m[31m"
                 unpacked.see(line)
                 yield line
+            read_out = True
         finally:
             proc.stdout.close()
             if stopped and (ended_first is None or (root and ended_first < 0)):
@@ -548,15 +551,24 @@ def run_installer(path: str) -> Iterator[str]:
             code = wait_child(proc)
             # Row 1026: unregistered only once it has ended, so the offline answer that waits for it cannot come first.
             unregister_child(proc)
+            if not read_out and code != 0 and unpacked.started and not unpacked.done:
+                # The page was closed in the middle of the download or the unpacking, and the script ended with its pipe.
+                from src.llm.install_transport import mark_ollama_install_interrupted
+
+                mark_ollama_install_interrupted("failed")
         # A script that exited 0 finished before the switch reached it, and is reported as the finished install it is; one that
         # had already failed on its own (an exit code, not a signal) reports its own failure.
         own_end = ended_first is not None and ended_first >= 0
         reason = watch.stop_reason()
         if code != 0 and not own_end and (stopped or reason is not None):
             # What it unpacked may be cut short, so the binary is not reported as installed until a run finishes (R765).
-            from src.llm.install_transport import mark_ollama_install_interrupted
+            # Stopped in a later step, Ollama itself is whole.
+            from src.llm.install_transport import clear_ollama_install_interrupted, mark_ollama_install_interrupted
 
-            mark_ollama_install_interrupted(reason)
+            if unpacked.done:
+                clear_ollama_install_interrupted()
+            else:
+                mark_ollama_install_interrupted(reason)
             raise InstallerUnavailable(note_for(reason, installer=True))
         if code == 0 or unpacked.done:
             # Past the unpacking the script calls every step optional, and one of them can still end it with an error (an NVIDIA card on

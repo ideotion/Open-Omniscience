@@ -248,26 +248,35 @@ const stream = (lines) => {
   }
 
   // 3c. A program the official script needs and this computer lacks: named, with the command that installs it, and no
-  //     "Install now" until it is there; "Check again" reads the status again, without another download.
+  //     "Install now" until it is there; a refresh (Recheck) reads the status again, without another download, and shows the
+  //     box again after a read that failed. A staged script that is gone gives its button back.
   {
-    let missing = ["zstd"];
+    let missing = ["zstd"], down = false, staged = true;
     const cmd = "sudo apt-get update; sudo apt-get install zstd";
     const h = harness({
-      "/api/llm/install/status": () => ({ ollama_present: false, platform: { scripted: true }, can_run_unattended: true,
-        staged: { missing_tools: missing, missing_tools_command: missing.length ? cmd : null } }),
+      "/api/llm/install/status": () => down ? new Error("down") : ({ ollama_present: false, platform: { scripted: true }, can_run_unattended: true,
+        staged: staged ? { missing_tools: missing, missing_tools_command: missing.length ? cmd : null } : null }),
       "POST /api/llm/install/prepare": { path: "/tmp/i.sh", version: "0.9.1", sha256: "ab", manual_command: "sudo sh /tmp/i.sh", missing_tools: ["zstd"], missing_tools_command: cmd },
     });
     await h.fns.loadOllamaInstall();
     await h.fns.prepareOllamaInstall();
     const html = () => h.$("llm-install-detail").innerHTML;
     assert.ok(html().includes("needs programs this computer does not have: zstd.") && html().includes(cmd), html());
-    assert.ok(!html().includes("Install now") && html().includes("showPreparedOllama()"), html());
+    assert.ok(!html().includes("Install now"), html());
+    assert.strictEqual(h.$("llm-install-prepare-btn").style.display, "none");
     h.switchTo("fr");
     assert.ok(html().includes(esc(FR["The official installer needs programs this computer does not have: {tools}."].replace("{tools}", "zstd"))), html());
-    missing = [];
-    await h.fns.showPreparedOllama();
+    down = true;
+    await h.fns.loadOllamaInstall();
+    assert.strictEqual(h.$("llm-install-box").style.display, "none");
+    missing = []; down = false;
+    await h.fns.loadOllamaInstall();
+    assert.strictEqual(h.$("llm-install-box").style.display, "", "one failed read hid the instructions for good");
     assert.ok(html().includes(">" + esc(FR["Install now"]) + "</button>") && !html().includes("apt-get"), html());
     assert.strictEqual(h.calls.api.filter((c) => c.startsWith("POST")).length, 1, "checking again downloaded again");
+    staged = false;
+    await h.fns.loadOllamaInstall();
+    assert.strictEqual(h.$("llm-install-prepare-btn").style.display, "", "nothing left to run, and no way to prepare it again");
   }
 
   // 3d. The script can end with an error in a later step although Ollama is installed; and curl's progress bar is one line.

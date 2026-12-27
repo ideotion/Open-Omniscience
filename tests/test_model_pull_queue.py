@@ -143,6 +143,15 @@ def test_the_percentage_says_which_file_it_is_of():
     assert two["status"] == "Downloading file 2 of the model"
 
 
+def test_a_model_counted_as_one_whole_is_not_called_a_file():
+    from src.llm import pull_queue as pq
+
+    # server/images.go: tensor layers are pulled under one digest, "sha256:model", with the whole model's bytes
+    up, down = _read({**_layer("model", 300), "status": "pulling model"}, {**_layer("model", 240), "status": "pulling model"})
+    assert up["status"] == pq.DOWNLOADING_WHOLE and up["file"] is None and up["detail_vars"] == {}
+    assert down["status"] == pq.FETCHING_WHOLE_AGAIN and down["percent"] == 24.0
+
+
 def test_a_step_that_counts_no_bytes_has_no_percentage():
     from src.llm import pull_queue as pq
 
@@ -165,7 +174,7 @@ def test_every_pull_line_is_a_key_in_every_locale():
 
     for path in (Path(__file__).resolve().parents[1] / "src" / "static" / "locales").glob("??.json"):
         loc = json.loads(path.read_text(encoding="utf-8"))
-        for text in (pq.READING_LIST, pq.DOWNLOADING_FILE, pq.FETCHING_AGAIN, pq.CHECKING, pq.FINISHING):
+        for text in (pq.READING_LIST, pq.DOWNLOADING_FILE, pq.FETCHING_AGAIN, pq.CHECKING, pq.FINISHING, pq.DOWNLOADING_WHOLE, pq.FETCHING_WHOLE_AGAIN):
             assert loc.get(text), (path.name, text)
 
 

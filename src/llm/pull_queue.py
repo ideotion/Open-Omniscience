@@ -236,6 +236,11 @@ DOWNLOADING_FILE = "Downloading file {n} of the model"
 FETCHING_AGAIN = (
     "Downloading file {n} of the model. Ollama is fetching part of it again, usually after a dropped connection, so the figure went down."
 )
+#: A model of many small files (Ollama's "tensor" layers) is counted by Ollama as one whole, under the digest "sha256:model".
+DOWNLOADING_WHOLE = "Downloading the model"
+FETCHING_WHOLE_AGAIN = (
+    "Downloading the model. Ollama is fetching part of it again, usually after a dropped connection, so the figure went down."
+)
 CHECKING = "Checking the downloaded files"
 FINISHING = "Finishing the model's installation"
 
@@ -275,20 +280,22 @@ class _PullReading:
             "percent": None, "file": None, "fetching_again": False,
         }
         frame = _STEPS.get(status)
+        frame_vars: dict = {}
         try:
             whole, have = float(total or 0), float(completed or 0)
         except (TypeError, ValueError):
             whole = have = 0.0
         if whole > 0:
             key = str(prog.get("digest") or status)
-            n = self._files.setdefault(key, len(self._files) + 1)
             peak = self._peak[key] = max(self._peak.get(key, 0.0), have)
-            out |= {"percent": round(100.0 * have / whole, 1), "file": n, "fetching_again": have < peak}
-            frame = FETCHING_AGAIN if have < peak else DOWNLOADING_FILE
-            out["detail_vars"] = {"n": n}
+            out |= {"percent": round(100.0 * have / whole, 1), "fetching_again": have < peak}
+            if key == "sha256:model":
+                frame = FETCHING_WHOLE_AGAIN if have < peak else DOWNLOADING_WHOLE
+            else:
+                frame = FETCHING_AGAIN if have < peak else DOWNLOADING_FILE
+                out["file"] = frame_vars["n"] = self._files.setdefault(key, len(self._files) + 1)
         if frame:
-            out["detail_i18n"] = frame
-            out["status"] = frame.format(**out.get("detail_vars", {}))
+            out |= {"detail_i18n": frame, "detail_vars": frame_vars, "status": frame.format(**frame_vars)}
         return out
 
 

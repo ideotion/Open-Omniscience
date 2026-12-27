@@ -328,7 +328,7 @@
     // then run it here when elevation needs no password, else show the verified
     // command to paste into a terminal. Elevation is always explicit, never hidden.
     let _ollamaInstalling = false;
-    let _ollamaPrepared = null;     // the installer this page prepared and shows: what "Check again" redraws
+    let _ollamaPrepared = null;     // the installer this page prepared and shows: what a refresh draws again
     let _ollamaKeep = false;        // the box says something a refresh must not erase
     async function loadOllamaInstall() {
       const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
@@ -342,7 +342,11 @@
       // download was refused, or the log of a run that failed. The set-up button and a finished run both refresh every
       // panel, and that refresh used to erase them the moment they appeared, leaving only the first button (field report
       // 2026-12-27).
-      if (!s.ollama_present && _ollamaKeep && $("llm-install-detail")) return;
+      if (!s.ollama_present && _ollamaKeep && $("llm-install-detail")) {
+        box.style.display = "";  // a read that failed had hidden it
+        await showPreparedOllama(s);  // what is still missing may have changed: Recheck and the end of a run come here
+        return;
+      }
       _ollamaPrepared = null; _ollamaKeep = false;
       if (s.ollama_present) { box.style.display = "none"; box.innerHTML = ""; return; }
       const p = s.platform || {};
@@ -399,14 +403,17 @@
       _ollamaPrepared = d;
       await showPreparedOllama();
     }
-    async function showPreparedOllama() {
+    async function showPreparedOllama(status) {
       const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
       const detail = $("llm-install-detail"), d = _ollamaPrepared; if (!detail || !d) return;
       // Show the verified version + checksum + how to run it. The checksum is the
       // publisher's own attestation we verified the bytes against — show it so the
       // user can cross-check; never present an unverified script.
-      let st = {};
-      try { st = await api("/api/llm/install/status"); } catch (_e) {}
+      let st = status || {};
+      if (!status) { try { st = await api("/api/llm/install/status"); } catch (_e) {} }
+      // The staged script is gone: preparing it again is the only way on, so its button comes back.
+      const btn = $("llm-install-prepare-btn");
+      if (btn) { btn.style.display = st.platform && !st.staged ? "" : "none"; btn.disabled = false; }
       const tf = (window.OOI18N && OOI18N.tf) ? OOI18N.tf
         : ((s, v) => String(s).replace(/\{(\w+)\}/g, (m, k) => (v && v[k] != null) ? String(v[k]) : m));
       // The programs the script itself refuses to start without, asked again on every draw: the person may just have installed one.
@@ -416,9 +423,8 @@
       ooLiveHtml(detail, () => {
         const first = !missing.length ? "" :
           `<p class="card-caveat" style="margin:8px 0 2px">${esc(tf("The official installer needs programs this computer does not have: {tools}.", {tools: missing.join(", ")}))} ` +
-          `${esc(need.missing_tools_command ? t("Install them first, in a terminal:") : t("Install them first, with your system's package manager."))}</p>` +
-          (need.missing_tools_command ? pre(need.missing_tools_command) : "") +
-          (st.can_run_unattended ? `<p style="margin:4px 0"><button class="tiny secondary" data-on-click="showPreparedOllama()">${esc(t("Check again"))}</button></p>` : "");
+          `${esc(need.missing_tools_command ? t("Install them first, in a terminal. This downloads from your system's own package servers, outside this app. Then click Recheck.") : t("Install them first, with your system's package manager. Then click Recheck."))}</p>` +
+          (need.missing_tools_command ? pre(need.missing_tools_command) : "");
         const runNow = st.can_run_unattended && !missing.length
           ? `<button data-on-click="runOllamaInstall(${esc(JSON.stringify(d.path))})" style="margin-top:8px">${esc(t("Install now"))}</button>`
           : "";
