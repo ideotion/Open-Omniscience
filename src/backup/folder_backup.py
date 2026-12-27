@@ -275,19 +275,23 @@ def collect_model_items(store: Path | None = None) -> list[BackupItem]:
 
 
 class _ModelNames:
-    """Whether a model's entry in a backup is one the store ALREADY named in another place when the restore began (its other
-    manifests folder, Ollama's other public host, other letters' case). Placed beside it, the backup's entry could be opened
-    in its place, so the one that is there is kept. Listed once, at the first model of the restore."""
+    """What a restore must know of the names a store ALREADY held when it began. Listed once, at its first model."""
 
     def __init__(self) -> None:
-        self._by_store: dict[Path, dict[str, set[str]]] = {}
+        self._by_store: dict[Path, dict[tuple[str, ...], set[str]]] = {}
 
-    def taken(self, store: Path, rel: str) -> bool:
-        from src.backup.ollama_models import other_places, places_by_name
+    def held(self, store: Path, rel: str) -> str | None:
+        """Why a backup's entry for a model is not placed, or None: ``"taken"`` when the store names that model in another place
+        (its other manifests folder, Ollama's other public host, other letters' case), ``"denied"`` when it may, in a folder
+        this app may not look into. Placed beside it, the backup's entry could be opened in its place."""
+        from src.backup.ollama_models import names_a_model, other_places, places_by_name
 
         if store not in self._by_store:
             self._by_store[store] = places_by_name(store)
-        return bool(other_places(self._by_store[store], rel))
+        there = other_places(self._by_store[store], rel)
+        if not there:
+            return None
+        return "taken" if any(names_a_model(p) for p in there) else "denied"
 
 
 #: Files huggingface_hub leaves behind mid-download or for locking. Never model data.
@@ -1347,8 +1351,12 @@ def place_artifact_file_members(
             # that names a member the artifact does not carry -- reported, never invented.
             missing.append({"category": category, "rel": rel})
             continue
-        if dst.exists() or (category == "models" and model_names.taken(root, rel)):
+        held = model_names.held(root, rel) if category == "models" else None
+        if dst.exists() or held == "taken":
             skipped += 1  # never overwrite a local file
+            continue
+        if held:
+            refused.append({"category": category, "rel": rel, "why": "permission denied in your model folder"})
             continue
         # Row 607 (R899): in the model cache, the COPIED bytes are judged before they take the live name (the same
         # hook as the folder path), and a file that cannot be judged is never placed.
@@ -2190,8 +2198,12 @@ def restore_folder_backup(
                 if len(refused_reserved_list) < _PROBLEM_CAP:
                     refused_reserved_list.append({"category": cat, "rel": _shown(rel.as_posix()), "into": reserved})
                 continue
-            if os.path.islink(dst) or dst.exists() or (cat == "models" and model_names.taken(dest_dir, rel.as_posix())):
+            held = model_names.held(dest_dir, rel.as_posix()) if cat == "models" else None
+            if os.path.islink(dst) or dst.exists() or held == "taken":
                 skipped += 1  # never overwrite a local file
+                continue
+            if held:
+                _unread(cat, rel.as_posix(), held)
                 continue
             want = recorded.get((cat, rel.as_posix(), seen.st_size))
             # VERIFY WHILE COPYING, and only commit the copy if it matches. The bytes

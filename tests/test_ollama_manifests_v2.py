@@ -23,6 +23,7 @@ from src.backup import inventory
 from src.backup import ollama_models as om
 from src.backup.member_shapes import member_shape_ok
 from src.llm import model_store
+from tests.os_scope import scope_os
 
 V2, OLD = "manifests-v2/ollama.com/library", "manifests/registry.ollama.ai/library"
 
@@ -92,7 +93,8 @@ def test_a_name_in_both_folders_is_one_model_the_newer_one(tmp_path):
 
 def test_a_registry_with_a_port_is_one_name_in_both_folders(tmp_path):
     assert om._ref_of(("localhost%3A5000", "me", "m", "1")) == "localhost:5000/me/m:1"
-    names = {"localhost:5000/me/m:1": {"manifests/localhost:5000/me/m/1"}, "registry.ollama.ai/library/m:1": {f"{V2}/m/1"}}
+    names = {("localhost:5000", "me", "m", "1"): {"manifests/localhost:5000/me/m/1"},
+             ("registry.ollama.ai", "library", "m", "1"): {f"{V2}/m/1"}}
     assert om.other_places(names, "manifests-v2/localhost%3A5000/me/m/1") == {"manifests/localhost:5000/me/m/1"}
     assert om.other_places(names, f"{OLD}/M/1") == {f"{V2}/m/1"} and om.other_places(names, f"{V2}/m/1") == set()
     assert om.other_places(names, "blobs/sha256-aa") == set()
@@ -497,3 +499,61 @@ def test_one_entry_the_system_cannot_look_at_hides_no_other(only, tmp_path):
     assert [m.path_rel for m in om.list_models(store)] == [f"{V2}/llama3/latest"] and om.left_out(store)["models"] == 1
     names = om.places_by_name(store)
     assert om.other_places(names, f"{V2}/Llama3/latest") and om.other_places(names, f"{OLD}/odd/1b")
+
+
+@pytest.mark.parametrize("tree", [V2, OLD])
+def test_a_manifest_with_an_impossible_file_name_hides_no_other(only, tree):
+    """No folder can hold a name of 300 digits: asking for it is an error of its own, which stopped the listing."""
+    store = only / "models" / "ollama"
+    good = _model(store, f"{tree}/good/1b", b"weights")
+    long = "sha256:" + "a" * 300
+    _name(store, f"{tree}/layer/1b", {"config": {"digest": long}, "layers": [{"digest": long}]}, link=False)
+    _name(store, f"{tree}/child/1b", {"mediaType": om._MANIFEST_LIST, "manifests": [{"digest": long}]}, link=False)
+    assert [m.digest for m in om.list_models(store) if not m.unmapped] == [good]
+    assert om.left_out(store)["models"] == 2 and len(fb.collect_model_items(store)) >= 3
+    assert om._digest_to_blob("sha256:" + "A" * 64) == "sha256-" + "A" * 64
+    assert [om._digest_to_blob(d) for d in ("sha256:" + "a" * 65, "sha512:aa", "sha256:", "aa", "")] == [None] * 5
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="makes a link")
+def test_a_link_that_loops_holds_its_name_and_a_link_to_nothing_does_not(only, tmp_path):
+    src, dst = tmp_path / "src", only / "models" / "ollama"
+    _model(src, f"{OLD}/odd/1", b"weights")
+    before = _tree(src)
+    (dst / V2 / "odd").mkdir(parents=True)
+    os.symlink("1", dst / V2 / "odd" / "1")  # leads to itself: Ollama stops at it
+    os.symlink("gone", dst / V2 / "odd" / "2")
+    names = om.places_by_name(dst)
+    assert om.other_places(names, f"{OLD}/odd/1") == {f"{V2}/odd/1"} and om.other_places(names, f"{OLD}/odd/2") == set()
+    out = model_store.migrate_ollama_store(src, dst, delete_source=True)
+    assert _tree(src) == before and not (dst / OLD / "odd" / "1").exists(), out
+
+
+@pytest.mark.parametrize("closed", ["manifests", OLD, f"{OLD}/llama3"])
+def test_a_restore_places_no_model_a_closed_folder_may_name(only, tmp_path, monkeypatch, closed):
+    """The live model is in a folder of another user: the backup's entry in the other folder would be opened in its place."""
+    store = tmp_path / "live"
+    _model(store, f"{OLD}/llama3/latest", b"mine")
+
+    def listdir(at):
+        if Path(at) == store / closed:
+            raise PermissionError(13, "closed", str(at))
+        return os.listdir(at)
+
+    scope_os(monkeypatch, om, listdir=listdir)
+    bk, stage = tmp_path / "bk", tmp_path / "stage"
+    _name(bk / "models", f"{V2}/Llama3/latest", _manifest(bk / "models", b"theirs"), link=False)
+    _name(bk / "models", f"{V2}/other/latest", _manifest(bk / "models", b"another"), link=False)
+    (bk / "folder_backup_manifest.json").write_text("{}", encoding="utf-8")
+    free = closed.endswith("llama3")  # only that model's own folder is closed: the other name is free
+    left = [f"{V2}/Llama3/latest"] + ([] if free else [f"{V2}/other/latest"])
+    stage.mkdir()
+    members = []
+    for i, rel in enumerate([f"{V2}/Llama3/latest", f"{V2}/other/latest"]):
+        (stage / f"m{i}").write_bytes((bk / "models" / rel).read_bytes())
+        members.append({"category": "models", "rel": rel, "name": f"m{i}"})
+    out = fb.place_artifact_file_members(stage, members, targets={"models": store})
+    assert [r["rel"] for r in out["refused"]] == left and out["incomplete"] and out["placed"] == int(free)
+    out = fb.restore_folder_backup(bk, categories=["models"], targets={"models": store})
+    assert sorted((u["rel"], u["why"]) for u in out["unread"]) == [(rel, "denied") for rel in left] and out["incomplete"]
+    assert not (store / V2 / "Llama3").exists() and (store / V2 / "other" / "latest").exists() is free

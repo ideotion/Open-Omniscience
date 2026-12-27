@@ -31,6 +31,7 @@ import hashlib
 import json
 import os
 import re
+import stat
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -220,14 +221,14 @@ def store_status(store: Path | None = None) -> dict:
     }
 
 
+_DIGEST = re.compile(r"sha256:([0-9a-fA-F]{1,64})")
+
+
 def _digest_to_blob(digest: str) -> str | None:
-    """``sha256:<hex>`` -> the blob filename ``sha256-<hex>`` (None if malformed)."""
-    if not digest or ":" not in digest:
-        return None
-    algo, hexv = digest.split(":", 1)
-    if not algo.isalnum() or not hexv or not all(c in "0123456789abcdefABCDEF" for c in hexv):
-        return None
-    return f"{algo}-{hexv}"
+    """``sha256:<hex>`` -> the blob filename ``sha256-<hex>`` (None if malformed, or longer than a sha256: a name no
+    folder can hold would otherwise stop the whole listing)."""
+    fit = _DIGEST.fullmatch(digest or "")
+    return f"sha256-{fit[1]}" if fit else None
 
 
 @dataclass
@@ -291,42 +292,71 @@ def _ref_of(parts: tuple[str, ...]) -> str:
     return "/".join((host, *parts[1:-1])) + ":" + parts[-1]
 
 
-def _is_file(p: Path, unsure: bool) -> bool:
-    """``p.is_file()``, and ``unsure`` for one entry the system cannot look at (a link it refuses to follow), so that it never
+def _is_file(p: Path) -> bool:
+    """``p.is_file()``, and False for one entry the system cannot look at (a link it refuses to follow), so that it never
     takes the rest of its folder with it."""
     try:
         return p.is_file()
     except OSError:
-        return unsure
+        return False
 
 
-def _one_name(parts: tuple[str, ...]) -> str:
-    """:func:`_ref_of` as Ollama LOOKS a model up: without case (asked for ``m``, it may open ``M``)."""
-    return _ref_of(parts).lower()
+def _one_name(parts: tuple[str, ...]) -> tuple[str, ...]:
+    """The parts of :func:`_ref_of` as Ollama LOOKS a model up: without case (asked for ``m``, it may open ``M``). The first
+    of them, for a folder on the way to it."""
+    if not parts:
+        return ()
+    host = parts[0].lower().replace("%3a", ":")
+    return (_PUBLIC_HOSTS[0] if host in _PUBLIC_HOSTS else host, *(p.lower() for p in parts[1:]))
 
 
-def places_by_name(store: Path) -> dict[str, set[str]]:
-    """Every place in the store that names a model, readable or not, by the name Ollama looks up: the POSIX paths under
-    the store, in both manifests folders, through a linked folder too. See :func:`other_places`."""
-    out: dict[str, set[str]] = {}
-    for tree in TREES:
+def places_by_name(store: Path) -> dict[tuple[str, ...], set[str]]:
+    """Every place in the store that names a model, readable or not, by the name Ollama looks up (:func:`_one_name`): the
+    POSIX paths under the store, in both manifests folders, through a linked folder too. A folder this app may not look
+    into is there under the parts of its own name: what it names is not known. See :func:`other_places`."""
+    out: dict[tuple[str, ...], set[str]] = {}
+    ways: list[tuple[str, ...]] = [(tree,) for tree in TREES]
+    while ways:
+        way = ways.pop()
+        at = "/".join(way)
         try:
-            files = [p for p in (store / tree).glob("/".join(["*"] * _NAME_PARTS)) if not _never_a_tag(p.name) and _is_file(p, True)]
-        except OSError:
+            names = os.listdir(store / at)
+        except (FileNotFoundError, NotADirectoryError):
             continue
-        for p in files:
-            rel = p.relative_to(store)
-            out.setdefault(_one_name(rel.parts[1:]), set()).add(rel.as_posix())
+        except OSError:
+            out.setdefault(_one_name(way[1:]), set()).add(at)
+            continue
+        for name in names:
+            whole = len(way) == _NAME_PARTS  # a tag, not a folder on the way to one
+            if whole and _never_a_tag(name):
+                continue
+            try:
+                mode = os.stat(store / at / name).st_mode
+            except FileNotFoundError:
+                continue  # gone, or a link to nothing: Ollama finds no model there either
+            except OSError:
+                mode = None  # a link that loops, a folder that may not be entered: there, and not known
+            if mode is None or (whole and stat.S_ISREG(mode)):
+                out.setdefault(_one_name((*way[1:], name)), set()).add(f"{at}/{name}")
+            elif not whole and stat.S_ISDIR(mode):
+                ways.append((*way, name))
     return out
 
 
-def other_places(names: dict[str, set[str]], path_rel: str) -> set[str]:
+def other_places(names: dict[tuple[str, ...], set[str]], path_rel: str) -> set[str]:
     """Where a store (``names``: its :func:`places_by_name`) already names the model that ``path_rel`` (POSIX, under the
-    store) would name, ``path_rel`` itself apart. Empty for anything that is not a manifest."""
+    store) would name, ``path_rel`` itself apart, and the folders it may be named in that this app may not look into.
+    Empty for anything that is not a manifest."""
     tree, *parts = path_rel.split("/")
     if tree not in TREES or len(parts) != _NAME_PARTS:
         return set()
-    return names.get(_one_name(tuple(parts)), set()) - {path_rel}
+    name = _one_name(tuple(parts))
+    return set().union(*(names.get(name[:n], set()) for n in range(_NAME_PARTS + 1))) - {path_rel}
+
+
+def names_a_model(path_rel: str) -> bool:
+    """Whether a path of :func:`other_places` is a model's own place, not a folder that could not be looked into."""
+    return path_rel.count("/") == _NAME_PARTS
 
 
 def _read_manifest(path: Path) -> tuple[bytes, dict] | None:
@@ -365,7 +395,7 @@ def _digests(data: dict, broot: Path) -> tuple[list, int, list] | None:
             name = _digest_to_blob(digest) if isinstance(digest, str) else None
             if name is None:
                 return None
-            if not (broot / name).is_file():
+            if not _is_file(broot / name):
                 continue
             named.append(digest)
             read = _read_manifest(broot / name)
@@ -440,9 +470,10 @@ def _entry(mf: Path, mroot: Path, broot: Path) -> ModelEntry | None:
     names = {fn: None for fn in names if fn not in children and fn != own} | dict.fromkeys((*children, *((own,) if own else ())))
     for fn in names:
         bp = broot / fn
-        if bp.is_file():
-            total += bp.stat().st_size
-        else:
+        try:
+            total += bp.stat().st_size if bp.is_file() else 0
+            missing += 0 if bp.is_file() else 1
+        except OSError:
             missing += 1
     return ModelEntry(ref=_ref_of(rel.parts), manifest_rel=rel.as_posix(), blobs=list(names), bytes=total, unmapped=unmapped,
                       tree=mroot.name, digest=digest, manifest_blob=own, children=children, missing=missing)
@@ -465,7 +496,7 @@ def list_models(store: Path) -> list[ModelEntry]:
         try:
             if not mroot.is_dir():
                 continue
-            files = sorted(p for p in mroot.rglob("*") if _is_file(p, False) and not _never_a_tag(p.name))
+            files = sorted(p for p in mroot.rglob("*") if _is_file(p) and not _never_a_tag(p.name))
         except (OSError, PermissionError):
             # A protected store (e.g. the ollama-user-owned service dir): we can see the
             # directory but not its contents. Report nothing here; store_status() turns

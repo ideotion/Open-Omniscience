@@ -962,10 +962,11 @@ def _trees_of(store: Path) -> list[str]:
     return [tree for tree in _TREES if os.path.lexists(store / tree)]
 
 
-def _another_of_that_name(entry: Any, names: dict[str, set[str]], ours: dict[str, str], theirs: dict[str, str]) -> bool:
+def _another_of_that_name(entry: Any, names: dict[tuple[str, ...], set[str]], ours: dict[str, str], theirs: dict[str, str]) -> bool:
     """Whether the destination already named ``entry``'s model in another place (``names``, listed before the first copy: its
     other manifests folder, Ollama's other public host, the same name in other letters' case) by a manifest that this store
-    does not hold there, or by one that cannot be read: placed beside it, one of the two would hide the other from Ollama.
+    does not hold there, by one that cannot be read, or perhaps in a folder that cannot be: placed beside it, one of the two
+    would hide the other from Ollama.
     ``ours`` and ``theirs``: the manifest digests by place.
 
     A copy that is already at its own place changes nothing there, so that a move that stopped part-way goes on. LIMIT: when
