@@ -1154,7 +1154,7 @@ def do_control(control: str, state: PanelState, snap: Snapshot, port: int, url: 
         say(failed, "warn")
         return
     job = next((j for j in jobs if j.key == shown.key), None)
-    if job is None or control not in job_controls(job, jobs) or (control == "halt" and job.label != shown.label):  # not the run that was named
+    if job is None or control not in job_controls(job, jobs) or (control in ("cancel", "halt") and job.label != shown.label):  # not what was named
         say(_tf("{job}: it changed in the meantime, so nothing was sent.", job=shown.label), "warn")
         return
     job_id = quote(job.id, safe=":")
@@ -1685,6 +1685,9 @@ def run(scr: Any, session: Session) -> int:
                     curses.flushinp()
             else:
                 choose(session.snap, state, 1 if ch == 9 else -1)
+                if time.monotonic() - moved_at < KEY_QUIET_S:  # typed for the list as it was: another job may be chosen now than was meant
+                    with contextlib.suppress(CursesError):
+                        curses.flushinp()
             continue
         action = key_action(ch, buttons, click)
         if action is None:

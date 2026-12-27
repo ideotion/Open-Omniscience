@@ -1407,7 +1407,8 @@ def reorder_osm(body: ReorderBody) -> dict:
 
 
 class CancelJobBody(BaseModel):
-    #: "pause": stop the job only if it can be resumed from where it is, never discard what it saved (the terminal panel's Pause, R1255).
+    #: "pause": on a keyword fold that is already stopped, leave it as it is instead of dropping its place (the terminal panel's Pause, R1255).
+    #: The other kinds do what they do without it.
     only: Literal["pause"] | None = None
 
 

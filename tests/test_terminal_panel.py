@@ -1898,9 +1898,22 @@ def test_a_click_meant_for_the_screen_before_is_dropped(monkeypatch):
     assert len(sent[1]) == 1, "clicked once it could be seen"
 
 
+def test_keys_typed_for_the_list_before_do_not_act_on_another_job(monkeypatch):
+    first, second = {**_DUMP, "state": "running"}, {**_OSM, "state": "running"}
+    frames = _LoopScreen(monkeypatch, [first, second], [], slow=0.1, until=15.0, becomes=(9.0, [second])).frames
+    gone = next(t for t, lines in frames if t > 1009.0 and f"  {first['label']}" not in lines) - 1000.0
+    for typed, sent in ((8.0, 1), (gone - 0.05, 0), (gone + 0.5, 1)):  # on a list that stands, during the read in which the first job goes, after it
+        s = _LoopScreen(monkeypatch, [first, second], [(typed, "\t"), (typed + 0.01, "a")], slow=0.1, until=15.0, becomes=(9.0, [second]))
+        assert len(s.sent) == sent, (typed, s.sent)
+
+
 def test_a_stop_goes_to_the_run_that_was_named_and_a_repaired_store_is_said():
     row = {"id": "task:3", "kind": "x", "label": "Summarizing 3", "state": "running", "actions": ["stop"]}
     st, sent = _act("halt", row, twice=True, fresh={"jobs": [{**row, "label": "Translating 900"}]})
+    assert sent == [] and "changed in the meantime" in st.notice
+    row = {"id": "llm-bulk-queue", "kind": "llm-bulk-queue", "label": "3 waiting", "state": "paused", "actions": ["resume", "cancel"]}
+    assert len(_act("cancel", row, twice=True)[1]) == 1
+    st, sent = _act("cancel", row, twice=True, fresh={"jobs": [{**row, "label": "5 waiting"}]})
     assert sent == [] and "changed in the meantime" in st.notice
     f = lambda _p, method, _path, body=None, timeout=3.0: {"collect_rate_mode": "target" if method == "PUT" else "maximum", "reset": ["x"]}  # noqa: E731
     st = P.PanelState()
