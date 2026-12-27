@@ -45,7 +45,9 @@ import logging
 import os
 import shutil
 import subprocess
+import sys
 import time
+from pathlib import Path
 
 from src.monitoring.secret_scrub import log_failure
 
@@ -198,6 +200,51 @@ def owns_daemon() -> bool:
     hold, and every other case is reported as not-ours rather than guessed at.
     """
     return _proc is not None and _proc.poll() is None
+
+
+_PROC = Path("/proc")
+_UNITS = Path("/etc/systemd/system")
+
+
+def system_service() -> dict | None:
+    """The Ollama that Linux runs as a background service, or ``None`` when there is no sign of one.
+
+    Ollama's own installer sets this up, whether it was run from the app or by hand: a system user named ``ollama`` runs the
+    daemon from every start of the computer, with its models in that user's folder. The app cannot stop it, and the person may
+    not be able to read its models (field report 2026-12-27), so the panel says what it is and how to end it.
+
+    Read from the process list and from systemd's own links, with no command run and nothing sent. ``user`` is the other user
+    a daemon runs as (``None`` when none runs now), ``at_boot`` whether it is set to start with the computer.
+    """
+    if not sys.platform.startswith("linux"):
+        return None
+    user = None
+    try:
+        for comm in _PROC.glob("[0-9]*/comm"):
+            try:
+                if comm.read_text(encoding="utf-8", errors="replace").strip() == "ollama" and (uid := comm.stat().st_uid) != os.getuid():
+                    user = _user_name(uid)
+                    break
+            except OSError:
+                continue  # that process ended meanwhile
+    except OSError:
+        user = None
+    try:
+        at_boot = any(os.path.lexists(wants / "ollama.service") for wants in _UNITS.glob("*.wants"))
+    except OSError:
+        at_boot = False
+    if user is None and not at_boot:
+        return None
+    return {"user": user, "at_boot": at_boot, "stop_command": "sudo systemctl disable --now ollama" if at_boot else None}
+
+
+def _user_name(uid: int) -> str:
+    import pwd
+
+    try:
+        return pwd.getpwuid(uid).pw_name
+    except KeyError:
+        return str(uid)
 
 
 def state() -> dict:

@@ -381,7 +381,6 @@ app-settings.js loadLaneStorage 1
 app-settings.js loadLlmModels 3
 app-settings.js loadNewsletterAttach 1
 app-settings.js openDoc 1
-app-settings.js prepareOllamaInstall 1
 app-settings.js pullMailbox 3
 app-settings.js q 1
 app-settings.js removeImportedNewsletters 1
@@ -390,6 +389,7 @@ app-settings.js renderWikiLanguages 1
 app-settings.js saveCardSettings 1
 app-settings.js saveKeywordFilter 1
 app-settings.js sayHtml 1
+app-settings.js showPreparedOllama 1
 app-settings.js vacuumNow 1
 app-shell.js buildDrawer 5
 app-shell.js loadShortcuts 1

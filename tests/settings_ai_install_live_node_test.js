@@ -96,13 +96,13 @@ function harness(answers, opts = {}) {
     "const _ooLiveNodes = new Set();", "let _ooLiveObs = null;",
     ...["_ooLiveWatch", "_ooLiveMark", "_ooLiveForeign", "_ooLiveDrop", "_ooLiveDraw", "_ooLiveTake", "ooLive", "ooLiveHtml", "ooLiveRepaint",
       "ooLabelHtml", "ooLabelText"].map(extract),
-    "let _ollamaInstalling = false;",
+    "let _ollamaInstalling = false, _ollamaPrepared = null, _ollamaKeep = false;",
     "let _dlModelPoll = null, _dmRender = null, _dmStarting = false, _dmFresh = false;",
     "let _langDetectPolling = false; let _langDetectCount = null;",
-    ...["loadOllamaInstall", "prepareOllamaInstall", "runOllamaInstall", "_miniBlockHtml", "_miniBlockHold", "_dmRedraw",
+    ...["loadOllamaInstall", "prepareOllamaInstall", "showPreparedOllama", "runOllamaInstall", "_miniBlockHtml", "_miniBlockHold", "_dmRedraw",
       "_paintDefaultModel", "_defaultModelHtml", "installDefaultModel", "_installDefaultModel", "loadLlmModels", "_llmModelsHtml",
       "_langDetectSay", "pollLangDetect", "loadLangDetectCount"].map(extract),
-    "return { loadOllamaInstall, prepareOllamaInstall, runOllamaInstall, _paintDefaultModel, installDefaultModel, _installDefaultModel," +
+    "return { loadOllamaInstall, prepareOllamaInstall, showPreparedOllama, runOllamaInstall, _paintDefaultModel, installDefaultModel, _installDefaultModel," +
     " loadLlmModels, pollLangDetect, loadLangDetectCount, ooLiveRepaint, starting: () => _dmStarting };",
   ].join("\n");
   const fmtNum = (x) => String(x);
@@ -220,6 +220,106 @@ const stream = (lines) => {
     assert.strictEqual(h.$("llm-install-log").textContent, "", "a declined consent ran nothing");
     assert.strictEqual(h.$("llm-install-log").style.display, undefined, "a declined consent showed the log");
     assert.strictEqual(h.calls.rechecks, 0);
+  }
+
+  // 3b. A refresh of the panel (the set-up button and a finished run both do one) keeps what the box says until Ollama is
+  //     there: the verified command, a refusal, a failed run's log. It used to erase them the moment they appeared.
+  {
+    let present = false, prep = new Error("refused");
+    const h = harness({
+      "/api/llm/install/status": () => ({ ollama_present: present, platform: { scripted: true }, can_run_unattended: false }),
+      "POST /api/llm/install/prepare": () => prep,
+    }, { fetch: stream([{ event: "line", text: "no" }, { event: "done", exit_code: 1, ollama_present: false }]) });
+    await h.fns.loadOllamaInstall();
+    await h.fns.prepareOllamaInstall();
+    await h.fns.loadOllamaInstall();
+    assert.strictEqual(h.$("llm-install-detail").textContent, "Could not prepare the installer: refused", "a refresh erased why it was refused");
+    prep = { path: "/tmp/i.sh", version: "0.9.1", sha256: "ab", manual_command: "sudo sh /tmp/i.sh" };
+    await h.fns.prepareOllamaInstall();
+    await h.fns.loadOllamaInstall();
+    assert.ok(h.$("llm-install-detail").innerHTML.includes("sudo sh /tmp/i.sh"), "a refresh erased the command to run");
+    await h.fns.runOllamaInstall("/tmp/i.sh");
+    await h.fns.loadOllamaInstall();
+    assert.ok(h.$("llm-install-log").textContent.includes("Installer exited with code 1."), "a refresh erased the failed run's log");
+    present = true;
+    await h.fns.loadOllamaInstall();
+    assert.strictEqual(h.$("llm-install-box").style.display, "none", "the box closes once Ollama is there");
+    assert.strictEqual(h.$("llm-install-box").innerHTML, "");
+  }
+
+  // 3c. A program the official script needs and this computer lacks: named, with the command that installs it, and no
+  //     "Install now" until it is there; a refresh (Recheck) reads the status again, without another download, and shows the
+  //     box again after a read that failed. A staged script that is gone gives its button back.
+  {
+    let missing = ["zstd"], down = false, staged = true;
+    const cmd = "sudo apt-get update; sudo apt-get install zstd";
+    const h = harness({
+      "/api/llm/install/status": () => down ? new Error("down") : ({ ollama_present: false, platform: { scripted: true }, can_run_unattended: true,
+        staged: staged ? { missing_tools: missing, missing_tools_command: missing.length ? cmd : null } : null }),
+      "POST /api/llm/install/prepare": { path: "/tmp/i.sh", version: "0.9.1", sha256: "ab", manual_command: "sudo sh /tmp/i.sh", missing_tools: ["zstd"], missing_tools_command: cmd },
+    });
+    await h.fns.loadOllamaInstall();
+    await h.fns.prepareOllamaInstall();
+    const html = () => h.$("llm-install-detail").innerHTML;
+    assert.ok(html().includes("needs programs this computer does not have: zstd.") && html().includes(cmd), html());
+    assert.ok(!html().includes("Install now"), html());
+    assert.strictEqual(h.$("llm-install-prepare-btn").style.display, "none");
+    h.switchTo("fr");
+    assert.ok(html().includes(esc(FR["The official installer needs programs this computer does not have: {tools}."].replace("{tools}", "zstd"))), html());
+    down = true;
+    await h.fns.loadOllamaInstall();
+    assert.strictEqual(h.$("llm-install-box").style.display, "none");
+    missing = []; down = false;
+    await h.fns.loadOllamaInstall();
+    assert.strictEqual(h.$("llm-install-box").style.display, "", "one failed read hid the instructions for good");
+    assert.ok(html().includes(">" + esc(FR["Install now"]) + "</button>") && !html().includes("apt-get"), html());
+    assert.strictEqual(h.calls.api.filter((c) => c.startsWith("POST")).length, 1, "checking again downloaded again");
+    staged = false;
+    await h.fns.loadOllamaInstall();
+    assert.strictEqual(h.$("llm-install-prepare-btn").style.display, "", "nothing left to run, and no way to prepare it again");
+  }
+
+  // 3d. The script can end with an error in a later step although Ollama is installed; and curl's progress bar is one line.
+  {
+    const h = harness({ "/api/llm/install/status": { ollama_present: false, platform: { scripted: true } } },
+      { fetch: stream([{ event: "line", text: "###  12.5%" }, { event: "line", text: "######## 100.0%" }, { event: "line", text: "ERROR: driver" },
+        { event: "done", exit_code: 1, ollama_present: true }]) });
+    await h.fns.loadOllamaInstall();
+    await h.fns.runOllamaInstall("/tmp/i.sh");
+    const said = "Ollama itself is installed. The installer stopped at a later, optional step, such as a graphics driver.";
+    assert.strictEqual(h.$("llm-install-log").textContent, "######## 100.0%\nERROR: driver\n\n" + said + "\nInstaller exited with code 1.\n");
+    assert.deepStrictEqual(h.calls.toasts, [[said, "ok"]]);
+  }
+  // Stopped in such a step by airplane mode: Ollama is there, the box closes over its log, so that is said where it stays.
+  for (const present of [true, false]) {
+    const h = harness({ "/api/llm/install/status": { ollama_present: false, platform: { scripted: true } } },
+      { fetch: stream([{ event: "line", text: ">>> Installing CUDA driver..." }, { event: "error", error: "Stopped: offline", installed: present }]) });
+    await h.fns.loadOllamaInstall();
+    await h.fns.runOllamaInstall("/tmp/i.sh");
+    assert.ok(h.$("llm-install-log").textContent.includes("Error: Stopped: offline"));
+    assert.deepStrictEqual(h.calls.toasts, present ? [["Stopped: offline", "ok"]] : []);
+    assert.ok(!h.$("llm-install-log").textContent.includes("null"), h.$("llm-install-log").textContent);
+  }
+  // A second click during a run starts nothing and keeps the first run's log.
+  {
+    let started = 0, end;
+    const h = harness({ "/api/llm/install/status": { ollama_present: false, platform: { scripted: true } } },
+      { fetch: () => { started += 1; return new Promise((done) => { end = done; }); } });
+    await h.fns.loadOllamaInstall();
+    const both = [h.fns.runOllamaInstall("/tmp/i.sh"), h.fns.runOllamaInstall("/tmp/i.sh")];
+    await new Promise((r) => setTimeout(r, 5));
+    const third = h.fns.runOllamaInstall("/tmp/i.sh");
+    await new Promise((r) => setTimeout(r, 5));
+    assert.strictEqual(started, 1);
+    end({ ok: false, status: 409, json: async () => ({ detail: "x" }) });
+    await Promise.all([...both, third]);
+  }
+  {
+    const h = harness({ "/api/llm/install/status": { ollama_present: false, platform: { scripted: true } } },
+      { fetch: async () => ({ ok: false, status: 409, json: async () => ({ detail: "protected" }) }) });
+    await h.fns.loadOllamaInstall();
+    await h.fns.runOllamaInstall("/tmp/i.sh");
+    assert.strictEqual(h.$("llm-install-log").textContent, "\nError: protected\n");
   }
 
   // 4. The models box: a failure and the installed list follow a switch; when Ollama is not answering, the sentence, the

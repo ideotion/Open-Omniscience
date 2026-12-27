@@ -426,7 +426,9 @@ def mark_ollama_install_interrupted(reason: str | None = None) -> None:
 
         marker = _interrupted_marker()
         marker.parent.mkdir(parents=True, exist_ok=True)
-        why = "airplane mode was switched on" if reason == "offline" else "protected mode was switched on"
+        why = {"offline": "airplane mode was switched on", "failed": "the installer failed while it downloaded or unpacked"}.get(
+            reason or "", "protected mode was switched on"
+        )
         atomic_replace(marker, f"stopped because {why}\n")
     except OSError:
         pass  # the stop is said in the install's own note either way
