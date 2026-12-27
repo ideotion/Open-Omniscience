@@ -66,7 +66,7 @@ class _Recorder:
         self.log: list[str] = []
         self.headers: dict[str, dict] = {}
 
-    def declared_sitemaps(self, url: str) -> list[str]:
+    def declared_sitemaps(self, url: str, *, redirect_scope=None) -> list[str]:
         self.log.append(url.rstrip("/") + "/robots.txt")
         return []
 

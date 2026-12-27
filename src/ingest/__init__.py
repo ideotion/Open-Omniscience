@@ -135,7 +135,7 @@ class RobotsDisallowed(FetchError):
 class RobotsUnavailable(FetchError):
     """robots.txt could not be determined -> fail closed, do not fetch.
 
-    ``cause`` NAMES WHICH OF FOUR DIFFERENT FACTS THIS IS, because they were one bucket
+    ``cause`` NAMES WHICH OF FIVE DIFFERENT FACTS THIS IS, because they were one bucket
     until 2026-09-11 and the difference decides what a caller may honestly do next:
 
       * ``"refused"``      401/403 -- the host (or something in front of it) declined to
@@ -148,6 +148,9 @@ class RobotsUnavailable(FetchError):
 
       * ``"unreadable"``   the host answered with something this app cannot read whole as rules within
                            its limits (:class:`RobotsUnreadable`).
+
+      * ``"off_site"``     the file is served from outside the site the caller keeps its fetch to, and that host was not
+                           asked (:class:`RobotsOffSite`, row 1522).
 
     A 404/410 is NOT here: no robots.txt means everything is allowed, and ``_get_robots``
     returns an empty parser for it. So this exception only ever covers a refusal or a
@@ -395,6 +398,59 @@ class RobotsUnreadable(FetchError):
     unknown, and a part of them is never taken for the whole."""
 
 
+class RobotsOffSite(RobotsUnavailable):
+    """A robots.txt that leads off the site its caller keeps the fetch to (row 1522): the other host was not asked, so the rules
+    are unknown to this caller and nothing is fetched. An answer about the caller's limits, not about the host: it is never kept
+    as the host's robots.txt decision, so a caller without that limit still reads the file for itself."""
+
+    def __init__(self) -> None:
+        super().__init__("robots.txt is served from outside the site this fetch is kept to; refusing to fetch", cause="off_site")
+
+
+#: More than any host name with its port, whichever way it is written: DNS allows 253 characters.
+_MAX_HOST_CHARS = 1024
+
+
+class _RobotsWalk:
+    """One robots.txt read's redirects (row 1522): what each may lead to, and the sites it led to.
+
+    Never from https down to http, for any caller: rules that arrive in the clear can be rewritten on the way. ``scope``, where the
+    caller keeps to a site, is the ``redirect_scope`` its page fetches have (R629); a scope that cannot answer refuses."""
+
+    __slots__ = ("epoch", "scope", "sites")
+
+    def __init__(self, scope: Callable[[str], bool] | None = None) -> None:
+        self.epoch = kill_switch_epoch()  # a Stop pressed since the read began ends it, cleared again or not (R614)
+        self.scope = scope
+        self.sites: list[str] = []  #: scheme and host of each redirect, never its path or query
+
+    def hop(self, current: str, nxt: str) -> None:
+        """Refuse the redirect from ``current`` to ``nxt``, or note its site. Before the guard looks the new host up."""
+        if _switch_itself_engaged_since(self.epoch):
+            raise FetchFailed(KILL_SWITCH_REFUSAL)
+        to = urlsplit(nxt)
+        if len(to.netloc) > _MAX_HOST_CHARS:
+            raise FetchFailed("robots.txt redirects to a host name longer than one can be, not followed")
+        if to.scheme != "https" and urlsplit(current).scheme == "https":
+            raise FetchFailed("robots.txt redirects from https to http, not followed")
+        site = f"{to.scheme}://{_host_netloc(to.netloc, to.scheme)}/"
+        if not _in_scope(self.scope, site):
+            self.sites.append(site)  # what the refusal is about, so the site is not asked again for the next page
+            raise RobotsOffSite
+        self.sites.append(site)
+
+
+def _in_scope(scope: Callable[[str], bool] | None, url: str) -> bool:
+    """Whether ``scope`` lets a fetch go to ``url``. A scope that cannot answer (it raises) keeps it out: the scope is a promise
+    about where a fetch may go, so a doubt refuses."""
+    if scope is None:
+        return True
+    try:
+        return bool(scope(url))
+    except Exception:  # noqa: BLE001 - fail closed; the caller refuses in fixed words, the error is not written
+        return False
+
+
 class _BodyOverLimit(Exception):
     """A body past the size or time given to it. Never leaves this module."""
 
@@ -405,47 +461,58 @@ def _declared_over(headers, limit: int) -> bool:
     return declared.isascii() and declared.isdigit() and (len(declared) > 18 or int(declared) > limit)
 
 
-def _read_within(fetcher, resp, *, max_bytes: int, seconds: float) -> bytes:
-    """The body of a streamed answer as it was sent, or :class:`_BodyOverLimit`. A Stop raises the switch's own refusal, a changed
-    fetch mode its own (row 1349; this reads below ``iter_content``, where ``_watch_bodies`` asks).
+@contextlib.contextmanager
+def _held_to_time(fetcher, resp, until: float) -> Iterator[None]:
+    """While a streamed body is read inside, a second thread shuts the connection's reading side at ``until`` (monotonic), at a Stop
+    and at a changed fetch mode. A read waits for more than the next byte (a chunk's size line, a trailer, a full piece), so looking
+    at the clock between reads is not enough. The reader sees an ordinary end or a broken transfer, and asks why afterwards.
 
-    The size is held as it arrives. The time, a Stop and a changed mode are held by a second thread that shuts the connection's reading side:
-    a read waits for more than the next byte (a chunk's size line, a trailer), so looking at the clock between reads is not enough.
     The headers have already come by then; the request's timeout, per read, is all that bounds those, and any read made through a
     proxy that is itself spoken to over TLS, whose connection cannot be shut from outside. On Windows a read that waits for a silent
     host is not woken by the shut-down either: it ends at that timeout too, and is then refused like the others."""
+    done = threading.Event()
+    try:
+        watches = fetcher._transport_watches()  # taken here: the run is this thread's
+
+        def _watch() -> None:
+            while not done.wait(0.25):
+                if _KILL.is_set() or time.monotonic() > until or any(watch.stop_reason() is not None for watch in watches):
+                    with contextlib.suppress(Exception):  # it may have ended just now
+                        resp.raw.shutdown()
+                    return
+
+        try:
+            threading.Thread(target=_watch, name="oo-read-limit", daemon=True).start()
+        except RuntimeError:
+            raise FetchFailed("the app could not start the thread that limits a read") from None
+        yield
+    finally:
+        done.set()
+
+
+def _read_within(fetcher, resp, *, max_bytes: int, seconds: float) -> bytes:
+    """The body of a streamed answer as it was sent, or :class:`_BodyOverLimit`. A Stop raises the switch's own refusal, a changed
+    fetch mode its own (row 1349; this reads below ``iter_content``, where ``_watch_bodies`` asks). The size is held as it arrives,
+    the rest by :func:`_held_to_time`."""
     if _declared_over(resp.headers, max_bytes):
         raise _BodyOverLimit
     until = time.monotonic() + seconds
     epoch = kill_switch_epoch()  # a Stop pressed and cleared again during the read is still a Stop (R614)
-    done = threading.Event()
-    watches = fetcher._transport_watches()  # taken here: the run is this thread's
-
-    def _watch() -> None:
-        while not done.wait(0.25):
-            if _KILL.is_set() or time.monotonic() > until or any(watch.stop_reason() is not None for watch in watches):
-                with contextlib.suppress(Exception):  # it may have ended just now
-                    resp.raw.shutdown()
-                return
-
-    try:
-        threading.Thread(target=_watch, name="oo-read-limit", daemon=True).start()
-    except RuntimeError:
-        raise FetchFailed("the app could not start the thread that limits a read") from None
+    if kill_switch_active():  # one pressed before the count was taken, which clearing it would hide
+        raise FetchFailed(KILL_SWITCH_REFUSAL)
     body = bytearray()
     failed = False
-    try:
-        while chunk := resp.raw.read1(65536, decode_content=False):
-            body += chunk
-            if len(body) > max_bytes:
-                raise _BodyOverLimit
-            if _KILL.is_set() or time.monotonic() > until:
-                break
-            fetcher.refuse_changed_transport()  # here too: some connections cannot be shut from outside
-    except (urllib3.exceptions.HTTPError, OSError, ValueError):
-        failed = True
-    finally:
-        done.set()
+    with _held_to_time(fetcher, resp, until):
+        try:
+            while chunk := resp.raw.read1(65536, decode_content=False):
+                body += chunk
+                if len(body) > max_bytes:
+                    raise _BodyOverLimit
+                if _KILL.is_set() or time.monotonic() > until:
+                    break
+                fetcher.refuse_changed_transport()  # here too: some connections cannot be shut from outside
+        except (urllib3.exceptions.HTTPError, OSError, ValueError):
+            failed = True
     # Asked after the loop as well: a connection shut by the watching thread reads as an ordinary end or as a broken transfer.
     if _switch_itself_engaged_since(epoch):
         raise FetchFailed(KILL_SWITCH_REFUSAL)
@@ -499,14 +566,14 @@ def _inflate_whole(data: bytes, encoding: str | None) -> bytes:
     return bytes(out)
 
 
-def robots_get(fetcher, robots_url: str, *, proxies: dict[str, str] | None = None):
+def robots_get(fetcher, robots_url: str, *, proxies: dict[str, str] | None = None, walk: _RobotsWalk | None = None):
     """``(status, text)`` of a GET of ``robots_url`` through ``fetcher``'s guarded redirect path; the text only for a 200.
 
     Every read of a robots.txt comes through here: the fetcher's own and the two preflights'. The body is held to
     :data:`_ROBOTS_MAX_BYTES` and :data:`_ROBOTS_DEADLINE_S` while it arrives. Raises :class:`RobotsUnreadable` for one that is
-    past either or cannot be read whole."""
+    past either or cannot be read whole. ``walk`` judges each redirect (row 1522); without one the caller keeps to no site."""
     asked = {"Accept-Encoding": "gzip, deflate"} if getattr(fetcher, "_real_session", False) else None
-    resp, _final = fetcher._guarded_redirect_get(robots_url, proxies=proxies, stream=True, extra_headers=asked)
+    resp, _final = fetcher._guarded_redirect_get(robots_url, proxies=proxies, stream=True, extra_headers=asked, robots=walk or _RobotsWalk())
     if resp.status_code != 200:
         _let_go(fetcher, resp)
         return resp.status_code, ""
@@ -612,9 +679,9 @@ def _drop_unkeyed_robots(raw: dict) -> dict:
 
 
 def _robots_body_fits(entry) -> bool:
-    """Whether a persisted entry's body is one :func:`robots_get` would read today: an older build kept any size."""
-    body = entry.get("body") if isinstance(entry, dict) else None
-    return not isinstance(body, str) or len(body) <= _ROBOTS_MAX_BYTES
+    """Whether a persisted entry is one, and its body, if any, one :func:`robots_get` would read today: an older build kept any size."""
+    body = entry.get("body") if isinstance(entry, dict) else 0
+    return body is None or (isinstance(body, str) and len(body) <= _ROBOTS_MAX_BYTES)
 
 
 def _stamp_of(entry) -> tuple[float, float] | None:
@@ -694,23 +761,103 @@ def _scrub_sidecar(path: Path, lock: threading.Lock, is_normal, scrub) -> None:
         log_failure(_LOG, f"host key scrub failed for {path.name}", exc, level=logging.DEBUG)
 
 
+#: Row 1457. Past this many bytes in all, a verdict is ADDED to a second file beside the sidecar (one line, the last one for a host
+#: wins) instead of rewriting everything kept: at 4,096 hosts that was some 10 MB, under one lock, for each host read.
+_ROBOTS_REWRITE_MAX_BYTES = 256 * 1024
+
+#: The most rules the file written whole may hold, in characters, the oldest answers out first: 4,096 hosts of 1 MiB would be 4 GiB,
+#: read by each new fetcher. The added ones come on top, up to as much again.
+_ROBOTS_KEPT_MAX_CHARS = 64 * 1024 * 1024
+
+#: An answer dated further ahead than this was written before the clock was set back: how old it is cannot be known, and it would
+#: outlive its time and win over every newer one, so its host is asked again.
+_ROBOTS_AHEAD_MAX_S = 300.0
+
+
+def _robots_added(path: Path) -> Path:
+    """The file of the verdicts added since the sidecar was last written whole."""
+    return path.with_suffix(".log")
+
+
+def _size_of(path: Path) -> int:
+    try:
+        return path.stat().st_size
+    except OSError:
+        return 0
+
+
+def _of_no_known_age(key: str, entry: Any, latest: float) -> bool:
+    """Whether a kept entry says it was read after ``latest``, or does not say when. One under an older build's key is not judged
+    here: the scrub has to see it, to take the name and password in it out of the file (R621); no loader uses it."""
+    if not _robots_key_is_normal(key):
+        return False
+    at = entry.get("fetched_at") if isinstance(entry, dict) else None
+    return not isinstance(at, (int, float)) or at > latest
+
+
+def _robots_sidecar(path: Path) -> dict:
+    """What the sidecar and the verdicts added to it hold, as written. A part that cannot be read is left out, and so is an answer
+    from after now (``_ROBOTS_AHEAD_MAX_S``): their hosts are asked again. Read under the persist lock by a caller that writes."""
+    raw: dict = {}
+    latest = time.time() + _ROBOTS_AHEAD_MAX_S
+    with contextlib.suppress(Exception):
+        kept = json.loads(path.read_text("utf-8"))
+        raw = {key: entry for key, entry in kept.items() if not _of_no_known_age(key, entry, latest)} if isinstance(kept, dict) else {}
+    with contextlib.suppress(Exception), _robots_added(path).open(encoding="utf-8", errors="replace") as added:
+        for line in added:
+            with contextlib.suppress(Exception):  # the last line may have been cut short
+                for host_key, entry in json.loads(line).items():
+                    # a line may be older than the whole file
+                    if not _of_no_known_age(host_key, entry, latest) and (host_key not in raw or entry["fetched_at"] >= raw[host_key]["fetched_at"]):
+                        raw[host_key] = entry
+    return raw
+
+
+def _write_robots_sidecar(path: Path, raw: dict) -> None:
+    """Write ``raw`` whole (atomic temp+replace), bounded the SAME way the in-memory cache is (_ROBOTS_CACHE_MAX) and to
+    ``_ROBOTS_KEPT_MAX_CHARS`` of rules, oldest-fetched out first. The added verdicts are in it, so their file goes AFTER: ended in between, the newer answer for a host wins."""
+    raw = _drop_unkeyed_robots(raw)  # an older build's credentialed or differently spelled key is never carried forward (R621)
+    if len(raw) > _ROBOTS_CACHE_MAX:
+        ordered = sorted(raw.items(), key=lambda kv: kv[1].get("fetched_at", 0))
+        raw = dict(ordered[-_ROBOTS_CACHE_MAX:])
+    size = sum(len(entry.get("body") or "") for entry in raw.values())
+    if size > _ROBOTS_KEPT_MAX_CHARS:
+        for key, entry in sorted(raw.items(), key=lambda kv: kv[1].get("fetched_at", 0)):
+            if size <= _ROBOTS_KEPT_MAX_CHARS:
+                break
+            size -= len(entry.get("body") or "")
+            del raw[key]
+    tmp = path.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(raw), "utf-8")
+    tmp.replace(path)
+    _robots_added(path).unlink(missing_ok=True)
+
+
+def _robots_sidecar_scrubbed(path: Path) -> dict:
+    """:func:`_robots_sidecar`, read once for a new fetcher, with what an older build kept under other keys taken out of the FILE
+    too, as :func:`_scrub_sidecar` does for the schedule (R621), whether or not this run persists. Never raises."""
+    with _ROBOTS_PERSIST_LOCK:
+        raw = _robots_sidecar(path)
+        if not all(_robots_key_is_normal(key) for key in raw):
+            try:
+                _write_robots_sidecar(path, raw)
+            except Exception as exc:  # noqa: BLE001 - best-effort; the loaders and the writer leave the keys out regardless
+                log_failure(_LOG, f"host key scrub failed for {path.name}", exc, level=logging.DEBUG)
+    return raw
+
+
 def _load_persisted_robots(
-    path: Path, *, now_monotonic, now_wall: float | None = None
+    path: Path, *, now_monotonic, now_wall: float | None = None, raw: dict | None = None
 ) -> dict[str, tuple[RobotFileParser | None, float]]:
     """Reconstruct ``{host_key: (RobotFileParser|None, monotonic_expiry)}`` from
     the persisted sidecar, DROPPING any entry whose wall-clock TTL has already
     lapsed -- an expired verdict must be re-fetched, never trusted stale (the
     fail-closed semantics are unchanged: a dropped/missing entry just means
-    the next fetch recomputes it, exactly like a fresh process today)."""
-    if not path.exists():
-        return {}
+    the next fetch recomputes it, exactly like a fresh process today). ``raw``:
+    the sidecar, for a caller that has read it."""
     wall_now = now_wall if now_wall is not None else time.time()
-    try:
-        raw = json.loads(path.read_text("utf-8"))
-    except Exception:  # noqa: BLE001 - a corrupt sidecar must never break startup
-        return {}
     out: dict[str, tuple[RobotFileParser | None, float]] = {}
-    for host_key, entry in _drop_unkeyed_robots(raw or {}).items():
+    for host_key, entry in _drop_unkeyed_robots(_robots_sidecar(path) if raw is None else raw).items():
         try:
             fetched_at = float(entry["fetched_at"])
             kind = entry["kind"]
@@ -740,18 +887,12 @@ def _load_persisted_robots(
     return out
 
 
-def _persisted_robots_fails(path: Path) -> dict[str, int]:
+def _persisted_robots_fails(path: Path, raw: dict | None = None) -> dict[str, int]:
     """``{host_key: consecutive_failures}`` from the sidecar. Absent (an entry written
     before the backoff existed) reads as 0, which only means the next failure starts the
     schedule from the base -- never that the host is treated as having succeeded."""
-    if not path.exists():
-        return {}
-    try:
-        raw = json.loads(path.read_text("utf-8")) or {}
-    except Exception:  # noqa: BLE001 - a corrupt sidecar must never break startup
-        return {}
     out: dict[str, int] = {}
-    for host_key, entry in _drop_unkeyed_robots(raw).items():
+    for host_key, entry in _drop_unkeyed_robots(_robots_sidecar(path) if raw is None else raw).items():
         try:
             fails = int(entry.get("fails") or 0)
         except (TypeError, ValueError, AttributeError):
@@ -761,7 +902,7 @@ def _persisted_robots_fails(path: Path) -> dict[str, int]:
     return out
 
 
-def _persisted_robots_causes(path: Path) -> dict[str, str]:
+def _persisted_robots_causes(path: Path, raw: dict | None = None) -> dict[str, str]:
     """``{host_key: cause}`` from the sidecar, for entries that recorded one.
 
     Separate from :func:`_load_persisted_robots` on purpose: that function's shape is
@@ -770,14 +911,8 @@ def _persisted_robots_causes(path: Path) -> dict[str, str]:
     none, and the reader then reports ``"unknown"`` -- which is the honest answer, and the
     reason this does not fall back to a plausible-looking default.
     """
-    if not path.exists():
-        return {}
-    try:
-        raw = json.loads(path.read_text("utf-8")) or {}
-    except Exception:  # noqa: BLE001 - a corrupt sidecar must never break startup
-        return {}
     out: dict[str, str] = {}
-    for host_key, entry in _drop_unkeyed_robots(raw).items():
+    for host_key, entry in _drop_unkeyed_robots(_robots_sidecar(path) if raw is None else raw).items():
         try:
             cause = entry.get("cause")
         except Exception:  # noqa: BLE001 - one bad entry never breaks the load
@@ -787,39 +922,41 @@ def _persisted_robots_causes(path: Path) -> dict[str, str]:
     return out
 
 
+def _persisted_robots_led(path: Path, raw: dict | None = None) -> dict[str, tuple[str, ...]]:
+    """``{host_key: sites}`` from the sidecar, for the entries whose robots.txt was reached through redirects (row 1522)."""
+    out: dict[str, tuple[str, ...]] = {}
+    for host_key, entry in _drop_unkeyed_robots(_robots_sidecar(path) if raw is None else raw).items():
+        led = entry.get("led") if isinstance(entry, dict) else None
+        if isinstance(led, list) and led:
+            out[host_key] = tuple(str(site) for site in led)
+    return out
+
+
 def _persist_robots_entry(
     path: Path, host_key: str, *, kind: str, body: str | None, cause: str | None = None,
-    fails: int = 0, ttl: float | None = None,
+    fails: int = 0, ttl: float | None = None, led: tuple[str, ...] = (),
 ) -> None:
     """Best-effort: record ONE host's freshly-computed verdict in the persisted
-    sidecar (read-modify-write, atomic temp+replace, lock-guarded against
-    concurrent writers for different hosts). Never raises into the fetch path
+    sidecar (a small one read, changed and written whole, a larger one added to:
+    row 1457; lock-guarded against concurrent writers). Never raises into the fetch path
     -- a write failure only means the next process/pass re-fetches this host,
     the SAME fail-closed fallback that already exists today."""
     try:
         with _ROBOTS_PERSIST_LOCK:
-            raw: dict = {}
-            if path.exists():
-                try:
-                    raw = json.loads(path.read_text("utf-8")) or {}
-                except Exception:  # noqa: BLE001 - a corrupt sidecar starts fresh
-                    raw = {}
-            raw = _drop_unkeyed_robots(raw)  # an older build's credentialed or differently spelled key is never carried forward (R621)
-            raw[host_key] = {
+            entry: dict[str, Any] = {
                 "kind": kind, "body": body, "fetched_at": time.time(), "cause": cause,
                 # The backoff must SURVIVE a restart, or every cold start would hand a
                 # host that has refused fifty times a fresh one-hour clock -- which is
                 # how a politeness measure quietly becomes no measure at all.
                 "fails": fails, "ttl": ttl,
+                "led": list(led),  # the sites its redirects led to (row 1522), for a caller that keeps to one
             }
-            # Bound the persisted file the SAME way the in-memory cache is bounded
-            # (_ROBOTS_CACHE_MAX) -- oldest-fetched entries evicted first.
-            if len(raw) > _ROBOTS_CACHE_MAX:
-                ordered = sorted(raw.items(), key=lambda kv: kv[1].get("fetched_at", 0))
-                raw = dict(ordered[-_ROBOTS_CACHE_MAX:])
-            tmp = path.with_suffix(".json.tmp")
-            tmp.write_text(json.dumps(raw), "utf-8")
-            tmp.replace(path)
+            whole, added = _size_of(path), _size_of(_robots_added(path))
+            if whole + added > _ROBOTS_REWRITE_MAX_BYTES and added < whole:
+                with _robots_added(path).open("a", encoding="utf-8") as out:
+                    out.write("\n" + json.dumps({host_key: entry}) + "\n")  # a line of its own, whatever a cut-short write left
+            else:
+                _write_robots_sidecar(path, {**_robots_sidecar(path), host_key: entry})
     except Exception as exc:  # noqa: BLE001 - persistence is an optimisation, never required
         # the fetcher's key names the host only (R621: it holds no userinfo), so this writes the host; the mask and the secrets stay
         # for any other caller's key, which could carry one (R620, Steward 3 #2)
@@ -1240,7 +1377,7 @@ _LIVE_MAILBOX_SOCKETS_LOCK = threading.RLock()
 
 
 def _watch_bodies(fetcher: EthicalFetcher) -> None:
-    """Ask ``fetcher.refuse_changed_transport`` before every chunk of a body it reads (row 1349), a robots.txt read whole included:
+    """Ask ``fetcher.refuse_changed_transport`` before every chunk of a body it reads (row 1349):
     ``requests`` calls a response hook before it reads any of the body. Weak, so the session does not keep its fetcher alive."""
     ref = weakref.ref(fetcher)
 
@@ -1716,6 +1853,13 @@ class EthicalFetcher:
         #: host_key -> why robots could not be determined, for the same TTL as the
         #: decision above. Only ever holds a host whose decision is None.
         self._robots_cause: dict[str, str] = {}
+        #: the sites a host's robots.txt redirects led to, and until when that is known (row 1522, ``_RobotsWalk``)
+        self._robots_led: dict[str, tuple[tuple[str, ...], float]] = {}
+        #: hosts whose kept answer an older build wrote, without saying where it was read: a caller that keeps to a site asks again. Not
+        #: for a kept refusal, whose waiting time stands: nothing is fetched on it either way
+        self._robots_led_unsaid: set[str] = set()
+        #: the site EVERY fetch of this fetcher keeps to, where its owner holds it to one (``require_robots_allow``)
+        self._kept_to: Callable[[str], bool] | None = None
         #: host_key -> consecutive robots FAILURES, which set that host's next TTL
         #: (_robots_ttl_for). Cleared by a single success; persisted, so a restart does
         #: not hand a host that refused fifty times a fresh one-hour clock.
@@ -1753,14 +1897,19 @@ class EthicalFetcher:
         self._robots_cache_path = robots_cache_path or _robots_cache_path()
         # An older build's keys leave the file whether or not this run persists (R621, Steward 3's item 4): a credential left
         # on disk is not this run's to keep. Nothing new is written when persistence is off.
-        _scrub_sidecar(self._robots_cache_path, _ROBOTS_PERSIST_LOCK, _robots_key_is_normal, _drop_unkeyed_robots)
+        raw = _robots_sidecar_scrubbed(self._robots_cache_path)
         if _robots_persist_enabled():
             try:
                 self._robots.update(
-                    _load_persisted_robots(self._robots_cache_path, now_monotonic=self._now)
+                    _load_persisted_robots(self._robots_cache_path, now_monotonic=self._now, raw=raw)
                 )
-                self._robots_cause.update(_persisted_robots_causes(self._robots_cache_path))
-                self._robots_fails.update(_persisted_robots_fails(self._robots_cache_path))
+                self._robots_cause.update(_persisted_robots_causes(self._robots_cache_path, raw))
+                self._robots_fails.update(_persisted_robots_fails(self._robots_cache_path, raw))
+                self._robots_led.update(
+                    (key, (led, self._robots[key][1]))
+                    for key, led in _persisted_robots_led(self._robots_cache_path, raw).items() if key in self._robots
+                )
+                self._robots_led_unsaid = {key for key in self._robots if self._robots[key][0] is not None and "led" not in raw[key]}
             except Exception:  # noqa: BLE001 - a bad cache load must never break construction
                 pass
 
@@ -1808,7 +1957,7 @@ class EthicalFetcher:
             "dns": len(self._dns_cache),
         }
 
-    def declared_sitemaps(self, url: str) -> list[str]:
+    def declared_sitemaps(self, url: str, *, redirect_scope: Callable[[str], bool] | None = None) -> list[str]:
         """Sitemap URLs the host's own robots.txt DECLARES (``Sitemap:`` directives,
         parsed by the stdlib ``RobotFileParser`` -- the same cached decision
         ``_enforce_robots`` uses, so this costs a real robots fetch only on a cache
@@ -1823,7 +1972,8 @@ class EthicalFetcher:
         against a concurrent fetch to the same host.
 
         Returns ``[]`` (never a guess) when robots.txt disallows/is unavailable for
-        this host, or when it declares no sitemaps at all.
+        this host, or when it declares no sitemaps at all. ``redirect_scope`` is
+        :meth:`fetch`'s: a robots.txt that leads out of it is not read, ``[]`` too.
         """
         if _KILL.is_set():
             raise FetchFailed(KILL_SWITCH_REFUSAL)
@@ -1836,7 +1986,10 @@ class EthicalFetcher:
         parsed = parsed._replace(netloc=_host_netloc(parsed.netloc, parsed.scheme))  # the host key, never the userinfo or a spelling (R621)
         host_key = f"{parsed.scheme}://{parsed.netloc}"
         with self._host_lock(parsed.netloc):
-            parser = self._get_robots(host_key, parsed)
+            try:
+                parser = self._get_robots(host_key, parsed, redirect_scope)
+            except RobotsOffSite:
+                return []
         if parser is None:
             return []
         try:
@@ -1922,7 +2075,12 @@ class EthicalFetcher:
                         except Exception:  # noqa: BLE001 - unknowable: keep it
                             continue
                     self._robots.pop(key, None)
+                    self._robots_led.pop(key, None)
                     excess -= 1
+            if len(self._robots_led) > _ROBOTS_CACHE_MAX:
+                for key, _led in sorted(self._robots_led.items(), key=lambda kv: kv[1][1])[:-_ROBOTS_CACHE_MAX]:
+                    if key not in self._robots:  # one lost is asked again; beside a kept answer it says whose that is
+                        self._robots_led.pop(key, None)
             if len(self._last_request) > _LAST_REQUEST_MAX:
                 with self._host_state_guard:
                     now = self._now()
@@ -2039,7 +2197,7 @@ class EthicalFetcher:
         # robots.txt is checked once (not per retry): a disallow/unavailable is a
         # deliberate, non-transient refusal.
         if self.respect_robots:
-            self._enforce_robots(url, host_key, parsed)
+            self._enforce_robots(url, host_key, parsed, scope=chain.scope)
 
         # Bounded retry with exponential backoff for *transient* failures only
         # (network errors, 429, and 5xx) -- finding BUG-02. Deterministic refusals
@@ -2402,6 +2560,7 @@ class EthicalFetcher:
         stream: bool = False,
         chain: _RedirectChain | None = None,
         hop_robots: bool = False,
+        robots: _RobotsWalk | None = None,
     ):
         """The ONE redirect path: follow bounded redirects manually, re-running the
         SSRF guard on EVERY hop's target (CWE-918). Returns ``(response, final_url)``.
@@ -2416,7 +2575,8 @@ class EthicalFetcher:
         since the ping takes no lock and waits no interval. Every other caller passes
         neither and keeps the behaviour it had: the robots reads (``_get_robots``, so
         ``declared_sitemaps`` too, and both preflights' own reads of robots.txt), whose own
-        hops are never made to read robots.txt again, so a read can never recurse.
+        hops are never made to read robots.txt again, so a read can never recurse. Those reads
+        (``robots_get``) give ``robots`` instead, which judges where each redirect may lead (row 1522).
 
         Both the page fetch (``_http_get``) and the robots.txt
         fetch (``robots_get``) route through here, so a 30x
@@ -2538,6 +2698,8 @@ class EthicalFetcher:
                             raise BlockedTarget(
                                 f"redirect to an address that carries a user name or password, not followed: {failure_url(nxt)!r}"
                             )
+                        if robots is not None:
+                            robots.hop(current, nxt)  # before the guard looks the host up, as the page's own below (row 1522)
                         if chain is not None:
                             self._refuse_out_of_scope(chain, nxt)  # before the guard looks the host up: nothing is asked of it (R629)
                         self._guard_target(p.hostname)  # re-validate the redirect target
@@ -2571,13 +2733,7 @@ class EthicalFetcher:
     def _refuse_out_of_scope(chain: _RedirectChain, nxt: str) -> None:
         """Refuse a hop the page fetch's scope does not cover (R629), before anything is asked of its host. A scope that cannot
         answer (it raises) keeps the hop out: the scope is a promise about where a fetch may go, so a doubt refuses."""
-        if chain.scope is None:
-            return
-        try:
-            inside = bool(chain.scope(nxt))
-        except Exception:  # noqa: BLE001 - fail closed; the hop is refused in fixed words below, the error is not written
-            inside = False
-        if not inside:
+        if not _in_scope(chain.scope, nxt):
             raise RedirectOutOfScope(f"redirect leaves the site the fetch is kept to, not followed: {failure_url(nxt)!r}")
 
     def _take_hop_host(self, chain: _RedirectChain, current: str, nxt: str, p) -> None:
@@ -2604,7 +2760,7 @@ class EthicalFetcher:
         key = _host_netloc(p.netloc, p.scheme)
         if key == chain.netloc:
             if self.respect_robots:
-                self._recheck_hop_robots(current, nxt, p)
+                self._recheck_hop_robots(current, nxt, p, chain.scope)
             return
         epoch = kill_switch_epoch()  # before the first read: the robots read below may be a request (R614, the R636 re-read)
         if _KILL.is_set():
@@ -2612,13 +2768,13 @@ class EthicalFetcher:
         chain.move(key)
         host_key = f"{p.scheme}://{key}"
         if self.respect_robots:
-            self._enforce_robots(nxt, host_key, p._replace(netloc=key), hop=True)
+            self._enforce_robots(nxt, host_key, p._replace(netloc=key), hop=True, scope=chain.scope)
         self._respect_rate_limit(key, host_key, hop_url=nxt)
         if _switch_itself_engaged_since(epoch):  # engaged now, or engaged at any moment since the first read
             raise FetchFailed(KILL_SWITCH_REFUSAL)
         chain.requested = True
 
-    def _recheck_hop_robots(self, current: str, nxt: str, p) -> None:
+    def _recheck_hop_robots(self, current: str, nxt: str, p, scope: Callable[[str], bool] | None = None) -> None:
         """Refuse a redirect hop that robots.txt does not allow, when its robots key or path changed (R636), before it is requested.
 
         ``current`` is the address that answered with the redirect; it was robots-checked before it was requested (the first by
@@ -2638,7 +2794,7 @@ class EthicalFetcher:
             return
         key = _host_netloc(p.netloc, p.scheme)
         epoch = kill_switch_epoch()  # before the check: its robots read may be a request (R614)
-        self._enforce_robots(nxt, f"{p.scheme}://{key}", p._replace(netloc=key), hop=True)
+        self._enforce_robots(nxt, f"{p.scheme}://{key}", p._replace(netloc=key), hop=True, scope=scope)
         if _switch_itself_engaged_since(epoch):  # engaged now, or engaged at any moment during the check
             raise FetchFailed(KILL_SWITCH_REFUSAL)
 
@@ -2762,26 +2918,49 @@ class EthicalFetcher:
         if self._real_session and hasattr(response, "iter_content"):
             total = 0
             chunks: list[bytes] = []
-            started = self._now()
-            # 16 KiB chunks, not 64: the deadline below is checked between chunks, and a
-            # blocking read returns only when its chunk is full, so the chunk size is the
-            # granularity at which a trickling server can be caught.
-            for chunk in response.iter_content(chunk_size=16384):
-                if not chunk:
-                    continue
-                if self._now() - started > self.body_deadline_s:
-                    if hasattr(response, "close"):
-                        response.close()
-                    raise FetchFailed(
-                        f"body read exceeded {self.body_deadline_s:.0f}s for {failure_url(url)} "
-                        "(a slow or trickling response)"
-                    )
-                total += len(chunk)
-                if total > self.max_bytes:
-                    if hasattr(response, "close"):
-                        response.close()
-                    raise FetchFailed(f"response exceeds {self.max_bytes} bytes for {failure_url(url)}")
-                chunks.append(chunk)
+            started, epoch = self._now(), kill_switch_epoch()
+            streamed = isinstance(getattr(response, "raw", None), urllib3.BaseHTTPResponse)
+            codings = (response.headers.get("Content-Encoding") or "").lower().split(",")
+            if sum(c.strip() in urllib3.HTTPResponse.CONTENT_DECODERS for c in codings) > 1:  # one compression inside another grows by its square: a small answer could keep a worker busy for hours
+                response.close()
+                raise FetchFailed(f"compressed more than once, not read: {failure_url(url)}")
+            if streamed and kill_switch_active():  # a Stop pressed before the count was taken, which clearing it would hide
+                response.close()
+                raise FetchFailed(KILL_SWITCH_REFUSAL)
+            until = time.monotonic() + self.body_deadline_s
+            slow = FetchFailed(
+                f"body read exceeded {self.body_deadline_s:.0f}s for {failure_url(url)} "
+                "(a slow or trickling response)"
+            )
+
+            def ended() -> bool:
+                return (
+                    _switch_itself_engaged_since(epoch) or time.monotonic() > until
+                    or any(watch.stop_reason() is not None for watch in self._transport_watches())
+                )
+
+            with _held_to_time(self, response, until) if streamed else contextlib.nullcontext():
+                try:
+                    for chunk in response.iter_content(chunk_size=16384):
+                        if not chunk:
+                            continue
+                        if self._now() - started > self.body_deadline_s:
+                            response.close()
+                            raise slow
+                        total += len(chunk)
+                        if total > self.max_bytes:
+                            response.close()
+                            raise FetchFailed(f"response exceeds {self.max_bytes} bytes for {failure_url(url)}")
+                        chunks.append(chunk)
+                except requests.RequestException:
+                    if not (streamed and ended()):
+                        raise
+            if streamed:  # a connection shut by the watching thread reads as an ordinary end or as a broken transfer (row 1355)
+                if _switch_itself_engaged_since(epoch):
+                    raise FetchFailed(KILL_SWITCH_REFUSAL)
+                self.refuse_changed_transport()
+                if time.monotonic() > until:
+                    raise slow
             raw = b"".join(chunks)
             activity_monitor.fetch_bytes(total, token)  # real, app-attributed download size
             # Pick a text encoding WITHOUT touching response.apparent_encoding: on a
@@ -2829,6 +3008,8 @@ class EthicalFetcher:
         # the cache is keyed by the host key, per scheme (R621): no userinfo, one spelling, no default port
         targets = {f"{scheme}://{_host_netloc(netloc, scheme)}" for scheme in _DEFAULT_PORTS}
         dropped = 0
+        for key in targets:
+            self._robots_led.pop(key, None)  # held without a decision too, where a fetch kept to a site was refused
         for key in [k for k in self._robots if k in targets]:
             self._robots.pop(key, None)
             self._robots_cause.pop(key, None)
@@ -2836,14 +3017,17 @@ class EthicalFetcher:
             dropped += 1
         return dropped
 
-    def _enforce_robots(self, url: str, host_key: str, parsed, *, hop: bool = False) -> None:
+    def _enforce_robots(
+        self, url: str, host_key: str, parsed, *, hop: bool = False, scope: Callable[[str], bool] | None = None
+    ) -> None:
         """Refuse ``url`` unless its host's robots.txt allows it. ``hop``: ``url`` is a redirect hop's (R629), and the refusal
-        ends with fixed words saying so, since the caller records it against the address it asked for."""
+        ends with fixed words saying so, since the caller records it against the address it asked for. ``scope``: the site the
+        fetch is kept to, which the robots read then keeps to as well (row 1522)."""
         via = f" ({_REDIRECT_HOP_NOTE})" if hop else ""
         written = quote(unquote(url, errors="surrogateescape"), safe="/", errors="surrogateescape")  # as the parser writes it, or longer
         if len(written) > _ROBOTS_MAX_ADDRESS:
             raise FetchFailed("the address, or one it led to, is longer than the app checks against a site's rules")
-        parser = self._get_robots(host_key, parsed)
+        parser = self._get_robots(host_key, parsed, scope)
         if parser is None:
             # "unknown", never a plausible default: a sidecar entry written before the
             # cause existed, or evicted from the map, has no cause to report, and inventing
@@ -2867,9 +3051,16 @@ class EthicalFetcher:
         if not parser.can_fetch(self.user_agent, checked):
             raise RobotsDisallowed(f"robots.txt disallows {failure_url(url)}{via}")
 
-    def _get_robots(self, host_key: str, parsed) -> RobotFileParser | None:
+    def _get_robots(self, host_key: str, parsed, scope: Callable[[str], bool] | None = None) -> RobotFileParser | None:
+        """The host's robots.txt decision, or None when it could not be read. ``scope``: the site the caller keeps to (row 1522);
+        a robots.txt known to lead off it, from this read or a kept one, raises :class:`RobotsOffSite`."""
+        scope = scope or self._kept_to
+        if scope is not None:
+            led = self._robots_led.get(host_key)
+            if led is not None and self._now() < led[1] and not all(_in_scope(scope, site) for site in led[0]):
+                raise RobotsOffSite
         cached = self._robots.get(host_key)
-        if cached is not None and self._now() < cached[1]:
+        if cached is not None and self._now() < cached[1] and (scope is None or host_key not in self._robots_led_unsaid):
             return cached[0]
 
         robots_url = f"{host_key}/robots.txt"
@@ -2884,13 +3075,14 @@ class EthicalFetcher:
         persist_body: str | None = None
         cause = "unreachable"
         epoch = kill_switch_epoch()  # before the request: a Stop pressed and cleared inside it is still a Stop (R614)
+        walk = _RobotsWalk(scope)
         try:
             # Follow redirects MANUALLY through the shared guarded loop so a
             # robots.txt that 30x-redirects to an internal address is refused
             # (SSRF, CWE-918). Previously this used allow_redirects=True, which let
             # the robots redirect chain bypass the per-hop SSRF guard that the page
             # fetch always applied (finding OO-D2-001).
-            status, text = robots_get(self, robots_url, proxies=iso)
+            status, text = robots_get(self, robots_url, proxies=iso, walk=walk)
             if status == 200:
                 decision = robots_rules(text)
                 persist_kind, persist_body = "parsed", text
@@ -2912,6 +3104,10 @@ class EthicalFetcher:
                 # 5xx / unexpected -> the host is broken, not speaking -> fail closed.
                 decision = None
                 cause = "server_error"
+        except RobotsOffSite:
+            # Not the host's answer, so neither kept nor counted as one: only where it led, for this caller's next page.
+            self._robots_led[host_key] = (tuple(walk.sites), self._now() + _ROBOTS_TTL)
+            raise
         except RobotsUnreadable:
             decision = None
             cause = "unreadable"
@@ -2954,10 +3150,15 @@ class EthicalFetcher:
             self._robots_cause.pop(host_key, None)
         ttl = _robots_ttl_for(fails)
         self._robots[host_key] = (decision, self._now() + ttl)
+        self._robots_led_unsaid.discard(host_key)
+        if walk.sites:
+            self._robots_led[host_key] = (tuple(walk.sites), self._now() + ttl)
+        else:
+            self._robots_led.pop(host_key, None)
         if _robots_persist_enabled():
             _persist_robots_entry(
                 self._robots_cache_path, host_key, kind=persist_kind, body=persist_body,
-                cause=cause if decision is None else None, fails=fails, ttl=ttl,
+                cause=cause if decision is None else None, fails=fails, ttl=ttl, led=tuple(walk.sites),
             )
         return decision
 

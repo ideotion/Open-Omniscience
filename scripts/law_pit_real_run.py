@@ -215,6 +215,7 @@ def make_fetcher(timeout: float = 45.0):
                 return real_get(url, *a, **kw)
 
             self.session.get = _get
+            self._kept_to = allowed_url  # a robots.txt that leads off HOST is this run's refusal, not kept for others (row 1522)
 
         def _guard_target(self, host):  # called for the request and for every redirect target
             if host != HOST:

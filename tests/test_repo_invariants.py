@@ -9024,7 +9024,7 @@ def test_robots_cache_persists_across_pass_and_restart_boundaries():
     assert '"fetched_at": time.time()' in persist_body  # wall-clock write, not monotonic
 
     # Wired into both the read (construction) and write (a fresh decision) sites.
-    assert "_load_persisted_robots(self._robots_cache_path, now_monotonic=self._now)" in ingest_src
+    assert "_load_persisted_robots(self._robots_cache_path, now_monotonic=self._now, raw=raw)" in ingest_src
     assert "_persist_robots_entry(\n                self._robots_cache_path" in ingest_src
 
 

@@ -48,6 +48,7 @@ from __future__ import annotations
 
 import os
 import threading
+import time
 from collections import OrderedDict
 
 
@@ -86,6 +87,10 @@ class BoundedSeenSet:
             if len(self._data) > self._maxsize:
                 self._data.popitem(last=False)  # evict the least-recently-seen key
 
+    def discard(self, key: str) -> None:
+        with self._lock:
+            self._data.pop(key, None)
+
     def __len__(self) -> int:
         with self._lock:
             return len(self._data)
@@ -104,6 +109,46 @@ def _front_size() -> int:
 # carry which kind it is).
 _seen_canonical_url = BoundedSeenSet(maxsize=_front_size())
 _seen_content_hash = BoundedSeenSet(maxsize=_front_size())
+
+
+# Row 1458: the addresses asked for that a stored article answered under ANOTHER address (its link redirects, or its page names a
+# different canonical address), each with the UTC day it was learnt on. The check before a fetch knew only the stored address, so such
+# a page was downloaded on every pass that read its feed. For the day, not for good: one link can lead to a new article tomorrow.
+_answered_today = BoundedSeenSet(maxsize=_front_size())
+
+#: The addresses that lead to one stored article, up to this many, are remembered. One more is no longer an article's second link: an
+#: outage or sign-in page that many addresses lead to for an hour, stored like an article, would hide all of theirs until tomorrow.
+_MAX_ANSWERED_BY_ONE = 2
+_answered_by: OrderedDict[str, set[str]] = OrderedDict()  # "day stored-address" -> the addresses asked for that it answered
+_answered_by_lock = threading.Lock()
+
+
+def _today(asked_for: str) -> str:
+    return f"{int(time.time() // 86400)} {asked_for}"
+
+
+def answered_today(asked_for: str) -> bool:
+    """Whether a page asked for at ``asked_for`` (in canonical form) was found today to be an article already stored."""
+    return _today(asked_for) in _answered_today
+
+
+def note_answered(asked_for: str, stored_as: str) -> None:
+    """A page asked for at ``asked_for`` IS stored as ``stored_as`` (both in canonical form), confirmed as for :func:`mark_stored`."""
+    if not asked_for or asked_for in _seen_canonical_url:
+        return
+    key, stored = _today(asked_for), _today(stored_as)
+    with _answered_by_lock:
+        asked = _answered_by.setdefault(stored, set())
+        _answered_by.move_to_end(stored)
+        if len(asked) <= _MAX_ANSWERED_BY_ONE:  # past it, the set stays as it is: known to be too many for the day
+            asked.add(key)
+        if len(asked) > _MAX_ANSWERED_BY_ONE:
+            for one in asked:
+                _answered_today.discard(one)
+        else:
+            _answered_today.add(key)
+        if len(_answered_by) > _front_size():
+            _answered_by.popitem(last=False)
 
 
 def seen_canonical_url() -> BoundedSeenSet:
@@ -129,3 +174,5 @@ def _reset_for_tests() -> None:
     otherwise leak seen-keys across tests."""
     _seen_canonical_url._data.clear()
     _seen_content_hash._data.clear()
+    _answered_today._data.clear()
+    _answered_by.clear()

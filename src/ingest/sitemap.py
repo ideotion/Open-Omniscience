@@ -184,10 +184,11 @@ def declared_sitemap_urls(fetcher: EthicalFetcher, host: str) -> list[str]:
     ``example.com``); tried over https first, then http, since we don't yet know
     which scheme the site actually serves. Returns ``[]`` (never a guess) on any
     refusal (airplane mode, robots disallow/unavailable) or when none are
-    declared."""
+    declared, or when the robots.txt is served from another site (row 1522)."""
+    on_site = _kept_on_site(_registrable_host(host))
     for scheme in ("https", "http"):
         try:
-            found = fetcher.declared_sitemaps(f"{scheme}://{host}")
+            found = fetcher.declared_sitemaps(f"{scheme}://{host}", redirect_scope=on_site)
         except FetchError:
             continue
         if found:

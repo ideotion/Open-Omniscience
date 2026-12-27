@@ -555,7 +555,7 @@ def scheduler_stop(*, engaged: bool = False) -> dict:
     """Stop the background ingestion loop. ``engaged``: the route has set the switch already (set again here it would undo a later press to go online) and waits for a
     stopping AI install itself."""
     # KILL SWITCH (§0.5): refuse every further fetch immediately, then stop the
-    # loop. The one in-flight request finishes; nothing else leaves the machine.
+    # loop. A body being read is cut off (row 1355); nothing else leaves the machine.
     from src.ingest import activate_kill_switch
 
     if not engaged:
