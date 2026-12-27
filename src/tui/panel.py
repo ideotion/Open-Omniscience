@@ -33,8 +33,8 @@ WHAT IT MAY DO, AND WHAT IT NEVER DOES.
     ``/api/scheduler/status``, ``/api/jobs``, and ``/api/backup/import-queue/status`` while an import runs), plus the interface language the browser reported (``/api/ai/interface-language``, a
     read-only GET, once a minute), and only while it is on screen.
   * On the app it changes two things: ``/api/scheduler/stop`` (pause collection, which engages airplane mode, a move TOWARD offline) and
-    ``/api/system/shutdown`` (the app's own power button, after a second press). On ONE chosen job (R1255) it does what the task manager's
-    row offers and through the same routes (:func:`job_controls`): pause, cancel or stop (these two after a second press that names the job), a
+    ``/api/system/shutdown`` (the app's own power button, once ``y`` is typed). On ONE chosen job (R1255) it does what the task manager's
+    row offers and through the same routes (:func:`job_controls`): pause, cancel or stop (these two once ``y`` is typed under a question that names the job), a
     place in the download queue, resume; and the collection speed, a setting. A download is resumed only while the app says it is online,
     and that it would go over the transport the user approved it on (R772, and the server checks again); in every other case nothing is sent
     and the browser opens where the question is asked. The summary and translation queue is resumed only while the local AI answers; nothing here starts one.
@@ -99,16 +99,16 @@ REFRESH_BUSY_S = 3.0
 REFRESH_IDLE_S = 8.0
 #: The whole screen is written again this often, over any line printed on it (never cleared first: a clear is a flicker).
 REPAINT_S = 2.0
-#: A second press of Stop within this many seconds confirms it; anything else cancels.
+#: "Stop app", Cancel and Stop ask first. Only this key answers yes, within this many seconds; every other key and any click withdraws the
+#: question. It is not a key that asks, so no key held down and no repeat of a press can ever confirm (R1255).
+CONFIRM_KEY = "y"
 STOP_CONFIRM_S = 10.0
 NOTICE_LINES = 4  # a question or an answer above the buttons takes up to this many lines
-#: A key that comes this soon after another one, or that another follows within one wait of the screen, is a key held down or typed blind:
-#: it never answers a question and never repeats an action (a held key's repeats came 0.03 s apart and one of them confirmed Stop).
+#: The same key this soon after itself is a key held down: it does nothing. Any key or click this soon after a question came before the
+#: question could be read: it leaves it open and answers nothing.
 KEY_QUIET_S = 0.3
 KEY_REPEAT_S = 1.2  # the first repeat of a held key comes later than the others: the same key sooner than this is not a second "speed" or "open"
 SAME_AGAIN_S = 3.0  # the same control on the same job sooner than this is not sent twice
-STOP_MIN_GAP_S = 1.1  # longer than the wait before a held key repeats (0.25 to 1 s): a confirming press sooner than this after the question is ignored
-CLICK_MIN_GAP_S = 1.0  # the same for a click, which does not repeat by itself: longer than the slowest double click a system can be set to
 #: ONLY when the server's identity cannot be pinned (a pid given but psutil missing or refused): a pid can be REUSED by another process
 #: once the server has ended, so a long silence still ends the panel there. With the identity pinned, silence never ends it (R658).
 GONE_WITH_PID_S = 300.0
@@ -855,12 +855,12 @@ class PanelState:
     notice: str = ""
     notice_until: float = 0.0
     scroll: int = 0  # lines back from the newest; 0 follows the log as it grows
-    stop_armed_at: float = 0.0
     stop_sent: bool = False  # the app took this panel's Stop
     chosen: str | None = None  # the key of the job the controls act on
-    ask: str = ""  # the control waiting for its second press ("cancel" or "halt"), on the chosen job
+    ask: str = ""  # the control waiting for a yes ("cancel" or "halt")
+    ask_job: tuple[str, str] = ("", "")  # the key (its id) and the name of the job the question is about: a yes acts on that job or on none
     ask_until: float = 0.0
-    asked_at: float = 0.0
+    asked_at: float = 0.0  # when the open question was asked, whichever it is
     sent: tuple[str, str] = ("", "")  # the last control sent and its job
     sent_at: float = 0.0
     job_lines: dict[int, str] = field(default_factory=dict)  # the job drawn on each line of the screen
@@ -979,14 +979,14 @@ def _notice(snap: Snapshot, state: PanelState, now: float, width: int, room: int
         def stop(cols: int) -> str:
             what = ", ".join(short(n, cols) for n in names[:3]) + (" " + _tf("and {n} more", n=len(names) - 3) if len(names) > 3 else "")
             return " ".join([_t("Stop the app?"), _tf("These jobs end: {jobs}.", jobs=what) if names else _t("No job is running."),
-                             _t("Wait a second, then press s again (or click Stop again) to confirm. Any other key cancels.")])
+                             _t("Type y to confirm. Any other key cancels.")])
 
         return question(stop)
-    if state.ask and state.ask_until > now and picked is not None:
-        label = picked.label
+    if state.ask and state.ask_until > now and picked is not None and picked.key == state.ask_job[0]:
+        label = state.ask_job[1]
         if state.ask == "cancel":
-            return question(lambda cols: _tf("Cancel {job}? Wait a second, then press x again to confirm. Any other key keeps it.", job=short(label, cols)))
-        return question(lambda cols: _tf("Stop {job}? Wait a second, then press x again to confirm. Any other key keeps it.", job=short(label, cols)))
+            return question(lambda cols: _tf("Cancel {job}? Type y to confirm. Any other key keeps it.", job=short(label, cols)))
+        return question(lambda cols: _tf("Stop {job}? Type y to confirm. Any other key keeps it.", job=short(label, cols)))
     if state.notice and state.notice_until > now:
         lines = _wrap(state.notice, width)
         if len(lines) > room:
@@ -1128,22 +1128,20 @@ def open_ui(url: str) -> bool:
 
 
 def do_control(control: str, state: PanelState, snap: Snapshot, port: int, url: str, now: float, *, fetch: Fetch, opener: Callable[[str], bool],
-               say: Callable[..., None], gap: float = STOP_MIN_GAP_S) -> None:
+               say: Callable[..., None], confirmed: bool = False) -> None:
     """Apply one control to the chosen job, through the route its row uses in the task manager. The job is read again first: a control is
-    applied to what the job is now, not to the row drawn seconds ago."""
+    applied to what the job is now, not to the row drawn seconds ago. Cancel and Stop only ask, unless ``confirmed``."""
     from urllib.parse import quote, urljoin
 
     shown = chosen_job(snap, state)
     if shown is None:
         return
     if control in ("cancel", "halt"):
-        if not (state.ask == control and state.ask_until > now):
-            state.ask, state.ask_until, state.asked_at = control, now + STOP_CONFIRM_S, now
+        if not confirmed:
+            state.ask, state.ask_job, state.ask_until, state.asked_at = control, (shown.key, shown.label), now + STOP_CONFIRM_S, now
             return
-        if now - state.asked_at < gap:  # a held key, or two presses queued behind a slow read: still a question
-            state.asked_at = now
+        if (shown.key, shown.label) != state.ask_job:
             return
-        state.ask_until = 0.0
     elif control not in ("earlier", "later") and state.sent == (control, shown.key) and 0 <= now - state.sent_at < SAME_AGAIN_S:
         return
     state.sent, state.sent_at = (control, shown.key), now
@@ -1232,10 +1230,14 @@ def do_speed(port: int, fetch: Fetch, say: Callable[..., None]) -> None:
     say(_t("That did not go through. Do it in the UI."), "warn")
 
 
+def withdraw(state: PanelState) -> None:
+    """Close whichever question is open, unanswered."""
+    state.stop_confirm_until = state.ask_until = 0.0
+
+
 def do_action(action: str, state: PanelState, snap: Snapshot, port: int, url: str, now: float,
-              *, fetch: Fetch = api, opener: Callable[[str], bool] = open_ui, log: ActivityLog | None = None,
-              gap: float = STOP_MIN_GAP_S) -> str | None:
-    """Apply one action. Returns "log" to show the server's messages, else None. Pure apart from fetch/opener. What an action did is
+              *, fetch: Fetch = api, opener: Callable[[str], bool] = open_ui, log: ActivityLog | None = None) -> str | None:
+    """Apply one action; "confirm" is the yes to the question that is open, and does nothing without one. Returns "log" to show the server's messages, else None. Pure apart from fetch/opener. What an action did is
     both the notice above the buttons and a line in the activity log."""
     began = time.monotonic()
 
@@ -1244,10 +1246,8 @@ def do_action(action: str, state: PanelState, snap: Snapshot, port: int, url: st
         if log is not None:
             log.add(text, style, at=now)
 
-    if action != "stop":
-        state.stop_confirm_until = 0.0
-    if action not in ("cancel", "halt"):
-        state.ask_until = 0.0
+    stop_asked, control_asked = state.stop_confirm_until > now, state.ask_until > now
+    withdraw(state)
     if action == "open":
         say(_t("Opening the UI in your browser...") if opener(url) else _tf("Could not open a browser. Open this address yourself: {url}",
                                                                               url=url))
@@ -1258,28 +1258,23 @@ def do_action(action: str, state: PanelState, snap: Snapshot, port: int, url: st
         else:
             say(_t("Pause did not go through. Try again, or use the UI."), "warn")
     elif action == "stop":
-        if state.stop_confirm_until > now and now - state.stop_armed_at < gap:  # a negative gap (the clock moved back) too
-            # A press too soon after the last one (a held key repeats every few ms, two presses queued behind a frozen screen): it stays a
-            # question, and the gap restarts, so only a press after a real pause answers it.
-            state.stop_armed_at = now
-            return None
-        if state.stop_confirm_until > now:
-            state.stop_confirm_until = 0.0
-            r = fetch(port, "POST", "/api/system/shutdown", {"confirm": True})
-            if isinstance(r, dict) and "_error" not in r:
-                state.stop_sent = True
-                say(_t("Stopping the app... running jobs end now."), "warn")
-            else:
-                say(_t("The stop did not go through. Close this window or press Ctrl-C to stop the app."), "warn")
+        state.stop_confirm_until, state.asked_at = now + STOP_CONFIRM_S, now
+    elif action == "confirm" and stop_asked:
+        r = fetch(port, "POST", "/api/system/shutdown", {"confirm": True})
+        if isinstance(r, dict) and "_error" not in r:
+            state.stop_sent = True
+            say(_t("Stopping the app... running jobs end now."), "warn")
         else:
-            state.stop_confirm_until = now + STOP_CONFIRM_S
-            state.stop_armed_at = now
+            say(_t("The stop did not go through. Close this window or press Ctrl-C to stop the app."), "warn")
+    elif action == "confirm":
+        if control_asked:
+            do_control(state.ask, state, snap, port, url, now, fetch=fetch, opener=opener, say=say, confirmed=True)
     elif action == "log":
         return "log"
     elif action == "speed":
         do_speed(port, fetch, say)
     else:
-        do_control(action, state, snap, port, url, now, fetch=fetch, opener=opener, say=say, gap=gap)
+        do_control(action, state, snap, port, url, now, fetch=fetch, opener=opener, say=say)
     return None
 
 
@@ -1294,7 +1289,7 @@ def key_action(ch: int, buttons: list[Button], mouse: tuple[int, int] | None = N
         for b in buttons:
             if b.hit(*mouse):
                 return b.action
-        return "other"  # a click beside the buttons cancels a pending Stop, as any other key does
+        return "other"
     if 0 <= ch < 256:
         for a in KEYS.get(chr(ch).lower(), ()):
             if a in offered:
@@ -1581,6 +1576,12 @@ def _tell_window(session: Session, word: str) -> None:
     api(session.port, "GET", "/api/health", timeout=1.0)
 
 
+def _question(state: PanelState, buttons: list[Button], now: float) -> bool:
+    """Whether a question is open and on the screen: a control's is drawn only beside its own button."""
+    return state.stop_confirm_until > now or (state.ask_until > now and state.chosen == state.ask_job[0]
+                                               and state.ask in {b.action for b in buttons})
+
+
 def run(scr: Any, session: Session) -> int:
     assert curses is not None
     with contextlib.suppress(CursesError):
@@ -1591,7 +1592,7 @@ def run(scr: Any, session: Session) -> int:
     wheel_down = getattr(curses, "BUTTON5_PRESSED", 0)
     try:
         # ONE event per click: the press only. With press, release and click all in the mask (and mouseinterval 0), one physical
-        # click arrived as two events, and the second confirmed the Stop the first had armed (Opus read, 8 Nov). The wheel is two
+        # click arrived as two events, and the second answered the question the first had asked (Opus read, 8 Nov). The wheel is two
         # other buttons, so it adds no event to a click.
         curses.mousemask(curses.BUTTON1_PRESSED | wheel_up | wheel_down)
         curses.mouseinterval(0)
@@ -1611,8 +1612,8 @@ def run(scr: Any, session: Session) -> int:
         if not session.server.alive():
             return 0
         full = False
-        # No read while a question is open (STOP_CONFIRM_S at most): it would freeze the screen, and either drop the answer typed meanwhile
-        # or take a held key's repeats, queued behind it, for one. The control reads its job again before it sends anything.
+        # No read while a question is open (STOP_CONFIRM_S at most): it would freeze the screen and drop the answer typed meanwhile. The
+        # control reads its job again before it sends anything.
         if now >= next_fetch and max(state.stop_confirm_until, state.ask_until) <= time.time():
             repeating = now - last_at < KEY_QUIET_S
             refresh(session, now)
@@ -1648,8 +1649,8 @@ def run(scr: Any, session: Session) -> int:
             _console_ctrl_c()
             continue
         since = time.monotonic() - last_at
-        quiet, same = since >= KEY_QUIET_S, ch == last_ch
-        pressed = time.time()  # before the wait for what follows it, which is no part of the pause since the question
+        same = ch == last_ch
+        pressed = time.time()
         last_ch, last_at = ch, time.monotonic()
         click = None
         if ch == curses.KEY_MOUSE:
@@ -1676,13 +1677,25 @@ def run(scr: Any, session: Session) -> int:
             continue
         else:
             step = scroll_by(ch, state.log_rows)
-            if step is not None:  # scrolling is reading, not answering: it leaves a pending Stop as it is
+            if step is not None:  # scrolling is reading, not answering: it leaves a question as it is
                 state.scroll = max(0, state.scroll + step)
                 continue
+        if _question(state, buttons, pressed):
+            if 0 <= pressed - state.asked_at < KEY_QUIET_S or (click is None and same and since < KEY_QUIET_S):
+                pass  # sooner than it could be read (a double click), or a key held down: it stays open
+            elif click is None and 0 <= ch < 256 and chr(ch).lower() == CONFIRM_KEY:
+                do_action("confirm", state, session.snap, session.port, session.url, pressed, log=session.activity)
+                next_fetch = time.monotonic() + 0.5
+            else:  # anything else withdraws it and does nothing more
+                withdraw(state)
+            with contextlib.suppress(CursesError):  # what was typed meanwhile, or the letters after the Esc of a key this terminal does not know
+                curses.flushinp()
+            last_at = time.monotonic()
+            continue
         if ch in (9, getattr(curses, "KEY_BTAB", -2), 27):  # Tab and Shift-Tab go through the jobs, Esc lets go
-            state.stop_confirm_until = 0.0
+            withdraw(state)
             if ch == 27:
-                state.chosen, state.ask_until = None, 0.0
+                state.chosen = None
                 with contextlib.suppress(CursesError):  # a key this terminal's description does not know arrives as Esc and letters: not controls
                     curses.flushinp()
             else:
@@ -1695,29 +1708,14 @@ def run(scr: Any, session: Session) -> int:
         if action is None:
             continue
         if action == "other":
-            state.stop_confirm_until = state.ask_until = 0.0
+            withdraw(state)
             if click is not None:
                 key = state.job_lines.get(click[1])
                 state.chosen = next((j.key for j in session.snap.jobs if j.key == key and job_controls(j, session.snap.jobs)), state.chosen)
             continue
-        if click is None and action not in ("earlier", "later"):
-            open_question = (state.stop_confirm_until if action == "stop" else state.ask_until if action == state.ask else 0.0) > time.time()
-            after = scr.getch() if open_question else -1  # a press on its own is followed by nothing for a moment; a held key by itself
-            held = same and since < (KEY_REPEAT_S if action in ("speed", "open") else KEY_QUIET_S)
-            if held or (open_question and (after != -1 or not quiet)):
-                state.stop_armed_at = state.asked_at = pressed
-                last_at = time.monotonic()
-                if IS_WINDOWS and after == 3:
-                    _console_ctrl_c()
-                if after not in (-1, ch):  # another key was typed: that withdraws the question, as it does on its own
-                    state.stop_confirm_until = state.ask_until = 0.0
-                    clear = clear or after == curses.KEY_RESIZE
-                if after == 27:
-                    with contextlib.suppress(CursesError):  # an unknown key arrives as Esc and letters: not controls
-                        curses.flushinp()
-                continue
-        result = do_action(action, state, session.snap, session.port, session.url, pressed, log=session.activity,
-                           gap=STOP_MIN_GAP_S if click is None else CLICK_MIN_GAP_S)
+        if click is None and same and action not in ("earlier", "later") and since < (KEY_REPEAT_S if action in ("speed", "open") else KEY_QUIET_S):
+            continue  # a key held down
+        result = do_action(action, state, session.snap, session.port, session.url, pressed, log=session.activity)
         if action == "stop" and state.stop_confirm_until:
             state.scroll = 0  # the question is at the bottom, beside the newest lines
         with contextlib.suppress(CursesError):

@@ -293,13 +293,13 @@ botones o pulse la tecla indicada en cada uno:
   consentimiento, nunca por el terminal.
 - **Mensajes del servidor (Server messages) (l)** muestra los mensajes propios del servidor (no en
   Windows, ni tras una actualización hecha desde Ajustes); pulse cualquier tecla para volver.
-- **Detener la aplicación (Stop app) (s)** detiene la aplicación, tras una segunda pulsación. Indica
+- **Detener la aplicación (Stop app) (s)** detiene la aplicación cuando pulsa la tecla **y** para confirmar. Indica
   los trabajos que terminarían.
 - **Velocidad de recopilación (Collection speed) (m)** alterna entre el máximo y el objetivo de 500 kbit/s, como el botón de
   velocidad de la barra superior de la aplicación.
 - **Tab** (Mayús-Tab vuelve atrás, y también sirve un clic en su línea) elige un trabajo de la lista Procesos (la recopilación conserva su propio botón, **p**). Aparecen entonces
   los botones que el administrador de tareas ofrece para ese trabajo: **Pausar (a)**, **Reanudar (r)**, **Cancelar** o **Detener
-  (x)**, que piden una segunda pulsación, y **+** y **-** para adelantar o atrasar una descarga en espera. Esc suelta el trabajo.
+  (x)**, que se confirman con la tecla **y**, y **+** y **-** para adelantar o atrasar una descarga en espera. Esc suelta el trabajo.
   Una descarga se reanuda desde aquí solo si la aplicación está en línea y su configuración de conexión es la misma con la que
   usted la aprobó; si no, no se envía nada, y el navegador se abre y pregunta allí.
 

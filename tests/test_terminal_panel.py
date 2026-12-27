@@ -2,7 +2,7 @@
 
 src/tui/panel.py shows the app's state while no browser is open and offers Open UI / Pause collection / Stop app. These tests pin the
 parts that are promises rather than layout: it talks to loopback only, it never goes online or resumes collection, it never asks for
-the passphrase, Stop needs a second press, it never calls os.kill on Windows, and the launcher's stop paths are unchanged with it
+the passphrase, Stop needs a yes typed with another key, it never calls os.kill on Windows, and the launcher's stop paths are unchanged with it
 running (a TERM to the launcher still stops the server at once; the server's exit status is still the launcher's).
 """
 
@@ -13,6 +13,7 @@ import contextlib
 import inspect
 import json
 import os
+import random
 import re
 import select
 import signal
@@ -167,42 +168,33 @@ def _snap(**kw):
     return s
 
 
-def test_stop_needs_a_second_press_and_any_other_key_cancels():
+def test_stop_asks_and_only_a_yes_answers():
     f = _Fetch()
     st = P.PanelState()
     snap = _snap(jobs=[P.Job("backup-volumes", "Volume backup", "running", percent=40.0)])
-    P.do_action("stop", st, snap, 8000, "u", 100.0, fetch=f)
-    assert f.calls == [] and st.stop_confirm_until > 100.0
-    lines, _ = P.build_screen(snap, 200, st, "u", 101.0, windows=False)
-    assert any("These jobs end: Volume backup" in t for t, _ in lines)
-    P.do_action("stop", st, snap, 8000, "u", 101.2, fetch=f)
+    P.do_action("confirm", st, snap, 8000, "u", 99.0, fetch=f)
+    assert f.calls == [], "a yes to nothing"
+    for n in range(40):  # the control itself only ever asks, however often and however late it comes again
+        P.do_action("stop", st, snap, 8000, "u", 100.0 + n * 0.4, fetch=f)
+        assert f.calls == [] and st.stop_confirm_until > 100.0 + n * 0.4
+    lines, _ = P.build_screen(snap, 200, st, "u", 116.0, windows=False)
+    assert any("These jobs end: Volume backup" in t and "Type y to confirm" in t for t, _ in lines)
+    P.do_action("confirm", st, snap, 8000, "u", 117.0, fetch=f)
     assert f.calls == [("POST", "/api/system/shutdown", {"confirm": True})]
-    # a confirmation that expired, or was cancelled by another action, does not stop
+    # a question that expired, or that another action withdrew, is not answered any more
     f2, st2 = _Fetch(), P.PanelState()
     P.do_action("stop", st2, snap, 8000, "u", 0.0, fetch=f2)
-    P.do_action("stop", st2, snap, 8000, "u", 0.0 + P.STOP_CONFIRM_S + 1, fetch=f2)
+    P.do_action("confirm", st2, snap, 8000, "u", 0.0 + P.STOP_CONFIRM_S + 1, fetch=f2)
     assert f2.calls == []
     f3, st3 = _Fetch(), P.PanelState()
     P.do_action("stop", st3, snap, 8000, "u", 0.0, fetch=f3)
     P.do_action("open", st3, snap, 8000, "u", 1.0, fetch=f3, opener=lambda u: True)
-    P.do_action("stop", st3, snap, 8000, "u", 2.0, fetch=f3)
+    P.do_action("confirm", st3, snap, 8000, "u", 2.0, fetch=f3)
     assert f3.calls == []
 
 
-def test_a_second_stop_press_too_soon_to_have_read_the_question_is_ignored():
-    """A held key, or two presses queued while a slow read froze the screen, must not stop the app before the question is seen."""
-    f, st = _Fetch(), P.PanelState()
-    snap = _snap()
-    P.do_action("stop", st, snap, 8000, "u", 100.0, fetch=f)
-    P.do_action("stop", st, snap, 8000, "u", 100.0 + P.STOP_MIN_GAP_S / 2, fetch=f)
-    assert f.calls == [] and st.stop_confirm_until > 100.0, "still a question"
-    held = 100.0 + P.STOP_MIN_GAP_S / 2
-    for _ in range(60):  # a held key: repeats every 30 ms for well past the gap never answer, each one restarts it
-        held += 0.03
-        P.do_action("stop", st, snap, 8000, "u", held, fetch=f)
-    assert f.calls == [] and st.stop_confirm_until > held
-    P.do_action("stop", st, snap, 8000, "u", held + P.STOP_MIN_GAP_S + 0.01, fetch=f)
-    assert f.calls == [("POST", "/api/system/shutdown", {"confirm": True})], "a press after a real pause answers"
+def test_the_yes_is_a_key_that_asks_nothing():
+    assert P.CONFIRM_KEY not in P.KEYS and len(P.CONFIRM_KEY) == 1
     src = inspect.getsource(P.run)
     assert "curses.flushinp()" in src, "keys typed into a screen frozen by a slow read are dropped"
     assert "curses.resize_term(0, 0)" in src, "PDCurses applies a resize only through resize_term"
@@ -230,7 +222,7 @@ def test_keys_and_clicks_map_to_the_offered_buttons_only():
     assert P.key_action(ord("x"), btns) == "other"
     stop = next(b for b in btns if b.action == "stop")
     assert P.key_action(0, btns, (stop.col + 2, stop.row)) == "stop"
-    assert P.key_action(0, btns, (stop.col + 2, stop.row + 5)) == "other"  # a click beside the buttons cancels a pending Stop
+    assert P.key_action(0, btns, (stop.col + 2, stop.row + 5)) == "other"  # a click beside the buttons
     # buttons do not overlap and fit the width
     spans = sorted((b.row, b.col, b.col + b.width) for b in btns)
     for (r1, _, e1), (r2, s2, _) in zip(spans, spans[1:], strict=False):
@@ -736,7 +728,7 @@ def test_a_new_day_gets_a_dated_rule_in_the_log():
 
 
 def test_one_click_is_one_event():
-    """Press, release and click in the mask turned one click into two events, and the second confirmed the Stop the first armed."""
+    """Press, release and click in the mask turned one click into two events, and the second answered the question the first had asked."""
     assert "mousemask(curses.BUTTON1_PRESSED | wheel_up | wheel_down)" in SRC  # the wheel is two other buttons: no second click event
     assert "bstate & curses.BUTTON1_PRESSED" in SRC
 
@@ -1597,14 +1589,14 @@ def _controls(row, *others):
     return P.job_controls(jobs[0], jobs)
 
 
-def _act(control, row, *others, answers=None, opened=None, state=None, now=100.0, twice=False, fresh=None):
-    """Press one control on ``row`` (twice with ``twice``). Returns the state and what was sent."""
+def _act(control, row, *others, answers=None, opened=None, state=None, now=100.0, yes=False, fresh=None):
+    """Press one control on ``row`` (and answer its question with a yes, with ``yes``). Returns the state and what was sent."""
     listed = {"jobs": [row, *others]}
     f = _Fetch({"/api/jobs": listed if fresh is None else fresh, **(answers or {})})
     snap = P.Snapshot(reachable=True, jobs_known=True, jobs=P.read_jobs(listed))
     st = state or _control_state(row["id"])
-    for n in range(2 if twice else 1):
-        P.do_action(control, st, snap, 8000, "http://127.0.0.1:8000/", now + n * (P.STOP_MIN_GAP_S + 0.1), fetch=f,
+    for n, action in enumerate([control, "confirm"] if yes else [control]):
+        P.do_action(action, st, snap, 8000, "http://127.0.0.1:8000/", now + n, fetch=f,
                     opener=lambda u: (opened if opened is not None else []).append(u) or True)
     return st, [c for c in f.calls if c[0] != "GET"]
 
@@ -1643,7 +1635,7 @@ def test_the_download_and_local_kinds_are_the_task_managers():
     assert all(f'j.kind === "{k}"' in row for k in P._LISTED_JOBS) and row.count("j.kind ===") == len(P._LISTED_JOBS)
 
 
-def test_pause_is_one_press_and_cancel_and_stop_need_a_second_that_names_the_job():
+def test_pause_is_one_press_and_cancel_and_stop_name_the_job_and_need_a_yes():
     _, sent = _act("halt-pause", {**_DUMP, "state": "running"})
     assert sent == [("POST", "/api/jobs/dump:enwiki:pages/cancel", {"only": "pause"})]
     for control, row, word in (("cancel", {**_OSM, "state": "queued", "queue_position": 1}, "Cancel Belgium?"),
@@ -1653,18 +1645,28 @@ def test_pause_is_one_press_and_cancel_and_stop_need_a_second_that_names_the_job
         snap = P.Snapshot(reachable=True, jobs_known=True, jobs=P.read_jobs({"jobs": [row]}))
         lines, _ = P.build_screen(snap, 120, st, "u", 101.0)
         assert any(t.startswith(word) for t, _s in lines), lines
-        _, sent = _act(control, row, state=st, now=100.0 + P.STOP_MIN_GAP_S / 2)
-        assert sent == [], "too soon to have read the question"
-        _, sent = _act(control, row, twice=True)
+        _, sent = _act(control, row, state=st, now=102.0)
+        assert sent == [], "the same control again only asks again"
+        _, sent = _act(control, row, yes=True)
         assert sent == [("POST", f"/api/jobs/{row['id']}/cancel", {})]
-        _, sent = _act(control, row, state=_control_state(row["id"], ask="halt" if control == "cancel" else "cancel", ask_until=200.0))
-        assert sent == [], "the answer to another question is not the answer to this one"
+        _, sent = _act("confirm", row, state=_control_state(row["id"], ask=control, ask_job=("osm:fr", "France"), ask_until=200.0))
+        assert sent == [], "a yes about another job is not a yes about this one"
+
+
+def test_a_yes_goes_to_the_job_that_was_named_wherever_it_is_in_the_list():
+    """Cancel and Stop are bound to the job in the question by its id and its name, never by its place in the list."""
+    fr, be = ({**_OSM, "id": f"osm:{c}", "label": n, "state": "queued", "queue_position": 1} for c, n in (("fr", "France"), ("be", "Belgium")))
+    _, sent = _act("cancel", fr, be, yes=True, fresh={"jobs": [be, {**fr, "queue_position": 2}]})
+    assert sent == [("POST", "/api/jobs/osm:fr/cancel", {})], "it moved"
+    for fresh in ([be], [{**fr, "label": "Germany"}, be], [{**be, "id": "osm:de", "label": "France"}]):
+        st, sent = _act("cancel", fr, be, yes=True, fresh={"jobs": fresh})
+        assert sent == [] and "changed in the meantime" in st.notice, fresh
 
 
 def test_another_control_or_another_job_withdraws_the_question():
     row = {**_OSM, "state": "queued", "queue_position": 1}
     snap = P.Snapshot(reachable=True, jobs_known=True, jobs=P.read_jobs({"jobs": [row]}))
-    for undo in (lambda st: P.do_action("speed", st, snap, 1, "u", 101.0, fetch=_Fetch()), lambda st: P.choose(snap, st, 1)):
+    for undo in (lambda st: P.do_action("speed", st, snap, 1, "u", 101.0, fetch=_Fetch()), lambda st: P.choose(snap, st, 1), P.withdraw):
         st, _ = _act("cancel", row)
         undo(st)
         assert st.ask_until <= 101.0
@@ -1673,7 +1675,7 @@ def test_another_control_or_another_job_withdraws_the_question():
 def test_a_control_acts_on_what_the_job_is_now():
     row = {**_OSM, "state": "queued", "queue_position": 1}
     for fresh in ({"jobs": []}, {"jobs": [{**row, "state": "running"}]}, {"_error": 500}, {"jobs": None}):
-        st, sent = _act("cancel", row, twice=True, fresh=fresh)
+        st, sent = _act("cancel", row, yes=True, fresh=fresh)
         assert sent == [] and st.notice, fresh
 
 
@@ -1860,41 +1862,70 @@ def _hold(key, start, seconds, delay, every=0.03):
 
 
 @pytest.mark.parametrize("key", ["x", "s"])
-@pytest.mark.parametrize("delay", [0.25, 0.5, 0.66, 1.0, 2.0])
-@pytest.mark.parametrize("slow", [0.0, 0.05, 0.1, 0.2, 0.7])
+@pytest.mark.parametrize("delay", [0.25, 0.5, 0.66, 1.0, 1.2, 2.0, 5.0])
+@pytest.mark.parametrize("slow", [0.0, 0.1, 0.7])
 def test_a_held_key_never_answers_its_own_question(monkeypatch, key, delay, slow):
-    for seconds in (2.5, 4.1, 9.0):
-        s = _LoopScreen(monkeypatch, [_WAITING], [(6.0, "\t"), *_hold(key, 8.0, seconds, delay)], slow=slow, until=30.0)
-        assert s.sent == [], (seconds, s.sent)
+    for every in (0.03, 0.26, 0.31, 0.7, 1.3, 2.5):  # any keyboard setting
+        s = _LoopScreen(monkeypatch, [_WAITING], [(6.0, "\t"), *_hold(key, 8.0, 12.0, delay, every)], slow=slow, until=25.0)
+        assert s.sent == [], (every, s.sent)
+
+
+def test_no_timing_of_the_keys_and_clicks_that_ask_ever_answers(monkeypatch):
+    built, build = [], P.build_screen
+    monkeypatch.setattr(P, "build_screen", lambda *a, **kw: built.append(build(*a, **kw)) or built[-1])
+    _LoopScreen(monkeypatch, [_WAITING], [(2.5, "\t")], until=5.0)
+    places = [(b.row, b.col + 1) for b in built[-1][1] if b.action in ("stop", "cancel")]
+    assert len(places) == 2
+    rnd = random.Random(1255)
+    for _ in range(150):
+        at, keys = 7.0, [(6.0, "\t")]
+        while at < 24.0:
+            keys.append((at, rnd.choice(["x", "s", "X", "S", *places])))
+            at += rnd.choice([0.01, 0.1, 0.3, 0.6, 1.0, 1.2, 3.0]) * rnd.uniform(0.9, 1.1)
+        assert _LoopScreen(monkeypatch, [_WAITING], keys, slow=rnd.choice([0.0, 0.1, 0.4])).sent == [], keys
 
 
 @pytest.mark.parametrize("slow", [0.0, 0.05, 0.4, 1.0])
-def test_two_separate_presses_answer_and_a_double_tap_does_not(monkeypatch, slow):
+def test_a_yes_answers_also_when_the_app_is_slow(monkeypatch, slow):
     answered = 0
     for start in range(20):
         first = 9.0 + start * 0.37
-        for gap in (1.4, 1.9, 2.9, 4.9):
-            s = _LoopScreen(monkeypatch, [_WAITING], [(first, "s"), (first + gap, "s")], slow=slow)
+        for gap in (0.6, 1.4, 4.9):
+            s = _LoopScreen(monkeypatch, [_WAITING], [(first, "s"), (first + gap, "y")], slow=slow)
             asked = next((t - 1000.0 for t, f in s.frames if any("Stop the app?" in ln for ln in f)), 99.0)
-            if asked < first + gap - 1.2:  # else the first press fell in a read of the app that froze the screen, and no question was up
+            if asked < first + gap - 0.35:  # else the first press fell in a read of the app that froze the screen, and no question was up
                 answered += 1
                 assert s.sent == ["/api/system/shutdown"], (first, gap, "a busy app is when Stop is wanted: the answer is not lost to a read")
-            tap = _LoopScreen(monkeypatch, [_WAITING], [(first, "s"), (first + 0.1, "s")], slow=slow)
-            assert tap.sent == [], first
     assert answered > 20
     if slow < 0.1:
-        tab = [(6.0, "\t"), (8.0, "x")]
-        assert _LoopScreen(monkeypatch, [_WAITING], [*tab, (10.5, "x")], slow=slow).sent == [_CANCELLED]
-        assert _LoopScreen(monkeypatch, [_WAITING], [*tab, (8.1, "x")], slow=slow).sent == []
+        assert _LoopScreen(monkeypatch, [_WAITING], [(6.0, "\t"), (8.0, "x"), (9.0, "Y")], slow=slow).sent == [_CANCELLED]
+        early = _LoopScreen(monkeypatch, [_WAITING], [(6.0, "\t"), (8.0, "x"), (8.1, "y")], slow=slow, until=9.0)
+        assert early.sent == [] and early.session.state.ask_until > 1009.0, "typed before the question could be read: still a question"
+        assert _LoopScreen(monkeypatch, [_WAITING], [(6.0, "\t"), (8.0, "x"), (8.1, "y"), (9.5, "y")], slow=slow).sent == [_CANCELLED]
+    assert _LoopScreen(monkeypatch, [_WAITING], [(6.0, "\t"), *_hold("y", 7.0, 6.0, 0.5)], slow=slow).sent == [], "a yes to nothing"
+    assert _LoopScreen(monkeypatch, [_WAITING], [(6.0, "s"), (6.0 + P.STOP_CONFIRM_S + 1.0, "y")], slow=slow).sent == [], "too late"
 
 
-def test_any_other_key_a_click_elsewhere_and_esc_withdraw_the_question(monkeypatch):
-    asked = [(6.0, "\t"), (8.0, "x")]
-    for undo in ("q", "o", "\t", 27, (0, 0)):
-        s = _LoopScreen(monkeypatch, [_WAITING], [*asked, (9.5, undo), (11.0, "x")])
-        assert _CANCELLED not in s.sent, undo
-    together = _LoopScreen(monkeypatch, [_WAITING], [*asked, (10.5, "x"), (10.6, "q")])
-    assert together.sent == [] and together.session.state.ask_until == 0.0
+def test_any_other_key_the_same_one_a_click_and_esc_withdraw_the_question_and_do_nothing_else(monkeypatch):
+    for ask in ([(6.0, "\t"), (8.0, "x")], [(8.0, "s")]):
+        for undo in ("q", "o", "p", "m", "x", "s", "\t", 27, (0, 0)):
+            s = _LoopScreen(monkeypatch, [_WAITING], [*ask, (9.5, undo), (11.0, "y")])
+            assert s.sent == [], undo
+            assert max(s.session.state.ask_until, s.session.state.stop_confirm_until) == 0.0, undo
+        kept = _LoopScreen(monkeypatch, [_WAITING], [*ask, (9.5, 259), (11.0, "y")])
+        assert len(kept.sent) == 1, "an arrow scrolls the log: the question stays"
+
+
+def test_a_question_that_is_not_on_the_screen_cannot_be_answered():
+    snap = P.Snapshot(reachable=True, jobs_known=True, jobs=P.read_jobs({"jobs": [_WAITING]}))
+    seen = set()
+    for height in range(4, 30):
+        st = P.PanelState(chosen="osm:be", ask="cancel", ask_job=("osm:be", "Belgium"), ask_until=200.0)
+        lines, buttons = P.build_screen(snap, 60, st, "u", 100.0, height=height)
+        drawn = any("Type y to confirm" in t or "keeps it." in t for t, _s in lines)
+        assert P._question(st, buttons, 100.0) == drawn, height
+        seen.add(drawn)
+    assert seen == {True, False}
 
 
 def test_tab_a_click_and_esc_choose_and_let_go_in_the_real_loop(monkeypatch):
@@ -1906,14 +1937,6 @@ def test_tab_a_click_and_esc_choose_and_let_go_in_the_real_loop(monkeypatch):
     assert _LoopScreen(monkeypatch, [_WAITING, other], [(6.0, (line, 5))]).session.state.chosen == "osm:fr"
     unknown = _LoopScreen(monkeypatch, [_WAITING], [(6.0, "\t"), (7.0, 27), (7.0, "["), (7.0, "x")])
     assert unknown.session.state.ask_until == 0.0, "a key the terminal does not know arrives as Esc and letters: they are not controls"
-
-
-@pytest.mark.parametrize("key", ["x", "s"])
-def test_one_press_that_repeats_once_is_still_one_press(monkeypatch, key):
-    for delay in (0.4, 0.55, 0.6, 0.66, 0.7, 0.75, 0.79, 0.9, 1.0, 1.05):
-        for every in (0.03, 0.3):
-            s = _LoopScreen(monkeypatch, [_WAITING], [(6.0, "\t"), *_hold(key, 8.0, delay + 0.04, delay, every), (8.0 + delay, key)])
-            assert s.sent == [], (delay, every)
 
 
 def test_a_click_meant_for_the_screen_before_is_dropped(monkeypatch):
@@ -1937,17 +1960,14 @@ def test_a_click_meant_for_the_screen_before_is_dropped(monkeypatch):
     assert len(sent[1]) == 1, "clicked once it could be seen"
 
 
-def test_two_separate_clicks_confirm_and_a_double_click_does_not(monkeypatch):
+def test_a_double_click_asks_once_and_the_question_stays(monkeypatch):
     built, build = [], P.build_screen
     monkeypatch.setattr(P, "build_screen", lambda *a, **kw: built.append(build(*a, **kw)) or built[-1])
     _LoopScreen(monkeypatch, [], [], until=5.0)
     stop = next((b.row, b.col + 1) for b in built[-1][1] if b.action == "stop")
-    for gap, sent in ((0.1, []), (0.5, []), (0.9, []), (1.05, ["/api/system/shutdown"]), (2.0, ["/api/system/shutdown"])):
-        assert _LoopScreen(monkeypatch, [], [(8.0, stop), (8.0 + gap, stop)]).sent == sent, gap
-    _LoopScreen(monkeypatch, [_WAITING], [(2.5, "\t")], until=5.0)
-    cancel = next((b.row, b.col + 1) for b in built[-1][1] if b.action == "cancel")
-    for gap, sent in ((0.5, []), (1.05, [_CANCELLED])):
-        assert _LoopScreen(monkeypatch, [_WAITING], [(2.5, "\t"), (8.0, cancel), (8.0 + gap, cancel)]).sent == sent, gap
+    s = _LoopScreen(monkeypatch, [], [(8.0, stop), (8.15, stop)], until=10.0)
+    assert s.sent == [] and s.session.state.stop_confirm_until > s.at
+    assert _LoopScreen(monkeypatch, [], [(8.0, stop), (8.15, stop), (9.5, "y")]).sent == ["/api/system/shutdown"]
 
 
 def test_the_apps_own_words_cannot_move_the_cursor_either():
@@ -1973,11 +1993,11 @@ def test_keys_typed_for_the_list_before_do_not_act_on_another_job(monkeypatch):
 
 def test_a_stop_goes_to_the_run_that_was_named_and_a_repaired_store_is_said():
     row = {"id": "task:3", "kind": "x", "label": "Summarizing 3", "state": "running", "actions": ["stop"]}
-    st, sent = _act("halt", row, twice=True, fresh={"jobs": [{**row, "label": "Translating 900"}]})
+    st, sent = _act("halt", row, yes=True, fresh={"jobs": [{**row, "label": "Translating 900"}]})
     assert sent == [] and "changed in the meantime" in st.notice
     row = {"id": "llm-bulk-queue", "kind": "llm-bulk-queue", "label": "3 waiting", "state": "paused", "actions": ["resume", "cancel"]}
-    assert len(_act("cancel", row, twice=True)[1]) == 1
-    st, sent = _act("cancel", row, twice=True, fresh={"jobs": [{**row, "label": "5 waiting"}]})
+    assert len(_act("cancel", row, yes=True)[1]) == 1
+    st, sent = _act("cancel", row, yes=True, fresh={"jobs": [{**row, "label": "5 waiting"}]})
     assert sent == [] and "changed in the meantime" in st.notice
     f = lambda _p, method, _path, body=None, timeout=3.0: {"collect_rate_mode": "target" if method == "PUT" else "maximum", "reset": ["x"]}  # noqa: E731
     st = P.PanelState()
@@ -2020,11 +2040,11 @@ def test_a_late_pause_finds_nothing_to_pause_and_keeps_a_folds_place(monkeypatch
 
 
 def test_what_cancel_says_is_what_the_server_did():
-    st, _ = _act("cancel", _WAITING, twice=True)
+    st, _ = _act("cancel", _WAITING, yes=True)
     assert st.notice == "Belgium: Paused.", "a waiting download leaves the queue and can be resumed (jobs.py)"
-    st, _ = _act("cancel", _WAITING, twice=True, answers={_CANCELLED: None})
+    st, _ = _act("cancel", _WAITING, yes=True, answers={_CANCELLED: None})
     assert st.notice.startswith("No answer yet."), "a request that timed out may still be carried out"
-    st, _ = _act("cancel", _WAITING, twice=True, answers={_CANCELLED: {"_error": 404}})
+    st, _ = _act("cancel", _WAITING, yes=True, answers={_CANCELLED: {"_error": 404}})
     assert st.notice.startswith("That did not go through.")
 
 
@@ -2052,7 +2072,7 @@ def test_a_chosen_job_is_on_the_screen_or_nothing_is_offered_on_it_and_the_quest
         snap = P.Snapshot(reachable=True, jobs_known=True, jobs=P.read_jobs({"jobs": rows}))
         for width in (50, 60, 80, 100):
             for height in range(12, 27):
-                st = P.PanelState(chosen="osm:4", ask="cancel", ask_until=200.0)
+                st = P.PanelState(chosen="osm:4", ask="cancel", ask_job=("osm:4", rows[3]["label"]), ask_until=200.0)
                 lines, btns = P.build_screen(snap, width, st, "http://127.0.0.1:8000/", 100.0, height=height, windows=False)
                 offered = "cancel" in [b.action for b in btns]
                 drawn = any(s == "chosen" for _, s in lines)
@@ -2060,7 +2080,7 @@ def test_a_chosen_job_is_on_the_screen_or_nothing_is_offered_on_it_and_the_quest
                 if height >= 18:
                     assert len(lines) == height and offered, (width, height)
                     asked = " ".join(t for t, s in lines if s == "warn")
-                    tail = P._t("Cancel {job}? Wait a second, then press x again to confirm. Any other key keeps it.").split("{job}")[1][-12:]
+                    tail = P._t("Cancel {job}? Type y to confirm. Any other key keeps it.").split("{job}")[1][-12:]
                     assert "".join(tail.split()) in "".join(asked.split()), (width, height, asked)
                 for b in btns:
                     assert b.row < len(lines), (width, height, b.action)
