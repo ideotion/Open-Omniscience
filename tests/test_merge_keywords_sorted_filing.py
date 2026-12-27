@@ -273,7 +273,7 @@ def test_a_backup_whose_id_is_not_the_row_id_is_refused_before_anything_is_writt
     con.execute("CREATE TEMP TABLE map_kwcat (old INTEGER PRIMARY KEY, new INTEGER)")
     held = con.execute("SELECT COUNT(*) FROM main.keywords").fetchone()
     con.execute("BEGIN IMMEDIATE")
-    with pytest.raises(merge_mod.MergeError, match=r"table keywords has no index on id, which this app always makes"):
+    with pytest.raises(merge_mod.MergeError, match=r"holds a definition of an unknown kind; it was not read"):
         merge_mod._merge_keywords(con, 1, {})
     assert con.execute("SELECT COUNT(*) FROM main.keywords").fetchone() == held
 

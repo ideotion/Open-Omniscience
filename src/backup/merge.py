@@ -6103,11 +6103,9 @@ def _merge_keywords(con, batch_id, results) -> None:
     # being the table's own row id, as the app always makes it. A forged table can keep its ids in a separate index instead,
     # and that index can name one row twice and another never: one word would be filed for another. Refused before the step writes.
     if _key_walk(con, "keywords", "id") != "NOT INDEXED":
-        raise MergeError(sentence.said(
-            "the backup's corpus table {table} has no index on {column}, which this app always makes; it was not read",
-            table="keywords",
-            column="id",
-        ))
+        from src.backup.staged_key import _DEFINITION_UNKNOWN_KIND
+
+        raise MergeError(_DEFINITION_UNKNOWN_KIND)
     # THE DUPLICATE COUNT IS READ OFF map_keywords BELOW, not from a pass of its own. It used to
     # be a separate `SELECT COUNT(*) FROM inc.keywords i WHERE EXISTS (... same key)`: one more probe
     # of the target per incoming keyword, for a number and nothing else. On two field imports
