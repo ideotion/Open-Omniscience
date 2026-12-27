@@ -875,9 +875,10 @@ def _model_pull_jobs() -> list[dict]:
                 **_label_frame("Downloading model {model}", model=a["model"]),
                 "state": "running",
                 "detail": a.get("status"),
+                **_detail_frame(a),
                 "progress": (
                     {"done": a.get("completed") or 0, "total": total, "unit": "bytes",
-                     "percent": a.get("percent", 0.0)}
+                     "percent": a.get("percent") or 0.0}
                     if total else None
                 ),
                 "actions": ["cancel"],

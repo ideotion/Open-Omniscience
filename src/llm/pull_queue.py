@@ -130,7 +130,8 @@ class ModelPullManager:
                     self._progress = {}
                     return
                 self._active = nxt
-                self._progress = {"model": nxt, "status": "starting", "percent": 0.0}
+                self._progress = {"model": nxt, "status": "starting", "percent": None}
+                reading = _PullReading(nxt)
             # Where will this land? A pull writes into the store of whichever daemon
             # answers, so asking first is the only way the answer is known at all — and
             # when nothing is serving yet, asking is also what puts a daemon pointed at
@@ -150,7 +151,7 @@ class ModelPullManager:
                         if nxt in self._cancel:
                             status = "cancelled"
                             break
-                        self._progress = _progress_of(nxt, prog)
+                        self._progress = reading.of(prog)
             except Exception as exc:  # noqa: BLE001 - surface, never crash the pump
                 status, err = "error", record_text(exc)
                 from src.llm.install_transport import (
@@ -229,23 +230,73 @@ class ModelPullManager:
             }
 
 
-def _progress_of(model: str, prog: dict) -> dict:
-    """Map an Ollama progress object to our honest shape (real bytes only)."""
-    total = prog.get("total")
-    completed = prog.get("completed")
-    pct = 0.0
-    if total:
+#: What each step of a pull is called on screen (keyed x12). Ollama's own words for them are English and name a hash.
+READING_LIST = "Reading the list of the model's files"
+DOWNLOADING_FILE = "Downloading file {n} of the model"
+FETCHING_AGAIN = (
+    "Downloading file {n} of the model. Ollama is fetching part of it again, usually after a dropped connection, so the figure went down."
+)
+#: A model of many small files (Ollama's "tensor" layers) is counted by Ollama as one whole, under the digest "sha256:model".
+DOWNLOADING_WHOLE = "Downloading the model"
+FETCHING_WHOLE_AGAIN = (
+    "Downloading the model. Ollama is fetching part of it again, usually after a dropped connection, so the figure went down."
+)
+CHECKING = "Checking the downloaded files"
+FINISHING = "Finishing the model's installation"
+
+_STEPS = {
+    "pulling manifest": READING_LIST,
+    "verifying sha256 digest": CHECKING,
+    "writing manifest": FINISHING,
+    "removing any unused layers": FINISHING,
+    "removing unused layers": FINISHING,
+    "success": FINISHING,
+}
+
+
+class _PullReading:
+    """One pull's progress objects, read in order (real bytes only).
+
+    Two things in what Ollama sends make a bare percentage jump backwards, and both are said rather than smoothed over:
+
+    * A model is several files and each counts from zero, so the figure is always "of file n". The steps after the files count no bytes at
+      all, so they have no percentage (they used to read 0 %).
+    * Within one file the count can FALL. Ollama fetches a file in parts, counts a part's bytes as they arrive, and when that part's
+      connection fails takes back what the attempt had added (``server/download.go``, "rollback progress"). ``fetching_again`` is true from
+      such a fall until the count is back where it had been. The figure shown stays the real one: holding it at its highest would claim bytes
+      that are not there.
+    """
+
+    def __init__(self, model: str) -> None:
+        self.model = model
+        self._files: dict[str, int] = {}  # digest -> its place in the order Ollama fetched them
+        self._peak: dict[str, float] = {}
+
+    def of(self, prog: dict) -> dict:
+        status = prog.get("status") or "pulling"
+        total, completed = prog.get("total"), prog.get("completed")
+        out = {
+            "model": self.model, "status": status, "total": total, "completed": completed,
+            "percent": None, "file": None, "fetching_again": False,
+        }
+        frame = _STEPS.get(status)
+        frame_vars: dict = {}
         try:
-            pct = round(100.0 * float(completed or 0) / float(total), 1)
-        except (TypeError, ValueError, ZeroDivisionError):
-            pct = 0.0
-    return {
-        "model": model,
-        "status": prog.get("status") or "pulling",
-        "total": total,
-        "completed": completed,
-        "percent": pct,
-    }
+            whole, have = float(total or 0), float(completed or 0)
+        except (TypeError, ValueError):
+            whole = have = 0.0
+        if whole > 0:
+            key = str(prog.get("digest") or status)
+            peak = self._peak[key] = max(self._peak.get(key, 0.0), have)
+            out |= {"percent": round(100.0 * have / whole, 1), "fetching_again": have < peak}
+            if key == "sha256:model":
+                frame = FETCHING_WHOLE_AGAIN if have < peak else DOWNLOADING_WHOLE
+            else:
+                frame = FETCHING_AGAIN if have < peak else DOWNLOADING_FILE
+                out["file"] = frame_vars["n"] = self._files.setdefault(key, len(self._files) + 1)
+        if frame:
+            out |= {"detail_i18n": frame, "detail_vars": frame_vars, "status": frame.format(**frame_vars)}
+        return out
 
 
 _MANAGER: ModelPullManager | None = None

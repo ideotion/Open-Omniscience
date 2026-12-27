@@ -136,7 +136,7 @@ function harness(answers, opts = {}) {
   const src = [
     "const _ooLiveNodes = new Set();", "let _ooLiveObs = null;",
     ...["_ooLiveWatch", "_ooLiveMark", "_ooLiveForeign", "_ooLiveDrop", "_ooLiveDraw", "_ooLiveTake", "ooLive", "ooLiveHtml", "ooLiveRepaint",
-      "ooLabelHtml", "ooLabelText", "ooLtrIsolate", "_failMsg"].map(extract),
+      "ooLabelHtml", "ooLabelText", "ooLtrIsolate", "_failMsg", "_jobLabel", "_framedText", "_sizeText", "_fmtBytes"].map(extract),
     "let _cardCat = null, _cardFresh = false;",
     "let _llmPullPoll = null; let _llmPromptDefaults = {summary: \"\"};",
     extractConst("_CUSTOM_MODEL_HELP"),
@@ -394,6 +394,23 @@ const catalogue = () => ({ families: [
     assert.deepStrictEqual(h.calls.loads, ["models"], "a finished pull re-reads the installed models");
     h.switchTo("de");
     assert.strictEqual(box.innerHTML, "", "an older list came back after the queue emptied");
+  }
+
+  // 7. What the percentage is of (field report 2026-12-27: "from 30% to 24%"): the bytes and the file beside it, the reason
+  //    when it goes down, and no figure while no bytes are being counted.
+  {
+    const again = "Downloading file {n} of the model. Ollama is fetching part of it again, usually after a dropped connection, so the figure went down.";
+    let status = { active: { model: "m:1", percent: 24, completed: 240, total: 1000, fetching_again: true, status: again.replace("{n}", "1"),
+      detail_i18n: again, detail_vars: { n: 1 } }, queue: [] };
+    const h = harness({ "/api/llm/pull/status": () => status });
+    await h.fns._llmPullRefresh();
+    h.switchTo("fr");
+    const box = h.nodes["llm-downloads"], plain = () => box.innerHTML.replace(/[\u2066-\u2069\u200e]/g, "");
+    assert.ok(plain().includes('<span class="card-caveat">24% · ') && plain().includes(esc(FR[again].replace("{n}", "1"))), box.innerHTML);
+    assert.ok(plain().includes('<progress value="24" max="100"'), box.innerHTML);
+    status = { active: { model: "m:1", percent: null, status: "Checking the downloaded files", detail_i18n: "Checking the downloaded files" }, queue: [] };
+    await h.fns._llmPullRefresh();
+    assert.ok(plain().includes(`<span class="muted">${esc(FR["Checking the downloaded files"])}</span>`) && !plain().includes("%</") && !plain().includes("value="), box.innerHTML);
   }
 
   console.log("settings_models_live_node_test.js: OK");

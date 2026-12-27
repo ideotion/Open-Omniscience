@@ -1588,6 +1588,8 @@
             // may need a password this app must never pretend to have.
             say(() => t("Continue in the Install Ollama box below."));
             await prepareOllamaInstall({alreadyAsked: true});
+            const installBox = $("llm-install-box");  // it is two sections further down the page than this button
+            if (installBox && installBox.scrollIntoView) installBox.scrollIntoView({block: "center"});
             return;
           } else if (step.id === "model") {
             // The chain already took ONE consent covering this download, so the
@@ -1850,6 +1852,19 @@
         html += ` <button class="ghost tiny" data-on-click="migrateOllamaStore(this, true)"${busy} ` +
                 `title="${esc(t("Deletes only the files confirmed already copied into the app folder. Run the copy first."))}">` +
                 esc(_aiStoreBusy === "reclaim" ? t("Deleting…") : t("…then delete the originals")) + `</button></div>`;
+      }
+      // The background service Ollama's own installer sets up (field report 2026-12-27: "it starts automatically in the
+      // background as an admin process I can't control"). The command is shown, never run: it needs administrator rights.
+      const svc = r.ollama.service;
+      if (svc) {
+        html += `<div class="card-caveat" style="margin-top:6px">` +
+          esc(svc.at_boot ? t("Ollama is set up as a background service of this computer: it starts with the computer, under its own user.")
+                          : _tf("An Ollama started by another user of this computer ({user}) is running.", {user: svc.user})) + " " +
+          esc(t("The app cannot stop it, and the models it downloads go to the folder set for it, which may not be the app's.")) + `</div>`;
+        if (svc.stop_command) {
+          html += `<div style="margin-top:4px">` + esc(t("To let the app run Ollama itself, run this in a terminal, then start the local AI here. It asks for your password. Models already downloaded stay in the service's folder.")) +
+            `<pre style="background:var(--bg2);padding:8px;border-radius:6px;font:12px ui-monospace,monospace;white-space:pre-wrap">${esc(svc.stop_command)}</pre></div>`;
+        }
       }
       // Weights downloaded before the store moved here are still on the disk. Nothing
       // said so, so a model an operator already had reported "not downloaded" and its
@@ -2652,7 +2667,10 @@
           continue;
         }
         if (onDetail) {
-          const line = st.detail || st.state || "";
+          // A pull's line arrives with its keyed frame, so it is written in the page's language, percentage first.
+          const line = st.detail_i18n
+            ? (st.detail_model ? st.detail_model + " · " : "") + (st.percent == null ? "" : ooLtrIsolate(st.percent + "%") + " · ") + _framedText(st.detail, st.detail_i18n, st.detail_vars, t)
+            : st.detail || st.state || "";
           if (line) onDetail(line);
         }
         if (st.state && st.state !== "running") return st;
