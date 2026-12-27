@@ -27,7 +27,6 @@ _MANIFEST_PART_RE = re.compile(r"[A-Za-z0-9_](?:[A-Za-z0-9._-]{0,126}[A-Za-z0-9_
 #: The registry host may carry a port (``localhost:5000``), as Ollama writes it on a system that allows the colon;
 #: ``manifests-v2`` writes that colon ``%3A`` everywhere.
 _MANIFEST_HOST_RE = re.compile(r"[A-Za-z0-9_](?:[A-Za-z0-9._-]{0,126}[A-Za-z0-9_])?(?:(?::|%3[Aa])[0-9]{1,5})?")
-_MANIFEST_MAX_PARTS = 8  # a manifest is <host>/<namespace>/<model>/<tag>: four, with room to spare
 
 
 @functools.lru_cache(maxsize=1)
@@ -43,8 +42,8 @@ def _ollama_member(rel: str) -> bool:
     if _OLLAMA_BLOB_RE.fullmatch(rel):
         return True
     parts = rel.split("/")
-    # In ``manifests-v2`` exactly the four: Ollama looks there first, so a file where it expects a folder would hide models.
-    return ((parts[0] == "manifests" and 2 <= len(parts) <= _MANIFEST_MAX_PARTS + 1 or parts[0] == "manifests-v2" and len(parts) == 5)
+    # <host>/<namespace>/<model>/<tag>, exactly: a file where Ollama expects a folder would hide models or stop new ones.
+    return (parts[0] in ("manifests", "manifests-v2") and len(parts) == 5
             and _MANIFEST_HOST_RE.fullmatch(parts[1]) is not None
             and all(_MANIFEST_PART_RE.fullmatch(p) for p in parts[2:]))
 

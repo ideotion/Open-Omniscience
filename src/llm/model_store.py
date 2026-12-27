@@ -962,19 +962,19 @@ def _trees_of(store: Path) -> list[str]:
     return [tree for tree in _TREES if os.path.lexists(store / tree)]
 
 
-def _another_of_that_name(entry: Any, dst: Path, ours: dict[str, str], theirs: dict[str, str]) -> bool:
-    """Whether the destination already names ``entry``'s model in another place (its other manifests folder, or Ollama's
-    other public host) by a manifest that this store does not hold there, or by one that cannot be read: placed beside it,
-    one of the two would hide the other from Ollama. ``ours`` and ``theirs``: the manifest digests by place. A copy that is
-    already at its own place changes nothing (a move that stopped part-way goes on)."""
-    from src.backup.ollama_models import same_name_paths
+def _another_of_that_name(entry: Any, names: dict[str, set[str]], ours: dict[str, str], theirs: dict[str, str]) -> bool:
+    """Whether the destination already named ``entry``'s model in another place (``names``, listed before the first copy: its
+    other manifests folder, Ollama's other public host, the same name in other letters' case) by a manifest that this store
+    does not hold there, or by one that cannot be read: placed beside it, one of the two would hide the other from Ollama.
+    ``ours`` and ``theirs``: the manifest digests by place.
+
+    A copy that is already at its own place changes nothing there, so that a move that stopped part-way goes on. LIMIT: when
+    another entry at the destination hid that copy before this move, it still does (nothing is lost: both stay)."""
+    from src.backup.ollama_models import other_places
 
     if theirs.get(entry.path_rel) == entry.digest:
         return False
-    return any(
-        os.path.exists(dst / other) and theirs.get(other) not in (entry.digest, ours.get(other, entry.digest))
-        for other in same_name_paths(entry.path_rel)
-    )
+    return any(theirs.get(p) not in (entry.digest, ours.get(p, entry.digest)) for p in other_places(names, entry.path_rel))
 
 
 def _already_there(fb: Any, original: Path, placed: Path) -> tuple[_Pair | None, str]:
@@ -1117,8 +1117,8 @@ def migrate_ollama_store(
     its manifest last, and only once none of its blobs is left, so a stop part-way
     never leaves an original blob that no manifest lists (a blob two models share goes
     with the first of them). A ``manifests-v2`` entry is a link to its manifest among the blobs: it is copied
-    as a plain file, and that blob goes after every entry that leads to it, so a stop between the two leaves
-    one small blob behind. An original the system refuses to remove stays, is not
+    as a plain file, and that blob (like the manifests that a list of them names) goes after every entry that leads
+    to it, so a stop between the two leaves a small blob behind, never a model's files. An original the system refuses to remove stays, is not
     counted, and the run is not ok (``not-removed``). A partial copy leaves the source completely intact; that
     is deliberate, because "move" on a multi-GB store interrupted halfway is how an
     operator loses both copies.
@@ -1126,7 +1126,7 @@ def migrate_ollama_store(
     Never raises for an ordinary problem: an unreadable source (the protected
     systemd store) comes back as a refusal with a reason.
     """
-    from src.backup.ollama_models import list_models, unknown_indexes
+    from src.backup.ollama_models import list_models, places_by_name, unknown_indexes
 
     dst = Path(dest) if dest else ollama_store()
 
@@ -1224,10 +1224,10 @@ def migrate_ollama_store(
     confirmed: dict[Path, tuple[Path, _Seen, _Seen]] = {}
     present: dict[Path, Path] = {}  # blob originals whose destination name was already taken: {original: destination}
     plan: list[tuple[Path, list[Path]]] = []  # per model copied: its manifest original, then its blob originals
-    #: The blobs that ``manifests-v2`` entries lead to, with those entries: read through its link, an entry needs its blob
-    #: until its own removal, so these go last of all, each once no entry leads to it.
+    #: The blobs that are manifests, with the entries that lead to them (a ``manifests-v2`` entry's own, or one a list of
+    #: manifests names): an entry cannot be read without them, so these go last of all, each once no entry leads to it.
     own_blobs: dict[Path, list[Path]] = {}
-    manifest_blobs = {m.manifest_blob for m in models if m.manifest_blob}
+    manifest_blobs = {b for m in models for b in (m.manifest_blob, *m.children) if b}
     differs = ""  # why a model was left out (its manifest name is taken by other bytes, or by the original itself)
     #: A file some manifest lists that is not a plain file of its own at the source (a link, a missing file, another
     #: name form), or a listed entry with no blob name: that model is not whole at the destination. No removal.
@@ -1267,10 +1267,11 @@ def migrate_ollama_store(
                 return out
             unknown = unknown or bool(view)
         ours, theirs = ({m.path_rel: m.digest for m in found} for found in (models, list_models(dst)))
+        names = places_by_name(dst)
         for entry in models:
             mf_src = src / entry.path_rel
             mf_dst = dst / entry.path_rel
-            if _another_of_that_name(entry, dst, ours, theirs):
+            if _another_of_that_name(entry, names, ours, theirs):
                 out["not_verified"] += 1
                 differs = differs or "manifest-differs"
                 continue
@@ -1296,7 +1297,6 @@ def migrate_ollama_store(
                     differs = differs or ("same-file" if why == "same-file" else "manifest-differs")
                     continue
                 confirmed[mf_src] = (mf_dst, *pair)
-            theirs[entry.path_rel] = entry.digest  # there now, and by this store's own word
             blobs: list[Path] = []
             plan.append((mf_src, blobs))
             for blob in entry.blobs:
@@ -1313,7 +1313,7 @@ def migrate_ollama_store(
                         not_copied += 1
                 if not b_src.is_file():
                     continue
-                if blob == entry.manifest_blob:
+                if blob == entry.manifest_blob or blob in entry.children:
                     own_blobs.setdefault(b_src, []).append(mf_src)
                 elif blob in manifest_blobs:
                     own_blobs.setdefault(b_src, [])  # a list of manifests names it, and another entry leads to it

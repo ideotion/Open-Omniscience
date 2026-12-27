@@ -274,12 +274,20 @@ def collect_model_items(store: Path | None = None) -> list[BackupItem]:
     return list(items.values())
 
 
-def _model_name_taken(store: Path, rel: str) -> bool:
-    """Whether ``rel`` is a model's entry and the store already names that model in another place: placed beside it, the
-    backup's entry would take the name over (or never be seen), so the one that is there is kept."""
-    from src.backup.ollama_models import same_name_paths
+class _ModelNames:
+    """Whether a model's entry in a backup is one the store ALREADY named in another place when the restore began (its other
+    manifests folder, Ollama's other public host, other letters' case). Placed beside it, the backup's entry could be opened
+    in its place, so the one that is there is kept. Listed once, at the first model of the restore."""
 
-    return any(os.path.exists(store / other) for other in same_name_paths(rel))
+    def __init__(self) -> None:
+        self._by_store: dict[Path, dict[str, set[str]]] = {}
+
+    def taken(self, store: Path, rel: str) -> bool:
+        from src.backup.ollama_models import other_places, places_by_name
+
+        if store not in self._by_store:
+            self._by_store[store] = places_by_name(store)
+        return bool(other_places(self._by_store[store], rel))
 
 
 #: Files huggingface_hub leaves behind mid-download or for locking. Never model data.
@@ -1228,6 +1236,7 @@ def place_artifact_file_members(
     thing -- the same mislabelling the pre-swap barriers were fixed for."""
     staging = Path(staging_dir)
     tgt = live_targets(targets)
+    model_names = _ModelNames()
     placed = skipped = 0
     placed_bytes = 0
     refused: list[dict] = []
@@ -1338,7 +1347,7 @@ def place_artifact_file_members(
             # that names a member the artifact does not carry -- reported, never invented.
             missing.append({"category": category, "rel": rel})
             continue
-        if dst.exists() or (category == "models" and _model_name_taken(root, rel)):
+        if dst.exists() or (category == "models" and model_names.taken(root, rel)):
             skipped += 1  # never overwrite a local file
             continue
         # Row 607 (R899): in the model cache, the COPIED bytes are judged before they take the live name (the same
@@ -1975,6 +1984,7 @@ def restore_folder_backup(
     listing = _manifest_listing(src)
     unlisted: dict[str, int] = {}
 
+    model_names = _ModelNames()
     restored = skipped = refused_symlinks = refused_dest_links = refused_layout = 0
     refused_format_total = 0  # row 607: model-cache files left out for their format
     refused_format: list[dict] = []
@@ -2180,7 +2190,7 @@ def restore_folder_backup(
                 if len(refused_reserved_list) < _PROBLEM_CAP:
                     refused_reserved_list.append({"category": cat, "rel": _shown(rel.as_posix()), "into": reserved})
                 continue
-            if os.path.islink(dst) or dst.exists() or (cat == "models" and _model_name_taken(dest_dir, rel.as_posix())):
+            if os.path.islink(dst) or dst.exists() or (cat == "models" and model_names.taken(dest_dir, rel.as_posix())):
                 skipped += 1  # never overwrite a local file
                 continue
             want = recorded.get((cat, rel.as_posix(), seen.st_size))
