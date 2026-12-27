@@ -25,6 +25,7 @@ import logging
 import re
 import threading
 import time
+from collections.abc import Generator
 from datetime import UTC, datetime
 from typing import Any
 
@@ -32,6 +33,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
+from starlette.types import Receive, Scope, Send
 
 from src.analytics.quarantine_scope import deleting_ids_select
 from src.api.search_refusal import search_query_http_error
@@ -958,7 +960,7 @@ def llm_install_run(req: InstallRunRequest):
     download of the binary egresses over CLEARNET (disclosed, Q9)."""
     import json as _json
 
-    from src.llm.installer import InstallerError, run_installer
+    from src.llm.installer import InstallerError, InstallerStoppedLater, ollama_present, run_installer
 
     _refuse_protected_ai_install()  # R763: a status code, before the stream; run_installer refuses again inside it
 
@@ -967,16 +969,38 @@ def llm_install_run(req: InstallRunRequest):
             for line in run_installer(req.path):
                 if line.startswith("__exit__ "):
                     code = line.split(" ", 1)[1].strip()
+                    # Ollama can be installed although a later, optional step of the script ended it with an error: say which it is.
                     yield _json.dumps(
-                        {"event": "done", "exit_code": int(code or "1")},
+                        {"event": "done", "exit_code": int(code or "1"), "ollama_present": ollama_present()},
                         separators=(",", ":"),
                     ) + "\n"
                 else:
                     yield _json.dumps({"event": "line", "text": line[:500]}, separators=(",", ":")) + "\n"
         except InstallerError as exc:
-            yield _json.dumps({"event": "error", "error": http_detail(exc, limit=500)}, separators=(",", ":")) + "\n"
+            # ``installed`` is this run's own word, never a look at the disk: a second run refused beside an unfinished one is not an install.
+            yield _json.dumps(
+                {"event": "error", "error": http_detail(exc, limit=500), "installed": isinstance(exc, InstallerStoppedLater)},
+                separators=(",", ":"),
+            ) + "\n"
 
-    return StreamingResponse(_stream(), media_type="application/x-ndjson")
+    return _ClosedOffTheLoop(_stream(), media_type="application/x-ndjson")
+
+
+class _ClosedOffTheLoop(StreamingResponse):
+    """A stream whose generator is closed on a thread of its own as soon as the response ends, however it ends.
+
+    A plain generator is only closed when Python collects it after the page has gone, at no set time and on the server's own thread,
+    where the installer's wait for its script would hold up every other request."""
+
+    def __init__(self, gen: Generator[str], **kw: Any) -> None:
+        super().__init__(gen, **kw)
+        self._gen = gen
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            threading.Thread(target=self._gen.close, name="oo-ollama-install-close", daemon=True).start()
 
 
 @router.post("/remove")
@@ -1075,6 +1099,16 @@ def _get_vllm_model_job():
     return _VLLM_MODEL_JOB
 
 
+def pull_line(active: dict) -> dict:
+    """One line for a running pull: English ``detail`` with the percentage, and the parts a page needs to write it in its own language
+    (``detail_i18n`` / ``detail_vars``, plus ``percent``, absent while no bytes are being counted)."""
+    phase, pct = active.get("status") or "pulling", active.get("percent")
+    out: dict = {"detail": phase if pct is None else f"{pct}% · {phase}", "percent": pct}
+    if active.get("detail_i18n"):
+        out |= {"detail_i18n": active["detail_i18n"], "detail_vars": active.get("detail_vars") or {}}
+    return out
+
+
 def _pull_queue_state(artifact: str, queue: dict, installed: bool | None) -> dict:
     """The pull queue's view of ONE artifact, in the job vocabulary its vLLM sibling
     already speaks: ``state`` (running / done / error / cancelled / idle) + ``detail``.
@@ -1096,9 +1130,7 @@ def _pull_queue_state(artifact: str, queue: dict, installed: bool | None) -> dic
     a fabricated success."""
     active = queue.get("active") or {}
     if active.get("model") == artifact:
-        pct = active.get("percent")
-        detail = active.get("status") or "pulling"
-        return {"state": "running", "detail": f"{detail} {pct}%" if pct else detail}
+        return {"state": "running", **pull_line(active)}
     if artifact in (queue.get("queue") or []):
         return {"state": "running", "detail": "queued"}
     for entry in reversed(queue.get("history") or []):
@@ -1678,8 +1710,10 @@ def model_install_status(backend: str | None = None) -> dict:
     queue = get_pull_manager().status()
     active = queue.get("active")
     pending = queue.get("queue") or []
+    line: dict = {}
     if active:
-        detail = f"downloading {active.get('model', '')} — {active.get('percent', 0)}%"
+        line = pull_line(active)
+        detail = f"{active.get('model', '')}: {line['detail']}"
     elif pending:
         detail = f"{len(pending)} waiting"
     else:
@@ -1692,6 +1726,9 @@ def model_install_status(backend: str | None = None) -> dict:
         "queue_is_shared": True,
         "queue": queue,
         "state": "running" if (active or pending) else ("cancelled" if stopped_note else "done"),
+        # The line's parts for a page in another language, with the model it is about: the queue may carry pulls this batch did not ask for.
+        **line,
+        "detail_model": active.get("model") if active else None,
         "detail": stopped_note or detail,
         "stopped_note": stopped_note,
     }

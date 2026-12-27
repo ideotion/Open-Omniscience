@@ -115,6 +115,10 @@ _DISCONNECT_SITES = {
         "disconnects. Run on the installed 1.10.0 only, NOT on the 1.8.0 wheel (none on this machine)"
     ),
     "tests/test_keyword_export_bounded.py": "two stubs disconnect AT ONCE and assert only that the scratch archive is deleted, so they pass whether the body was sent or not",
+    "tests/test_ollama_installer.py": (
+        "PR #2820, a StreamingResponse subclass: receive() waits for three sent messages, then disconnects (not at once), and asserts that the "
+        "run is closed off the server's own thread. Run on 1.11.2 and on the 1.8.0 wheel"
+    ),
     "tests/test_source_quality_export_memory.py": (
         "row 786, a StreamingResponse subclass (Starlette has raced a streamed response against receive() since before 1.8.0; the 1.8.0 "
         "change was FileResponse). One stub disconnects AT ONCE and asserts that the corpus reads stop, the session is closed and no body "

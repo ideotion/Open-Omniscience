@@ -252,6 +252,24 @@ const frame = (L, label, text) => L["{prefix}: {text}"].replace("{prefix}", labe
     assert.ok(!box.innerHTML.includes("disabled"), box.innerHTML);
   }
 
+  // 3b. Ollama set up as a background service (its own installer does that): said, with the command that ends it shown as
+  //     text and never as a button. Nothing is said when there is no service.
+  {
+    let service = { user: "ollama", at_boot: true, stop_command: "sudo systemctl disable --now ollama" };
+    const h = harness({ "/api/llm/model-store": () => ({ root: "/d", ollama: { in_app_folder: true, configured: "/d/o", bytes: 1, service }, huggingface: { configured: "/d/h", bytes: 0 } }) });
+    await h.fns.loadAiStore();
+    const box = h.$("ai-store-box");
+    h.switchTo("fr");
+    assert.ok(box.innerHTML.includes(esc(FR["Ollama is set up as a background service of this computer: it starts with the computer, under its own user."])), box.innerHTML);
+    assert.ok(box.innerHTML.includes("sudo systemctl disable --now ollama</pre>") && !box.innerHTML.includes("<button"), box.innerHTML);
+    service = { user: "a<b", at_boot: false, stop_command: null };
+    await h.fns.loadAiStore();
+    assert.ok(box.innerHTML.includes(esc(FR["An Ollama started by another user of this computer ({user}) is running."]).replace("{user}", "a&lt;b")) && !box.innerHTML.includes("<pre"), box.innerHTML);
+    service = null;
+    await h.fns.loadAiStore();
+    assert.ok(!box.innerHTML.includes("card-caveat"), box.innerHTML);
+  }
+
   // 4. Uninstall: the plan's buttons read "Uninstall {backend}" with the name untranslated, "Removing…" while one runs,
   //    and the answer survives the rebuild that follows it; sizes through the one writer, never a hand-written "GB".
   {
