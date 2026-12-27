@@ -30,14 +30,15 @@ function extract(name, src) {
   assert(false, "unbalanced braces extracting " + name);
 }
 
-const MAIN = "Restore incomplete — models not restored, because a model of that name may already be in a folder of Ollama's models on this computer that this app is not allowed to open. Let the app read that folder, then import again";
+const MAIN = "Restore incomplete — models not restored, because a model of that name may already be in a folder of Ollama's models on this computer that this app is not allowed to open";
+const REMEDY = "Let the app read that folder, then import again";
 const rel = "manifests-v2/ollama.com/library/m/latest";
 for (const lang of ["en", "fr", "ar", "ja"]) {
   const cat = JSON.parse(read("locales", lang + ".json"));
   const t = (k) => (cat[k] != null ? cat[k] : k);
   const tf = (s, v) => String(t(s)).replace(/\{(\w+)\}/g, (m, k) => (v && v[k] != null) ? String(v[k]) : m);
   const OOI18N = { t, tf };
-  assert(lang === "en" || t(MAIN) !== MAIN, lang + ": the line is not translated");
+  assert(lang === "en" || (t(MAIN) !== MAIN && t(REMEDY) !== REMEDY), lang + ": a line is not translated");
   // eslint-disable-next-line no-new-func
   const [folder, artifact] = new Function("window", "OOI18N", "esc", "fmtNum",
     [extract("ooLabelText", CORE), extract("_fbRefusalLines", SRC), extract("_uxImArtifactFileLines", SRC),
@@ -45,6 +46,8 @@ for (const lang of ["en", "fr", "ar", "ja"]) {
   const one = folder({ refused_closed: 9, refused_closed_list: [{ category: "models", rel }] });
   const two = artifact({ refused_closed_total: 9, refused: [{ category: "models", rel, why: "perhaps in a closed model folder" }], incomplete: true }, t);
   assert(two.incomplete === true, lang + ": the artifact restore is not called incomplete");
+  // An artifact's second import is skipped as already merged, so "import again" is said for a folder only.
+  assert(one.length === 2 && one.pop() === t(REMEDY), lang + ": the folder restore does not say what to do");
   for (const lines of [one, two.lines]) {
     assert(lines.length === 1, lang + ": expected one line, got " + JSON.stringify(lines));
     assert(lines[0].includes(t(MAIN)) && lines[0].includes("9") && lines[0].includes("models/" + rel), lang + ": " + lines[0]);

@@ -5265,7 +5265,7 @@
       for (const [n, prefix, label] of [
         [fm.refused_shape_total || 0, "not a file this kind of data has", t("Restore incomplete — files whose names are not ones the app writes for that kind of data, never placed")],
         [fm.refused_reserved_total || 0, "inside a reserved folder", t("Restore incomplete — files that would have landed in a folder other programs run code from (the Hugging Face home outside its model cache, or the vLLM install), never placed there")],
-        [fm.refused_closed_total || 0, "perhaps in a closed model folder", t("Restore incomplete — models not restored, because a model of that name may already be in a folder of Ollama's models on this computer that this app is not allowed to open. Let the app read that folder, then import again")],
+        [fm.refused_closed_total || 0, "perhaps in a closed model folder", t("Restore incomplete — models not restored, because a model of that name may already be in a folder of Ollama's models on this computer that this app is not allowed to open")],
       ]) {
         if (!n) continue;
         const names = (fm.refused || []).filter((r) => String(r.why || "").startsWith(prefix))
@@ -5407,8 +5407,9 @@
       }
       const closedRefused = p.refused_closed || 0;
       if (closedRefused) {
-        lines.push(ooLabelText(t("Restore incomplete — models not restored, because a model of that name may already be in a folder of Ollama's models on this computer that this app is not allowed to open. Let the app read that folder, then import again"),
+        lines.push(ooLabelText(t("Restore incomplete — models not restored, because a model of that name may already be in a folder of Ollama's models on this computer that this app is not allowed to open"),
           fmtNum(closedRefused, 0) + named(p.refused_closed_list || [], closedRefused, (u) => `${u.category}/${u.rel}`)));
+        lines.push(t("Let the app read that folder, then import again"));  // not said for models inside an artifact: its second import is skipped as already merged
       }
       const reservedRefused = p.refused_reserved || 0;
       if (reservedRefused) {

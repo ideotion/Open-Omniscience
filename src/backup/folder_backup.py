@@ -283,15 +283,27 @@ class _ModelNames:
     def held(self, store: Path, rel: str) -> str | None:
         """Why a backup's entry for a model is not placed, or None: ``"taken"`` when the store names that model already, here or
         in another place (its other manifests folder, Ollama's other public host, other letters' case), ``"closed"`` when it
-        may, in a folder this app may not look into. Placed beside it, the backup's entry could be opened in its place."""
+        may, in a folder this app may not look into. Placed beside it, the backup's entry could be opened in its place.
+        Asked before anything else looks at the entry's place, which would fail in such a folder."""
         from src.backup.ollama_models import names_a_model, other_places, places_by_name
 
+        if rel.startswith("blobs/") or not member_shape_ok("models", rel):
+            return None
         if store not in self._by_store:
             listed = places_by_name(store)
             self._by_store[store] = (listed, set().union(*listed.values()))
         names, places = self._by_store[store]
+        if rel in places:
+            return "taken"
+        try:
+            os.lstat(store / rel)
+            return "taken"  # in a folder that may be entered and not listed, or placed since
+        except PermissionError:
+            return "closed"
+        except OSError:
+            pass  # not there
         there = other_places(names, rel)
-        if rel in places or any(names_a_model(p) for p in there):
+        if any(names_a_model(p) for p in there):
             return "taken"
         return "closed" if there else None
 
@@ -1319,6 +1331,11 @@ def place_artifact_file_members(
         # snapshot entries are links into its blobs), so it is kept and counted as skipped; a link in a
         # folder on the way is still refused. A name the system cannot look at (too long, a file where
         # a folder is needed) refuses that one member and never stops the others.
+        held = model_names.held(root, rel) if category == "models" else None
+        if held == "closed":
+            refused_closed += 1
+            refused.append({"category": category, "rel": rel, "why": "perhaps in a closed model folder"})
+            continue
         try:
             parent_link = link_on_the_way(root, Path(place_rel).parent)
             own_link = not parent_link and os.path.islink(dst)
@@ -1353,11 +1370,6 @@ def place_artifact_file_members(
             # reassembly would have raised on a checksum failure, so this is an index
             # that names a member the artifact does not carry -- reported, never invented.
             missing.append({"category": category, "rel": rel})
-            continue
-        held = model_names.held(root, rel) if category == "models" else None
-        if held == "closed":
-            refused_closed += 1
-            refused.append({"category": category, "rel": rel, "why": "perhaps in a closed model folder"})
             continue
         if held == "taken" or dst.exists():
             skipped += 1  # never overwrite a local file
@@ -2181,6 +2193,12 @@ def restore_folder_backup(
             # R787 reads: a link AT the file's own name is that file already present (a Hugging Face
             # cache's snapshot entries are links into its blobs): kept and counted as skipped, never
             # written through. A link in a folder on the way is still refused.
+            held = model_names.held(dest_dir, rel.as_posix()) if cat == "models" else None
+            if held == "closed":
+                refused_closed += 1
+                if len(refused_closed_list) < _PROBLEM_CAP:
+                    refused_closed_list.append({"category": cat, "rel": _shown(rel.as_posix())})
+                continue
             if link_on_the_way(dest_dir, rel_live.parent) or not stays_inside(dst.parent, dest_real):
                 refused_dest_links += 1
                 continue
@@ -2204,12 +2222,6 @@ def restore_folder_backup(
                 refused_reserved += 1
                 if len(refused_reserved_list) < _PROBLEM_CAP:
                     refused_reserved_list.append({"category": cat, "rel": _shown(rel.as_posix()), "into": reserved})
-                continue
-            held = model_names.held(dest_dir, rel.as_posix()) if cat == "models" else None
-            if held == "closed":
-                refused_closed += 1
-                if len(refused_closed_list) < _PROBLEM_CAP:
-                    refused_closed_list.append({"category": cat, "rel": _shown(rel.as_posix())})
                 continue
             if held == "taken" or os.path.islink(dst) or dst.exists():
                 skipped += 1  # never overwrite a local file

@@ -564,20 +564,37 @@ def test_a_restore_places_no_model_a_closed_folder_may_name(only, tmp_path, monk
 
 
 @pytest.mark.skipif(sys.platform == "win32" or not hasattr(os, "geteuid") or os.geteuid() == 0, reason="needs a folder closed to this user")
-@pytest.mark.parametrize("mode", [0o000, 0o444])
-def test_a_restore_into_a_closed_folder_goes_on_with_the_others(only, tmp_path, mode):
-    """The backup's entry has its own place in the closed folder: it is left out, not an error that ends the restore."""
-    store, bk = tmp_path / "live", tmp_path / "bk"
-    _model(store, f"{OLD}/llama3/latest", b"mine")
-    for name in ("llama3", "other"):
-        _name(bk / "models", f"{OLD}/{name}/latest", _manifest(bk / "models", name.encode()))
+@pytest.mark.parametrize("tree", [OLD, V2])
+@pytest.mark.parametrize("up", [0, 1, 2, 3])  # the model's own folder, the library, the host, the whole tree
+@pytest.mark.parametrize("mode", [0o000, 0o444, 0o111])
+def test_a_restore_into_a_closed_folder_goes_on_with_the_others(only, tmp_path, tree, up, mode):
+    """Every entry of the backup has its own place in the closed folder: it is left out and said, never an error that ends the
+    restore, and one that is seen to be there is kept as in an open folder."""
+    store, bk, stage = tmp_path / "live", tmp_path / "bk", tmp_path / "stage"
+    _model(store, f"{tree}/llama3/latest", b"mine")
+    rels = [f"{tree}/llama3/latest", f"{tree}/llama3/tag2", f"{tree}/other/latest", "manifests/example.org/me/free/latest"]
+    stage.mkdir()
+    for i, rel in enumerate(rels):
+        _name(bk / "models", rel, _manifest(bk / "models", rel.encode()), link=False)
+        (stage / f"m{i}").write_bytes((bk / "models" / rel).read_bytes())
     (bk / "folder_backup_manifest.json").write_text("{}", encoding="utf-8")
-    os.chmod(store / OLD / "llama3", mode)
+    live = _tree(store)
+    at = [store / tree / "llama3", *(store / tree / "llama3").parents][up]
+    os.chmod(at, mode)
     try:
-        out = fb.restore_folder_backup(bk, categories=["models"], targets={"models": store})
+        two = fb.place_artifact_file_members(
+            stage, [{"category": "models", "rel": rel, "name": f"m{i}"} for i, rel in enumerate(rels[:3])], targets={"models": store})
+        one = fb.restore_folder_backup(bk, categories=["models"], targets={"models": store})
     finally:
-        os.chmod(store / OLD / "llama3", 0o755)
-    assert (store / OLD / "other" / "latest").exists() and out["refused_closed"] + out["skipped"] >= 1
+        os.chmod(at, 0o755)
+    own_seen = mode == 0o111 or (mode == 0o444 and up == 0)  # entered, or listed: the live entry is seen
+    closed = {rels[1]} | (set() if own_seen else {rels[0]}) | ({rels[2]} if up else set())
+    # Another host's model may be named in the whole tree only: known not to be when the newer tree's hosts can be listed.
+    free = up < 3 or (tree == V2 and mode == 0o444)
+    assert {r["rel"] for r in one["refused_closed_list"]} == closed | (set() if free else {rels[3]})
+    assert one["refused_closed"] == len(one["refused_closed_list"]) and (store / rels[3]).exists() is free
+    assert {r["rel"] for r in two["refused"]} == closed and two["refused_closed_total"] == len(closed)
+    assert two["skipped"] == int(own_seen) and one["incomplete"] and two["incomplete"] and live <= _tree(store)
 
 
 def test_the_page_says_which_models_a_closed_folder_may_hold():
