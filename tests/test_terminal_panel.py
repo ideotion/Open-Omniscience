@@ -1944,6 +1944,22 @@ def test_two_separate_clicks_confirm_and_a_double_click_does_not(monkeypatch):
     stop = next((b.row, b.col + 1) for b in built[-1][1] if b.action == "stop")
     for gap, sent in ((0.1, []), (0.5, []), (0.9, []), (1.05, ["/api/system/shutdown"]), (2.0, ["/api/system/shutdown"])):
         assert _LoopScreen(monkeypatch, [], [(8.0, stop), (8.0 + gap, stop)]).sent == sent, gap
+    _LoopScreen(monkeypatch, [_WAITING], [(2.5, "\t")], until=5.0)
+    cancel = next((b.row, b.col + 1) for b in built[-1][1] if b.action == "cancel")
+    for gap, sent in ((0.5, []), (1.05, [_CANCELLED])):
+        assert _LoopScreen(monkeypatch, [_WAITING], [(2.5, "\t"), (8.0, cancel), (8.0 + gap, cancel)]).sent == sent, gap
+
+
+def test_the_apps_own_words_cannot_move_the_cursor_either():
+    bad = "a\x1b[2J\u202eb\nc\x00"
+    answers = {"/api/health": {"version": bad}, "/api/scheduler/status": {"online": True, "running": True, "phase": bad},
+               "/api/jobs": {"jobs": [{"id": "x", "kind": "x", "label": "L", "state": "run" + bad, "progress": {"done": 1, "total": 2, "unit": bad}}]}}
+    session = P.Session(1, "http://127.0.0.1:1/", P.ServerProcess(None), started=0.0)
+    P.refresh(session, 0.0, lambda _p, _m, path, _b=None, timeout=3.0: answers.get(path))
+    snap = session.snap
+    shown = [snap.version, snap.collect_phase, *(w for j in snap.jobs for w in (j.state, j.unit))]
+    assert snap.version and len(snap.jobs) and all(not set(w) & set("\x1b\u202e\n\x00") for w in shown), shown
+    assert snap.collect_phase, "the phase was read"
 
 
 def test_keys_typed_for_the_list_before_do_not_act_on_another_job(monkeypatch):
