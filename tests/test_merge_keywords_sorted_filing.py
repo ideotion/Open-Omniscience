@@ -256,6 +256,26 @@ def test_a_wide_window_is_taken_only_when_its_text_fits(tmp_path, monkeypatch) -
         assert hi - lo <= 200 or held <= 100_000, (lo, hi, held)
 
 
+def test_a_backup_of_one_wide_window_is_split_too_when_its_text_does_not_fit(tmp_path, monkeypatch) -> None:
+    con = sqlite3.connect(tmp_path / "w.db")
+    con.isolation_level = None
+    con.execute("ATTACH ':memory:' AS inc")
+    for schema in ("main", "inc"):
+        con.execute(f"CREATE TABLE {schema}.keywords (id INTEGER PRIMARY KEY, normalized_term TEXT, language TEXT)")
+    con.execute("CREATE TABLE merged_rows (batch_id, table_name, row_id)")
+    con.executemany("INSERT INTO inc.keywords VALUES (?, ?, 'en')",
+                    [(i, f"{i:04d}" + ("x" * 500 if 100 < i <= 240 else "")) for i in range(1, 501)])
+    monkeypatch.setattr(merge_mod, "_MERGE_WINDOW_MIN_IDS", 1)
+    monkeypatch.setattr(merge_mod, "_MERGE_WINDOW_MAX_IDS", 200)
+    monkeypatch.setattr(merge_mod, "_MERGE_WINDOW_BYTES", 50_000)
+    windows: list = []
+    con.execute("BEGIN")
+    sql = "INSERT INTO main.keywords SELECT i.* FROM inc.keywords i WHERE true" + merge_mod._WINDOW_MARK
+    assert merge_mod._insert_tracked(con, 1, "keywords", sql, src="keywords",
+                                     after_window=lambda lo, hi: windows.append((lo, hi))) == 500
+    assert windows == [(0, 200), (200, 500)]
+
+
 @pytest.mark.parametrize("key", ["id INT", "id INT PRIMARY KEY", "id INTEGER PRIMARY KEY DESC"])
 @pytest.mark.parametrize("ids", [(1, 2, 3), (1, 2, 2), (1, None, 3)])
 def test_a_backup_whose_id_is_not_the_row_id_is_refused_before_anything_is_written(pair, key, ids) -> None:
