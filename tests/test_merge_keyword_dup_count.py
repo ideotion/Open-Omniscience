@@ -123,5 +123,6 @@ def test_the_separate_existence_pass_no_longer_runs(tmp_path, monkeypatch) -> No
     monkeypatch.setattr(merge_mod, "_count", spy)
     working, staged = _build(tmp_path)
     merge_corpus(staged, working, _META)
-    assert not [s for s in seen if "FROM inc.keywords" in s]
+    # one plain count of the table is allowed (row 1654: every incoming row must be in the map); a probe per word is not
+    assert not [s for s in seen if "FROM inc.keywords" in s and ("EXISTS" in s or "WHERE" in s)]
     assert [s for s in seen if 'FROM temp."map_keywords" WHERE new <=' in s]

@@ -271,6 +271,26 @@ def _forged(pair, rows: list[tuple]) -> sqlite3.Connection:
     return con
 
 
+def test_a_backup_of_one_wide_window_is_split_too_when_its_text_does_not_fit(tmp_path, monkeypatch) -> None:
+    con = sqlite3.connect(tmp_path / "w.db")
+    con.isolation_level = None
+    con.execute("ATTACH ':memory:' AS inc")
+    for schema in ("main", "inc"):
+        con.execute(f"CREATE TABLE {schema}.keywords (id INTEGER PRIMARY KEY, normalized_term TEXT, language TEXT)")
+    con.execute("CREATE TABLE merged_rows (batch_id, table_name, row_id)")
+    con.executemany("INSERT INTO inc.keywords VALUES (?, ?, 'en')",
+                    [(i, f"{i:04d}" + ("x" * 500 if 100 < i <= 240 else "")) for i in range(1, 501)])
+    monkeypatch.setattr(merge_mod, "_MERGE_WINDOW_MIN_IDS", 1)
+    monkeypatch.setattr(merge_mod, "_MERGE_WINDOW_MAX_IDS", 200)
+    monkeypatch.setattr(merge_mod, "_MERGE_WINDOW_BYTES", 50_000)
+    windows: list = []
+    con.execute("BEGIN")
+    sql = "INSERT INTO main.keywords SELECT i.* FROM inc.keywords i WHERE true" + merge_mod._WINDOW_MARK
+    assert merge_mod._insert_tracked(con, 1, "keywords", sql, src="keywords",
+                                     after_window=lambda lo, hi: windows.append((lo, hi))) == 500
+    assert windows == [(0, 200), (200, 500)]
+
+
 def test_one_id_twice_in_the_backup_is_refused_in_words(pair) -> None:
     con = _forged(pair, [(1, "a", "a"), (2, "b", "b"), (2, "B", "b")])
     with pytest.raises(merge_mod.MergeError, match=r"one row of the backup matches two rows here \(keywords\)"):
