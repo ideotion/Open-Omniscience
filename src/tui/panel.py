@@ -410,7 +410,7 @@ def whole_pct(done: float | None, total: float | None, percent: float | None) ->
 def _collect_row(job: Job, snap: Snapshot, sch: dict[str, Any]) -> None:
     """The collection row says how far the pass is, or when the next one starts, from the scheduler's own status."""
     prog = sch.get("progress") if isinstance(sch.get("progress"), dict) else None
-    phase = str(sch.get("phase") or "")
+    phase = _printable(str(sch.get("phase") or ""))
     if prog and _num(prog.get("total")) and snap.online is not False:
         job.done, job.total, job.unit = _num(prog.get("done")) or 0.0, _num(prog.get("total")), "sources"
         job.percent = None
@@ -433,7 +433,7 @@ def read_jobs(payload: Any) -> list[Job] | None:
             continue
         prog: dict[str, Any] = j["progress"] if isinstance(j.get("progress"), dict) else {}
         rate: dict[str, Any] = j["rate"] if isinstance(j.get("rate"), dict) else {}
-        state = str(j.get("state") or "")
+        state = _printable(str(j.get("state") or ""))
         pos = _num(j.get("queue_position"))
         left_out = _num(j.get("items_left_out"))
         out.append(Job(
@@ -443,7 +443,7 @@ def read_jobs(payload: Any) -> list[Job] | None:
             percent=_num(prog.get("percent")) if _num(prog.get("total")) else None,  # without a total the server's 0 % is no measure
             done=_num(prog.get("done")),
             total=_num(prog.get("total")),
-            unit=str(prog.get("unit") or ""),
+            unit=_printable(str(prog.get("unit") or "")),
             id=str(j.get("id") or ""),
             detail=server_text(j.get("detail"), j.get("detail_i18n"), j.get("detail_vars")),
             why=_tf("{prefix}: {text}", prefix=_t("Left out"), text=fmt_num(left_out)) if left_out else _job_why(j, state),
@@ -467,7 +467,7 @@ def take_snapshot(port: int, fetch: Fetch = api) -> Snapshot:
     if not isinstance(health, dict) or "_error" in health:
         return snap
     snap.reachable = True
-    snap.version = str(health.get("version") or "")
+    snap.version = _printable(str(health.get("version") or ""))
     lock = fetch(port, "GET", "/api/system/lock-state")
     if isinstance(lock, dict) and "_error" not in lock:
         snap.lock_state = str(lock.get("state") or "")
@@ -487,7 +487,7 @@ def take_snapshot(port: int, fetch: Fetch = api) -> Snapshot:
     if isinstance(sch, dict) and "_error" not in sch:
         snap.online = bool(sch["online"]) if isinstance(sch.get("online"), bool) else None
         snap.collecting = bool(sch.get("running") or sch.get("active"))
-        snap.collect_phase = str(sch.get("phase") or "")
+        snap.collect_phase = _printable(str(sch.get("phase") or ""))
     jobs = read_jobs(fetch(port, "GET", "/api/jobs"))
     if jobs is not None:
         snap.jobs_known, snap.jobs = True, jobs

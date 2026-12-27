@@ -1489,6 +1489,7 @@ def test_the_window_an_in_app_update_started_in_shows_the_new_server_and_closing
         new = int((tmp_path / "server.pid").read_text(encoding="utf-8"))
         again = allargs.read_text(encoding="utf-8").splitlines()[1]
         assert new != first and f"--server-pid {new}" in again and "--no-messages" in again
+        assert not (data / "update-server.pid").exists(), "read once: it must not be believed after the numbers were used again"
         if how == "close":
             os.close(master)
             master = -1
@@ -1510,6 +1511,32 @@ def test_the_window_an_in_app_update_started_in_shows_the_new_server_and_closing
             os.kill(pid, signal.SIGKILL)
         if master >= 0:
             os.close(master)
+
+
+@posix_only
+def test_a_process_number_left_by_an_older_update_is_not_taken_for_the_app(tmp_path):
+    """update-server.pid outlives a restart of the computer, and process numbers are used again: the window would wait for, and then stop,
+    a program that is not the app."""
+    text = (REPO / "scripts" / "launch.sh").read_text(encoding="utf-8")
+    body = text[text.index("oo_update_works() {"):text.index("# Whether an update of server $1 is under way")]
+    app = tmp_path / "open-omniscience"
+    app.write_text("#!/usr/bin/env bash\nsleep 30 & trap 'kill $!' EXIT; wait\n", encoding="utf-8")
+    other, server = subprocess.Popen(["sleep", "30"]), subprocess.Popen(["bash", str(app)])
+    try:
+        said = {}
+        for pid in ("0", "1", "00", "-5", "", str(other.pid), str(server.pid)):
+            (tmp_path / "update-server.pid").write_text(f"77 {pid}\n", encoding="utf-8")
+            (tmp_path / "update.lock").write_text(f"77 {pid}\n", encoding="utf-8")
+            r = subprocess.run(["bash", "-c", f'set -euo pipefail; _dd="{tmp_path}"\n{body}\noo_update_server 77; oo_update_works 77 && echo " works" || true'],
+                               capture_output=True, text=True, timeout=20)
+            said[pid] = r.stdout.strip()
+        assert said.pop(str(server.pid)) == f"{server.pid} works"
+        assert said.pop(str(other.pid)) == "works", "the update's helper is any living program"
+        assert set(said.values()) == {""}, said
+    finally:
+        for p in (other, server):
+            p.terminate()
+            p.wait()
 
 
 @posix_only

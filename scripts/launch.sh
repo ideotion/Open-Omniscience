@@ -813,11 +813,12 @@ UPDATE_WINDOW="${OO_UPDATE_WINDOW:-}"; unset OO_UPDATE_WINDOW  # for this launch
 STOP_REQUESTED=0
 STOP_SIGNAL=""
 SERVER=""
+SERVER_ENDED=0  # 1: it has ended. Its pid may be another program's by now (the window can stay open at "Press Enter" for days), so it gets no signal.
 oo_stop() {
     STOP_REQUESTED=1
     if [ -n "$SERVER" ]; then
         record_stop "$1"
-        kill "$SERVER" 2>/dev/null || true
+        [ "$SERVER_ENDED" = 1 ] || kill "$SERVER" 2>/dev/null || true
     else
         STOP_SIGNAL="$1"
     fi
@@ -873,7 +874,7 @@ SERVER_STARTED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 # forwarded, so the launcher waits and the server keeps running; stop it with TERM or HUP (forwarded) or close the window. Recorded in docs/ledger/OPEN_QUEUE.md.
 # (HUP and TERM are trapped above, before the server starts: R674.)
 trap 'STOP_REQUESTED=1; record_stop INT' INT
-trap 'kill "$SERVER" 2>/dev/null || true; [ -z "$PANEL" ] || kill "$PANEL" 2>/dev/null || true' EXIT
+trap '[ "$SERVER_ENDED" = 1 ] || kill "$SERVER" 2>/dev/null || true; [ -z "$PANEL" ] || kill "$PANEL" 2>/dev/null || true' EXIT
 
 # Wait up to ~80 s for the health endpoint: a start right after a stop first waits for the old server, for up to 50 s (row 1336). It ends early when the
 # server has ended (it said "already running", or it failed).
@@ -910,6 +911,7 @@ while kill -0 "$SERVER" 2>/dev/null; do
     status=0
     wait "$SERVER" || status=$?
 done
+SERVER_ENDED=1
 # A requested stop that ENDED IN A CRASH (a SIGABRT or SIGSEGV during the teardown: 134, 139) is an exit row too: with only the stop row the next boot read
 # it as "a stop was asked ... Not a crash". The statuses a stop ends in when it works (0, 129, 130, 143) stay stop-row only.
 crashed_in_stop=0
@@ -966,16 +968,18 @@ oo_update_works() {
     local app="" helper=""
     { read -r app helper < "$_dd/update.lock"; } 2>/dev/null || true
     [ "$app" = "$1" ] || return 1
-    case "$helper" in ''|*[!0-9]*) return 1 ;; esac
+    case "$helper" in ''|0*|1|*[!0-9]*) return 1 ;; esac
     kill -0 "$helper" 2>/dev/null
 }
-# The pid of the server the update of server $1 brought, once its launcher has written it and while it lives (empty otherwise).
+# The pid of the server the update of server $1 brought, once its launcher has written it and while it lives (empty otherwise). The file outlives a
+# restart of the computer, and pids are used again: a pid that is not a running app's is not taken, and the file goes once its server was.
 oo_update_server() {
     local old="" pid=""
     { read -r old pid < "$_dd/update-server.pid"; } 2>/dev/null || true
     [ "$old" = "$1" ] || return 0
-    case "$pid" in ''|*[!0-9]*) return 0 ;; esac
-    if kill -0 "$pid" 2>/dev/null; then printf '%s' "$pid"; fi
+    case "$pid" in ''|0*|1|*[!0-9]*) return 0 ;; esac
+    kill -0 "$pid" 2>/dev/null || return 0
+    case "$(ps -o command= -p "$pid" 2>/dev/null || true)" in *open-omniscience*) printf '%s' "$pid" ;; esac
 }
 # Whether an update of server $1 is under way, or already over with its server running (the helper can be done before this window has looked).
 oo_update_of() {
@@ -992,6 +996,8 @@ oo_update_window() {
             # start (it would put the old one back): a stop asked here waits until it has seen it.
             while oo_update_works "$1" && [ "$n" -lt 10 ]; do sleep 1; n=$((n + 1)); done
             SERVER="$pid"
+            SERVER_ENDED=0
+            rm -f "$_dd/update-server.pid"
             return 0
         fi
         [ -n "$pid" ] || oo_update_works "$1" || left=$((left - 1))
@@ -1042,6 +1048,7 @@ while [ "$STOP_REQUESTED" = 0 ] && oo_update_of "$SERVER" && oo_panel_input; do
     fi
     # Not a child of this shell: `wait` does not know it. Its teardown is bounded (30 s, then its last writes).
     while kill -0 "$SERVER" 2>/dev/null; do sleep 0.2; done
+    SERVER_ENDED=1
     [ "$STOP_REQUESTED" = 1 ] || oo_update_of "$SERVER" || oo_update_ended "$SERVER"
 done
 exit "$status"
