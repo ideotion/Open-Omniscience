@@ -95,7 +95,7 @@ def _corpus(path: Path, *, seed: int, n: int, first: int) -> None:
     con.close()
 
 
-#: every column but the id, which is the library's own running number
+#: every column but the id, which the "ids" entry below pins row by row
 _ROWS = (
     "SELECT k.term, k.normalized_term, k.language, k.frequency, c.name, k.is_ngram, k.ngram_size, k.is_entity,"
     " k.entity_type, k.relevance_score, k.extractor, k.created_at, k.updated_at, k.mention_count, k.article_count"
@@ -111,15 +111,9 @@ def _library(path: Path) -> dict:
                     " LEFT JOIN keyword_categories c ON c.id = k.category_id",
             "provenance": _ROWS + ", r.batch_id FROM merged_rows r JOIN keywords k ON k.id = r.row_id"
                           " LEFT JOIN keyword_categories c ON c.id = k.category_id WHERE r.table_name = 'keywords'",
-            # which ids are used is the same too: only who carries which of them moved, inside one window
-            "ids": "SELECT id FROM keywords",
+            "ids": "SELECT id, term, normalized_term, language, frequency, extractor FROM keywords",
         }
         out = {name: sorted(map(repr, map(tuple, con.execute(sql).fetchall()))) for name, sql in q.items()}
-        # the rows of ONE word keep their order by id: the indexer takes the lowest that accepts a language
-        by_word: dict = {}
-        for word, *row in con.execute("SELECT normalized_term, language, frequency FROM keywords ORDER BY id"):
-            by_word.setdefault(word, []).append(tuple(row))
-        out["order inside a word"] = by_word
         out["check"] = con.execute("PRAGMA integrity_check").fetchall()
         return out
     finally:
@@ -168,7 +162,7 @@ def test_the_library_is_the_one_the_old_order_gave(pair, monkeypatch, path, wind
             def spy(con, batch_id, results, step=step, maps=maps):  # noqa: ANN001, ANN202
                 step(con, batch_id, results)
                 maps["rows"] = sorted(map(tuple, con.execute(
-                    "SELECT p.old, k.normalized_term, COALESCE(k.language,'en'), k.frequency"
+                    "SELECT p.old, p.new, k.normalized_term, COALESCE(k.language,'en'), k.frequency"
                     " FROM temp.map_keywords p JOIN main.keywords k ON k.id = p.new").fetchall()))
 
             mp.setattr(merge_mod, "_merge_keywords", spy)
@@ -181,39 +175,100 @@ def test_the_library_is_the_one_the_old_order_gave(pair, monkeypatch, path, wind
     assert [tuple(r) for r in library["check"]] == [("ok",)]
 
 
-def _plans(tmp_path: Path, *, drop: str = "") -> dict[str, str]:
+def _plans(tmp_path: Path, *, before: str = "") -> dict[str, str]:
     """SQLite's plan for each statement the step runs over ``inc.keywords`` and ``main.keywords``."""
     con = sqlite3.connect(tmp_path / "lib-plain.db")
     con.isolation_level = None
     con.execute("ATTACH DATABASE ? AS inc", (str(tmp_path / "staged.db"),))
     con.execute("CREATE TEMP TABLE map_kwcat (old INTEGER PRIMARY KEY, new INTEGER)")
-    if drop:
-        con.execute(drop)
+    con.executescript(before)
     seen: list[str] = []
     con.execute("BEGIN IMMEDIATE")
     con.set_trace_callback(seen.append)
     merge_mod._merge_keywords(con, 1, {})
     con.set_trace_callback(None)
+    # the three statements depend on temp tables the step drops at its end
+    con.execute("CREATE TEMP TABLE kw_found (old INTEGER PRIMARY KEY)")
+    con.execute("CREATE TEMP TABLE kw_new (old INTEGER PRIMARY KEY, new INTEGER NOT NULL)")
     out = {}
-    for name, start in (("insert", "INSERT INTO main.keywords"), ("map", 'INSERT INTO temp."map_keywords"')):
+    for name, start in (("look up", "INSERT INTO temp.kw_found"), ("file", "INSERT INTO main.keywords"),
+                        ("map", 'INSERT INTO temp."map_keywords"')):
         sql = next(s for s in seen if s.startswith(start))
         out[name] = " | ".join(str(r[3]) for r in con.execute("EXPLAIN QUERY PLAN " + sql))
     con.close()
     return out
 
 
-def test_the_rows_are_sorted_before_the_library_is_searched(pair) -> None:
-    for name, plan in _plans(pair).items():
-        sort, probe = plan.find("USE TEMP B-TREE FOR ORDER BY"), plan.find("idx_keyword_normalized_term")
+#: stored sizes that mislead the planner: a tiny backup, a tiny library
+_LIES = (
+    "ANALYZE inc; UPDATE inc.sqlite_stat1 SET stat = '3 1' WHERE tbl = 'keywords' AND idx IS NOT NULL;"
+    "ANALYZE main; UPDATE main.sqlite_stat1 SET stat = '3 1' WHERE tbl = 'keywords' AND idx IS NOT NULL; ANALYZE sqlite_master;"
+)
+
+
+@pytest.mark.parametrize("statistics", ["", _LIES])
+def test_the_rows_are_sorted_before_the_library_is_touched(pair, statistics) -> None:
+    plans = _plans(pair, before=statistics)
+    for name in ("look up", "map"):
+        plan = plans[name]
+        sort, probe = plan.find("USE TEMP B-TREE FOR ORDER BY"), plan.find("SEARCH m ")
         assert 0 <= sort < probe, f"{name}: sorted first, then looked up: {plan}"
+        assert "(rowid>? AND rowid<?)" in plan, f"{name}: the window is read off the table by id: {plan}"
         # the words already there are recognised in the indexes alone: no read of the table per word
         assert re.search(r"SEARCH m USING COVERING INDEX idx_keyword_normalized_term", plan), plan
         assert plan.count("USING COVERING INDEX idx_keyword_language (language=? AND rowid=?)") == 2, plan
+    filed = plans["file"]
+    assert 0 <= filed.find("USE TEMP B-TREE FOR ORDER BY") < filed.find("SCAN s") < filed.rfind("SEARCH i USING INTEGER PRIMARY KEY"), filed
 
 
-def test_without_the_language_index_the_step_reads_the_table_and_does_not_fail(pair) -> None:
-    for plan in _plans(pair, drop="DROP INDEX main.idx_keyword_language").values():
+@pytest.mark.parametrize("index", ["", "CREATE INDEX main.idx_keyword_language ON keywords(language) WHERE language IS NOT NULL;",
+                                   "CREATE INDEX main.idx_keyword_language ON keywords(frequency);"])
+def test_a_library_whose_language_index_cannot_answer_reads_the_table_and_does_not_fail(pair, index) -> None:
+    plans = _plans(pair, before="DROP INDEX main.idx_keyword_language;" + index)
+    for plan in (plans["look up"], plans["map"]):
         assert "idx_keyword_language" not in plan and "SEARCH m USING INDEX idx_keyword_normalized_term" in plan, plan
+
+
+def test_a_wide_window_is_taken_only_when_its_text_fits(tmp_path, monkeypatch) -> None:
+    """The sample reads three blocks; long words between them must not make a window that memory cannot hold."""
+    con = sqlite3.connect(tmp_path / "w.db")
+    con.isolation_level = None
+    con.execute("ATTACH ':memory:' AS inc")
+    for schema in ("main", "inc"):
+        con.execute(f"CREATE TABLE {schema}.keywords (id INTEGER PRIMARY KEY, normalized_term TEXT, language TEXT)")
+    con.execute("CREATE TABLE merged_rows (batch_id, table_name, row_id)")
+    con.executemany("INSERT INTO inc.keywords VALUES (?, ?, 'en')",
+                    [(i, f"{i:04d}" + ("x" * 500 if 1000 < i <= 1300 else "")) for i in range(1, 3001)])
+    monkeypatch.setattr(merge_mod, "_MERGE_WINDOW_MIN_IDS", 1)
+    monkeypatch.setattr(merge_mod, "_MERGE_WINDOW_MAX_IDS", 200)
+    monkeypatch.setattr(merge_mod, "_MERGE_WINDOW_BYTES", 100_000)
+    windows: list = []
+    con.execute("BEGIN")
+    n = merge_mod._insert_tracked(
+        con, 1, "keywords",
+        "INSERT INTO main.keywords SELECT i.* FROM inc.keywords i WHERE true" + merge_mod._WINDOW_MARK,
+        src="keywords", before_window=lambda lo, hi: windows.append((lo, hi)),
+    )
+    assert n == 3000 and [w[0] for w in windows[1:]] == [w[1] for w in windows[:-1]], "contiguous, and every row"
+    assert (0, 600) in windows and (1000, 1200) in windows, windows
+    for lo, hi in windows:
+        held = con.execute("SELECT SUM(LENGTH(normalized_term) + 2) FROM inc.keywords WHERE id > ? AND id <= ?", (lo, hi)).fetchone()[0]
+        assert hi - lo <= 200 or held <= 100_000, (lo, hi, held)
+
+
+def test_one_id_twice_in_the_backup_is_refused_in_words(pair) -> None:
+    con = sqlite3.connect(pair / "lib-plain.db")
+    con.isolation_level = None
+    con.execute("ATTACH ':memory:' AS inc")
+    cols = [r[1] for r in con.execute("PRAGMA main.table_info(keywords)")]
+    con.execute(f"CREATE TABLE inc.keywords ({', '.join(cols)})")
+    con.execute("CREATE INDEX inc.k ON keywords(id)")
+    con.executemany("INSERT INTO inc.keywords (id, term, normalized_term, language, mention_count, article_count)"
+                    " VALUES (?, ?, ?, 'en', 0, 0)", [(1, "a", "a"), (2, "b", "b"), (2, "B", "b")])
+    con.execute("CREATE TEMP TABLE map_kwcat (old INTEGER PRIMARY KEY, new INTEGER)")
+    con.execute("BEGIN IMMEDIATE")
+    with pytest.raises(merge_mod.MergeError, match=r"one row of the backup matches two rows here \(keywords\)"):
+        merge_mod._merge_keywords(con, 1, {})
 
 
 def test_the_two_ways_to_read_the_language_agree_on_every_kind_of_value() -> None:

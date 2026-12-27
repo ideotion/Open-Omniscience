@@ -1977,10 +1977,12 @@ _MERGE_WINDOW_MAX_IDS = 200_000
 
 #: The keyword step sorts each window by term (see _merge_keywords), so one window is one pass over the library's term
 #: indexes, and what that pass reads and writes hardly depends on how many words it files: a wider window is a cheaper
-#: step. Three times the ceiling above still answers to ``_MERGE_WINDOW_BYTES`` and stays within the memory the gate asks
-#: for (_ENCRYPTED_TEMP_NEED_BYTES), measured with real-size windows on an encrypted store: +182 MB of peak RSS with the
-#: scratch file's 32 MB cache and the growing id map in it, against +110 MB for the unsorted 200,000-id window.
+#: step. A window wider than the ceiling above is taken only when the text its sorts hold, added up over the window itself
+#: and not sampled, fits ``_MERGE_WINDOW_BYTES`` (:func:`_window_text_fits`): a backup whose long words sit where the
+#: sample does not look gets the window it always got.
 _WINDOW_CEILING_FACTOR: dict[str, int] = {"keywords": 3}
+#: the columns a wide window's sorts hold, per table of the map above
+_WINDOW_SORTED_TEXT: dict[str, tuple[str, ...]] = {"keywords": ("normalized_term", "language")}
 
 #: Rows sampled to estimate the incoming table's average row size. Bounded and
 #: tiny: at the field corpus's ~22 KB/article this reads ~4 MB through the codec
@@ -3128,6 +3130,14 @@ def _window_ids_for(con: sqlite3.Connection, src: str, lo: int, hi: int, key: st
     return max(_MERGE_WINDOW_MIN_IDS, min(ceiling, ids))
 
 
+def _window_text_fits(con: sqlite3.Connection, src: str, key: str, lo: int, hi: int, walk: str) -> bool:
+    """Whether the text the step sorts for the window ``(lo, hi]`` of ``inc.<src>`` fits ``_MERGE_WINDOW_BYTES``, read off every
+    row of it. The rows are the ones the window reads next, so on a disk this is the window's own read done early."""
+    expr = " + ".join(f'LENGTH(CAST(COALESCE("{c}", \'\') AS BLOB))' for c in _WINDOW_SORTED_TEXT[src])
+    held = _q(con, f'SELECT SUM({expr}) FROM inc."{src}" {walk} WHERE "{key}" > ? AND "{key}" <= ?', (lo, hi))[0][0]  # noqa: S608  # nosec B608 # table and column names from the app's OWN fixed maps, never input
+    return (held or 0) <= _MERGE_WINDOW_BYTES
+
+
 def _new_row_samples(
     con: sqlite3.Connection, batch_id: int, table: str, expr: str
 ) -> list[str]:
@@ -3255,6 +3265,7 @@ def _insert_tracked(
     src: str | None = None,
     src_key: str = "id",
     key_column: str | None = None,
+    before_window: Callable[[int, int], None] | None = None,
     after_window: Callable[[int, int], None] | None = None,
 ) -> int:
     """Run an INSERT..SELECT and record every new row in merged_rows (provenance).
@@ -3269,8 +3280,7 @@ def _insert_tracked(
     ``_WINDOW_MARK`` where the bound belongs.
 
     ``src_key`` names the column to slice on, defaulting to the ``id`` surrogate
-    key. ``after_window(lo, hi)`` runs after each window's insert, inside the same
-    transaction, with that window's bounds (floor exclusive, end inclusive). Two link tables (``article_keyword_association``, ``article_keywords``)
+    key. Two link tables (``article_keyword_association``, ``article_keywords``)
     have a COMPOSITE primary key and no ``id`` at all, so they window on
     ``article_id`` instead. That is sound for the same reason ``id`` is: the
     windows partition the source exactly (every row has exactly one value, and
@@ -3297,6 +3307,10 @@ def _insert_tracked(
         inserts nothing. Correctness does not depend on knowing where we
         stopped -- which is what will make a durable resume cursor a pure speed
         optimisation when it is built, rather than a new way to corrupt.
+
+    ``before_window(lo, hi)`` and ``after_window(lo, hi)`` run around each window's
+    insert, inside the same transaction, with that window's bounds (floor exclusive,
+    end inclusive).
 
     A source smaller than one window runs EXACTLY the unwindowed statement, so
     opting a small table in is a no-op rather than a behaviour change.
@@ -3362,19 +3376,27 @@ def _insert_tracked(
     # Row 1193: a window ends at the key of the step-th row past its floor (KEYSET, ``_keyset_hi``), never at floor + step.
     # On a dense unique key the two are the same window; on a sparse one (a forged 1 and 2**62) the arithmetic span made
     # one empty window per step ids, an effectively endless loop, where the keyset makes one window per step ROWS.
-    if hi_max - lo_min <= step or _keyset_hi(con, src, src_key, lo_min, hi_max, step + 1, walk) is None:
-        n = _insert_window(con, batch_id, table, sql, (lo_min, hi_max))  # one window holds every row
-        if after_window is not None:
-            after_window(lo_min, hi_max)
-        return n
+    wide = step > _MERGE_WINDOW_MAX_IDS  # only a table of _WINDOW_CEILING_FACTOR: its window's text is added up first
+    before_window = before_window or (lambda lo, hi: None)
+    after_window = after_window or (lambda lo, hi: None)
+    if (hi_max - lo_min <= step or _keyset_hi(con, src, src_key, lo_min, hi_max, step + 1, walk) is None) and (
+        not wide or _window_text_fits(con, src, src_key, lo_min, hi_max, walk)
+    ):
+        before_window(lo_min, hi_max)
+        total = _insert_window(con, batch_id, table, sql, (lo_min, hi_max))  # one window holds every row
+        after_window(lo_min, hi_max)
+        return total
 
     total, lo = 0, lo_min
     while lo < hi_max:
         hi = _keyset_hi(con, src, src_key, lo, hi_max, step, walk)
         hi = hi_max if hi is None else hi  # never ``or``: a bound of 0 is a bound
+        if wide and not _window_text_fits(con, src, src_key, lo, hi, walk):
+            hi = _keyset_hi(con, src, src_key, lo, hi_max, _MERGE_WINDOW_MAX_IDS, walk)
+            hi = hi_max if hi is None else hi
+        before_window(lo, hi)
         total += _insert_window(con, batch_id, table, sql, (lo, hi))
-        if after_window is not None:
-            after_window(lo, hi)
+        after_window(lo, hi)
         # Commit the window, then reopen. The step's progress-handler watcher
         # (see _step_watch) still owns stop-and-tick INSIDE each statement; this
         # is what bounds the work any one statement must hold.
@@ -3626,8 +3648,13 @@ def _build_map(con: sqlite3.Connection, name: str, select_old_new: str) -> None:
     try:
         con.execute(f'INSERT INTO temp."{name}" (old, new) {select_old_new}')  # noqa: S608
     except Exception:
-        if not _q(con, f"SELECT old FROM (SELECT NULL AS old, NULL AS new UNION ALL {select_old_new}) GROUP BY old HAVING COUNT(*) > 1 LIMIT 1"):  # noqa: S608  # nosec B608 # as above
-            raise
+        _refuse_doubled_map_id(con, name, select_old_new)
+        raise
+
+
+def _refuse_doubled_map_id(con: sqlite3.Connection, name: str, select_old_new: str) -> None:
+    """After a map failed to build: say which table holds one id twice, when that is why; otherwise return and let the failure stand."""
+    if _q(con, f"SELECT old FROM (SELECT NULL AS old, NULL AS new UNION ALL {select_old_new}) GROUP BY old HAVING COUNT(*) > 1 LIMIT 1"):  # noqa: S608  # nosec B608 # as above
         # Every other map matches on a key both schemas keep unique, so this is a store whose unique index is gone, not a user's data.
         raise MergeError(
             sentence.said(
@@ -6055,25 +6082,24 @@ def _keyword_match_sql(con: sqlite3.Connection) -> str:
     incoming row ``i``, answered from two indexes and never from the table.
 
     ``idx_keyword_normalized_term`` holds the term and the row id, not the language, so ``m.language`` cost one read of the
-    table at a random place for every incoming word the library already has: the most reads of the whole step on a hard disk.
-    ``idx_keyword_language`` holds (language, row id), is a tenth of the table's size or less, and answers "has row N this language"
-    by itself. A NULL language counts as 'en' on both sides, so 'en' asks for both. The ``typeof`` guard keeps a number apart
-    from the same digits as text, as the plain comparison does. A library without that index reads the table, as before."""
+    table at a random place for every incoming word the library already has. ``idx_keyword_language`` holds (language, row
+    id), is about a tenth of the table's size, and answers "has row N this language" by itself. A NULL language counts as 'en'
+    on both sides, so 'en' asks for both. The ``typeof`` guard keeps a number apart from the same digits as text, as the plain
+    comparison does. A library without that index, or with one that cannot answer both questions, reads the table, as before."""
     lang = "COALESCE(i.language,'en')"
     one = "EXISTS (SELECT 1 FROM main.keywords l INDEXED BY idx_keyword_language WHERE l.language {is_it} AND l.id = m.id)"
+    term = "FROM main.keywords m WHERE m.normalized_term = i.normalized_term AND "
+    match = term + (
+        f"typeof(i.language) IN ('text','null','blob') AND ({one.format(is_it=f'= {lang}')}"
+        f" OR ({lang} = 'en' AND {one.format(is_it='IS NULL')}))"
+    )
     try:
-        plan = " ".join(str(r[3]) for r in _q(
-            con, "EXPLAIN QUERY PLAN SELECT 1 FROM main.keywords l INDEXED BY idx_keyword_language WHERE l.language = 'en' AND l.id = 1"
-        ))
+        plan = " ".join(str(r[3]) for r in _q(con, f"EXPLAIN QUERY PLAN SELECT (SELECT 1 {match}) FROM inc.keywords i"))  # noqa: S608  # nosec B608 # this function's own text, never input
     except Exception:  # noqa: BLE001 - no such index, or not one that can answer this (the driver's class varies): read the table
         plan = ""
-    same = f"COALESCE(m.language,'en') = {lang}"
-    if "COVERING INDEX idx_keyword_language (language=? AND rowid=?)" in plan:
-        same = (
-            f"typeof(i.language) IN ('text','null','blob') AND ({one.format(is_it=f'= {lang}')}"
-            f" OR ({lang} = 'en' AND {one.format(is_it='IS NULL')}))"
-        )
-    return f"FROM main.keywords m WHERE m.normalized_term = i.normalized_term AND {same}"
+    if plan.count("COVERING INDEX idx_keyword_language (language=? AND rowid=?)") == 2:
+        return match
+    return f"{term}COALESCE(m.language,'en') = {lang}"
 
 
 def _merge_keywords(con, batch_id, results) -> None:
@@ -6120,52 +6146,80 @@ def _merge_keywords(con, batch_id, results) -> None:
         con, "rep_keywords",
         "SELECT MIN(id) FROM inc.keywords NOT INDEXED GROUP BY normalized_term, COALESCE(language,'en')",
     )
-    # EACH WINDOW IS FILED IN TERM ORDER, and its part of the id map is read right behind it.
+    # EACH WINDOW IS LOOKED UP, FILED AND MAPPED IN TERM ORDER, UNDER THE IDS IT WOULD HAVE HAD IN ID ORDER.
     #
     # Two of the target's indexes are ordered by the word itself, and a backup's keywords arrive in no order at all: in id
     # order every one of them is looked up, then filed, at a random leaf of both. That is nothing on an SSD and everything on
-    # a hard disk. FIELD (2026-12-27, a 1.8M-article restore onto an external drive): this statement ran 41 h with the
-    # processor at 9 % of one core, then the map's single statement several hours more, the same random walk again.
-    # Sorted, one window passes over the indexes once, in order. The sort holds ids only (the rows are read back by id, a
-    # window's worth of neighbouring pages), and it runs BEFORE the lookups because of ``LIMIT -1``: without it SQLite may
-    # fold the subquery into the outer statement and sort last (tests/test_merge_keywords_sorted_filing.py reads the plan).
+    # a hard disk. FIELD (2026-12-27, a 1.8M-article restore onto an external drive): this step's one insert ran 41 h with the
+    # processor at 9 % of one core, then the map's one statement several hours more, the same random walk again. Sorted, a
+    # window passes over the indexes in order. The sorts hold the word, its language and its id; the rows are read back
+    # by id, a window's worth of neighbouring pages. ``LIMIT -1`` is what puts the sort BEFORE the lookups: without it SQLite
+    # may fold the subquery into the outer statement (tests/test_merge_keywords_sorted_filing.py reads the plans).
     #
-    # WHAT CHANGES IN THE LIBRARY: nothing but which new row carries which of the window's new ids. The rows, their columns,
-    # the ids used, the counts and what every incoming id maps to (by content) are those of the unsorted statement, compared
-    # in the same test. ``i.id`` ends the order because one place reads meaning into the order of ids: the indexer takes the
-    # LOWEST id among the rows of one word that accept a language (src/analytics/store.py), so the rows of one word keep the
-    # order they had. Everywhere else an id only pages a sweep, or orders two words whose counts are equal. The map may be read window by window because no later window can add a second row for a key an
-    # earlier one holds, and an incoming double's kept row (the group's lowest id) is in its own window or an earlier one.
+    # THE LIBRARY IS THE ONE THE UNSORTED INSERT GAVE, IDS INCLUDED. That insert supplied no id, so the new words were numbered
+    # MAX(id) + 1, 2, ... in the backup's order, and that order is read elsewhere: among a carried article's equally frequent
+    # words the lowest id is its top word, and the indexer takes a word's lowest row that accepts a language. So the numbers
+    # are given out first, in the backup's order (``temp.kw_new``), and the rows filed under them in term order.
+    #
+    # The map may be read window by window because no later window adds a second row for a key an earlier one holds, and an
+    # incoming double's kept row (its group's lowest id) is in its own window or an earlier one.
     match = _keyword_match_sql(con)
-    con.execute('DROP TABLE IF EXISTS temp."map_keywords"')
-    con.execute('CREATE TEMP TABLE "map_keywords" (old INTEGER PRIMARY KEY, new INTEGER NOT NULL)')
+    in_term_order = (
+        "(SELECT id, normalized_term, language FROM inc.keywords NOT INDEXED WHERE id > ? AND id <= ?"
+        " ORDER BY normalized_term LIMIT -1) i"
+    )
+    for table, columns in (
+        ("map_keywords", "old INTEGER PRIMARY KEY, new INTEGER NOT NULL"),
+        ("kw_found", "old INTEGER PRIMARY KEY"),
+        ("kw_new", "old INTEGER PRIMARY KEY, new INTEGER NOT NULL"),
+    ):
+        con.execute(f'DROP TABLE IF EXISTS temp."{table}"')
+        con.execute(f'CREATE TEMP TABLE "{table}" ({columns})')
+
+    def _number_new_words(lo: int, hi: int) -> None:
+        con.execute("DELETE FROM temp.kw_found")
+        con.execute("DELETE FROM temp.kw_new")
+        con.execute(
+            f"INSERT INTO temp.kw_found (old) SELECT i.id FROM {in_term_order}"  # noqa: S608  # nosec B608 # this module's own text, never input
+            f" CROSS JOIN {_rep_schema(con)}.rep_keywords rep ON rep.rep_id = i.id WHERE NOT EXISTS (SELECT 1 {match})",
+            (lo, hi),
+        )
+        con.execute(
+            "INSERT INTO temp.kw_new (old, new) SELECT old,"
+            " (SELECT COALESCE(MAX(id), 0) FROM main.keywords) + ROW_NUMBER() OVER (ORDER BY old) FROM temp.kw_found"
+        )
 
     def _map_window(lo: int, hi: int) -> None:
         con.execute(
-            'INSERT INTO temp."map_keywords" (old, new)'  # noqa: S608  # nosec B608 # the match is this module's own text, never input
-            f" SELECT i.id, (SELECT MIN(m.id) {match}) FROM (SELECT id, normalized_term, language"
-            " FROM inc.keywords NOT INDEXED WHERE id > ? AND id <= ? ORDER BY normalized_term LIMIT -1) i",
+            'INSERT INTO temp."map_keywords" (old, new)'  # noqa: S608  # nosec B608 # as above
+            f" SELECT i.id, (SELECT MIN(m.id) {match}) FROM {in_term_order}",
             (lo, hi),
         )
 
-    r.new = _insert_tracked(
-        con, batch_id, "keywords",
-        "INSERT INTO main.keywords (term, normalized_term, language, frequency, category_id,"  # nosec B608 # table/column names come from the app's OWN fixed schema maps (design doc D3), never input
-        " is_ngram, ngram_size, is_entity, entity_type, relevance_score, extractor,"
-        " created_at, updated_at)"
-        " SELECT i.term, i.normalized_term, i.language, i.frequency, mc.new,"
-        " i.is_ngram, i.ngram_size, i.is_entity, i.entity_type, i.relevance_score,"
-        " i.extractor, i.created_at, i.updated_at"
-        " FROM (SELECT i.id FROM inc.keywords i"
-        f" JOIN {_rep_schema(con)}.rep_keywords rep ON rep.rep_id = i.id WHERE true"
-        + _WINDOW_MARK
-        + " ORDER BY i.normalized_term, i.id LIMIT -1) s"
-        " CROSS JOIN inc.keywords i ON i.id = s.id"
-        " LEFT JOIN temp.map_kwcat mc ON mc.old = i.category_id"
-        f" WHERE NOT EXISTS (SELECT 1 {match})",
-        src="keywords",
-        after_window=_map_window,
-    )
+    try:
+        r.new = _insert_tracked(
+            con, batch_id, "keywords",
+            "INSERT INTO main.keywords (id, term, normalized_term, language, frequency, category_id,"  # nosec B608 # table/column names come from the app's OWN fixed schema maps (design doc D3), never input
+            " is_ngram, ngram_size, is_entity, entity_type, relevance_score, extractor,"
+            " created_at, updated_at)"
+            " SELECT s.new, i.term, i.normalized_term, i.language, i.frequency, mc.new,"
+            " i.is_ngram, i.ngram_size, i.is_entity, i.entity_type, i.relevance_score,"
+            " i.extractor, i.created_at, i.updated_at"
+            " FROM (SELECT n.old, n.new FROM temp.kw_new n CROSS JOIN inc.keywords i ON i.id = n.old WHERE true"
+            + _WINDOW_MARK
+            + " ORDER BY i.normalized_term LIMIT -1) s"
+            " CROSS JOIN inc.keywords i ON i.id = s.old"
+            " LEFT JOIN temp.map_kwcat mc ON mc.old = i.category_id",
+            src="keywords",
+            before_window=_number_new_words,
+            after_window=_map_window,
+        )
+    except Exception as exc:
+        if type(exc).__name__ == "IntegrityError":  # by name: sqlcipher3 raises its own classes, not the standard driver's
+            _refuse_doubled_map_id(con, "map_keywords", "SELECT id AS old, 1 AS new FROM inc.keywords")
+        raise
+    for table in ("kw_found", "kw_new"):
+        con.execute(f'DROP TABLE temp."{table}"')
     r.duplicate = _count(con, 'SELECT COUNT(*) FROM temp."map_keywords" WHERE new <= ?', (pre_max,))
     results["keywords"] = r
 
