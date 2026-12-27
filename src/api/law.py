@@ -79,6 +79,9 @@ def _verdict_of(last_status: str | None) -> str:
         # given. Judged before the substring checks below: a reason quoting the XML address's
         # own robots refusal is not a verdict on the document that was read.
         return "unchanged"
+    if s.startswith("no usable text"):
+        # The document was read. The reason that follows can quote a word of the file itself, which is no verdict on the fetch.
+        return "empty"
     if "robots.txt disallows" in s:
         # The host's own rule, read and applied. Judged first, so an address that happens to
         # carry the words below cannot turn a disallow into the other case.

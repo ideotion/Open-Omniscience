@@ -538,15 +538,18 @@ def test_a_made_up_backup_cannot_tie_a_return_to_another_law_or_an_unreadable_da
     for day, to, reasons in ((3, 1, b"\xff"), (4, 2, "x" * 501), (5, 1, "a\0b"), (6, 2, "large_removal")):
         _exec(staged, "INSERT INTO law_text_returns (document_id, observed_at, revision_id, from_revision_id, delta_bytes, flag_reasons)"
                       " VALUES (1, ?, ?, NULL, 5, ?)", f"2026-02-0{day} 00:00:00.000000", to, reasons)
+    _exec(staged, "INSERT INTO law_text_returns (document_id, observed_at, revision_id, from_revision_id, delta_bytes, flag_reasons)"
+                  " VALUES (1, '2026-02-07 00:00:00.000000', 1, NULL, 5, CAST(x'ff41' AS TEXT)),"
+                  " (1, '2026-02-08 00:00:00.000000', 2, NULL, 5, 'large_removal')")  # a text by its type, and no page could read it
     with _store(working)() as s:
         s.commit()
     _merge(staged, working)
     held = _q(working, "SELECT observed_at, from_revision_id, delta_bytes, flag_reasons FROM law_text_returns ORDER BY observed_at")
-    assert len(held) == 6 and held[0] == ("2026-02-02 00:00:00.000000", None, None, None)
-    assert [h[3] for h in held[1:5]] == [None, None, None, "large_removal"]
+    assert len(held) == 8 and held[0] == ("2026-02-02 00:00:00.000000", None, None, None)
+    assert [h[3] for h in held[1:5]] == [None, None, None, "large_removal"] and held[5][3] is None
     with _store(working)() as s:
         events = change_events()
-        assert len(s.query(events).filter(events.c.kind == RETURN).all()) == 6
+        assert len(s.query(events).filter(events.c.kind == RETURN).all()) == 8
 
 
 def test_a_backup_from_before_the_table_still_restores(tmp_path):

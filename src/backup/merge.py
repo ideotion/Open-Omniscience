@@ -8425,9 +8425,9 @@ def _merge_law_text_returns(con, batch_id) -> DomainResult:
         " (SELECT f.id FROM temp.map_law_rev mf JOIN main.law_revisions f ON f.id = mf.new AND f.document_id = ml.new"
         "   WHERE mf.old = i.from_revision_id AND f.id <> r.id),"
         " CASE WHEN typeof(i.delta_bytes) = 'integer' THEN i.delta_bytes END,"
-        # the reasons this app writes are a few short codes: bytes, or a text long enough to be anything else, are not kept
+        # the reasons this app writes are a few short codes: anything else is not kept, a text the app could not read back included
         " CASE WHEN typeof(i.delta_bytes) = 'integer' AND typeof(i.flag_reasons) = 'text' AND length(i.flag_reasons) <= 500"
-        " AND instr(i.flag_reasons, char(0)) = 0 THEN i.flag_reasons END"
+        " AND instr(i.flag_reasons, char(0)) = 0 AND i.flag_reasons NOT GLOB '*[^a-z0-9_,]*' THEN i.flag_reasons END"
         + _LAW_RETURNS_IN
     )
     usable = _count(con, "SELECT COUNT(*) FROM temp.law_returns_in")

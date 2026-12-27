@@ -394,7 +394,7 @@ def _document_text(result, *, retrieved_on: str | None = None, only_format: str 
             parsed = parse_clml(body, retrieved_on=retrieved_on)
         except AdapterRefusal as exc:
             why = record_text(exc, limit=150)
-            if is_clml or (root is None and not why.startswith("not a CLML document")):
+            if is_clml or (root is None and "html" not in content_type.lower() and not why.startswith("not a CLML document")):
                 if why.startswith("unsafe xml refused"):
                     why = "unsafe xml refused"  # the detail repeats names the file chose, which are no part of the reason
                 return None, f"no usable text: {'UK law XML' if is_clml else 'XML'} refused: {why}", None

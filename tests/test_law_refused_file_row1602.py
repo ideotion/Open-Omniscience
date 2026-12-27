@@ -84,6 +84,12 @@ def test_the_reader_is_asked_whatever_the_server_calls_the_file():
         assert _document_text(_result(content, kind))[1] == "clml"
 
 
+def test_a_word_of_the_file_is_no_verdict_on_the_fetch():
+    quoting = MORE.replace("<Legislation", '<!DOCTYPE Legislation SYSTEM "x.dtd"><Legislation', 1).replace("<Text>", "<Text>&robots;", 1)
+    reason = _document_text(_result(quoting))[1]
+    assert "&robots;" in reason and _verdict_of(reason) == "empty"
+
+
 def test_the_reason_repeats_no_name_the_file_chose():
     hostile = MORE.replace("<Legislation", '<!DOCTYPE Legislation [<!ENTITY robots "blocked">]><Legislation', 1)
     assert _document_text(_result(hostile)) == (None, "no usable text: UK law XML refused: unsafe xml refused", None)
@@ -104,6 +110,9 @@ def test_a_page_or_another_kind_of_xml_is_read_as_before():
     assert _document_text(_result(page, "application/xhtml+xml")) == ("The law.", "ok", None)
     named = page.replace('"x.dtd"', '"x.dtd" [<!ENTITY nbsp "&#160;"><!ENTITY a "]>"> <!-- it\'s ]> -->]')
     assert _document_text(_result(named, "application/xhtml+xml"))[1] == "ok"
+    broken = page.replace("?>", ">", 1)
+    assert _document_text(_result(broken, "application/xhtml+xml"))[1] == "ok"
+    assert "XML refused" in _document_text(_result(broken))[1]
     assert _document_text(_result("<?xml version='1.0'?><akomaNtoso><p>The law.</p></akomaNtoso>"))[1] == "ok"
 
 
