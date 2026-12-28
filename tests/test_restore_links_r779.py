@@ -169,8 +169,8 @@ def test_the_scan_and_the_restore_count_the_same_links(tmp_path):
     os.symlink(tmp_path / "elsewhere" / "x", backup / "models" / "dirlink")
     os.symlink(tmp_path / "elsewhere" / "x" / "1", backup / "models" / "filelink")
     # Row 621: a models file below a folder is a manifest, so the plain folder named .oopart sits in manifests/
-    (backup / "models" / "manifests" / "work.oopart").mkdir(parents=True)
-    _touch(backup / "models" / "manifests" / "work.oopart" / "inside")
+    (backup / "models" / "manifests" / "host" / "library" / "work.oopart").mkdir(parents=True)
+    _touch(backup / "models" / "manifests" / "host" / "library" / "work.oopart" / "inside")
     scan = scan_import_folder(backup)["found"]["blobs"]["models"]
     res = restore_folder_backup(backup, targets=_targets(tmp_path))
     assert scan["count"] == res["restored"] == 2  # a plain folder named .oopart is entered by both

@@ -106,6 +106,7 @@ def _app_entries(data: Path) -> None:
     (data / "models" / "ollama" / "blobs").mkdir(parents=True)
     (data / "models" / "ollama" / "blobs" / "sha256-00").write_bytes(b"W" * 100)
     (data / "models" / "ollama" / "manifests" / "registry").mkdir(parents=True)
+    (data / "models" / "ollama" / "manifests-v2" / "ollama.com").mkdir(parents=True)
     (data / "models" / "huggingface" / "hub").mkdir(parents=True)
     (data / "models" / "huggingface" / "token").write_bytes(b"hf_token")
     (data / "cache" / "vllm-config").mkdir(parents=True)
