@@ -2267,3 +2267,23 @@ def test_the_launcher_puts_the_terminal_back_after_a_panel_that_was_killed(tmp_p
             os.killpg(proc.pid, signal.SIGKILL)
         os.close(slave)
         os.close(master)
+
+
+@posix_only
+def test_a_window_closed_while_its_panel_is_up_still_records_how_the_server_ended(tmp_path):
+    """The repair after a panel writes to the terminal; in a closed window that write fails, and it ended the launcher before its record."""
+    from tests.test_exit_evidence import _exits
+
+    root, env = _tree_with_panel(tmp_path, ': > "$OO_TEST_PANEL_ARGS.up"\n' + _WAIT_FOR_SERVER,
+                                 'trap "kill -9 \\$\\$" TERM HUP\nwhile [ ! -e "$OO_TEST_PANEL_ARGS.closed" ]; do sleep 0.1; done\nkill -9 $$\n')
+    proc, master = _launch(root, env)
+    try:
+        assert _wait_file(Path(env["OO_TEST_PANEL_ARGS"] + ".up"), 20), "the panel is shown"
+        _drain(master)
+        os.close(master)
+        Path(env["OO_TEST_PANEL_ARGS"] + ".closed").write_text("", encoding="utf-8")
+        proc.wait(timeout=30)
+        assert [r["status"] for r in _exits(root)] == [137]
+    finally:
+        with contextlib.suppress(OSError):
+            os.killpg(proc.pid, signal.SIGKILL)

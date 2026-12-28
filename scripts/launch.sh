@@ -122,7 +122,9 @@ oo_panel_show() {
     # The panel puts the terminal back itself. One that was killed outright could not: the keys, the ordinary screen, the mouse and the cursor.
     if [ -n "$mode" ] && [ "$(stty -g <&9 2>/dev/null || true)" != "$mode" ]; then
         (trap '' TTOU; stty "$mode" <&9 2>/dev/null) || true
-        printf '\033[?1000l\033[?1006l\033[?1049l\033[?25h\033[0m\n'
+        # || true: in a window that was closed there is nothing to repair, and a failed write must not end this shell before it has
+        # recorded how the server ended.
+        printf '\033[?1000l\033[?1006l\033[?1049l\033[?25h\033[0m\n' 2>/dev/null || true
     fi
     exec 9<&-
 }
