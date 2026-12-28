@@ -99,6 +99,8 @@
 
   "{n} bytes changed": "{n} bita berubah",
   "flagged as large": "ditandai sebagai besar",
+  "went back to its text of {date}": "kembali ke teksnya tanggal {date}",
+  "Times a law went back to an earlier text": "Berapa kali undang-undang kembali ke teks sebelumnya",
   "reordered; order not compared": "hanya diurutkan ulang; urutan tidak dibandingkan",
   "{n} ({flagged} flagged as large, {reordered} with lines only moved or reordered)": "{n} ({flagged} ditandai sebagai besar, {reordered} dengan baris yang hanya dipindah atau diurutkan ulang)",
   "lines moved; none added or removed": "baris dipindah; tidak ada yang ditambahkan atau dihapus",

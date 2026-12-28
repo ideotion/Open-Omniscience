@@ -548,6 +548,7 @@ def test_the_amendment_map_states_its_vintage_and_keeps_non_countries_off_it(cor
                 observed_at=datetime.now(UTC),
                 content_hash="h",
                 diff_basis="previous",
+                diff="-a\n+b",  # an amendment always carries its difference, a first capture never
             )
         )
         s.add(

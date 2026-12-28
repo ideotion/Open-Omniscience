@@ -99,6 +99,8 @@
 
   "{n} bytes changed": "{n} बाइट बदले",
   "flagged as large": "बड़ा होने के रूप में चिह्नित",
+  "went back to its text of {date}": "अपने {date} के पाठ पर लौट आया",
+  "Times a law went back to an earlier text": "कोई कानून पहले के पाठ पर कितनी बार लौटा",
   "reordered; order not compared": "केवल क्रम बदला; क्रम की तुलना नहीं की गई",
   "{n} ({flagged} flagged as large, {reordered} with lines only moved or reordered)": "{n} ({flagged} बड़े होने के रूप में चिह्नित, {reordered} में केवल पंक्तियाँ खिसकाई गईं या क्रम बदला गया)",
   "lines moved; none added or removed": "पंक्तियाँ खिसकाई गईं; कोई जोड़ी या हटाई नहीं गई",

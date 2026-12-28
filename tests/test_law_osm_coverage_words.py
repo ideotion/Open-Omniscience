@@ -19,7 +19,7 @@ import pytest
 _ROOT = Path(__file__).resolve().parent.parent
 _STATIC = _ROOT / "src" / "static"
 _NOT_READ = "Downloading an extract does not add it to the app's map data"
-_NOT_ALL_LAW = "The app does not collect all the laws of a country yet"
+_NOT_ALL_LAW = "So far the app can collect all the laws of one country only: Germany's federal laws, below."
 
 
 def _index() -> str:

@@ -267,8 +267,14 @@ def test_the_example_list_is_bounded_but_the_count_beside_it_is_not():
                 document_id=doc.id,
                 observed_at=datetime.fromisoformat(f"2026-07-26 {i % 24:02d}:00:00"),
                 content_hash=f"{i:064d}",
+                delta_bytes=0,
+                diff="-a\n+b",
             )
         )
+    s.add(  # the law's first capture, which is not a change of record
+        LawRevision(document_id=doc.id, observed_at=datetime.fromisoformat("2026-07-26 01:00:00"), content_hash="first",
+                    delta_bytes=0, diff_basis="first")
+    )
     s.commit()
     out = sections.changes_of_record(s, _period())
     assert out["law_revisions"] == 40, "a cap bounds examples, never a reported number"

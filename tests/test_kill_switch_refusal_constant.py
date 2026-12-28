@@ -326,7 +326,8 @@ def test_the_law_tracker_reads_the_head_and_not_the_wider_predicate():
 # 44 with the UCDP conflict fetch (row 1149: conflict/fetch.py's two download pre-checks and its failure token, and api/conflict.py's 409
 # for POST /api/conflict/fetch).
 # 45 with the IPCC report whose reader airplane mode ended (row 1337: ingest/ipcc_spm.py names the switch, never a broken document).
-_PRE_CHECK_SITES = 45
+# 46 with the reading of a publisher's list of laws (row 1367: api/law_collections.py's 409 for POST /api/law/collections/{key}/list).
+_PRE_CHECK_SITES = 46
 _CONSTANT = "NETWORK_REFUSED"
 _DEFINING_MODULE = "src.ingest.fetch_verdict"
 

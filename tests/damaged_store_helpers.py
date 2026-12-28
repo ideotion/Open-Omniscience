@@ -236,12 +236,28 @@ def damage_encrypted_pages(path: Path, *, count: int = 3, seed: int = 9, lo: flo
     return bad
 
 
-def damage_encrypted_table(path: Path, table: str, *, count: int = 2, seed: int = 9, key: str | None = None) -> list[int]:
+def _rows_readable(con: Any, table: str) -> bool:
+    """Can every row of ``table`` be read from the table itself, no index in between?"""
+    try:
+        con.execute(f'SELECT * FROM "{table}" NOT INDEXED').fetchall()
+    except Exception:  # noqa: BLE001 - which error a bad page gives depends on the page (see damage_encrypted_table)
+        return False
+    return True
+
+
+def damage_encrypted_table(
+    path: Path, table: str, *, count: int = 2, seed: int = 9, key: str | None = None, lose_rows: bool = False
+) -> list[int]:
     """Overwrite ``count`` pages that BELONG TO ``table`` of an encrypted store (no ``dbstat`` there to name them): candidate pages
     are tried in a seeded order, a page is kept damaged only when the start-up's per-table check of ``table`` then files it
     ``damaged``, else it is put back. Measured: under SQLCipher a bad page makes ``PRAGMA quick_check(<table>)`` answer either a row
     ("unable to get the page", which is a confirmed verdict) or ``SQLITE_ERROR`` ("SQL logic error", which the start-up files as
-    ``unchecked``), depending on which page of which table it is, so a test that needs a CONFIRMED verdict must hit the table."""
+    ``unchecked``), depending on which page of which table it is, so a test that needs a CONFIRMED verdict must hit the table.
+
+    A page of one of the table's INDEXES counts as the table's too, and leaves every row readable. Which pages the seeded order
+    reaches moves whenever the schema grows (measured: with one more table, all three pages were index pages and no row was lost),
+    so a test about rows that cannot be read asks for ``lose_rows``: the first page kept is then one that breaks the reading of the
+    rows themselves."""
     from src.database import verify
 
     n = os.path.getsize(path) // CIPHER_PAGE
@@ -264,6 +280,8 @@ def damage_encrypted_table(path: Path, table: str, *, count: int = 2, seed: int 
                 con = open_store(path, key=key)
                 try:
                     con.execute("SELECT name, sql FROM sqlite_master").fetchall()
+                    if lose_rows and not hit:
+                        corrupt = not _rows_readable(con, table)
                 finally:
                     con.close()
         except Exception:  # noqa: BLE001 - a schema page was hit (the read above raised); check_table itself never raises

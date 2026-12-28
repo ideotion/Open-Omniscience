@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-25,law,"Row 1573: the open headings of a German law file are limited together",shipped,PR #2812,src/law/adapters/__init__.py; tests/test_law_gii_adapter.py,"The limit was on each heading, so nested headings under it could still add up. The limit on their sum reached main first, with row 1574 (0.7.1, checked_path); this adds the tests of nested headings and of headings side by side."

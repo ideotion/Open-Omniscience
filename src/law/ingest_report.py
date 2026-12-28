@@ -57,12 +57,10 @@ observed, so a count of zero means "none of these", never "no chrome". Widening 
 one move that could start matching real statute text, so it stays deliberately narrow and
 the number stays a floor.
 
-THE STRUCTURED HALF (the literal ruling 34c). Re-parsing stored XML needs stored XML, and
-nothing captures any yet: the CLML adapter landed alongside this file, and the enumeration
-that would populate it is blocked on egress. Rather than ship a mechanism over an empty
-set and let it read as a working feature, the structured section reports honestly that it
-has no subject, and runs the adapter against its own fixture so at least the PARSER's
-health in this install is a measured fact rather than an assumption.
+THE STRUCTURED HALF (ruling 34c). The XML an adapter reads is not kept, only its articles and
+sections (law.db), so there is nothing to re-parse offline. The section counts what the adapters
+captured here and runs each one against its own bundled file (row 1378: it used to answer a
+fixed 0 and name one adapter of two).
 
 Read-only and network-free by construction: it opens no socket, and every field is read
 from the database or computed from a bundled fixture.
@@ -70,7 +68,7 @@ from the database or computed from a bundled fixture.
 
 from __future__ import annotations
 
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, defer
 
 from src.database.models import Article, LawDocument, LawRevision
 from src.law.track import COUNTED_DIFF_NOTE, COUNTED_NOTES, law_reorder_kind
@@ -121,14 +119,18 @@ def law_ingest_report(session: Session) -> dict:
     """Counts + per-document facts, no score. See the module docstring for the caveats."""
     from src.database.country_form import order_key
 
-    docs = sorted(session.query(LawDocument).all(), key=lambda d: order_key(d.jurisdiction, d.id))  # see order_key
+    # The documents the tracker watches. A country's collected laws (row 1367) are counted beside them, not read here: thousands of
+    # full texts would not fit in the memory of a small machine, nor in this report.
+    listed = session.query(LawDocument).options(defer(LawDocument.baseline_text), defer(LawDocument.latest_text))
+    docs = sorted(listed.filter(LawDocument.watched.is_(True)), key=lambda d: order_key(d.jurisdiction, d.id))
+    not_watched = session.query(LawDocument.id).filter(LawDocument.watched.isnot(True)).count()
 
     # One query for the law corpus articles, keyed by canonical URL, rather than one per
     # document: the article rows carry full text, and pulling them one at a time is the
     # per-row codec cost this codebase has been bitten by before.
-    from src.law.corpus import law_canonical_url
+    from src.law.corpus import law_article_key
 
-    urls = {law_canonical_url(d): d.id for d in docs}
+    urls = {law_article_key(session, d): d.id for d in docs}
     dated: dict[int, object] = {}
     if urls:
         rows = (
@@ -180,7 +182,11 @@ def law_ingest_report(session: Session) -> dict:
             re_extracted += 1
         if d.last_checked_at is None:
             never_checked += 1
-        stored_text = d.latest_text or d.baseline_text
+        # One law's text at a time, asked as a column so the rows above never hold it (row 1483).
+        stored_text = (
+            session.query(LawDocument.latest_text).filter(LawDocument.id == d.id).scalar()
+            or session.query(LawDocument.baseline_text).filter(LawDocument.id == d.id).scalar()
+        )
         markers = _residue_in(stored_text)
         if markers:
             with_residue += 1
@@ -241,6 +247,7 @@ def law_ingest_report(session: Session) -> dict:
 
     return {
         "documents": len(docs),
+        "not_watched": not_watched,
         "never_checked": never_checked,
         "re_extracted": re_extracted,
         "last_status_mix": dict(sorted(verdicts.items())),
@@ -256,7 +263,8 @@ def law_ingest_report(session: Session) -> dict:
         "truncated": max(0, len(docs) - len(per_document)),
         "structured": _structured_section(),
         "method": (
-            "Read from stored data only -- no fetch. `re_extracted` is the tracker's own "
+            "Read from stored data only -- no fetch. Every figure is over the watched documents; `not_watched` counts the others "
+            "(collected from a publisher's list, or no longer tracked), whose texts are not read here. `re_extracted` is the tracker's own "
             "recorded status for a baseline it re-read through the strip stage, on the one "
             "poll that re-read it; `last_status_mix` classifies every document's last "
             "recorded status with the Law tab's own verdicts; `never_checked` counts "
@@ -294,45 +302,69 @@ def law_ingest_report(session: Session) -> dict:
     }
 
 
-def _structured_section() -> dict:
-    """The XML half of ruling 34c, and an honest account of its subject.
+#: Each adapter this build has and the bundled file its self-test reads.
+_ADAPTER_FIXTURES: tuple[tuple[str, str], ...] = (("clml", "example_act.clml.xml"), ("gii", "gii/gg_excerpt.xml"))
 
-    Runs the adapter against its own bundled fixture: with nothing captured to re-parse
-    yet, the parser's health in THIS install is the only thing here that can be measured
-    rather than assumed.
-    """
+
+def _adapter_selftests() -> dict[str, dict]:
+    """Run each adapter on its own bundled file. ``ok`` is ``None`` with ``state: "sample-missing"`` where the install carries no
+    ``tests/`` folder (a wheel does not): nothing was tested, which is not a parser that failed."""
     from pathlib import Path
 
     from src.law.adapters import AdapterRefusal
-    from src.law.adapters.clml import FORMAT, parse_clml
+    from src.law.adapters.clml import parse_clml
+    from src.law.adapters.gii import parse_gii
 
-    fixture = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "law" / "example_act.clml.xml"
-    selftest: dict = {"fixture": fixture.name, "ok": False}
-    try:
-        parsed = parse_clml(fixture.read_bytes(), retrieved_on=None)
-        selftest.update(
-            ok=True,
-            provisions=len(parsed.provisions),
-            text_recovered_pct=round(100 * parsed.text_recovered_pct, 1),
+    parsers = {"clml": parse_clml, "gii": parse_gii}
+    root = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "law"
+    out: dict[str, dict] = {}
+    for name, rel in _ADAPTER_FIXTURES:
+        row: dict = {"fixture": rel, "ok": None, "state": "sample-missing"}
+        out[name] = row
+        if not (root / rel).is_file():
+            continue
+        try:
+            parsed = parsers[name]((root / rel).read_bytes(), retrieved_on=None)
+        except (AdapterRefusal, OSError) as exc:
+            # A diagnostic that cannot run its own check says so; it never reports a pass.
+            row.update(ok=False, state="failed", error=record_text(exc, typed=True))
+            continue
+        row.update(
+            ok=True, state="passed", provisions=len(parsed.provisions), text_recovered_pct=round(100 * parsed.text_recovered_pct, 1),
             unknown_elements=parsed.unknown_elements,
         )
-    except (AdapterRefusal, OSError) as exc:
-        # A diagnostic that cannot run its own check says so; it never reports a pass.
-        selftest.update(ok=False, error=record_text(exc, typed=True))
+    return out
 
+
+def _structured_held() -> dict:
+    """What the law history file (law.db) holds from the adapters: documents with at least one stored article or section, and how
+    many stored articles and sections. An install with no such file holds none; one that cannot be read says so (``None``)."""
+    from sqlalchemy import func, select
+
+    from src.law.lane_models import LawProvision
+    from src.versioned.store import lane_exists, lane_session
+
+    if not lane_exists("law"):
+        return {"documents_captured": 0, "provisions_stored": 0, "error": None}
+    try:
+        with lane_session("law") as lane:
+            docs, rows = lane.execute(select(func.count(func.distinct(LawProvision.document_lane_key)), func.count())).one()
+    except Exception as exc:  # noqa: BLE001 - a diagnostic reports the file it could not read, it does not fail on it
+        return {"documents_captured": None, "provisions_stored": None, "error": record_text(exc, typed=True)}
+    return {"documents_captured": int(docs), "provisions_stored": int(rows), "error": None}
+
+
+def _structured_section() -> dict:
+    """The structured half: which adapters this build has, whether each still reads its bundled file, and what they captured here."""
     return {
-        "adapters": [FORMAT],
-        "documents_captured": 0,
-        "documents_reparsed": 0,
-        "adapter_selftest": selftest,
+        "adapters": [name for name, _rel in _ADAPTER_FIXTURES],
+        **_structured_held(),
+        "adapter_selftest": _adapter_selftests(),
         "note": (
-            "No structured (XML) legal documents are captured yet, so there is nothing to "
-            "re-parse: the CLML adapter exists but the enumeration that would populate it "
-            "is blocked on egress in the build environment. `documents_captured: 0` is the "
-            "real subject count, not a failure. The self-test above exercises the parser "
-            "against its own bundled fixture, which is hand-authored (see "
-            "tests/fixtures/law/PROVENANCE.md) -- it proves the parser runs correctly HERE, "
-            "and says nothing about whether it reads the live service correctly. That needs "
-            "one document fetched on a machine with egress."
+            "`documents_captured` counts the law documents whose articles or sections an adapter stored in law.db, and "
+            "`provisions_stored` those articles and sections over every stored version; null means law.db could not be read (see `error`). "
+            "The XML itself is not kept, so nothing is re-parsed here. Each self-test runs one adapter on a file bundled with the "
+            "source tree (see tests/fixtures/law/PROVENANCE.md): it shows the parser runs in this install, not that it "
+            "reads the live site; `sample-missing` means the install does not carry that file, so nothing was tested."
         ),
     }

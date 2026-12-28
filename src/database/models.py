@@ -3335,6 +3335,34 @@ class LawRevision(Base):
         return f"<LawRevision(doc={self.document_id} d={self.delta_bytes})>"
 
 
+class LawTextReturn(Base):
+    """A tracked law that reads again as a text it had before (row 1531, 2026-12-25).
+
+    ``law_revisions`` holds one row per TEXT of a law (its unique index is the law and the text's hash, and a restore matches
+    on that pair), so a second row for the same text cannot be stored. This row says when the law went back, to which stored
+    text and from which one. No text is held here: the words added and removed are worked out from the two revisions when a
+    person opens the change. Empty until a law goes back, and it never says anything about a return seen before it existed.
+    """
+
+    __tablename__ = "law_text_returns"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    document_id: Mapped[int] = mapped_column(Integer, ForeignKey("law_documents.id", ondelete="CASCADE"), nullable=False)
+    observed_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    # The stored text the law went back to.
+    revision_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("law_revisions.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    # The stored text it had until then; NULL where no revision holds it (a text re-read after an extraction change).
+    from_revision_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("law_revisions.id", ondelete="SET NULL"), index=True
+    )
+    delta_bytes: Mapped[int | None] = mapped_column(Integer)  # signed size difference between the two; NULL when not known
+    flag_reasons: Mapped[str | None] = mapped_column(String(500))  # the same reason codes a revision carries; NULL = not flagged
+
+    __table_args__ = (Index("ix_lawret_doc_time", "document_id", "observed_at", unique=True),)
+
+
 class LawFormatChange(Base):
     """A tracked document's move from one published FORMAT to another (R753, 2026-11-19).
 

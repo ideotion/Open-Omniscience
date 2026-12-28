@@ -169,6 +169,7 @@ def _per_id_mentions(
     left out (R101), as the rollup serve this stands in for leaves them out."""
     from sqlalchemy import func
 
+    from src.analytics.law_slice import not_a_law_text
     from src.analytics.quarantine_scope import not_counted
     from src.database.derived_views import KeywordMentionRead
 
@@ -184,6 +185,8 @@ def _per_id_mentions(
             q = q.filter(KeywordMentionRead.observed_on >= lo)
         if hi is not None:
             q = q.filter(KeywordMentionRead.observed_on < hi)
+        if lo is not None or hi is not None:
+            q = q.filter(not_a_law_text(KeywordMentionRead.article_id))  # R1179: over a period only, as the rollup serves it
         for kid, total in q.group_by(KeywordMentionRead.keyword_id).all():
             out[int(kid)] = int(total or 0)
     return out
@@ -263,7 +266,7 @@ def daily_series(db, keyword_ids, *, days: int, today: date | None = None) -> li
     scan only, bounded by ``days`` and the group's own (typically small) id set."""
     from sqlalchemy import func
 
-    from src.analytics.quarantine_scope import not_counted
+    from src.analytics.law_slice import dated_by_day
     from src.database.derived_views import KeywordMentionRead
 
     ids = sorted(keyword_ids)
@@ -278,7 +281,7 @@ def daily_series(db, keyword_ids, *, days: int, today: date | None = None) -> li
                 KeywordMentionRead.observed_on, func.coalesce(func.sum(KeywordMentionRead.count), 0)
             )
             .filter(KeywordMentionRead.keyword_id.in_(chunk), KeywordMentionRead.observed_on >= lo)
-            .filter(not_counted(KeywordMentionRead.article_id))  # R101: the series sums what the headline sums
+            .filter(dated_by_day(KeywordMentionRead.article_id))  # R101: the series sums what the headline sums
             .group_by(KeywordMentionRead.observed_on)
             .all()
         )
@@ -296,7 +299,7 @@ def undated_block(db, keyword_ids, *, days: int, today: date | None = None) -> d
     from sqlalchemy import select
 
     from src.analytics import undated as u
-    from src.analytics.quarantine_scope import not_counted
+    from src.analytics.law_slice import dated_by_day
     from src.database.derived_views import KeywordMentionRead
 
     ids = sorted(keyword_ids)
@@ -308,7 +311,7 @@ def undated_block(db, keyword_ids, *, days: int, today: date | None = None) -> d
     sel = select(KeywordMentionRead.article_id).where(
         KeywordMentionRead.keyword_id.in_(ids),
         KeywordMentionRead.observed_on >= lo,
-        not_counted(KeywordMentionRead.article_id),
+        dated_by_day(KeywordMentionRead.article_id),
     )
     return u.undated_in_select(db, sel, kind=u.KIND_COLLECTION)
 
@@ -326,7 +329,7 @@ def undated_blocks(db, id_sets: list[set[int]], *, days: int, today: date | None
     from sqlalchemy import Integer, column, func, select, values
 
     from src.analytics import undated as u
-    from src.analytics.quarantine_scope import not_counted
+    from src.analytics.law_slice import dated_by_day
     from src.database.derived_views import KeywordMentionRead
     from src.database.maintenance import StatementTimeout
     from src.database.models import Article
@@ -346,7 +349,7 @@ def undated_blocks(db, id_sets: list[set[int]], *, days: int, today: date | None
             .join(KeywordMentionRead, KeywordMentionRead.keyword_id == groups.c.kid)
             .where(
                 KeywordMentionRead.observed_on >= lo,
-                not_counted(KeywordMentionRead.article_id),
+                dated_by_day(KeywordMentionRead.article_id),
                 KeywordMentionRead.article_id.in_(u.undated_ids_select()),
             )
             .distinct()
@@ -464,7 +467,7 @@ def rates_and_series(
     from sqlalchemy import func
 
     from src.analytics import rollup_serve
-    from src.analytics.quarantine_scope import not_counted
+    from src.analytics.law_slice import dated_by_day
     from src.database.derived_views import KeywordMentionRead
 
     today = today or date.today()
@@ -493,7 +496,7 @@ def rates_and_series(
                 func.coalesce(func.sum(KeywordMentionRead.count), 0),
             )
             .filter(KeywordMentionRead.keyword_id.in_(chunk), KeywordMentionRead.observed_on >= b_start)
-            .filter(not_counted(KeywordMentionRead.article_id))  # R101 / R830, as each group's own reads
+            .filter(dated_by_day(KeywordMentionRead.article_id))  # R101 / R830, as each group's own reads
             .group_by(KeywordMentionRead.keyword_id, KeywordMentionRead.observed_on)
             .all()
         )

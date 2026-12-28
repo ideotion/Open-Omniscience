@@ -1952,6 +1952,51 @@ def _drop_if_unusable(con) -> bool:
     return True
 
 
+def _held_mention_id(con) -> int | None:
+    """The newest mention id the served rollup has read, or ``None`` when it does not say."""
+    from src.analytics import columnar
+
+    if con is None:
+        return None
+    try:
+        held = columnar._get_meta(con, "keyword_daily.last_mention_id")
+        return int(held) if held is not None else None
+    except Exception as exc:  # noqa: BLE001 - unknown: the share is then read with no bound
+        log_failure(_LOG, "rollup serve: the newest mention id held could not be read", exc, level=logging.DEBUG)
+        return None
+
+
+def _law_share(session, *, lo, hi, max_mention_id: int | None) -> dict[int, tuple[int, int]]:
+    """What the tracked law texts put in this window of the served rollup (R1179: a law has no publication date, so its words
+    all sit on the day the app read it, and no windowed figure counts them). The build keeps them in, so the serve takes them
+    off, bounded by the ids the build has read. A law re-read since the build has new ids: its old share stays in these
+    counts until the next refresh, as every other change since the build does."""
+    if session is None:
+        return {}
+    from src.analytics.law_slice import law_window_counts
+
+    return law_window_counts(session, lo=lo, hi=hi, max_mention_id=max_mention_id)
+
+
+def _without_laws(session, rows: list[dict], laws: dict[int, tuple[int, int]], limit: int) -> list[dict]:
+    """The ranked rows less the law texts' share, re-ranked and cut to ``limit``; a word only laws use leaves the list."""
+    from src.database.models import Keyword
+
+    words = sorted({r["normalized"] for r in rows})  # the ranked rows' own words, not every word the laws use
+    share: dict[tuple, tuple[int, int]] = {}
+    for i in range(0, len(words), 900):
+        for kid, norm, lang in session.query(Keyword.id, Keyword.normalized_term, Keyword.language).filter(Keyword.normalized_term.in_(words[i : i + 900])):
+            if int(kid) in laws:
+                share[(norm, lang)] = laws[int(kid)]
+    out = []
+    for r in rows:
+        m, a = share.get((r["normalized"], r["language"]), (0, 0))
+        if r["mentions"] > m:
+            out.append({**r, "mentions": r["mentions"] - m, "articles": max(1, r["articles"] - a)} if m else r)
+    out.sort(key=lambda r: -r["mentions"])
+    return out[:limit]
+
+
 def windowed_rows(
     _session: Session, *, days: int, kind: str | None = None, limit: int = 80
 ) -> list[dict] | None:
@@ -1984,11 +2029,27 @@ def windowed_rows(
     _maybe_refresh(_session)  # change-gated background rebuild; serves the current build
     try:
         with _LOCK:
-            con = _STATE["con"]
-            if con is None:
+            holds = _held_mention_id(_STATE["con"])
+        laws = _law_share(_session, lo=start, hi=date.max, max_mention_id=holds)  # outside the lock: it reads the library
+        # At most ``len(laws)`` of the rows asked for can fall or leave, so asking for that many more keeps the top exact. A country's
+        # laws use some 200,000 words, so a few hundred rows are asked for first: they are enough once the last row kept still counts
+        # more than any row that was not read can.
+        most = limit + len(laws)
+        ask = min(most, limit * 4)
+        while True:
+            with _LOCK:
+                con = _STATE["con"]
+                if con is None or _held_mention_id(con) != holds:
+                    return None  # refreshed in between: the share read is not this build's, so the live scan answers
+                rows = columnar.windowed_top_terms_raw(con, start_day=start, kind=kind, limit=ask)
+            if _drop_if_unusable(con):
                 return None
-            rows = columnar.windowed_top_terms_raw(con, start_day=start, kind=kind, limit=limit)
-        return None if _drop_if_unusable(con) else rows
+            if not laws or not rows:
+                return rows
+            kept = _without_laws(_session, rows, laws, limit)
+            if ask >= most or len(rows) < ask or (len(kept) == limit and kept[-1]["mentions"] > rows[-1]["mentions"]):
+                return kept
+            ask = min(most, ask * 8)
     except Exception as exc:  # noqa: BLE001 - any serve failure -> live fallback
         log_failure(_LOG, "rollup serve: windowed serve failed; falling back to live", exc, level=logging.WARNING)
         return None
@@ -2021,11 +2082,18 @@ def windowed_counts(_session: Session, *, lo, hi) -> dict[int, int] | None:
             con = _STATE["con"]
             if con is None:
                 return None
+            holds = _held_mention_id(con)
             counts = columnar.windowed_term_counts(con, start_day=lo, end_day=hi)
         dropped = _drop_if_unusable(con)  # always asked: it takes the fatal the query left, if any
         if dropped or counts is None:  # None = the engine's out-of-memory error (R194): the live scan answers
             return None
-        return {kid: mv[0] for kid, mv in counts.items()}  # mentions only (exact)
+        laws = _law_share(_session, lo=lo, hi=hi, max_mention_id=holds) if counts else {}
+        # mentions only (exact), less the tracked law texts' share (R1179); a keyword only laws use leaves the window
+        return {
+            kid: mv[0] - laws.get(kid, (0, 0))[0]
+            for kid, mv in counts.items()
+            if mv[0] > laws.get(kid, (0, 0))[0]
+        }
     except Exception as exc:  # noqa: BLE001 - any serve failure -> live fallback
         log_failure(_LOG, "rollup serve: windowed counts failed; falling back to live", exc, level=logging.WARNING)
         return None

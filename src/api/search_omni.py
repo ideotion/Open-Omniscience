@@ -456,7 +456,7 @@ def _wiki_group(
 
 def _law_group(db: Session, q: str) -> dict:
     pat = "%" + _like_escape(q) + "%"
-    base = db.query(LawDocument).filter(LawDocument.title.ilike(pat, escape="\\"))
+    base = db.query(LawDocument.id, LawDocument.title, LawDocument.jurisdiction).filter(LawDocument.title.ilike(pat, escape="\\"))
     total = base.count()
     rows = base.order_by(LawDocument.title).limit(_PER_GROUP).all()
     return {

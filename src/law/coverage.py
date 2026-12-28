@@ -43,6 +43,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from datetime import UTC, datetime
+from types import SimpleNamespace
 from urllib.parse import urlparse
 
 from sqlalchemy.orm import Session
@@ -269,7 +270,8 @@ _FLOOR_METHOD = (
     "country; an IP record or a court decision is not law and does not count), verified-not-yet-tracked (a law-authority source is listed and a researcher or an adapter recorded a "
     "verification of it, no document tracked), unverified (a law-authority source is listed, none verified), "
     "no-eligible-source (none listed: research to do, not a verdict on the country). Verified is either channel: research "
-    "status fetched or search-verified, or an adapter that read the host live or from a fixture. An IP office or a "
+    "status fetched or search-verified, or an adapter that read the host live or from a fixture; portal_evidence groups "
+    "the countries by which of these it is and its date (the best one among the country's sources). An IP office or a "
     "case-law site is not a law authority. A source filed under eu or int serves many countries and is credited to none "
     "(many_country_sources); a document that states no country is credited to none (unplaced_documents), and a country is "
     "never inferred from a jurisdiction code. A country under two languages is in both rows and once in by_state. "
@@ -385,6 +387,26 @@ def _reachable_countries(catalog: dict | None) -> tuple[dict[str, bool], dict[st
     return reachable, many
 
 
+def _portal_evidence_by_country(catalog: dict | None) -> dict[str, dict]:
+    """country -> the best evidence among its law-authority sources (Q924, row 1377): how the portal is known, and since when.
+    The newest date wins between two of the same kind. Empty when the catalogue could not be read."""
+    from src.law.catalog import PORTAL_EVIDENCE, portal_evidence, source_is_law_authority
+
+    best: dict[str, dict] = {}
+    for s in (catalog or {}).get("sources") or []:
+        cc = str(s.get("country") or "").strip().lower()
+        if not cc or not source_is_law_authority(s):
+            continue
+        found, held = portal_evidence(s), best.get(cc)
+        rank = PORTAL_EVIDENCE.index(found["basis"])
+        if held is not None:
+            held_rank = PORTAL_EVIDENCE.index(held["basis"])
+            if rank > held_rank or (rank == held_rank and (found["as_of"] or "") <= (held["as_of"] or "")):
+                continue
+        best[cc] = found
+    return best
+
+
 def _state_of(cc: str, tracked: set[str], reachable: dict[str, bool], catalog_read: bool) -> str:
     if cc in tracked:
         return FLOOR_TRACKED
@@ -435,7 +457,7 @@ def floor_report(
             "state": "unchecked",
             "reason": "the floor file (configs/language_countries.yml) is absent, unreadable or lists no country",
             **dict.fromkeys(
-                ("languages", "by_state", "order", "zh_beyond_floor", "many_country_sources", "unplaced_documents", "non_law_documents",
+                ("languages", "by_state", "order", "portal_evidence", "zh_beyond_floor", "many_country_sources", "unplaced_documents", "non_law_documents",
                  "documents_without_text", "invalid_rows")
             ),
         }
@@ -476,6 +498,14 @@ def floor_report(
     # zh is its own line (the standing Q911 emphasis): the three floor countries it lists are in its row above, and the two
     # territories its seed row names are here, beside it, with the state they would have if they were on the floor.
     out["languages"] = rows
+    # Q924, row 1377: for each floor country with a listed portal, how that portal is known and since when, grouped as
+    # {basis: {date ("" where none is recorded): countries}} because this block also travels in the diagnostics file.
+    evidence = _portal_evidence_by_country(catalog)
+    grouped: dict[str, dict[str, list[str]]] = {}
+    for cc in sorted(set(countries) & set(evidence)):
+        found = evidence[cc]
+        grouped.setdefault(found["basis"], {}).setdefault(found["as_of"] or "", []).append(cc)
+    out["portal_evidence"] = None if catalog is None else grouped
     out["by_state"] = _not_looked_up(by_state) if catalog is None else by_state
     out["order"] = order
     out["zh_beyond_floor"] = {cc: state_of(cc) for cc in ZH_NAMED_BEYOND_FLOOR}
@@ -614,11 +644,25 @@ def law_coverage_report(
     from src.api.law import _verdict_of  # the ONE classification, reused (never a 2nd guess)
     from src.database.country_form import order_key
 
-    docs = sorted(session.query(LawDocument).all(), key=lambda d: order_key(d.jurisdiction, d.id))  # see order_key
+    # Row 1367: every column this report reads, and of the text only WHETHER there is one. With thousands of laws collected,
+    # reading each one's text to count it would take gigabytes. ``baseline_text`` stays the name the readers below test for None.
+    held = {i for (i,) in session.query(LawDocument.id).filter(LawDocument.baseline_text.isnot(None))}
+    columns = {
+        "id": LawDocument.id, "jurisdiction": LawDocument.jurisdiction, "country": LawDocument.country, "language": LawDocument.language,
+        "category": LawDocument.category, "url": LawDocument.url, "last_checked_at": LawDocument.last_checked_at,
+        "last_status": LawDocument.last_status,
+    }
+    docs = sorted(
+        (
+            SimpleNamespace(**dict(zip(columns, row, strict=True)), baseline_text="" if row[0] in held else None)
+            for row in session.query(*columns.values())
+        ),
+        key=lambda d: order_key(d.jurisdiction, d.id),  # see order_key
+    )
     from src.stats.population import load_population_table
 
     population = load_population_table()  # read once for the floor and the world blocks, so both order by the same table
-    by_jur: dict[str, list[LawDocument]] = {}
+    by_jur: dict[str, list[SimpleNamespace]] = {}
     for d in docs:
         by_jur.setdefault(d.jurisdiction, []).append(d)
 

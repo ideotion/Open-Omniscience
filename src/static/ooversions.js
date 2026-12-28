@@ -156,15 +156,25 @@
     // R1136: a law version that only reordered the text has a 0 delta; it never reads as no change.
     if (v.reorder === "reordered") s += " · " + t("reordered; order not compared");
     else if (v.reorder === "moved") s += " · " + t("lines moved; none added or removed");
+    const again = againWords(v, tf);
+    if (again.length) s += " · " + again[again.length - 1];
     if (!v.has_text) s += " · " + t("text not stored");
     return s;
   }
 
+  // Row 1531: the later times a law had this same text again, one phrase each, oldest first.
+  function againWords(v, tf) {
+    return (v.again || []).map((a) => a.until
+      ? tf("again from {from} until {until}", { from: a.from || "—", until: a.until })
+      : tf("again from {from}, and still the text held", { from: a.from || "—" }));
+  }
+
   function span(v, t, tf) {
     if (!v) return "";
-    return v.valid_to
+    const first = v.valid_to
       ? tf("from {from} until {until}", { from: v.valid_from || "—", until: v.valid_to })
       : tf("from {from} (the newest held)", { from: v.valid_from || "—" });
+    return [first].concat(againWords(v, tf)).join(" · ");
   }
 
   function mount(host, base, opts) {

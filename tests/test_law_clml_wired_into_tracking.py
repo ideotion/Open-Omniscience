@@ -15,7 +15,8 @@ THE ADAPTER IS ITS OWN GATE. It refuses a root element it does not know ("an
 HTML error page, a search result, a redirect notice — all parse as 'some XML'"),
 refuses malformed and unsafe XML, and refuses when recovered text falls below
 ``TEXT_RECOVERY_FLOOR``. That is why the branch may be attempted on any XML-ish
-body and fall back on refusal — and why NOTHING is decided from the URL. A
+body: a refused file of the reader's own format stores nothing (row 1602), any other
+XML is read as a page — and why NOTHING is decided from the URL. A
 legislation.gov.uk allow-list would send that site's own HTML pages into an XML
 parser and would miss the identical markup served from anywhere else.
 
@@ -93,11 +94,11 @@ def test_xml_that_is_not_clml_falls_back_rather_than_failing(clml) -> None:
     assert "Not found." in text
 
 
-def test_malformed_xml_falls_back_rather_than_raising() -> None:
+def test_malformed_xml_is_refused_with_the_reason_rather_than_raising() -> None:
+    """It fell back to the web-page reading until row 1602, which stored the half that arrived as the law."""
     broken = "<?xml version='1.0'?><Legislation><Body><P1>unclosed" + ("x" * 400)
     text, reason, _parsed = _document_text(_Result(broken, "application/xml"))
-    assert reason == "ok"
-    assert text is not None, "tracking must survive a body no parser can read"
+    assert text is None and "not well-formed xml" in reason
 
 
 def test_nothing_is_decided_from_the_url() -> None:
@@ -146,11 +147,10 @@ def test_the_pre_check_only_pays_for_a_parse_when_the_body_looks_like_xml(
     assert _looks_like_xml(body, content_type=ctype) is expected
 
 
-def test_an_adapter_that_raises_something_else_still_falls_back(clml, monkeypatch) -> None:
+def test_an_adapter_that_raises_something_else_is_reported_and_stores_nothing(clml, monkeypatch) -> None:
     """``AdapterRefusal`` is the adapter's designed answer; a ``RuntimeError`` is a
-    bug in it. Neither may take the poll down with it, because the HTML path is a
-    perfectly good reading and the alternative is a tracked law that silently
-    stops being tracked.
+    bug in it. Neither may take the poll down with it, and neither may store the file's
+    web-page reading as the law (row 1602): the status says the file could not be read.
 
     This case survived the first mutation round: removing the broad ``except``
     left every other test green, because nothing here made the adapter fail in a
@@ -163,5 +163,4 @@ def test_an_adapter_that_raises_something_else_still_falls_back(clml, monkeypatc
 
     monkeypatch.setattr(clml_mod, "parse_clml", _boom)
     text, reason, _parsed = _document_text(_Result(clml, "application/xml"))
-    assert reason == "ok", "an adapter crash must fall back to the HTML reading"
-    assert text, "and must still produce a body, not None"
+    assert text is None and "could not be read" in reason

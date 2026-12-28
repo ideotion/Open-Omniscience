@@ -39,9 +39,9 @@ const to = SRC.indexOf("// Field report 2026-07-17 (S2c)", from);
 assert.ok(from > 0 && to > from, "loadLaw() not found in app-gov-law.js");
 const els = { "law-status": { innerHTML: "" }, "law-coverage": { innerHTML: "" } };
 let answer = async () => ({ documents: 2, tracked: 1, changes: 0, flagged: 0, jurisdictions: { DE: 2 } });
-const loadLaw = new Function("$", "api", "esc", "fmtNum", "ooCountryCell", "ooLiveHtml", "loadLawChanges", "loadLawDocs", "window",
+const loadLaw = new Function("$", "api", "esc", "fmtNum", "ooCountryCell", "ooLiveHtml", "loadLawChanges", "loadLawDocs", "_lawFillAddPickers", "loadLawCollect", "window",
   SRC.slice(from, to) + "; return loadLaw;")((id) => els[id], () => answer(), String, String, String,
-  (el, r) => { el.innerHTML = r(); }, () => {}, () => {}, {});
+  (el, r) => { el.innerHTML = r(); }, () => {}, () => {}, () => {}, () => {}, {});
 (async () => {
   await loadLaw();
   assert.strictEqual(text(els["law-coverage"].innerHTML),

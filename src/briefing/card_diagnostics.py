@@ -30,7 +30,12 @@ _QUOTED = re.compile(r'[“"]([^”"]{2,})[”"]')
 
 #: Card types whose button opens something other than an article set (field test 2026-11-14 row 64: the source-candidates
 #: card counts CANDIDATES, and the text search of its key loaded 0 articles behind a card saying ~300).
-_OPENS_ELSEWHERE: dict[str, str] = {"recipe_source_candidates": "Settings → Advanced → Sources (the candidates)"}
+#: The law cards count changes of laws: their button opens the list of those changes, where a text search of the key found nothing.
+_OPENS_ELSEWHERE: dict[str, str] = {
+    "recipe_source_candidates": "Settings → Advanced → Sources (the candidates)",
+    "law_change": "Governments → Law (the changes)",
+    "law_new_text": "Governments → Law (the changes)",
+}
 
 
 def card_seed_query(card: dict) -> str:

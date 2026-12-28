@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-24,law,R1179 ruling 4: tracked law texts leave the figures about days,shipped,PR #2812,src/analytics/law_slice.py; src/analytics/queries.py; src/static/app-analysis.js,"A law is an article dated by the day the app read it, so it made false peaks. Trending, timelines, the map over a period and rising groups leave law texts out when they are read, and say how many. Nothing stored changes."

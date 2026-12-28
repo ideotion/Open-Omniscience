@@ -36,11 +36,11 @@ from __future__ import annotations
 import logging
 import re
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from sqlalchemy import text as sql
 
-from src.database.models import LawDocument, LawRevision
+from src.database.models import LawDocument, LawRevision, LawTextReturn
 from src.law.versions import effective_versions, in_force_on
 from src.monitoring.secret_scrub import log_failure
 
@@ -162,7 +162,12 @@ def sync_index(db: Session, lane: Session, *, batch: int = SYNC_BATCH) -> dict:
     }
 
 
-def _siblings(db: Session, doc: LawDocument, cache: dict) -> list[dict]:
+def _parts(values: list) -> list[list]:
+    """``values`` in groups small enough for one ``IN (...)``: SQLite limits how many a statement may carry."""
+    return [values[i : i + 500] for i in range(0, len(values), 500)]
+
+
+def _siblings(db: Session, doc: Any, cache: dict) -> list[dict]:
     """The other language versions of the same law this instance tracks (Q908)."""
     key = getattr(doc, "lane_key", None)
     if not key:
@@ -180,7 +185,7 @@ def _siblings(db: Session, doc: LawDocument, cache: dict) -> list[dict]:
         others = [k for k, _ in members if k != key]
         ids = {
             d.lane_key: d.id
-            for d in db.query(LawDocument).filter(LawDocument.lane_key.in_(others)).all()
+            for d in db.query(LawDocument.lane_key, LawDocument.id).filter(LawDocument.lane_key.in_(others))
         } if others else {}
         out = [{"language": lang, "id": ids.get(k)} for k, lang in members if k != key]
     except Exception as exc:  # noqa: BLE001 - the group is an addition to a hit, never its gate
@@ -239,27 +244,42 @@ def search(
         ]
     if not keys:
         return base | {"status": "ok", "hits": [], "matched": 0, "documents": 0, "coverage": coverage}
-    revs = db.query(LawRevision).filter(LawRevision.lane_key.in_(keys)).all()
-    doc_ids = {r.document_id for r in revs}
-    docs = {d.id: d for d in db.query(LawDocument).filter(LawDocument.id.in_(doc_ids)).all()}
+    # Every match is placed and counted without its text (row 1483): a common word can match thousands of collected laws. The text
+    # is read, one at a time, only for the hits returned below.
+    revs = [
+        r
+        for part in _parts(keys)
+        for r in db.query(LawRevision.id, LawRevision.document_id).filter(LawRevision.lane_key.in_(part))
+    ]
+    doc_ids = sorted({r.document_id for r in revs})
+    docs = {
+        d.id: d
+        for part in _parts(doc_ids)
+        for d in db.query(
+            LawDocument.id, LawDocument.title, LawDocument.jurisdiction, LawDocument.language, LawDocument.lane_key
+        ).filter(LawDocument.id.in_(part))
+    }
     if language:
         docs = {i: d for i, d in docs.items() if (d.language or "").lower() == language.lower()}
-    placed: dict[int, list] = {}
-    for did in docs:
-        rows = (
-            db.query(LawRevision)
-            .with_entities(
-                LawRevision.id,
-                LawRevision.lane_key,
-                LawRevision.valid_on,
-                LawRevision.valid_on_dating,
-                LawRevision.observed_at,
-            )
-            .filter(LawRevision.document_id == did)
-            .all()
-        )
-        placed[did] = effective_versions(rows)
-    hits = []
+    stored: dict[int, list] = {}
+    for part in _parts(sorted(docs)):
+        for v in db.query(
+            LawRevision.document_id,
+            LawRevision.id,
+            LawRevision.lane_key,
+            LawRevision.valid_on,
+            LawRevision.valid_on_dating,
+            LawRevision.observed_at,
+        ).filter(LawRevision.document_id.in_(part)):
+            stored.setdefault(v.document_id, []).append(v)
+    back: dict[int, list] = {}
+    for part in _parts(sorted(docs)):
+        for b in db.query(LawTextReturn.document_id, LawTextReturn.revision_id, LawTextReturn.observed_at).filter(
+            LawTextReturn.document_id.in_(part)
+        ):
+            back.setdefault(b.document_id, []).append(b)
+    placed = {did: effective_versions(rows, back.get(did, ())) for did, rows in stored.items()}
+    matches = []
     cache: dict = {}
     for rev in sorted(revs, key=lambda r: (r.document_id, r.id)):
         doc = docs.get(rev.document_id)
@@ -273,29 +293,36 @@ def search(
             current = in_force_on(versions, on)
             if current is None or current.revision_id != rev.id:
                 continue
+            row = current  # the time it was in force then, which can be a return to it (row 1531)
+        elif versions[-1].revision_id == rev.id:
+            row = versions[-1]
+        matches.append((doc, rev.id, row, versions))
+    hits = []
+    for doc, rev_id, row, versions in matches[:limit]:
+        text = db.query(LawRevision.full_text).filter(LawRevision.id == rev_id).scalar()
         hits.append(
             {
                 "document_id": doc.id,
                 "title": doc.title,
                 "jurisdiction": doc.jurisdiction,
                 "language": doc.language,
-                "version_id": rev.id,
+                "version_id": rev_id,
                 "valid_from": row.valid_from,
                 "valid_to": row.valid_to,
                 "partial": row.partial,
                 "dating": row.dating,
-                "current": row is versions[-1],
-                "snippet": snippet(rev.full_text, query),
+                "current": rev_id == versions[-1].revision_id,
+                "snippet": snippet(text, query),
                 "other_languages": _siblings(db, doc, cache),
-                "reader_url": f"/api/law/documents/{doc.id}/view?version={rev.id}",
+                "reader_url": f"/api/law/documents/{doc.id}/view?version={rev_id}",
             }
         )
     return base | {
         "status": "ok",
-        "matched": len(hits),
-        "documents": len({h["document_id"] for h in hits}),
-        "hits": hits[:limit],
-        "truncated": len(hits) > limit,
+        "matched": len(matches),
+        "documents": len({m[0].id for m in matches}),
+        "hits": hits,
+        "truncated": len(matches) > limit,
         "coverage": coverage,
     }
 

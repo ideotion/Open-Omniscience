@@ -99,6 +99,8 @@
 
   "{n} bytes changed": "{n} বাইট পরিবর্তিত",
   "flagged as large": "বড় বলে চিহ্নিত",
+  "went back to its text of {date}": "{date} তারিখের পাঠ্যে ফিরে গেছে",
+  "Times a law went back to an earlier text": "কোনো আইন আগের পাঠ্যে ফেরার সংখ্যা",
   "reordered; order not compared": "শুধু ক্রম বদলেছে; ক্রম তুলনা করা হয়নি",
   "{n} ({flagged} flagged as large, {reordered} with lines only moved or reordered)": "{n} ({flagged} টি বড় বলে চিহ্নিত, {reordered} টিতে শুধু লাইন সরানো বা ক্রম বদলানো)",
   "lines moved; none added or removed": "লাইন সরানো হয়েছে; কোনোটি যোগ বা অপসারণ করা হয়নি",

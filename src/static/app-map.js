@@ -2995,6 +2995,8 @@
       $("map-cities").innerHTML = (d.partial && (d.skipped || []).includes("cities"))
         ? `<tr><td class="muted">${ooSaidHtml(d, "caveat")}</td></tr>`
         : rowsFor(d.cities || [], "City");
+      const laws = $("map-laws");
+      if (laws) laws.innerHTML = ooLawsLeftOutLine(d.law_texts_left_out);  // R1179: a map over a period leaves them out
     }
     function repaintInsMapFromCache() {
       const box = $("map-countries");

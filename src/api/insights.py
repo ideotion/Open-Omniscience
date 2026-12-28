@@ -19,7 +19,7 @@ import os as _os
 import threading as _threading
 import time as _time
 from collections.abc import Callable
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Annotated, Any, cast
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -29,6 +29,7 @@ from sqlalchemy.orm import Session
 from src.analytics import queries as q
 from src.analytics import readmodel as rm
 from src.analytics.convergence import find_convergences
+from src.analytics.law_slice import law_texts_left_out
 from src.analytics.quarantine_scope import split_not_screened, with_not_analysed
 from src.api import served_cache
 from src.api.heavy import HeavyBusy, flight_key, guarded_read, run_heavy
@@ -2699,15 +2700,20 @@ def insights_trending(
     tl = _tlang(target_lang)
     key = _ckey("trending", window_days=window_days, baseline_days=baseline_days,
                 country=country, kind=kind, limit=limit, tl=tl)
-    return _deadlined(db, key, lambda: rm.trending(
-        db,
-        window_days=window_days,
-        baseline_days=baseline_days,
-        country=country,
-        kind=_kind(kind),
-        limit=limit,
-        target_lang=tl,
-    ))
+    return _deadlined(db, key, lambda: {
+        **rm.trending(
+            db,
+            window_days=window_days,
+            baseline_days=baseline_days,
+            country=country,
+            kind=_kind(kind),
+            limit=limit,
+            target_lang=tl,
+        ),
+        "law_texts_left_out": law_texts_left_out(  # R1179: said under the list
+            db, country=country, since=date.today() - timedelta(days=window_days + baseline_days)
+        ),
+    })
 
 
 def _trending_live_budget_s() -> float | None:
@@ -4579,6 +4585,10 @@ def list_supergroups(
             entry["series_window"] = series_window(window_days, today=today)
             # Row 466 (R853): how many of the articles behind this sparkline are drawn at their collection date.
             entry["undated"] = undated_mark
+        # R1179: those rates and sparklines leave the tracked law texts out, so the page says how many.
+        laws_out = law_texts_left_out(db, since=today - timedelta(days=window_days + baseline_days))
+    else:
+        laws_out = None
 
     # Honesty envelope over the maintained counters the super-group totals read (Slice
     # 2). ADDITIVE: a new `counts` key only. Disclosed `exact` when the counters were
@@ -4588,6 +4598,7 @@ def list_supergroups(
     return {
         "count": len(out),
         "supergroups": out,
+        "law_texts_left_out": laws_out,
         "counts": counter_envelope(db).to_dict(),
         "method": (
             "Each group's mentions total is the DEDUPED union of every member's "

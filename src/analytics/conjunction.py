@@ -38,6 +38,7 @@ from typing import Any
 
 from sqlalchemy import func
 
+from src.analytics.law_slice import dated_by_day, law_texts_among
 from src.analytics.quarantine_scope import count_not_analysed, not_counted, split_not_screened
 from src.analytics.queries import (
     Keyword,
@@ -331,7 +332,8 @@ def conditional_trend(session, article_ids: list[int], *, bucket: str = "week", 
         .filter(
             KeywordMentionRead.article_id.in_(article_ids),
             KeywordMentionRead.observed_on.isnot(None),
-            not_counted(KeywordMentionRead.article_id),  # R831: a figure over the set, so it takes the slice
+            # R831: a figure over the set, so it takes the slice; R1179: a law has no day of its own to be drawn at
+            dated_by_day(KeywordMentionRead.article_id),
         )
         .group_by(KeywordMentionRead.observed_on)
         .all()
@@ -347,12 +349,13 @@ def conditional_trend(session, article_ids: list[int], *, bucket: str = "week", 
         "total": sum(p["count"] for p in points),
         "method": (
             "Distinct articles of the conjunction set active on each mention date, bucketed. "
-            "Mention-date activity, not publication date."
+            "Mention-date activity, not publication date. Tracked law texts are left out."
         ),
         "caveat": "Counts only, never a score. Co-occurrence over time, never causation.",
     }
     if undated:
         out["undated"] = _conditional_trend_undated(session, article_ids)
+        out["law_texts_left_out"] = law_texts_among(session, article_ids)
     return out
 
 
@@ -373,7 +376,7 @@ def _conditional_trend_undated(session, article_ids: list[int]) -> dict:
                 .where(
                     KeywordMentionRead.article_id.in_(chunk),
                     KeywordMentionRead.observed_on.isnot(None),
-                    not_counted(KeywordMentionRead.article_id),
+                    dated_by_day(KeywordMentionRead.article_id),
                 )
                 .distinct()
             )

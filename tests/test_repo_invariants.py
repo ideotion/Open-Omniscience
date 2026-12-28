@@ -8862,7 +8862,7 @@ def test_law_ai_change_summaries_are_a_labelled_linked_layer():
     assert "LawRevisionSummary" not in extract_src and "LawRevisionSummary" not in store_src
 
     api = (_SRC / "api" / "law.py").read_text(encoding="utf-8")
-    assert '"id": rev.id' in api  # law_changes exposes the revision id
+    assert '"id": r.event_id' in api  # law_changes exposes the revision id
     assert '"id": r.id' in api  # law_document's per-revision id, too
     assert '"ai_summary": _summary_dict(' in api
     prefix_m = re.search(r'APIRouter\(prefix="([^"]+)"', api)

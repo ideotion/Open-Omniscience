@@ -358,34 +358,56 @@ def looks_like_gii(body) -> bool:
     head = head.lstrip("\ufeff").lstrip()
     # The FIRST element must be <dokumente>, after at most a declaration, a doctype and
     # comments: a page that merely mentions the tag further in is not the portal's XML.
-    return _first_element_is_dokumente(head)
+    return first_element(head) == "dokumente"
 
 
-def _first_element_is_dokumente(head: str) -> bool:
-    """Skip a declaration, comments and a doctype, then ask whether ``<dokumente`` opens.
+_DOCTYPE_STOP = re.compile(r"""["'\[\]>]|<!--|<\?""")
+
+
+def first_element(head: str) -> str | None:
+    """The name of the first element, in lower case and without its prefix, after at most a declaration, comments and a doctype
+    (with the declarations it may hold); ``None`` where no name can be read.
 
     A loop of ``find`` calls rather than a regular expression: each step consumes text and
     moves forward, so the cost is linear in the head however it is crafted. (A pattern with
     repeated optional comment groups backtracks exponentially on a run of empty comments.)
     """
-    pos = 0
+    pos, in_doctype, in_brackets = 0, False, False
     while True:
-        while pos < len(head) and head[pos].isspace():
-            pos += 1
+        if in_doctype:  # on to the next thing that can end it, or hide its end (a quoted value, a comment, an instruction)
+            found = _DOCTYPE_STOP.search(head, pos)
+            if found is None:
+                return None
+            pos = found.start()
+        else:
+            while pos < len(head) and head[pos].isspace():
+                pos += 1
         if head.startswith("<?", pos):
-            closer = "?>"
+            closer, start = "?>", pos + 2
         elif head.startswith("<!--", pos):
-            closer = "-->"
+            closer, start = "-->", pos + 4
+        elif in_doctype and head[pos] in "\"'":
+            closer, start = head[pos], pos + 1
+        elif in_doctype:
+            if head[pos] in "[]":
+                in_brackets = head[pos] == "["
+            elif not in_brackets:
+                in_doctype = False
+            pos += 1
+            continue
         elif head[pos : pos + 9].upper() == "<!DOCTYPE":
-            closer = ">"
+            in_doctype, pos = True, pos + 9
+            continue
         else:
             break
-        end = head.find(closer, pos + 2)
+        end = head.find(closer, start)
         if end < 0:
-            return False
+            return None
         pos = end + len(closer)
-    tag = head[pos : pos + 11].lower()
-    return tag.startswith("<dokumente") and (len(tag) == 10 or tag[10] in " \t\r\n>/")
+    if head[pos : pos + 1] != "<":
+        return None
+    stop = next((k for k in range(pos + 1, len(head)) if head[k] in " \t\r\n>/"), None)
+    return head[pos + 1 : stop].rpartition(":")[2].lower() if stop is not None else None
 
 
 def parse_gii(data: bytes | str, *, retrieved_on: str | None = None) -> ParsedLaw:

@@ -412,7 +412,7 @@
           {n: fmtNum(L.edges.length)}
         ))}</div>`);
       }
-      host.innerHTML = lines.join("");
+      host.innerHTML = lines.join("") + ooLawsLeftOutLine(_obs.payload && _obs.payload.law_texts_left_out, true);   // R1179: the trend colours and column
     }
 
     /**

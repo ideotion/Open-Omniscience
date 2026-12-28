@@ -678,6 +678,8 @@ def _section_groups(section: dict, T: Translator) -> list[tuple[str, list[tuple[
         bits = [country_display_code(r.get("jurisdiction")) or "—"]
         if r.get("observed_at"):
             bits.append(T.f("observed {when}", when=str(r["observed_at"])[:10]))
+        if r.get("went_back_to"):  # row 1531: not a new version, and said so before its size
+            bits.append(T.f("went back to its text of {date}", date=str(r["went_back_to"])[:10]))
         delta = r.get("delta_bytes")
         if delta is not None:
             bits.append(T.f("{n} bytes changed", n=_fmt(delta)))
@@ -727,6 +729,8 @@ def _section_groups(section: dict, T: Translator) -> list[tuple[str, list[tuple[
                 ),
             )
         )
+    if section.get("law_returns"):
+        counts.append((T.t("Times a law went back to an earlier text"), _fmt(section["law_returns"])))
     if section.get("wiki_revisions") is not None:
         counts.append(
             (

@@ -1584,7 +1584,7 @@ Beschriftung lautet „Regierungen“) sammelt amtliche Daten pro Land und verfo
   zurück auf sein amtliches Verkündungsblatt. Ein weltweiter Katalog echter amtlicher Quellen
   (`legislation.gov.uk`, EUR-Lex, Légifrance, govinfo, WIPO Lex, USPTO, EPO, …) ist
   standardmäßig vorbelegt.
-  Eine Quelle in diesem Katalog ist noch kein verfolgtes Gesetz: Verfolgt werden nur die Dokumente in der Liste, außer denen mit der Markierung „nicht verfolgt“. Der Bildschirm nennt anhand der gespeicherten Zahlen, wie viele Dokumente die Liste enthält (auch nicht mehr verfolgte) und für welche Rechtsräume. Die App sammelt noch nicht alle Gesetze eines Landes.
+  Eine Quelle in diesem Katalog ist noch kein verfolgtes Gesetz: Verfolgt werden nur die Dokumente in der Liste, außer denen mit der Markierung „nicht verfolgt“. Der Bildschirm nennt anhand der gespeicherten Zahlen, wie viele Dokumente die Liste enthält (auch nicht mehr verfolgte) und für welche Rechtsräume. Alle Gesetze eines Landes kann die App bisher nur für ein Land sammeln: die deutschen Bundesgesetze (siehe unten).
   **Änderungen jetzt verfolgen** ruft die verfolgten Dokumente über den ethischen
   Abrufer ab, speichert einen Ausgangsstand und danach ehrliche **Diffs** mit einer Markierung für große Änderungen; **Markierte
   Gesetzesänderungen** listet sie auf (Rechtsraum · Titel · Δ Bytes · Gründe), mit dem Diff und
@@ -3583,7 +3583,7 @@ Versionsdaten; nichts wird abgerufen, bevor die Verfolgung läuft.
 
 ## Weltrecht — Änderungsverfolgung für Gesetze, Amtsblätter & geistiges Eigentum
 
-> **Stand:** `0.06` Phase E. Die Änderungsverfolgung für eine ausgewählte Reihe von Dokumenten ist ausgeliefert; das Sammeln aller Gesetze eines Landes ist noch nicht gebaut (siehe unten).
+> **Stand:** `0.06` Phase E. Die Änderungsverfolgung für eine ausgewählte Reihe von Dokumenten ist ausgeliefert; das Sammeln aller Gesetze eines Landes gibt es bisher nur für ein Land, Deutschland (siehe unten).
 > Nutzt den Motor zur Änderungsverfolgung (`src/wiki`) und die gemeinsamen Motoren aus `src/signals/` erneut.
 
 Eine ausgewählte Reihe **amtlicher Rechtsdokumente** — Gesetze, Rechtsvorschriften, Amtsblätter, Register zum geistigen Eigentum — im Blick behalten und **verfolgen, wie sich jedes im Lauf der Zeit ändert**. Recht ist in
@@ -3611,6 +3611,51 @@ Gesetzesleser zeigt dann eine Zeile **Gliedstaat**. Der Bericht zur Gesetzesabde
 (US-Bundesstaaten, deutsche Länder, kanadische Provinzen, Schweizer Kantone und indische
 Bundesstaaten), 130 Gebiete, jedes in einem von vier Zuständen: verfolgt, geprüft aber noch nicht verfolgt, ungeprüft oder ohne zulässige Quelle; die übrigen Einheiten erster Ebene derselben Länder werden gesondert ausgewiesen. Auf einer neuen Installation ist keines verfolgt oder geprüft: robots-Dateien und Lizenzen der Kandidatenquellen sind noch nicht gelesen, und ein Kandidat zählt nie
 als geprüft. Dieser Abschnitt hat noch keine eigene Ansicht.
+
+### Ein Gesetz selbst hinzufügen, und für welches Land es zählt
+
+**Regierungen → Recht → Ein Dokument per URL verfolgen** fragt, wessen Gesetz es ist. Wählen Sie das
+Land oder die Europäische Union bzw. International für ein Gesetz, das keinem einzelnen Land gehört
+(diese zählen für kein Land). Diese Wahl verwenden die Abdeckungszahlen unter **Lebende Quellen →
+Recht**: Ein Gesetz ohne Länderangabe zählt für keines. In dieser Liste hat ein Land, von dem nichts
+verfolgt wird, einen Link **Gesetz hinzufügen**, der das Formular mit dem bereits gewählten Land
+öffnet.
+
+Gesetze, die vor Version 0.8 hinzugefügt wurden, können **Land nicht angegeben** anzeigen, weil das
+Formular nicht danach fragte. Verwenden Sie daneben **Land angeben** in der Liste der verfolgten
+Gesetze. Es wird nichts abgerufen, und aus der Adresse wird nichts geraten. **Land ändern**
+korrigiert eine falsche Wahl. Ein mitgeliefertes Gesetz hat sein Land aus dem Katalog und bietet
+daher keines von beidem an.
+
+Ein verfolgtes Gesetz ist keine Nachricht: Die App kennt sein Veröffentlichungsdatum nicht, nur den
+Tag, an dem sie es gelesen hat. Deshalb sind die Texte verfolgter Gesetze nicht in den Trendwörtern,
+den Zeitverläufen, der Karte über einen Zeitraum und den steigenden Gruppen enthalten, und eine
+Zeile unter diesen Ansichten nennt ihre Zahl. In der Suche und in den Summen eines Wortes zählen sie
+weiterhin.
+
+### Die Gesetze eines Landes aus der Liste des Herausgebers sammeln
+
+Manche Herausgeber führen alle ihre Gesetze in einer Datei auf. **Regierungen → Recht → Die Gesetze eines Landes sammeln** kann eine solche
+Liste einlesen und die Gesetze daraus sammeln. In dieser Version ist das ein Herausgeber: das deutsche
+Bundesrecht auf `www.gesetze-im-internet.de`.
+
+1. **Liste des Herausgebers einlesen** fragt beim Herausgeber nur die Liste an, sonst nichts. Danach zeigt die Seite, wie viele
+   Gesetze die Liste nennt, nach Art. Die Liste gibt die Art nicht an; die App liest sie aus dem Titel.
+2. Wählen Sie, was gesammelt wird: Gesetze und Gesetzbücher, alles auf der Liste oder nur die Gesetze,
+   die Sie mit der Suche darunter auswählen. **Sammeln starten** sagt, was angefragt wird, und fragt Sie vorher.
+3. Danach liest jeder Sammeldurchlauf höchstens 25 Gesetze, bis alle gewählten vorhanden sind. Jedes
+   Gesetz wird dann etwa einmal im Monat neu gelesen, die Liste einmal pro Woche. Das geschieht nur,
+   während die App sammelt und **Beobachtete Gesetze bei jedem Durchlauf** in **Einstellungen** an ist. **Sammeln beenden** beendet es; die Gesetze bleiben.
+
+Es stehen immer zwei Zahlen da: die hier vorhandenen Gesetze und die Gesetze, die der Herausgeber am
+Tag des Einlesens aufführte. Ein Gesetz, das nicht gelesen werden konnte, steht mit dem Grund da und
+wird einen Tag später erneut angefragt, danach nach immer längeren Pausen, bis zu einem Monat. Ein Gesetz, das von der Liste verschwindet, bleibt erhalten,
+und die Seite behauptet nicht, es sei aufgehoben.
+
+Die Leseprogramme dieser App wurden an Kopien der Dateien dieses Herausgebers getestet, nie an seiner
+echten Website. Bis Sie ein erstes Gesetz eingelesen haben, gilt das als ungetestet. Eine auf einem
+anderen Computer aus einer Sicherung wiederhergestellte Bibliothek sammelt nichts, bis Sie dort das
+Sammeln starten.
 
 ### Wie die Verfolgung funktioniert (nutzt den Wikipedia-Motor erneut)
 
@@ -3655,10 +3700,10 @@ derselben Änderung *neu nummeriert und umgeschrieben* wird, wird als eine Entfe
 Hinzufügung gemeldet, denn ihn seinem früheren Ich zuzuordnen hieße zu raten, welcher von zwei
 unterschiedlich nummerierten Abschnitten „derselbe, bearbeitet“ ist.
 
-**Was es noch nicht gibt:** Bisher ruft nichts diese XML-Dokumente automatisch ab. Das gesamte
-Rechtskorpus einer Rechtsordnung zu lesen bedeutet, die eigene Liste des Herausgebers
-durchzugehen (das Vereinigte Königreich listet jedes Gesetz auf; Frankreich listet 76 Gesetzbücher),
-und diese Aufzählung ist nicht gebaut. Bis dahin bleibt die verfolgte Menge die kuratierte, und
+**Was es noch nicht gibt:** Die eigene Liste eines Herausgebers mit all seinen Gesetzen liest die App nur für ein Land: die
+deutschen Bundesgesetze (siehe oben). Das gesamte Rechtskorpus einer anderen Rechtsordnung zu lesen bedeutet, auch die Liste ihres
+Herausgebers durchzugehen (das Vereinigte Königreich listet jedes Gesetz auf; Frankreich listet 76 Gesetzbücher), und das ist nicht
+gebaut. Dort bleibt die verfolgte Menge bei den mit der App gelieferten und den von Ihnen hinzugefügten Gesetzen, und
 der Abdeckungsbericht sagt ehrlich „Abdeckung unbekannt“ (coverage unknown), statt eine Anzahl
 verfolgter Dokumente so darzustellen, als wäre sie das gesamte Korpus.
 
@@ -3707,6 +3752,8 @@ Außerdem funktionieren, weil der Rechtstext im einheitlichen Korpus liegt, die 
 | `GET /api/law/documents` | verfolgte Dokumente (optional `?jurisdiction=`) |
 | `GET /api/law/documents/{id}` | ein Dokument mit seinem Änderungsverlauf (Diffs) |
 | `GET /api/law/changes` | jüngste (markierte) Rechtsänderungen, neueste zuerst |
+| `PUT /api/law/documents/{id}/country` | angeben, aus welchem Land ein von Ihnen hinzugefügtes Gesetz stammt (es wird nichts abgerufen) |
+| `/api/law/collections` | die Gesetze eines Landes sammeln: `GET` was gelistet und vorhanden ist; `POST /{key}/list` (liest die Liste ein) und `/{key}/start` (beide brauchen `consent: true`), `/{key}/stop`, `/{key}/pick`; `GET /{key}/entries` durchsucht die Liste |
 | `POST /api/law/track` | alle beobachteten Dokumente jetzt abrufen (ethischer Fetcher) |
 | `POST /api/law/seed` | den weltweiten Katalog (neu) einspielen + Dokumente registrieren |
 

@@ -101,6 +101,8 @@
   "observed {when}": "observé le {when}",
   "{n} bytes changed": "{n} octets modifiés",
   "flagged as large": "signalé comme important",
+  "went back to its text of {date}": "revenue à son texte du {date}",
+  "Times a law went back to an earlier text": "Nombre de retours d'une loi à un texte antérieur",
   "reordered; order not compared": "réordonné ; ordre non comparé",
   "{n} ({flagged} flagged as large, {reordered} with lines only moved or reordered)": "{n} ({flagged} signalées comme importantes, {reordered} aux lignes seulement déplacées ou réordonnées)",
   "lines moved; none added or removed": "lignes déplacées ; aucune ajoutée ni supprimée",

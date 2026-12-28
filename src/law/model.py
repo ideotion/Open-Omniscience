@@ -34,6 +34,7 @@ import hashlib
 import logging
 import re
 import uuid
+from collections import Counter
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -748,6 +749,10 @@ def store_provisions(
     being told everything landed.
     """
     session.query(LawProvision).filter_by(revision_lane_key=revision_lane_key).delete()
+    provisions = list(provisions)
+    # The column holds 512 characters. Sections under very long headings can agree in all of them, and the second one was then
+    # refused with the whole version: where that happens each keeps a mark of its full address at the end.
+    alike = Counter(cut for _mark, cut in {(_hash(prov.identifier), prov.identifier[:512]) for prov in provisions})
     seen: set[str] = set()
     stored = 0
     for ordinal, prov in enumerate(provisions):
@@ -765,7 +770,7 @@ def store_provisions(
             LawProvision(
                 revision_lane_key=revision_lane_key,
                 document_lane_key=document_lane_key,
-                address=address[:512],
+                address=address[:512] if alike[address[:512]] < 2 else f"{address[:495]}#{mark[:16]}",
                 ordinal=ordinal,
                 num=prov.number,
                 heading=prov.heading,

@@ -41,9 +41,10 @@ from __future__ import annotations
 import hashlib
 import logging
 
-from sqlalchemy.orm import Session
+from sqlalchemy import or_
+from sqlalchemy.orm import Session, defer, object_session
 
-from src.database.models import Article, LawDocument, Source
+from src.database.models import Article, LawDocument, LawFormatChange, LawRevision, Source
 from src.database.source_lookup import source_for_domain
 from src.database.write import is_integrity_error
 from src.monitoring.secret_scrub import log_failure
@@ -58,8 +59,94 @@ def _law_domain(jurisdiction: str) -> str:
 
 
 def law_canonical_url(doc: LawDocument) -> str:
-    """The canonical link for a law article: the official gazette when known."""
-    return doc.official_url or doc.url
+    """The key of a law's one library copy: its official address, or the address the app reads when two tracked laws state the
+    same official one.
+
+    Row 1373: "official" is often a portal's front page or a collection's (France's rows state ``https://www.legifrance.gouv.fr``),
+    so a second law added the same way took over the first one's article, title and text. The outbound link stays the official one."""
+    official = (doc.official_url or "").strip()
+    if not official or official == doc.url:
+        return doc.url
+    session = object_session(doc)
+    if session is None:
+        return official
+    shared = (
+        session.query(LawDocument.id)
+        .filter(or_(LawDocument.official_url == doc.official_url, LawDocument.url == official), LawDocument.url != doc.url)
+        .first()
+    )
+    return doc.url if shared is not None else official
+
+
+def _own_hashes(session: Session, doc: LawDocument) -> set[str]:
+    """The hashes of every text this law was ever read with: how an article is known to be this law's."""
+    seen = {h for (h,) in session.query(LawRevision.content_hash).filter(LawRevision.document_id == doc.id)}
+    for pair in session.query(LawFormatChange.from_hash, LawFormatChange.to_hash).filter(LawFormatChange.document_id == doc.id):
+        seen.update(pair)
+    return {h for h in seen | {doc.baseline_hash, doc.last_hash} if h}
+
+
+def _article_at(session: Session, url: str) -> tuple[Article, bool] | None:
+    """The article at this address, and whether it is filed under a law source."""
+    found = session.query(Article, Source.domain).outerjoin(Source, Source.id == Article.source_id).filter(Article.canonical_url == url).first()
+    if found is None:
+        return None
+    domain = found[1] or ""
+    return found[0], domain.startswith("law.") and domain.endswith(".local")
+
+
+def law_article_key(session: Session, doc: LawDocument) -> str:
+    """Where this law's library copy is kept: :func:`law_canonical_url`, except that a copy already at the address the app reads stays
+    there, and an ordinary article saved at the official address (a page the collector or the reader kept) is never written over."""
+    key = law_canonical_url(doc)
+    if key == doc.url:
+        return key
+    here = _article_at(session, doc.url)
+    if here is not None and here[1]:
+        return doc.url
+    official = _article_at(session, key)
+    if official is not None and not official[1] and official[0].hash not in _own_hashes(session, doc):
+        return doc.url
+    return key
+
+
+def _earlier_keys(session: Session, doc: LawDocument) -> list[str]:
+    """Where this law's copy may still lie when its key has moved: its official address, and the addresses it was read at before."""
+    moved = session.query(LawFormatChange.from_url, LawFormatChange.to_url).filter(LawFormatChange.document_id == doc.id)
+    return [u for u in ((doc.official_url or "").strip(), *(u for pair in moved for u in pair)) if u]
+
+
+def library_copy_is_behind(session: Session, doc: LawDocument) -> bool:
+    """Is the law's article missing, older than the text held, not indexed since its text changed, or filed under a web source? Reads no text. Not when the same text is
+    another article's already: the library keeps one copy of a text (see :func:`upsert_law_corpus_article`)."""
+    at_key = _article_at(session, law_article_key(session, doc))
+    if at_key is not None and at_key[0].hash == doc.last_hash:
+        return not at_key[1] or at_key[0].keyword_indexed_at is None
+    same = session.query(Article.canonical_url).filter(Article.hash == doc.last_hash).first()
+    return same is None or same[0] in _earlier_keys(session, doc)
+
+
+def _library_copy(session: Session, doc: LawDocument, url: str) -> Article | None:
+    """This law's own article, under its key; or, where the key moved (off a shared official address, or with the address the app
+    reads), the article left at an earlier one if it holds this law's text, which then takes the new key. Nothing is indexed again for that: its words are the same."""
+    found = _article_at(session, url)
+    if found is not None and found[1] and url == doc.url and found[0].hash not in _own_hashes(session, doc):
+        # The address this law is read at was another law's official one, and that law's article sits here: it moves to its own.
+        others = session.query(LawDocument).options(defer(LawDocument.baseline_text), defer(LawDocument.latest_text))
+        for other in others.filter(LawDocument.official_url == url, LawDocument.url != url):
+            if found[0].hash in _own_hashes(session, other) and _article_at(session, other.url) is None:
+                found[0].url = found[0].canonical_url = other.url
+                session.commit()
+                return None
+    if found is not None:
+        return found[0]
+    for earlier in _earlier_keys(session, doc):
+        left = _article_at(session, earlier) if earlier != url else None
+        if left is not None and left[1] and left[0].hash in _own_hashes(session, doc):
+            left[0].url = left[0].canonical_url = url
+            session.commit()
+            return left[0]
+    return None
 
 
 def ensure_law_source(session: Session, jurisdiction: str) -> Source:
@@ -98,9 +185,13 @@ def _index_corpus_article(session: Session, art: Article, extractor) -> dict:
         from src.analytics.extract import BaselineExtractor
 
         extractor = BaselineExtractor()
+    from src.analytics.law_slice import forget_window_counts
     from src.analytics.store import index_article
 
-    return index_article(session, art, extractor=extractor)
+    try:
+        return index_article(session, art, extractor=extractor)
+    finally:
+        forget_window_counts()
 
 
 def reindex_healed_article(session: Session, art: Article, extractor=None, *, bump: bool = True) -> dict:
@@ -124,7 +215,7 @@ def upsert_law_corpus_article(
 ) -> dict:
     """Upsert ONE law document's newest text as a corpus Article and index it.
 
-    Keyed on the canonical (official) URL; idempotent on the content hash
+    Keyed on :func:`law_article_key`; idempotent on the content hash
     (unchanged text is skipped — no duplicate Article, no re-index). Routes
     through the SINGLE ``index_article`` hook so laws get keywords +
     When×Where×Who exactly like any scraped article.
@@ -133,9 +224,9 @@ def upsert_law_corpus_article(
     if not text:
         return {"document_id": doc.id, "status": "skipped-no-text"}
     content_hash = hashlib.sha256(text.encode()).hexdigest()
-    url = law_canonical_url(doc)
+    url = law_article_key(session, doc)
 
-    art = session.query(Article).filter(Article.canonical_url == url).first()
+    art = _library_copy(session, doc, url)
     created = False
     if art is None:
         src = ensure_law_source(session, doc.jurisdiction)
@@ -165,10 +256,16 @@ def upsert_law_corpus_article(
         if doc.language and art.language != doc.language:
             art.language = doc.language
             healed = True
+        law_source = ensure_law_source(session, doc.jurisdiction).id
+        if art.source_id != law_source:
+            art.source_id = law_source  # a saved page an earlier version filled with the law and left under its web source
+            healed = True
         if art.published_at is not None:
             art.published_at = None  # clear a poll date previously stored as a pub date
             healed = True
         if not healed:
+            if art.keyword_indexed_at is None:  # its words are still the older text's: the indexing failed, or the app was closed
+                _index_corpus_article(session, art, extractor)
             return {"document_id": doc.id, "status": "unchanged", "article_id": art.id}
         # Both healed fields are STAMPED onto the article's mentions when it is indexed
         # (observed_on from `published_at or created_at`, the mention language from the
@@ -189,7 +286,11 @@ def upsert_law_corpus_article(
     else:
         art.content = text
         art.hash = content_hash
+        art.keyword_indexed_at = None  # until the re-index below has run, so one that fails is seen and done again
         art.title = doc.title
+        # A page the collector had saved at this address holds the law's text from now on, so it is a law text everywhere a
+        # law text is told apart by its source (R1179 (4)); the re-index below rewrites the source its words carry.
+        art.source_id = ensure_law_source(session, doc.jurisdiction).id
         if doc.language and art.language != doc.language:
             art.language = doc.language
         art.published_at = None  # see the create branch: a poll date is not a pub date

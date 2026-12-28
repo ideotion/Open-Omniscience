@@ -56,6 +56,7 @@ def wire(app) -> None:
     from src.api.jobs import router as jobs_router
     from src.api.lane_storage import router as lane_storage_router
     from src.api.law import router as law_router
+    from src.api.law_collections import router as law_collections_router
     from src.api.legal import router as legal_router
     from src.api.library import router as library_router
     from src.api.link_analysis import router as link_analysis_router
@@ -144,6 +145,7 @@ def wire(app) -> None:
         medical_router,
         conflict_router,
         climate_router,
+        law_collections_router,
         claims_router,
         osm_lane_router,
     )

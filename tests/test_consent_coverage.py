@@ -98,6 +98,14 @@ EGRESS: tuple[Row, ...] = (
     # --- consent: the client asks first -------------------------------------------------------------------------------
     Row(("events.py", "feed_import_url"), ("importIcsUrl",), "consent"),
     Row(("law.py", "add_law_document"), ("lawAddDocument", "lawSetWatched"), "consent"),
+    Row(("law_collections.py", "read_law_list"), ("lawListRead",), "consent"),
+    Row(
+        ("law_collections.py", "start_law_collection"),
+        ("lawCollectStart",),
+        "consent",
+        found="hand",
+        why="the handler only turns collecting on; the requests it allows are sent by later collection passes (src/law/collect.py)",
+    ),
     Row(("markets.py", "import_catalog_feed"), ("importFeed",), "consent"),
     Row(
         ("markets.py", "import_all_feeds"),

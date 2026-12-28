@@ -104,7 +104,9 @@ def _identity_inputs(
         return "act-number", f"{year}/{number}", alpha3, level
     if number:
         return "act-number", str(number), alpha3, level
-    return "local", (doc.official_url or doc.url or "").strip(), alpha3, level
+    from src.law.corpus import law_canonical_url
+
+    return "local", (law_canonical_url(doc) or "").strip(), alpha3, level  # row 1373: two laws on one official address are two laws
 
 
 def record_document(

@@ -223,7 +223,8 @@ def _function_source(path: str, name: str) -> str:
 @pytest.mark.parametrize("path,name", [(p, n) for p, names in SLICED.items() for n in names])
 def test_every_group_c_site_takes_the_slice(path, name):
     body = _function_source(path, name)
-    assert "not_counted(" in body, f"{path}:{name} counts articles without the R831 slice (or list it in EXCEPTIONS with why)"
+    # ``dated_by_day`` is ``not_counted`` less the tracked law texts (R1179; pinned in test_law_slice_r1179.py)
+    assert "not_counted(" in body or "dated_by_day(" in body, f"{path}:{name} counts articles without the R831 slice (or list it in EXCEPTIONS with why)"
 
 
 def test_every_exception_names_a_real_site_and_a_reason():

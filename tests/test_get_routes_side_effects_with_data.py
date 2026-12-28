@@ -95,9 +95,10 @@ def _merged_routes() -> dict[str, tuple[frozenset[str], frozenset[str], str]]:
 
 
 # Routes that answer 2xx here on their EMPTY branch even with the seed (the handler needs a fact the seed does not make), so what they do
-# with a row is NOT measured by this file. Stated, so the 53 are not read as 53 data-path measurements.
+# with a row is NOT measured by this file. Stated, so the 54 are not read as 54 data-path measurements.
 _EMPTY_BRANCH: dict[str, str] = {
     "/api/law/documents/{document_id}/compare": "the seeded revisions carry no stored text, so the diff code answers text-not-held",
+    "/api/law/returns/{return_id}": "the seeded revisions carry no stored text, so the words are not worked out",
     "/api/wiki/pages/{page_id}/compare": "the seeded revisions carry no stored text, so the diff code answers text-not-held",
     "/api/commodities/{symbol}/correlation": "30 daily prices and no matching article series: insufficient_data",
     "/api/entities/dossier": "reads the Wikipedia lane store: lane-never-run",
@@ -138,6 +139,7 @@ class _Ids:
     doc: int
     rev_old: int
     rev_new: int
+    back: int
     page: int
     wrev_old: int
     wrev_new: int
@@ -199,6 +201,7 @@ def corpus(tmp_path_factory):
         CommodityPrice,
         LawDocument,
         LawRevision,
+        LawTextReturn,
         Place,
         Source,
         SourceGroup,
@@ -250,6 +253,9 @@ def corpus(tmp_path_factory):
             w1 = WikiRevision(page_id=page.id, revid=900001, timestamp=day - timedelta(days=2))
             w2 = WikiRevision(page_id=page.id, revid=900002, timestamp=day)
             s.add_all([r1, r2, w1, w2])
+            s.flush()
+            went_back = LawTextReturn(document_id=doc.id, observed_at=day + timedelta(hours=1), revision_id=r1.id, from_revision_id=r2.id)
+            s.add(went_back)
             s.add(ArticleAnalysis(article_id=art.id, kind="summary", result="A flood.", model=_MARK))
             # "ND" is the symbol the correlation route is asked about; seeded only if the suite's database holds none, so the teardown
             # never deletes a price this file did not make.
@@ -261,6 +267,7 @@ def corpus(tmp_path_factory):
             ids.source, ids.source2, ids.group = src.id, src2.id, grp.id
             ids.article, ids.doc, ids.page = art.id, doc.id, page.id
             ids.rev_old, ids.rev_new, ids.wrev_old, ids.wrev_new = r1.id, r2.id, w1.id, w2.id
+            ids.back = went_back.id
             made = [
                 (Article, art.id),
                 (Source, src.id),
@@ -374,11 +381,13 @@ def _urls(ids: _Ids) -> dict[str, str]:
         "/api/insights/trend-articles": f"/api/insights/trend-articles?term=flood&start={date.today() - timedelta(days=7)}&end={date.today()}",
         "/api/integrity/profile": f"/api/integrity/profile?source={_MARK}-a",
         "/api/ipcc/spm/{key}/predictions": "/api/ipcc/spm/wg1/predictions",
+        "/api/law/collections/{key}/entries": "/api/law/collections/de-gii/entries",
         "/api/law/documents/{document_id}": f"/api/law/documents/{d}",
         "/api/law/documents/{document_id}/compare": f"/api/law/documents/{d}/compare?from={ids.rev_old}&to={ids.rev_new}",
         "/api/law/documents/{document_id}/provision-timeline": f"/api/law/documents/{d}/provision-timeline",
         "/api/law/documents/{document_id}/versions": f"/api/law/documents/{d}/versions",
         "/api/law/documents/{document_id}/view": f"/api/law/documents/{d}/view",
+        "/api/law/returns/{return_id}": f"/api/law/returns/{ids.back}",
         "/api/library/history": "/api/library/history?metric=articles",
         "/api/links/articles-by-link": f"/api/links/articles-by-link?domain={_MARK}-a.test",
         "/api/links/preview": f"/api/links/preview?url=https://{_MARK}-a.test/1",
@@ -505,7 +514,7 @@ def test_the_tables_name_real_routes_and_none_twice():
 
 def _placeholder_ids() -> _Ids:
     ids = _Ids()
-    for name in ("source", "source2", "group", "article", "doc", "rev_old", "rev_new", "page", "wrev_old", "wrev_new"):
+    for name in ("source", "source2", "group", "article", "doc", "rev_old", "rev_new", "back", "page", "wrev_old", "wrev_new"):
         setattr(ids, name, 1)
     for name in ("edition", "report", "custody_item", "folder", "parts_set", "volume_name"):
         setattr(ids, name, "x")
