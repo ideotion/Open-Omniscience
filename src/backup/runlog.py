@@ -371,6 +371,8 @@ class RunLog:
         #: module once already.
         self._stmt: tuple[str, float] | None = None
 
+        #: The size of the backup's library file, once the merge has reported it.
+        self.staged_bytes: int | None = None
         #: Bytes appended to the milestone stream, against `_MILESTONE_CAP_BYTES`.
         self._m_bytes = 0
         self._m_capped = False
@@ -502,6 +504,8 @@ class RunLog:
         rec = {"ev": ev, "t": _utc_iso(), "el_s": round(time.monotonic() - self._t0, 1)}
         rec.update(scrub(fields))
         values_beside(rec)
+        if ev == "import_scale" and isinstance(fields.get("staged_bytes"), int):
+            self.staged_bytes = fields["staged_bytes"]  # for the import screen's comparison (row 1663)
         self._write(rec, beat=False, durable=durable)
 
     # -- hot path ---------------------------------------------------------- #
@@ -1084,6 +1088,22 @@ def _tail_has_event(p: Path, ev: str, *, tail_bytes: int = 64 * 1024) -> bool:
     recs: list[dict] = []
     _parse_lines(chunk.decode("utf-8", "replace"), recs)
     return any(r.get("ev") == ev for r in recs)
+
+
+def ended_ok(p: Path, *, tail_bytes: int = 64 * 1024) -> bool:
+    """Whether this journal's run reached its end and said ``ok``. Reads only the tail (see :func:`_has_terminal_event`)."""
+    try:
+        with open(p, "rb") as fb:
+            fb.seek(max(0, p.stat().st_size - tail_bytes))
+            chunk = fb.read(tail_bytes)
+    except OSError:
+        return False
+    recs: list[dict] = []
+    _parse_lines(chunk.decode("utf-8", "replace"), recs)
+    # A run whose checkpoint group was thrown away after it ended (``mark_discarded``) did not reach the library.
+    return any(r.get("ev") == "run_end" and r.get("outcome") == "ok" for r in recs) and not any(
+        r.get("ev") == _AFTER_END_EV for r in recs
+    )
 
 
 def _iter_jsonl(p: Path, *, raw: bool = False, stats: dict | None = None) -> Iterator[dict]:

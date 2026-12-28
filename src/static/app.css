@@ -2551,6 +2551,9 @@
     .imp-hero-now { font-weight:600; overflow-wrap:anywhere; word-break:break-all; }
     .imp-hero-phase { font-size:12.5px; color:var(--muted); }
     .imp-hero-why { font-size:11.5px; color:var(--muted); }
+    .imp-hero-left { font-size:12.5px; display:flex; flex-direction:column; gap:2px; }
+    .imp-hero-left > div + div { color:var(--muted); font-size:12px; }
+    .imp-hero-left:empty { display:none; }
     .imp-pbar { position:relative; height:6px; border-radius:999px; overflow:hidden;
       background:color-mix(in srgb, var(--fg) 10%, transparent); }
     .imp-pbar > span { position:absolute; inset-block:0; inset-inline-start:0; border-radius:999px;
