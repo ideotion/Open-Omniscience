@@ -3073,10 +3073,14 @@ def _preflight_scratch_space(working_copy: Path | str, incoming_rows: dict[str, 
     """Refuse before any row moves when the working copy's drive cannot hold the scratch file,
     rather than an SQLITE_FULL part-way (the rollback would hold, but after the time was spent)."""
     from src.backup.folder_backup import free_bytes, human_bytes
+    from src.database.shut_out import wait_for_space
 
     target = Path(working_copy).parent
     needed = _scratch_disk_bytes(incoming_rows)
     free = free_bytes(target)  # fails safe to 0 on an unreadable path, as every space preflight
+    if needed > free:  # row 1678: a library replaced less than a minute ago may still have been held
+        wait_for_space(target, needed - free)
+        free = free_bytes(target)
     if needed > free:
         # artifact.preflight_free_space's sentence for "restore" (a keyed frame, _OO_SPACE_WHAT), in
         # the merge's own refusal class so callers report it beside the memory refusal
@@ -14370,7 +14374,7 @@ def run_restore(
                 while True:  # the guard-clause form (src/utils/interrupts.py)
                     if not used_by_another_process(target):
                         break
-                    if not long_swap and not still_used_by_another_process(target):
+                    if not long_swap and _swap_clock() < named_ends and not still_used_by_another_process(target):
                         return True  # it only looked
                     if not long_swap or _swap_clock() >= named_ends:
                         raise RestoreRefused(OPEN_ELSEWHERE_REFUSAL)
@@ -14487,6 +14491,7 @@ def run_restore(
                 if not long_swap or _swap_clock() >= min(named_ends, unseen_since + _bounded_patience_s()):
                     raise RestoreRefused(OPEN_ELSEWHERE_REFUSAL)
                 swap_wait.beat(swap_began_wall, swap_wait.OTHER_PROGRAM)
+                _swap_sleep(2.0)  # saves and new connections get their turn between two tries
             journal.done()
             init_db()
             if not _scoped:

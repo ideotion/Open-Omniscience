@@ -155,7 +155,7 @@ def switch_on() -> bool:
 
 class Declined(RuntimeError):
     """Refused for a stated reason, with every file as it was. ``code`` keys the sentence (``no-room``,
-    ``schema-unreadable``, ``no-hard-links``, ``writer-busy``, ``unfinished-starts``, ``write-gate-off``, ``copy-stale`` and
+    ``schema-unreadable``, ``no-hard-links``, ``writer-busy``, ``open-elsewhere``, ``unfinished-starts``, ``write-gate-off``, ``copy-stale`` and
     ``saved-during-the-copy``: the library was written to after the copy began; ``damaged-name-taken``: every name the damaged file
     could be kept under (the recorded one and the bounded numbered ones after it) is held by a file the repair did not make, named in
     the text; ``name-not-given``: the second name could not be made for another reason, and the finished copy is kept)."""
@@ -1494,6 +1494,7 @@ def _swap(
     from src.backup.merge import _file_is_locked, swap_in_corpus
     from src.database import after_shutdown
     from src.database.session import dispose_engine, init_db
+    from src.database.shut_out import LibraryOpenElsewhere
 
     # Its copy and its swap are raw file and DBAPI work no SQLAlchemy event sees: a repair still running when the shutdown closed
     # the database to jobs stops HERE, before it disposes or switches anything, recorded as stopped like any stop of the app (R689).
@@ -1604,6 +1605,8 @@ def _swap(
         kv_invalidate()
         try:
             swap_in_corpus(finished, target, check=written_to_since)
+        except LibraryOpenElsewhere as elsewhere:
+            raise Declined("open-elsewhere", str(elsewhere)) from elsewhere
         except library_generation.LibraryBusy as busy:
             raise Declined("writer-busy", str(busy)) from busy
         except OSError as refused:

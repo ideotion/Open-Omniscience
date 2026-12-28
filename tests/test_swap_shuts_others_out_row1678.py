@@ -10,6 +10,7 @@ lock both leave a new library that cannot be read ("database disk image is malfo
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
@@ -105,7 +106,16 @@ def other():
 
 @pytest.fixture(autouse=True)
 def _short(monkeypatch):
+    from src.database import repair
+
     monkeypatch.setattr(shut_out, "WAIT_S", 0.4)
+    repair.reset_for_start()  # a test before this one may have left the app closing
+    yield
+    with shut_out._LOCK:  # what one test replaced is not held in the next
+        for fd, _until, key in shut_out._KEPT:
+            if shut_out._ours(fd, key):
+                os.close(fd)
+        shut_out._KEPT.clear()
 
 
 def _store(path: Path, rows: int, key: str | None = None) -> Path:
@@ -570,11 +580,25 @@ def test_the_encryption_is_refused_while_another_program_uses_the_file(tmp_path,
     monkeypatch.setattr(encrypt_tool, "_retired_name", opened_during_the_export)
     with pytest.raises(encrypt_tool.EncryptToolError) as refused:
         encrypt_tool.encrypt_database(live, _KEY, library=library)
-    said = shut_out.OPEN_ELSEWHERE if library else "live.db is in use by another connection; it stays unencrypted and is tried again at the next unlock"
+    said = encrypt_tool.HELD_UNTOUCHED if library else "live.db is in use by another connection; it stays unencrypted and is tried again at the next unlock"
     assert str(refused.value) == said
     assert before and _bytes(live) == before[0] and encrypt_tool._link_retired is real
     there("close")
     _whole(live, 30)
+
+
+@_POSIX
+@pytest.mark.parametrize("library", [True, False], ids=["library", "another-store"])
+def test_an_encryption_looks_for_another_program_before_it_makes_a_plaintext_copy(tmp_path, other, library):
+    live = _store(tmp_path / "live.db", 30)
+    there = other(live)
+    there("open")
+    there("sql SELECT count(*) FROM notes")
+    before = sorted(os.listdir(tmp_path))
+    with pytest.raises(encrypt_tool.EncryptToolError) as refused:
+        encrypt_tool.encrypt_database(live, _KEY, library=library)
+    assert (str(refused.value) == shut_out.OPEN_ELSEWHERE) is library
+    assert sorted(os.listdir(tmp_path)) == before
 
 
 @_POSIX
@@ -887,6 +911,92 @@ def test_a_room_check_does_not_wait_where_the_replaced_file_is_too_small_to_help
     began = time.monotonic()
     assert shut_out.wait_for_space(tmp_path, held + 1) is False
     assert time.monotonic() - began < 5
+
+
+@_POSIX
+@pytest.mark.parametrize("key", [None, _KEY], ids=["plain", "encrypted"])
+@pytest.mark.parametrize("when", ["before-the-replace", "in-the-check"])
+def test_a_program_that_came_in_and_lost_its_own_lock_is_still_seen(tmp_path, monkeypatch, other, key, when):
+    """One of our old connections closes, which drops our lock; the other program opens the library then, and reads its first bytes, which
+    drops ITS lock in the main file. Only the log's index still shows it."""
+    live, new = _store(tmp_path / "live.db", 30, key), _store(tmp_path / "new.db", 90, key)
+    late, real = other(live, key), merge._clear_stale_side_files
+
+    def slips_in():
+        open(live, "rb").close()
+        late("open")
+        assert late("sql SELECT count(*) FROM notes") == "[(30,)]"
+        late("peek")
+
+    if when == "before-the-replace":
+        monkeypatch.setattr(merge, "_clear_stale_side_files", lambda *a, **k: (real(*a, **k), slips_in()))
+    with pytest.raises(shut_out.LibraryOpenElsewhere):
+        merge.swap_in_corpus(new, live, check=slips_in if when == "in-the-check" else None)
+    assert late("sql INSERT INTO notes VALUES ('late')").startswith("[")
+    late("close")
+    _whole(live, 31, key)
+
+
+@_POSIX
+def test_a_refused_step_leaves_no_lock_on_a_store_nothing_here_has_open(tmp_path, other):
+    """A shared one left behind stops the writers of a store without a write-ahead log, and reads as a program that is there."""
+    live = tmp_path / "live.db"
+    con = connect(live)
+    con.execute("PRAGMA journal_mode=DELETE").fetchall()
+    con.execute("CREATE TABLE notes(x)")
+    con.commit()
+    con.close()
+    with shut_out.others_shut_out(live):
+        pass
+    there = other(live)
+    there("raw")
+    assert there("sql INSERT INTO notes VALUES (1)").startswith("[")
+    mine = connect(live)  # with a connection of ours the shared lock stays: it is what that connection counts on
+    try:
+        mine.execute("BEGIN")
+        mine.execute("SELECT count(*) FROM notes").fetchone()
+        with shut_out.others_shut_out(live):
+            pass
+        assert "locked" in there("sql INSERT INTO notes VALUES (2)")
+    finally:
+        mine.close()
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="read from /proc")
+def test_the_space_is_really_given_back_when_the_header_of_the_library_was_read(tmp_path, monkeypatch):
+    from src.database import connect as connect_module
+    from src.database import store_pins
+
+    monkeypatch.setattr(shut_out, "KEEP_S", 1.0)
+    live, new = _store(tmp_path / "live.db", 300, _KEY), _store(tmp_path / "new.db", 5, _KEY)
+    monkeypatch.setattr(store_pins, "PINNED", {str(live.resolve())})
+    assert connect_module.is_encrypted_file(live) is True  # its reader stays on the file while it is the library
+    merge.swap_in_corpus(new, live)
+    assert connect_module.is_encrypted_file(live) is True
+    assert shut_out.wait_for_space(tmp_path, 1) is True
+    open_here = []
+    for n in os.listdir("/proc/self/fd"):
+        with contextlib.suppress(OSError):
+            open_here.append(os.readlink(f"/proc/self/fd/{n}"))
+    assert [n for n in open_here if n.startswith(str(tmp_path)) and n.endswith("(deleted)")] == []
+
+
+@_POSIX
+def test_a_stop_ends_the_wait_for_space(tmp_path):
+    live, new = _store(tmp_path / "live.db", 3), _store(tmp_path / "new.db", 5)
+    merge.swap_in_corpus(new, live)
+    began = time.monotonic()
+    shut_out.wait_for_space(tmp_path, 1, lambda: True)
+    assert time.monotonic() - began < 5
+
+
+def test_the_windows_question_is_asked_rarely(monkeypatch):
+    """Each one writes to the system's event log, and a wait can last hours."""
+    asked: list[object] = []
+    monkeypatch.setattr(shut_out, "_windows_others", lambda p: bool(asked.append(p)) or True)
+    monkeypatch.setattr(shut_out, "_WINDOWS_LOOKED", [])
+    assert [shut_out._windows_look("a") for _ in range(50)] == [True] * 50
+    assert len(asked) == 1
 
 
 def test_settings_brought_over_before_a_wait_stay_counted(tmp_path, monkeypatch):

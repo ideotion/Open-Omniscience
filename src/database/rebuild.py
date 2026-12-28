@@ -589,6 +589,11 @@ def _run(backup_answer: str, ctx: JobContext | None, store: str = LIBRARY) -> di
         if all(now[k] == v for k, v in target_settings().items()):
             raise Declined("nothing-to-change", "this store already has the current settings" if lane else "the library already has the current settings")
         room = preflight(target, now["bytes_in_use"], "store" if lane else "library")
+        if room.get("sufficient") is False:  # row 1678: a library replaced less than a minute ago may still have been held
+            from src.database.shut_out import wait_for_space
+
+            wait_for_space(target.parent, room["needed_bytes"] - room["free_bytes"])
+            room = preflight(target, now["bytes_in_use"], "store" if lane else "library")
         report["preflight"] = room
         if room.get("sufficient") is False:
             raise NoRoom("no-room", room["detail"], free_bytes=room["free_bytes"], needed_bytes=room["needed_bytes"])
@@ -715,7 +720,7 @@ def _identity(path: Path) -> tuple[int, int, bool | None]:
 def _switch(target: Path, finished: Path, kept: Path, watch: Any, origin: tuple[int, int, bool | None]) -> bool:
     """Give the old file its second name, then put the new file in its place inside the one swap window. Returns True once the
     library IS the new file (the caller then keeps both names)."""
-    from src.backup.merge import swap_in_corpus
+    from src.backup.merge import _file_is_locked, swap_in_corpus
     from src.database import library_generation, repair
     from src.database.connect import _last_good_page_size
     from src.database.session import dispose_engine, init_db
@@ -777,6 +782,10 @@ def _switch(target: Path, finished: Path, kept: Path, watch: Any, origin: tuple[
         elsewhere = True
     except library_generation.LibraryBusy:
         busy = True
+    except OSError as held:
+        if not _file_is_locked(held):
+            raise
+        elsewhere = True  # Windows: a program has the file open, so it cannot be replaced
     if elsewhere:
         raise Declined("store-in-use", _OPEN_ELSEWHERE_WORDS)
     if busy:
@@ -878,6 +887,7 @@ def _switch_lane_held(kind: str, target: Path, finished: Path, kept: Path, watch
 
 def _switch_lane_name(kind: str, target: Path, finished: Path, kept: Path, again: Callable[[], None]) -> None:
     """The last steps of :func:`_switch_lane_held`, with every other process shut out of the old file."""
+    from src.backup.merge import _file_is_locked
     from src.database import repair
     from src.database.connect import invalidate_header_cache
     from src.database.file_identity import note_replaced
@@ -900,14 +910,21 @@ def _switch_lane_name(kind: str, target: Path, finished: Path, kept: Path, again
     again()
     if Path(str(target) + "-wal").exists():  # Windows, where the lock step does nothing: another program opened it since
         raise Declined("store-in-use", _OPEN_ELSEWHERE_WORDS)
+    locked = False
     try:
         os.replace(finished, target)  # atomic on the same file system
+    except OSError as held:
+        if not _file_is_locked(held):
+            raise
+        locked = True  # Windows: a program has the file open, so it cannot be replaced
     finally:
         note_replaced()  # a connection still on the old file is refused at its next statement (``file_identity``, row 148)
         invalidate_header_cache()
         from src.database import at_rest_state
 
         at_rest_state.forget(f"lane:{kind}", target)  # R828 (4): the record's entry named the file switched out
+    if locked:
+        raise Declined("store-in-use", _OPEN_ELSEWHERE_WORDS)
 
 
 def _forget_damage_verdict(kind: str) -> None:

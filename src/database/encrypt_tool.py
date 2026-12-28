@@ -360,6 +360,10 @@ def encrypt_database(
     # and no file is made on the drive for it.
     passphrase_bytes(key, error=EncryptToolError)
 
+    from src.database.shut_out import OPEN_ELSEWHERE, still_used_by_another_process
+
+    if still_used_by_another_process(p):  # row 1678: asked before a plaintext snapshot is made; the swap asks again, with the lock
+        raise _open_elsewhere(p, library, direct, OPEN_ELSEWHERE)
     ts = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     snapshot = p.with_name(f"pre-encrypt-{ts}-{p.name}")
     removed: list[str] = []  # the side files already gone when a step was refused: what the message may still claim
@@ -850,11 +854,9 @@ def _export_and_swap(
                         _drop_name(retired)  # only the second NAME goes: the plaintext file is still the library under its own name
                         raise
             except LibraryOpenElsewhere:
-                if direct and library:
-                    raise AtStartRefused(AT_START_OTHER_PROGRAM) from None
-                if not library and not copy:  # said by name, and it is tried again at the next unlock (a leftover copy is not)
-                    raise EncryptToolError(sentence.said(_IN_USE_BEFORE_ENCRYPTING, name=p.name)) from None
-                raise EncryptToolError(HELD_LOG_REMOVED if "-wal" in removed and not copy else OPEN_ELSEWHERE) from None
+                if copy:
+                    raise EncryptToolError(OPEN_ELSEWHERE) from None
+                raise _open_elsewhere(p, library, direct, _held_words(removed)) from None  # the words name the snapshot this run made
             except OSError as refused:
                 # Windows: a request of this app or another program still had the file open (R741, row 145). No retry here: the gate this
                 # holds may be what that request waits on. Fixed words, the chain cut (the OS's text names a path). ONLY for the library:
@@ -943,6 +945,14 @@ def _drop_name(retired: Path | None) -> None:
         _LOG.warning("encrypt: a second name of the library file could not be removed")
 
 
+def _open_elsewhere(p: Path, library: bool, direct: bool, words: str) -> EncryptToolError:
+    """The refusal for another program on the store; ``words`` for the library, any other store is said by name and tried again at the next
+    unlock."""
+    if not library:
+        return EncryptToolError(sentence.said(_IN_USE_BEFORE_ENCRYPTING, name=p.name))
+    return AtStartRefused(AT_START_OTHER_PROGRAM) if direct else EncryptToolError(words)
+
+
 def _shred_retired(retired: Path | None, pinned: Pinned) -> bool:
     """Overwrite and remove the replaced plaintext file through the crypto-erase path. True only when every byte was overwritten.
     The overwrite is defence in depth only (SSDs and copy-on-write file systems may keep old blocks); the pre-encrypt snapshot
@@ -988,7 +998,12 @@ def encrypt_copy(path: Path, key: str, ident: tuple[int, int]) -> str:
     if pinned.linked or pinned.other_names or pinned.file != ident:
         raise EncryptToolError(STORE_MOVED)
     size = path.stat().st_size
-    if _disk_free(path.parent) < size + size // 10 + 64 * 1024 * 1024:  # the encrypted copy, with a margin
+    needed = size + size // 10 + 64 * 1024 * 1024  # the encrypted copy, with a margin
+    if (free := _disk_free(path.parent)) < needed:  # row 1678: the copy encrypted just before may still have been held
+        from src.database.shut_out import wait_for_space
+
+        wait_for_space(path.parent, needed - free)
+    if _disk_free(path.parent) < needed:
         raise EncryptNoRoom("no room for the encrypted copy")
     ts = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     with _exporting():

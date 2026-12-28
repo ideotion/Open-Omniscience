@@ -42,7 +42,7 @@ import os
 import stat
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
 from pathlib import Path
 
@@ -80,6 +80,8 @@ _PARKED: dict[tuple[int, int], int] = {}
 _USED: dict[int, int] = {}
 #: Descriptors of replaced files: (descriptor, until when it is kept, which file it is).
 _KEPT: list[tuple[int, float, tuple[int, int]]] = []
+#: A second descriptor on a parked file (its name moved between the look and the open): only counted as ours until the process ends.
+_SPARE: list[tuple[int, tuple[int, int]]] = []
 _keeper: threading.Thread | None = None
 
 #: Marks a descriptor of this module: nothing SQLite opens carries it, and on an ordinary file it has no effect.
@@ -129,6 +131,8 @@ def _descriptor_locked(path: str, *, follow: bool) -> tuple[int, tuple[int, int]
     # Kept even if the name moved to another file in between: a descriptor is never closed here, because closing one drops every lock
     # our own connections have on that file.
     key = (st.st_dev, st.st_ino)
+    if key in _PARKED:
+        _SPARE.append((_PARKED[key], key))
     _PARKED[key] = fd
     if not stat.S_ISREG(st.st_mode):
         raise OSError(errno.EINVAL, "not an ordinary file")
@@ -162,7 +166,7 @@ def descriptor_numbers() -> set[str]:
     if os.name != "posix":
         return set()
     with _LOCK:
-        mine = [(fd, key) for key, fd in _PARKED.items()] + [(fd, key) for fd, _until, key in _KEPT]
+        mine = [(fd, key) for key, fd in _PARKED.items()] + [(fd, key) for fd, _until, key in _KEPT] + _SPARE
         return {str(fd) for fd, key in mine if _ours(fd, key)}
 
 
@@ -197,12 +201,22 @@ def _seen_by_another(path: Path | str, side: str = "") -> bool:
 
 
 def _give_back(fd: int) -> None:
-    """The file kept its name: the lock goes back to the shared one our own open connections count on having."""
+    """The file kept its name: the lock goes back to the shared one our own open connections count on having, or goes whole when this
+    process has nothing else open on the file (a shared one left behind would read as a program that is there)."""
     import fcntl
+
+    from src.database import connect
 
     with suppress(OSError):
         fcntl.lockf(fd, fcntl.LOCK_SH | fcntl.LOCK_NB, _SHARED, _START + _TWO)
         fcntl.lockf(fd, fcntl.LOCK_UN, _TWO, _START)
+        st = os.fstat(fd)
+        with connect._hdr_lock:
+            opened = connect._hdr_gen
+        alone = connect._descriptors_on((st.st_dev, st.st_ino)) == 0
+        with connect._hdr_lock:  # not if a connection was opened since the count: it may be on this file, and its lock would go
+            if alone and connect._hdr_gen == opened and not connect._opening_now_locked():
+                fcntl.lockf(fd, fcntl.LOCK_UN, _SHARED, _START + _TWO)
 
 
 def _keep_locked() -> None:
@@ -265,9 +279,9 @@ def _done(fd: int, key: tuple[int, int], *, keep: bool) -> None:
             _keeper = thread
 
 
-def wait_for_space(folder: Path | str, missing: int) -> bool:
+def wait_for_space(folder: Path | str, missing: int, should_stop: Callable[[], bool] | None = None) -> bool:
     """A room check that is about to refuse for want of ``missing`` bytes: whether replaced files without a name held at least that much on
-    the drive of ``folder`` and have now let it go (at most :data:`KEEP_S`). False at once when waiting would not help. The caller
+    the drive of ``folder`` and have now let it go (at most :data:`KEEP_S`, or until ``should_stop``). False at once when waiting would not help. The caller
     measures again either way: one may have been let go right after its first look."""
     if os.name != "posix":
         return False
@@ -279,14 +293,22 @@ def wait_for_space(folder: Path | str, missing: int) -> bool:
         return False
     until = time.monotonic() + KEEP_S + 5
     while True:  # the guard-clause form (src/utils/interrupts.py)
-        if time.monotonic() >= until or not _space_held(drive):
-            return True
+        if time.monotonic() >= until or not _space_held(drive) or (should_stop is not None and should_stop()):
+            break
         time.sleep(_AGAIN_S)
+    # The header readers kept on the same file (R789) stay while ours is open on it; now nothing holds them.
+    from src.database.connect import _sweep
+
+    with suppress(Exception):
+        _sweep()
+    return True
 
 
 def _space_held(drive: int) -> int:
     held = 0
     with _LOCK:
+        for old, parked in tuple(_PARKED.items()):
+            _drop_if_deleted(old, parked)  # deleted by the app since: nothing to wait for
         for fd, _until, key in _KEPT:
             if key[0] != drive or not _ours(fd, key):
                 continue
@@ -354,13 +376,14 @@ _HEAD = 65536
 class Held:
     """What :func:`others_shut_out` gives its body."""
 
-    def __init__(self, fd: int | None) -> None:
-        self._fd = fd
+    def __init__(self, fd: int | None, path: Path | str = "") -> None:
+        self._fd, self._path = fd, path
 
     def again(self) -> None:
         """Right before a step that cannot be shared: the lock, taken again in case one of our own closes dropped it. Raises
-        :class:`LibraryOpenElsewhere` when another process came in meanwhile."""
-        if self._fd is not None and not _take(self._fd):
+        :class:`LibraryOpenElsewhere` when another process came in meanwhile; the index is asked too, for one that came in and lost its
+        own lock in the main file since."""
+        if self._fd is not None and (not _take(self._fd) or _seen_by_another(self._path, "-shm")):
             raise LibraryOpenElsewhere
 
 
@@ -398,7 +421,7 @@ def others_shut_out(path: Path | str, *, wait_s: float | None = None) -> Iterato
                 raise LibraryOpenElsewhere
             time.sleep(_TRY_S)
         taken = True
-        yield Held(fd)
+        yield Held(fd, path)
     finally:
         if taken:
             try:
@@ -415,7 +438,7 @@ def used_by_another_process(path: Path | str) -> bool:
     cannot tell (no such file, a drive without shared locks). Never raises."""
     try:
         if os.name != "posix":
-            return _windows_others(path)
+            return _windows_look(path)
         return _seen_by_another(path) or _seen_by_another(path, "-shm")
     except Exception:  # noqa: BLE001 - a look that fails says nothing; the swap's own lock is what protects
         return False
@@ -423,6 +446,12 @@ def used_by_another_process(path: Path | str) -> bool:
 
 def still_used_by_another_process(path: Path | str) -> bool:
     """:func:`used_by_another_process` for :data:`WAIT_S` on end: a program that only looked at the file is not one that keeps it."""
+    if os.name != "posix":
+        if not used_by_another_process(path):
+            return False
+        time.sleep(WAIT_S)
+        _WINDOWS_LOOKED.clear()
+        return used_by_another_process(path)
     until = time.monotonic() + WAIT_S
     while True:  # the guard-clause form (src/utils/interrupts.py)
         if not used_by_another_process(path):
@@ -430,6 +459,22 @@ def still_used_by_another_process(path: Path | str) -> bool:
         if time.monotonic() >= until:
             return True
         time.sleep(_AGAIN_S)
+
+
+#: Windows: [when, which file, the answer]. Every question to the Restart Manager writes two lines in the system's event log and keeps the
+#: file's path in the user's registry while it runs (Microsoft's own bookkeeping), so a wait of hours asks it at most this often.
+_WINDOWS_LOOK_S = 30.0
+_WINDOWS_LOOKED: list[tuple[float, str, bool]] = []
+
+
+def _windows_look(path: Path | str) -> bool:
+    now, name = time.monotonic(), str(path)
+    last = _WINDOWS_LOOKED[-1] if _WINDOWS_LOOKED else None
+    if last is not None and last[1] == name and now - last[0] < _WINDOWS_LOOK_S:
+        return last[2]
+    answer = _windows_others(path)
+    _WINDOWS_LOOKED[:] = [(now, name, answer)]
+    return answer
 
 
 def _windows_others(path: Path | str) -> bool:
