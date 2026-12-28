@@ -129,7 +129,7 @@ def test_a_file_that_vanished_mid_scan_is_gone_not_unread(tmp_path, monkeypatch)
 def test_the_scan_counts_what_restore_restores(tmp_path):
     """Links (to a file and to a folder) and copies in progress: the scan's count equals restore's."""
     # Row 621: a restore places only each category's own shapes, and a wiki dump has no subfolder, so the file below a
-    # folder is an Ollama manifest (``manifests/...`` may be deep) and the top-level one an Ollama blob.
+    # folder is an Ollama manifest (``manifests/<host>/<namespace>/<model>/<tag>``) and the top-level one an Ollama blob.
     src = tmp_path / "backup"
     blob = "sha256-" + "a" * 64
     _touch(src / "models" / "blobs" / blob, b"aa")

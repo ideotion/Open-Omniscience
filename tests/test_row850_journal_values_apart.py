@@ -833,7 +833,7 @@ _HANDED_ON_RAISES = {
     "src/backup/folder_backup.py": 9,  # row 776: _TempCreateRefused(num) is handed the errno only; its sentence is fixed. Row 1489: folder_manifest_refusal, twice, a said sentence with a fixed reason
     "src/backup/import_queue.py": 5,  # row 1110: WaitStopped(a module constant) came; the start refuses a window-parking writer by name
     "src/backup/lane_merge.py": 3,  # row 1019: LaneMemberInUse / LaneMergeError(str(SharedOpenRefused)), one of its two fixed sentences
-    "src/backup/merge.py": 15,  # rows 1046/1048: RestoreRefused(_ACTIVATION_UNRECORDED); row 1110: WaitStopped(STOPPED_WHILE_WAITING), constants
+    "src/backup/merge.py": 16,  # rows 1046/1048: RestoreRefused(_ACTIVATION_UNRECORDED); row 1110: WaitStopped(STOPPED_WHILE_WAITING), constants; row 1654: MergeError(_DEFINITION_UNKNOWN_KIND), a module constant
     "src/backup/newsletter_export.py": 2,
     "src/backup/own_net.py": 3,  # row 1046: OSError(ELOOP, fixed words, the copy's own name), never a value; row 1497: NotADirectoryError the same way
     "src/backup/runlog.py": 1,

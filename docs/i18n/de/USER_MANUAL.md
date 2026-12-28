@@ -281,9 +281,20 @@ jeweils angezeigte Taste:
 - **UI öffnen (Open UI) (o)** öffnet die App wieder in Ihrem Browser.
 - **Sammeln pausieren (Pause collection) (p)** beendet das Sammeln und versetzt die App in den Flugmodus. Zum Fortsetzen
   öffnen Sie die Oberfläche: Online gehen führt immer über deren Zustimmungsfenster, nie über das Terminal.
-- **Servermeldungen (Server messages) (l)** zeigt die eigenen Meldungen des Servers (nicht unter Windows); drücken Sie eine beliebige Taste,
+- **Servermeldungen (Server messages) (l)** zeigt die eigenen Meldungen des Servers (nicht unter Windows und nicht nach einer Aktualisierung aus den Einstellungen); drücken Sie eine beliebige Taste,
   um zurückzukehren.
 - **App beenden (Stop app) (s)** beendet die App nach einem zweiten Tastendruck. Es nennt die Aufträge, die dabei enden würden.
+
+Zwischen dem Kopf und dem Aktivitätsprotokoll listet **Prozesse (Processes)** die Aufträge so auf wie die Aufgabenverwaltung
+im Browser: Sammlung, Importe, Downloads, Sicherungen und die KI-Aufträge, jeweils mit Fortschritt, Zahlen,
+der gemessenen Geschwindigkeit eines Downloads und dem Grund, wenn ein Auftrag pausiert oder fehlgeschlagen ist. Ist die App
+zu beschäftigt, um zu antworten, bleibt die letzte Liste stehen, mit der Uhrzeit, zu der sie gelesen wurde.
+
+Das Panel ist immer da, wie auch immer die App gestartet wurde, auch direkt nach einer Installation oder Aktualisierung mit dem
+Befehl `curl`. Lassen Sie nach einer Aktualisierung aus den Einstellungen unter Linux und macOS das Fenster offen: Es wartet,
+bis die App aktualisiert ist, und zeigt dann die neue Version; es zu schließen beendet die App wie zuvor. (Unter Windows
+öffnet diese Aktualisierung ein neues Fenster.) Wurde die App ohne Fenster gestartet, zeigt ein erneutes Öffnen über ihr Symbol
+ein Panel, das nur zuschaut: Schließen Sie es, läuft die App weiter, und das Panel sagt das auch.
 
 Das Panel schließt sich nicht von selbst, solange die App läuft, auch nicht, wenn die App beschäftigt ist oder der
 Rechner im Ruhezustand war und die App eine Weile zum Antworten braucht: Es sagt, wie lange die App
@@ -297,8 +308,8 @@ in seiner Zeile im Task-Manager oder **Abbrechen** auf der Seite (das eigene „
 die ganze App): Er stoppt nach dem gerade bearbeiteten Artikel, und die bereits erledigten Artikel bleiben
 gespeichert. Auch der Schlagwortindex der Artikel, die Einblicke noch nicht indexiert hat, holt
 von selbst auf, während die App untätig ist. Nur zwei Dinge erfordern, dass der Tab offen bleibt: ein Upload, den Sie
-aus dem Browser senden, und eine Datei, die der Browser gerade herunterlädt. Unter
-Windows öffnet sich das Panel in einem eigenen Fenster (dessen Schließen beendet die App nicht). Es braucht
+aus dem Browser senden, und eine Datei, die der Browser gerade herunterlädt.
+Das Panel braucht
 das curses-Modul von Python, das Windows über das Paket windows-curses erhält: Der Installer
 fügt es auf Intel- und AMD-PCs hinzu, und bei einer Installation, die vor dieser Version gemacht wurde, können Sie es mit
 `.venv\Scripts\python -m pip install windows-curses` im Ordner der App hinzufügen. Für Windows on ARM gibt es

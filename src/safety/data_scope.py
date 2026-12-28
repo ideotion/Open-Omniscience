@@ -51,7 +51,7 @@ APP_FILES: frozenset[str] = frozenset({
     "session_liveness.json", "session_pressure.json", "session_pressure_light.json", "session_state.json",
     "source_enrich.json", "source_preflight.jsonl", "source_tags_progress_state.json", "stoplist_recompute.json",
     "storage_events.json", "translation-sweep-coverage.json", "triage_progress_state.json", "update-plan.json",
-    "update-result.json", "update.lock", "vitals_history.json", "vllm_start_attempts.jsonl", "volumes.json",
+    "update-result.json", "update-server.pid", "update.lock", "vitals_history.json", "vllm_start_attempts.jsonl", "volumes.json",
     "volumes.building.json", "volumes-readme.json", "weather_signals.json", "world_discovery.json",
     "calendar_autoimport.json", "calendar_feed_attempts.json", "calendar_feed_checks.json", "calendar_feed_imports.json",
     "calendar_feeds.yml", ".oos-volume",
@@ -182,9 +182,9 @@ HF_TOKEN_FILES: tuple[str, ...] = ("token", "stored_tokens")
 _TEMP_ENDING = r"(?:\.tmp\.[0-9]+\.[0-9]+|(?:\.[0-9a-f]{8})?\.oopart)?"
 SHAPED_DIRS: dict[str, tuple[dict, ...]] = {
     # src/llm/model_store.py:90-112: Ollama's store and Hugging Face's home. Below them are third-party trees, judged at their own
-    # first level (R837): Ollama writes only blobs and manifests there; HF_HOME holds hub, HF's xet cache and its token files.
+    # first level (R837): Ollama writes only blobs, manifests and (newer versions) manifests-v2 there; HF_HOME holds hub, HF's xet cache and its token files.
     "models": (
-        {"re": "ollama", "kind": "dir", "second": {"dirs": ("blobs", "manifests"), "files": ()}},
+        {"re": "ollama", "kind": "dir", "second": {"dirs": ("blobs", "manifests", "manifests-v2"), "files": ()}},
         {"re": "huggingface", "kind": "dir", "second": {"dirs": HF_HOME_DIRS, "files": HF_TOKEN_FILES}},
     ),
     # src/llm/vllm_lifecycle.py:2262-2268 (XDG_CACHE_HOME is the folder itself, so Hugging Face's default home lands here too):

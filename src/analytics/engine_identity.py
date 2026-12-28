@@ -263,6 +263,10 @@ NOT_OUTPUT_AFFECTING: dict[str, str] = {
         "says a typed value in a log line by its length or its count (row 1241); services/duckduckgo.py imports it for its own log "
         "lines and a pass calls neither, so a change here can make no indexed article stale"
     ),
+    "src/utils/console_hold.py": (
+        "the console handler the logging setup installs: it keeps the server's console lines in memory while the terminal panel draws "
+        "(R1254), and never sees or changes a row a pass writes"
+    ),
     "src/utils/logging_config.py": "log formatting only",
 }
 

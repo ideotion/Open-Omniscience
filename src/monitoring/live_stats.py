@@ -18,9 +18,9 @@ THE RULES (R1256).
 
 WHAT THE THREE FIGURES MEAN.
   * ``now``  the last 60 seconds: a count per minute, or bytes per second averaged over them.
-  * ``avg``  the average over the time in which something was counted: whole minutes with at least one, or readings that
-    were not zero. Idle time is left out. ``None`` until there is some. Processor and memory: the average of every reading.
-  * ``max``  the highest 60-second figure since the app started.
+  * ``avg``  the average over the time in which something was counted: whole minutes with at least one, or the 60-second
+    figures (for the "right now" counts the readings) that were not zero. Idle time is left out. ``None`` until there is some. Processor and memory: the average of every reading.
+  * ``max``  the highest 60-second figure since the app started; for the two "right now" counts, the highest reading.
 A backup import inserts in batches that can each take minutes, so its two rows are read differently: see :class:`Batches`.
 """
 
@@ -115,10 +115,12 @@ def _trend(slots: array, sec: int, born: int) -> list[int]:
 
 class Gauge:
     """A reading taken every few seconds by :func:`tick` (memory, processor). ``now`` is the mean of the last 60 seconds.
-    ``idle_zero``: a zero means nothing was going on, so the average leaves it out."""
+    ``idle_zero``: a zero means nothing was going on, so the average leaves it out. ``single``: the highest is the highest
+    reading (a count as it stands), not the highest mean."""
 
-    def __init__(self, idle_zero: bool = False) -> None:
+    def __init__(self, idle_zero: bool = False, single: bool = False) -> None:
         self._idle_zero = idle_zero
+        self._single = single
         self._born = _clock()
         self._lock = threading.Lock()
         self._seen: deque[tuple[float, float]] = deque(maxlen=400)
@@ -131,10 +133,25 @@ class Gauge:
             return
         with self._lock:
             self._seen.append((_clock(), float(value)))
-            if value or not self._idle_zero:
+            top = float(value) if self._single else self._mean_locked()
+            each = top if self._idle_zero else float(value)  # with idle time left out, the same measure as the highest
+            if each or (each is not None and not self._idle_zero):
                 self._n += 1
-                self._sum += value
-            self._max = value if self._max is None else max(self._max, value)
+                self._sum += each
+            if top is not None:
+                self._max = top if self._max is None else max(self._max, top)
+
+    def _mean_locked(self) -> float | None:
+        """The mean of the last 60 seconds, once the readings cover them: the first ones after a start are not a minute."""
+        now = _clock()
+        cut, n, total, first = now - WINDOW_S, 0, 0.0, now
+        for at, v in reversed(self._seen):
+            if at < cut:
+                break
+            n += 1
+            total += v
+            first = at
+        return total / n if now - first >= WINDOW_S - 10 else None
 
     def last(self) -> float | None:
         """The newest reading, or ``None`` when it is too old to be called now."""
@@ -166,35 +183,42 @@ class Batches:
     SQLite says how many rows a statement inserted only when it ends, and one statement can run for minutes on a slow disk, so
     "the last 60 seconds" would read zero during it and a spike after it. ``now`` is therefore the rows of the batches of the
     copy in progress that ended in the last 60 seconds (at least the last one) over the time those batches took, once they add
-    up to a second: a few milliseconds of tiny batches are no speed. The rows count what was copied, whether or not the import
+    up to a second: a few milliseconds of tiny batches are no speed. A batch whose whole time is not known (``seconds`` is
+    ``None``: a small copy made in one go) adds to the total and to no speed. The rows count what was copied, whether or not the import
     was finished after it. No trend: a batch is not a point in time."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._done: deque[tuple[float, int, float]] = deque(maxlen=400)  # (ended at, rows, seconds), of the copy in progress
-        self._rows = self._took = 0
+        self._total = self._took = 0
+        self._rows = 0  # of the batches that made a speed
         self._secs = 0.0
+        self._new = (0, 0.0)  # rows and seconds of a copy that has no speed yet; dropped when it never gets one
         self._max: float | None = None
 
     def begin(self) -> None:
         """A new copy of this table begins: the last one's speed is not its speed."""
         with self._lock:
             self._done.clear()
+            self._new = (0, 0.0)
 
-    def add(self, rows: int, seconds: float) -> None:
-        seconds = max(float(seconds), 1e-3)
+    def add(self, rows: int, seconds: float | None) -> None:
         with self._lock:
+            self._total += rows
+            if seconds is None:
+                return
+            seconds = max(float(seconds), 1e-3)
             self._done.append((_clock(), rows, seconds))
-            self._rows += rows
-            self._secs += seconds
+            self._new = (self._new[0] + rows, self._new[1] + seconds)
             now = self._now_locked()
             if now is not None:
+                self._rows, self._secs, self._new = self._rows + self._new[0], self._secs + self._new[1], (0, 0.0)
                 self._max = now if self._max is None else max(self._max, now)
 
     def take(self) -> tuple[int, int]:
         """As :meth:`Rate.take`, with no highest minute: a batch can take longer than one, so none was counted."""
         with self._lock:
-            n, self._took = self._rows - self._took, self._rows
+            n, self._took = self._total - self._took, self._total
             return n, 0
 
     def _now_locked(self) -> float | None:
@@ -213,7 +237,7 @@ class Batches:
                 "now": self._now_locked() if running else None,
                 "avg": self._rows * 60.0 / self._secs if self._max is not None else None,
                 "max": self._max,
-                "total": self._rows,
+                "total": self._total,
                 "trend": [],
             }
 
@@ -233,7 +257,9 @@ def _reset() -> None:
                  "bytes_map", "bytes_wiki", "bytes_model", "bytes_collected"):
         _RATES[name] = Rate()
     for name in ("cpu_app", "cpu_all", "mem_app", "disk_read", "disk_write", "sources_reading", "writes_waiting"):
-        _GAUGES[name] = Gauge(idle_zero=name not in ("cpu_app", "cpu_all", "mem_app"))
+        _GAUGES[name] = Gauge(
+            idle_zero=name not in ("cpu_app", "cpu_all", "mem_app"), single=name in ("sources_reading", "writes_waiting")
+        )
     for name in ("articles", "keywords"):
         _BATCHES[name] = Batches()
     _CPU_LAST = _IO_LAST = _STEP = _PULL = None
@@ -314,8 +340,8 @@ STEP_LABELS = {
 STEP_OTHER = "Filing other records"
 
 
-def import_batch(table: str, rows: int, seconds: float) -> None:
-    """One finished insert of a backup import."""
+def import_batch(table: str, rows: int, seconds: float | None) -> None:
+    """One finished batch of a backup import, with the time all of it took (its lookups, its insert, its commit)."""
     try:
         if table in _BATCHES:
             _BATCHES[table].add(int(rows), seconds)
@@ -377,7 +403,7 @@ _PULL: dict[str, Any] | None = None
 
 
 def model_progress(file: str, completed: int | None, total: int | None) -> None:
-    """One progress line of a model download. ``file`` tells one file from the next and is not kept past it.
+    """One progress line of a model download. ``file`` tells one file from the next; only a number made from it is kept.
 
     The first line of a file only sets where it starts: a resumed file opens with the bytes it already had. When Ollama
     fetches a part again its count goes back, and the bytes it then receives a second time are counted again: they are."""
@@ -386,11 +412,11 @@ def model_progress(file: str, completed: int | None, total: int | None) -> None:
         have, size = int(completed or 0), int(total or 0)
         if completed is None or not (0 <= have < 2**63 and 0 <= size < 2**63):
             return
-        now = _clock()
+        now, which = _clock(), hash(file)
         with _PULL_LOCK:
             pull = _PULL
-            if pull is None or pull["file"] != file:
-                _PULL = {"file": file, "have": have, "total": size, "at": now, "got": 0, "marks": deque([(now, 0)], maxlen=64)}
+            if pull is None or pull["file"] != which:
+                _PULL = {"file": which, "have": have, "total": size, "at": now, "got": 0, "marks": deque([(now, 0)], maxlen=64)}
                 return
             came = max(0, have - pull["have"])
             pull.update(have=have, total=size, at=now, got=pull["got"] + came)
@@ -569,7 +595,12 @@ def snapshot() -> dict[str, Any]:
     step = _read_step()
     model = _speed("bytes_model", "AI models from Ollama")
     model["eta_seconds"] = _model_eta()
-    copying = WHY_FIRST_BATCH if step else WHY_NO_IMPORT
+    at = step["label"] if step else None
+
+    def copied(table: str) -> tuple[dict[str, Any], str | None]:
+        here = at == STEP_LABELS[table]
+        return _BATCHES[table].read(here), WHY_FIRST_BATCH if here else None if step else WHY_NO_IMPORT
+
     return {
         "window_s": WINDOW_S,
         "trend_s": TREND_S,
@@ -586,10 +617,8 @@ def snapshot() -> dict[str, Any]:
                 "label": "Backup import",
                 "step": step,
                 "rows": [
-                    _row("import_articles", "Articles copied per minute", "per_minute",
-                         _BATCHES["articles"].read(bool(step and step["label"] == STEP_LABELS["articles"])), copying),
-                    _row("import_keywords", "Keywords filed per minute", "per_minute",
-                         _BATCHES["keywords"].read(bool(step and step["label"] == STEP_LABELS["keywords"])), copying),
+                    _row("import_articles", "Articles copied per minute", "per_minute", *copied("articles")),
+                    _row("import_keywords", "Keywords filed per minute", "per_minute", *copied("keywords")),
                 ],
             },
             {
