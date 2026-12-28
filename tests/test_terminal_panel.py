@@ -2146,3 +2146,124 @@ def test_a_long_answer_is_wrapped_so_its_address_can_be_read():
     said = "Could not open a browser. Open this address yourself: http://127.0.0.1:8000/?resume=dump%3Aenwiki%3Apages-articles-multistream"
     lines, _ = P.build_screen(snap, 60, P.PanelState(notice=said, notice_until=200.0), "u", 100.0, height=24)
     assert "multistream" in "".join(t for t, s in lines if s == "warn")
+
+
+# --------------------------------------------------------------------------- the audit of 28 December: rows 1669 and 1670
+
+
+@posix_only
+@pytest.mark.skipif(P.curses is None, reason="no curses")
+def test_the_held_messages_are_written_on_the_ordinary_screen_not_on_the_panels_own(server, monkeypatch):
+    """Row 1669: the server was asked for its held lines while the panel's screen was still up, wrote them there, and leaving that screen
+    took them away: "Server messages" said they appear below and showed nothing."""
+    import pty
+
+    master, slave = pty.openpty()
+    plain_get = _H.do_GET
+
+    def get(self):
+        if self.headers.get("X-OO-Panel") == "messages":
+            os.write(slave, b"HELD-LINE\r\n")  # what the real server does before it answers: both write to one terminal
+        plain_get(self)
+
+    monkeypatch.setattr(_H, "do_GET", get)
+    env = dict(os.environ, TERM="xterm-256color", PYTHONPATH=str(REPO), OO_PANEL_LANG="en")
+    proc = subprocess.Popen([sys.executable, "-m", "src.tui.panel", "--port", str(server), "--server-pid", str(os.getpid())],
+                            cwd=str(REPO), env=env, stdin=slave, stdout=slave, stderr=slave, start_new_session=True)
+    try:
+        _read_until(master, b"Stop app", 20)
+        os.write(master, b"l")
+        out = _read_until(master, b"HELD-LINE", 10)
+        if b"appear below" not in out:
+            out += _read_until(master, b"appear below", 10)
+        left = out.rfind(b"\x1b[?1049l")
+        assert left >= 0 and b"HELD-LINE" in out, out[-1500:]
+        assert left < out.index(b"appear below") < out.index(b"HELD-LINE"), "after the panel's screen is left, under the line that says so"
+        os.write(master, b"x")
+        _read_until(master, b"Stop app", 10)
+        proc.send_signal(signal.SIGINT)
+        assert _wait_reading(proc, master, 15)[0] == 0
+    finally:
+        with contextlib.suppress(OSError):
+            proc.kill()
+        os.close(slave)
+        os.close(master)
+
+
+def test_a_terminal_that_cannot_be_put_back_while_the_panel_ends_is_not_told_as_repeated_errors(monkeypatch, capsys):
+    """Row 1670: Ctrl-C asked it to end, curses failed putting the terminal back, and the window said "stopped after repeated errors"."""
+    def wrapper(fn, session):
+        session.drawn = True
+        session.stopping[0] = True  # what the signal handler sets
+        raise P.CursesError("endwin")
+
+    put_back: list = []
+    monkeypatch.setattr(P, "_put_back", put_back.append)
+    monkeypatch.setattr(P, "_terminal_mode", lambda: "as found")
+    assert _main_with_wrapper(monkeypatch, wrapper) == 0
+    assert put_back and set(put_back) == {"as found"}, "and the terminal is still put back"
+    said = capsys.readouterr()
+    assert "repeated errors" not in said.err + said.out
+
+
+@posix_only
+@pytest.mark.skipif(P.curses is None, reason="no curses")
+def test_the_terminal_is_put_back_even_when_curses_could_not():
+    import pty
+    import termios
+
+    master, slave = pty.openpty()
+    try:
+        before = termios.tcgetattr(slave)
+        code = ("import sys, termios, tty\nfrom src.tui import panel as P\nm = P._terminal_mode()\ntty.setraw(0)\n"
+                "assert termios.tcgetattr(0) != m\nP.curses = None\nP._put_back(m)\n")
+        done = subprocess.run([sys.executable, "-c", code], cwd=str(REPO), stdin=slave, capture_output=True, text=True, timeout=60)
+        assert done.returncode == 0, done.stderr
+        assert termios.tcgetattr(slave) == before
+    finally:
+        os.close(slave)
+        os.close(master)
+
+
+@posix_only
+def test_ctrl_c_in_a_window_that_only_watches_waits_for_the_panel_to_put_the_terminal_back(tmp_path):
+    """Row 1670: this launcher had no trap there, ended at once on Ctrl-C and gave the terminal to the shell while the panel was restoring it."""
+    root, env = _tree_with_panel(tmp_path, 'trap "sleep 0.7; : > \\"$OO_TEST_PANEL_ARGS.back\\"; exit 0" TERM\n: > "$OO_TEST_PANEL_ARGS.up"\n'
+                                           "while :; do sleep 0.1; done\n")
+    Path(env["OO_TEST_CURLCOUNT"]).write_text("1\n", encoding="utf-8")  # an app is already running: this window watches it
+    env["OO_PORT"] = "18231"  # no other panel of this computer is on it
+    proc, master = _launch(root, env)
+    try:
+        assert _wait_file(Path(env["OO_TEST_PANEL_ARGS"] + ".up"), 20), "the panel is shown"
+        os.killpg(proc.pid, signal.SIGINT)  # what the terminal does on Ctrl-C: everyone in the window gets it
+        assert _wait_reading(proc, master, 20)[0] == 0
+        assert Path(env["OO_TEST_PANEL_ARGS"] + ".back").exists(), "the window ended before its panel"
+    finally:
+        with contextlib.suppress(OSError):
+            os.killpg(proc.pid, signal.SIGKILL)
+        os.close(master)
+
+
+@posix_only
+def test_the_launcher_puts_the_terminal_back_after_a_panel_that_was_killed(tmp_path):
+    import pty
+    import termios
+
+    root, env = _tree_with_panel(tmp_path, "stty -echo -icanon\nkill -9 $$\n")
+    Path(env["OO_TEST_CURLCOUNT"]).write_text("1\n", encoding="utf-8")
+    env["OO_PORT"] = "18231"
+    master, slave = pty.openpty()
+    before = termios.tcgetattr(slave)
+    proc = subprocess.Popen(["bash", str(root / "scripts" / "launch.sh")], cwd=str(root), env=env, stdin=slave, stdout=slave,
+                            stderr=subprocess.DEVNULL, start_new_session=True)
+    try:
+        code, out = _wait_reading(proc, master, 20)
+        assert code == 0
+        assert Path(env["OO_TEST_PANEL_ARGS"]).exists(), "the panel was started"
+        assert termios.tcgetattr(slave) == before, "the keys read as before"
+        assert b"\x1b[?1049l" in out and b"\x1b[?25h" in out, "the ordinary screen and the cursor"
+    finally:
+        with contextlib.suppress(OSError):
+            os.killpg(proc.pid, signal.SIGKILL)
+        os.close(slave)
+        os.close(master)

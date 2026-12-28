@@ -110,14 +110,21 @@ oo_panel_input() {
 # a foreground command ends. `<&9` is needed for another reason too: without an input of its own bash gives a background command /dev/null.
 # env -u: the panel never needs the passphrases, and a browser it opens must not inherit them (secret_scrub.HELD_ENV_VARS).
 oo_panel_show() {
+    local mode=""
+    mode="$(stty -g <&9 2>/dev/null || true)"
     [ -t 2 ] || set -- "$@" --no-messages  # the server's messages go to a file or a pipe: they are not held back, and there is nothing to show
     env -u OO_DB_PASSPHRASE -u OO_KEY_PASSPHRASE "$PANEL_PY" -m src.tui.panel --port "$PORT" --url "$URL" "$@" <&9 9<&- &
     PANEL=$!
-    exec 9<&-
     while kill -0 "$PANEL" 2>/dev/null; do
         wait "$PANEL" 2>/dev/null || true
     done
     PANEL=""
+    # The panel puts the terminal back itself. One that was killed outright could not: the keys, the ordinary screen, the mouse and the cursor.
+    if [ -n "$mode" ] && [ "$(stty -g <&9 2>/dev/null || true)" != "$mode" ]; then
+        (trap '' TTOU; stty "$mode" <&9 2>/dev/null) || true
+        printf '\033[?1000l\033[?1006l\033[?1049l\033[?25h\033[0m\n'
+    fi
+    exec 9<&-
 }
 
 # If a server is already healthy, just open the browser and exit -- never
@@ -127,7 +134,10 @@ if curl -fsS "${BASE}/api/health" >/dev/null 2>&1; then
     echo "Open Omniscience is already running -- opening it in your browser."
     open_browser "$URL"
     if ! pgrep -u "$(id -u)" -f -- "-m src\.tui\.panel --port $PORT( |\$)" >/dev/null 2>&1 && oo_panel_input; then
-        oo_panel_show
+        # This shell must outlive the panel: ended first by the same Ctrl-C, it gave the terminal back while the panel was still restoring it,
+        # which then failed (V-3, 28 Dec). The panel is told too: it ignores a Ctrl-C until it has started. (One line, because the S0.2 guards
+        # read the first line that starts with a trap: that is the server's own, below.)
+        { trap '[ -z "$PANEL" ] || kill "$PANEL" 2>/dev/null || true' INT TERM HUP; oo_panel_show; }
     fi
     exit 0
 fi

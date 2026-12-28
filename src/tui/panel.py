@@ -1436,11 +1436,12 @@ def _draw(scr: Any, lines: list[Line], buttons: list[Button], attrs: dict[str, i
     scr.refresh()
 
 
-def _show_log(scr: Any, server: ServerProcess, stopping: list[bool] | None = None) -> bool:
+def _show_log(scr: Any, server: ServerProcess, stopping: list[bool] | None = None, release: Callable[[], None] = lambda: None) -> bool:
     """Step out of the panel: the terminal shows the server's own output again until ANY key (it was Enter, which a click never sends,
     so a click on "Show log" read as the panel vanishing). POSIX only (on Windows the panel runs in the server's window). Returns False
     when the server ended meanwhile, so the panel ends instead of waiting on a key nobody presses: the launcher waits for this process
-    before it reports how the server ended."""
+    before it reports how the server ended. ``release`` asks the server for the lines it held: called once the panel's own screen is left,
+    because lines written on that one go with it (they were never seen; audit of 2026-12-28, V-2)."""
     assert curses is not None
     import select
     import termios
@@ -1463,6 +1464,7 @@ def _show_log(scr: Any, server: ServerProcess, stopping: list[bool] | None = Non
         sys.stdout.write("\n--- " + _t("The server's own messages appear below as it prints them. Press any key to return to the panel.")
                          + " ---\n\n")
         sys.stdout.flush()
+        release()
         while True:
             if not server.alive() or (stopping is not None and stopping[0]):
                 back = False
@@ -1738,8 +1740,8 @@ def run(scr: Any, session: Session) -> int:
         last_at = time.monotonic()
         next_fetch = time.monotonic() + 0.5 if action not in ("open", "log", "speed") else next_fetch
         if result == "log":
-            _tell_window(session, "messages")  # the server writes what it held back, and its next lines as they come
-            if not _show_log(scr, session.server, session.stopping):
+            # The server writes what it held back, and its next lines as they come.
+            if not _show_log(scr, session.server, session.stopping, lambda: _tell_window(session, "messages")):
                 return 0
             _tell_window(session, "drawing")
             clear = True
@@ -1751,6 +1753,36 @@ def _recent(times: list[float], now: float) -> list[float]:
     back-edge outside the cleanup (src/utils/interrupts.py; tests/test_loop_heads_reach.py). Not imported from there, so the panel
     keeps importing nothing of the app but HELD_ENV_VARS."""
     return [f for f in times if now - f < RESTART_WINDOW_S]
+
+
+def _terminal_mode() -> Any:
+    """How the terminal reads its keys, before the panel changes it (None where there is no such thing: Windows, no terminal)."""
+    with contextlib.suppress(Exception):
+        import termios
+
+        return termios.tcgetattr(sys.stdin.fileno())
+    return None
+
+
+def _keep_the_terminal() -> None:
+    """A program that is no longer in the terminal's foreground is stopped (SIGTTOU), or refused, when it puts the terminal back: a launcher
+    that a Ctrl-C ended first gave the terminal to the shell while the panel was still restoring it (V-3). Ignored, the restore goes through."""
+    with contextlib.suppress(AttributeError, OSError, ValueError):
+        signal.signal(signal.SIGTTOU, signal.SIG_IGN)
+
+
+def _put_back(mode: Any) -> None:
+    """Leave the terminal as it was found, whatever curses managed to undo: its screen, then how it reads keys."""
+    _keep_the_terminal()
+    if curses is not None:
+        with contextlib.suppress(Exception):
+            if not curses.isendwin():
+                curses.endwin()
+    if mode is not None:
+        with contextlib.suppress(Exception):
+            import termios
+
+            termios.tcsetattr(sys.stdin.fileno(), termios.TCSADRAIN, mode)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1785,8 +1817,10 @@ def main(argv: list[str] | None = None) -> int:
         if session.stopping[0]:
             return  # a second signal (TERM after Ctrl-C, HUP as the window closes) must not cut the terminal's restore short
         session.stopping[0] = True
+        _keep_the_terminal()
         raise _Stop
 
+    mode = _terminal_mode()
     # The panel is a process of its own, started by the launcher and imported by no server code (tests/test_event_loop_signal_exemption.py).
     for sig in (signal.SIGINT, signal.SIGTERM, *([signal.SIGHUP] if hasattr(signal, "SIGHUP") else [])):
         with contextlib.suppress(OSError, ValueError):
@@ -1799,6 +1833,9 @@ def main(argv: list[str] | None = None) -> int:
             except _Stop:
                 raise
             except Exception as exc:  # noqa: BLE001 - the panel redraws itself rather than leave the window to the server's output
+                if session.stopping[0]:  # asked to end: what failed is curses putting the terminal back, which is done below
+                    return 0
+                _put_back(mode)
                 if not session.drawn and isinstance(exc, CursesError):
                     _tell_window(session, "messages")
                     print(_tf("The terminal panel could not start ({error}). The app keeps running.", error=type(exc).__name__),
@@ -1806,7 +1843,7 @@ def main(argv: list[str] | None = None) -> int:
                     return 3
                 t = time.monotonic()
                 failures = [*_recent(failures, t), t]
-                if len(failures) > RESTARTS_MAX or session.stopping[0]:
+                if len(failures) > RESTARTS_MAX:
                     _tell_window(session, "messages")  # the window is the server's again, and its held lines may say why
                     print("\n" + _tf("The terminal panel stopped after repeated errors ({error}). The app keeps running: open {url} "
                                       "in the browser.", error=type(exc).__name__, url=url) + "\n", file=sys.stderr, flush=True)
@@ -1816,8 +1853,11 @@ def main(argv: list[str] | None = None) -> int:
                 time.sleep(0.5)
                 continue
             break
-    except _Stop:  # a signal: curses.wrapper has already restored the terminal
+    except _Stop:
         return 0
+    finally:
+        session.stopping[0] = True  # a signal that comes now must not cut the restore short
+        _put_back(mode)
     if code == SILENT_EXIT:
         _tell_window(session, "messages")
         print(silent_message(url), flush=True)
