@@ -289,9 +289,9 @@ def room_refusal(name: str, path: Path | str, *, copies: int = 3) -> str | None:
     if free < needed:
         from src.database.shut_out import wait_for_space
 
-        if wait_for_space(p.parent):  # row 1678: a library replaced less than a minute ago was still held
-            with suppress(OSError):
-                free = _disk_free(p.parent)
+        wait_for_space(p.parent, needed - free)  # row 1678: a library replaced less than a minute ago may still have been held
+        with suppress(OSError):
+            free = _disk_free(p.parent)
     if free >= needed:
         return None
     words = NO_ROOM if copies == 3 else NO_ROOM_AT_START
@@ -854,7 +854,7 @@ def _export_and_swap(
                     raise AtStartRefused(AT_START_OTHER_PROGRAM) from None
                 if not library and not copy:  # said by name, and it is tried again at the next unlock (a leftover copy is not)
                     raise EncryptToolError(sentence.said(_IN_USE_BEFORE_ENCRYPTING, name=p.name)) from None
-                raise EncryptToolError(HELD_LOG_REMOVED if "-wal" in removed else OPEN_ELSEWHERE) from None
+                raise EncryptToolError(HELD_LOG_REMOVED if "-wal" in removed and not copy else OPEN_ELSEWHERE) from None
             except OSError as refused:
                 # Windows: a request of this app or another program still had the file open (R741, row 145). No retry here: the gate this
                 # holds may be what that request waits on. Fixed words, the chain cut (the OS's text names a path). ONLY for the library:
@@ -952,6 +952,7 @@ def _shred_retired(retired: Path | None, pinned: Pinned) -> bool:
     if not pinned.is_the_file(retired):  # row 1505: never another file that took the name
         _LOG.warning("encrypt: the replaced plaintext file is no longer under its second name, so it was not overwritten")
         return False
+    from src.database.shut_out import lock_again
     from src.safety.crypto_erase import _NotThePinned, _shred
 
     try:
@@ -959,6 +960,8 @@ def _shred_retired(retired: Path | None, pinned: Pinned) -> bool:
     except _NotThePinned:
         _LOG.warning("encrypt: the replaced plaintext file is no longer under its second name, so it was not overwritten")
         return False
+    finally:
+        lock_again()  # row 1678: the overwrite opened and closed the replaced file, which let its lock go
     if not unlinked:
         _LOG.warning("encrypt: the replaced plaintext file could not be removed after its overwrite")
     return bool(overwritten)

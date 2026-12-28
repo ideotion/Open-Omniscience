@@ -174,7 +174,8 @@ def _take(fd: int) -> bool:
     except OSError as exc:
         if exc.errno == errno.EBADF:
             # A file this account may not write, opened for reading: it cannot be locked for writing, and another program of the account
-            # cannot write it (or a log for it) either. Whoever has it open is still refused.
+            # cannot write it (or a log for it) either. Whoever has it open is still refused. LIMIT: a program of another account that may
+            # write it, or an administrator's, is not kept out after this look.
             from src.safety.crypto_erase import _other_holder
 
             return _other_holder(fd) is False
@@ -252,6 +253,8 @@ def _done(fd: int, key: tuple[int, int], *, keep: bool) -> None:
         if _PARKED.get(key) == fd:
             del _PARKED[key]
         _KEPT.append((fd, time.monotonic() + KEEP_S, key))
+        if _erasing():  # an erase began while this file was being replaced, and could not find it by a name
+            _erase_head(fd, key)
         if _keeper is None:
             thread = threading.Thread(target=_keep_locked, name="oo-replaced-file-lock", daemon=True)
             try:
@@ -262,55 +265,86 @@ def _done(fd: int, key: tuple[int, int], *, keep: bool) -> None:
             _keeper = thread
 
 
-def wait_for_space(folder: Path | str) -> bool:
-    """A room check that is about to refuse: whether a replaced file without a name still took space on the drive of ``folder`` and has
-    now let it go (at most :data:`KEEP_S`). True: measure again."""
+def wait_for_space(folder: Path | str, missing: int) -> bool:
+    """A room check that is about to refuse for want of ``missing`` bytes: whether replaced files without a name held at least that much on
+    the drive of ``folder`` and have now let it go (at most :data:`KEEP_S`). False at once when waiting would not help. The caller
+    measures again either way: one may have been let go right after its first look."""
     if os.name != "posix":
         return False
     try:
         drive = os.stat(folder).st_dev
     except OSError:
         return False
-    waited = False
+    if not 0 < missing <= _space_held(drive):
+        return False
     until = time.monotonic() + KEEP_S + 5
     while True:  # the guard-clause form (src/utils/interrupts.py)
-        if time.monotonic() >= until or not _takes_space(drive):
-            return waited
-        waited = True
+        if time.monotonic() >= until or not _space_held(drive):
+            return True
         time.sleep(_AGAIN_S)
 
 
-def _takes_space(drive: int) -> bool:
+def _space_held(drive: int) -> int:
+    held = 0
     with _LOCK:
         for fd, _until, key in _KEPT:
             if key[0] != drive or not _ours(fd, key):
                 continue
-            if os.fstat(fd).st_nlink == 0:
-                return True
-    return False
+            st = os.fstat(fd)
+            if st.st_nlink == 0:
+                held += max(st.st_blocks * 512, st.st_size)  # blocks still to be written count in the free space, not in st_blocks
+    return held
 
 
 def erase_kept() -> None:
-    """For the erase (panic wipe, uninstall): a replaced library this module still holds has no name the erase could reach it by. Its first
-    pages, the salt included, are overwritten, and it is let go, so the overwrite of the free space reaches the rest. Never raises."""
+    """For the erase (panic wipe, uninstall): a replaced library this module still has open has no name the erase could reach it by. Its
+    first pages, the salt included, are overwritten. A file with a name is the erase's own to find. Nothing is closed here
+    (:func:`let_go_deleted`). It never holds the erase up: a lock another thread keeps (a drive that stopped answering) is waited for one
+    second. Never raises."""
     if os.name != "posix":
         return
-    with suppress(Exception), _LOCK:
-        for entry in tuple(_KEPT):
-            _KEPT.remove(entry)
-            _erase_one(entry[0], entry[2])
+    with suppress(Exception), _briefly() as ours:
+        if ours:
+            for fd, key in [(fd, key) for key, fd in _PARKED.items()] + [(fd, key) for fd, _until, key in _KEPT]:
+                _erase_head(fd, key)
 
 
-def _erase_one(fd: int, key: tuple[int, int]) -> None:
-    if not _ours(fd, key):
+def let_go_deleted() -> None:
+    """After the erase has let its own descriptors go: ours on the files it removed, so an overwrite of the free space reaches them. Not
+    those a swap still works with. Never raises."""
+    if os.name != "posix":
         return
+    with suppress(Exception), _briefly() as ours:
+        if ours:
+            for key, fd in tuple(_PARKED.items()):
+                if fd not in _USED and _nameless(fd, key):
+                    del _PARKED[key]
+                    os.close(fd)
+            for entry in tuple(_KEPT):
+                if _nameless(entry[0], entry[2]):
+                    _KEPT.remove(entry)
+                    os.close(entry[0])
+
+
+@contextmanager
+def _briefly() -> Iterator[bool]:
+    ours = _LOCK.acquire(timeout=1.0)
+    try:
+        yield ours
+    finally:
+        if ours:
+            _LOCK.release()
+
+
+def _nameless(fd: int, key: tuple[int, int]) -> bool:
+    return _ours(fd, key) and os.fstat(fd).st_nlink == 0
+
+
+def _erase_head(fd: int, key: tuple[int, int]) -> None:
     with suppress(OSError):
-        st = os.fstat(fd)
-        if st.st_nlink == 0:  # one with a name (a kept damaged or unencrypted file) is the erase's own to find
-            os.pwrite(fd, os.urandom(min(st.st_size, _HEAD)), 0)
+        if _nameless(fd, key):
+            os.pwrite(fd, os.urandom(min(os.fstat(fd).st_size, _HEAD)), 0)
             os.fsync(fd)
-    with suppress(OSError):
-        os.close(fd)
 
 
 #: How much of a kept file's start :func:`erase_kept` overwrites: the largest page SQLite has.

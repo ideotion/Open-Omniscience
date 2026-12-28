@@ -376,6 +376,7 @@ def test_a_number_that_was_handed_on_is_neither_locked_nor_closed(tmp_path, monk
         os.fstat(number)
         monkeypatch.setattr(shut_out, "_KEPT", [(number, 0.0, key)])
         shut_out.erase_kept()
+        shut_out.let_go_deleted()
         assert os.pread(number, 1, 0) == b"x"
     finally:
         os.close(number)
@@ -451,6 +452,54 @@ def test_the_erase_reaches_a_replaced_library_and_lets_it_go(tmp_path):
         os.close(mine)
 
 
+def _erase(tmp_path):
+    from src.safety.crypto_erase import quick_crypto_erase
+
+    data = tmp_path / "data"
+    data.mkdir()
+    return quick_crypto_erase(True, data_dir=data)
+
+
+@_POSIX
+def test_an_erase_in_the_moment_of_the_replace_reaches_the_replaced_library(tmp_path, monkeypatch):
+    live, new = _store(tmp_path / "live.db", 300, _KEY), _store(tmp_path / "new.db", 5, _KEY)
+    start, mine, real = live.read_bytes()[:4096], os.open(live, os.O_RDONLY), merge._flush_live_corpus_parent
+
+    def flush(target):  # the replace has happened, the lock's end has not
+        _erase(tmp_path)
+        real(target)
+
+    monkeypatch.setattr(merge, "_flush_live_corpus_parent", flush)
+    try:
+        merge.swap_in_corpus(new, live)
+        assert os.pread(mine, 4096, 0) != start
+    finally:
+        os.close(mine)
+
+
+@_POSIX
+def test_a_replace_that_ends_after_the_erase_looked_overwrites_its_own_file(tmp_path, monkeypatch):
+    from src import paths
+
+    live, new = _store(tmp_path / "live.db", 300, _KEY), _store(tmp_path / "new.db", 5, _KEY)
+    start, mine, real = live.read_bytes()[:4096], os.open(live, os.O_RDONLY), merge._flush_live_corpus_parent
+    monkeypatch.setattr(merge, "_flush_live_corpus_parent",
+                        lambda t: (monkeypatch.setattr(paths, "_ERASED", (str(tmp_path / "erased"),)), real(t)))
+    try:
+        merge.swap_in_corpus(new, live)
+        assert os.pread(mine, 4096, 0) != start
+    finally:
+        os.close(mine)
+
+
+def test_the_erase_never_waits_for_a_look_that_does_not_end(tmp_path):
+    """A drive that stops answering holds the look, and with it this module's lock: the erase goes on without it."""
+    with shut_out._LOCK:
+        began = time.monotonic()
+        _in_a_thread(lambda: _erase(tmp_path))
+        assert time.monotonic() - began < 10
+
+
 @_POSIX
 def test_nothing_is_closed_once_an_erase_has_begun(tmp_path, monkeypatch):
     """The erase locks the files it removed; a close of any descriptor of this process on one of them would drop that lock."""
@@ -467,8 +516,10 @@ def test_nothing_is_closed_once_an_erase_has_begun(tmp_path, monkeypatch):
     time.sleep(0.4)
     shut_out.used_by_another_process(live)
     os.fstat(number), os.fstat(fd)
-    monkeypatch.setattr(paths, "_ERASED", ())
-    shut_out.erase_kept()
+    shut_out.let_go_deleted()  # the erase is over
+    for gone in (number, fd):
+        with pytest.raises(OSError):
+            os.fstat(gone)
 
 
 @_POSIX
@@ -489,13 +540,13 @@ def test_a_caller_that_read_the_replaced_file_locks_it_again_at_once(tmp_path, m
 def test_a_room_check_waits_for_the_space_of_a_replaced_library(tmp_path, monkeypatch):
     from src.backup import artifact, folder_backup
 
-    shut_out.erase_kept()
+    shut_out.let_go_deleted()
     monkeypatch.setattr(shut_out, "KEEP_S", 0.5)
     live, new = _store(tmp_path / "live.db", 3), _store(tmp_path / "new.db", 5)
     merge.swap_in_corpus(new, live)
     monkeypatch.setattr(folder_backup, "free_bytes", lambda _p: 1 if shut_out._KEPT else 100)
     artifact.preflight_free_space(tmp_path, 50, what="restore", suggest_volume=False)
-    assert not shut_out._KEPT and shut_out.wait_for_space(tmp_path) is False
+    assert not shut_out._KEPT and shut_out.wait_for_space(tmp_path, 1) is False
 
 
 # --------------------------------------------------------------------------- #
@@ -824,6 +875,18 @@ def test_many_swaps_beside_a_program_that_never_rests(tmp_path, monkeypatch, key
             if one.stdout:
                 one.stdout.close()
     assert done == 25 and threading.current_thread() is threading.main_thread()
+
+
+@_POSIX
+def test_a_room_check_does_not_wait_where_the_replaced_file_is_too_small_to_help(tmp_path):
+    shut_out.let_go_deleted()
+    live, new = _store(tmp_path / "live.db", 3), _store(tmp_path / "new.db", 5)
+    merge.swap_in_corpus(new, live)
+    held = shut_out._space_held(os.stat(tmp_path).st_dev)
+    assert held >= 8192
+    began = time.monotonic()
+    assert shut_out.wait_for_space(tmp_path, held + 1) is False
+    assert time.monotonic() - began < 5
 
 
 def test_settings_brought_over_before_a_wait_stay_counted(tmp_path, monkeypatch):

@@ -161,7 +161,8 @@ def preflight_free_space(target: Path, needed: int, *, what: str, suggest_volume
     from src.database.shut_out import wait_for_space
 
     free = free_bytes(target)
-    if needed > free and wait_for_space(target):  # row 1678: a library replaced less than a minute ago was still held
+    if needed > free:  # row 1678: a library replaced less than a minute ago may still have been held
+        wait_for_space(target, needed - free)
         free = free_bytes(target)
     if needed > free:
         # Row 1073 (audit D3-11): the large-data/volume backup is suggested only where it is another way to do the same job (a

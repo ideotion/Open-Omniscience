@@ -326,10 +326,11 @@ def _arm_late_rescrub(generation: int | None, *, retry_now: bool = True) -> None
 
 def _late_pass(generation: int | None) -> None:
     """The late pass itself: rewrite once more and let the descriptors go, then (row 590, Windows) remove the names they kept."""
-    from src.safety.crypto_erase import rescrub_held, retry_names_left
+    from src.safety.crypto_erase import _let_go_deleted, rescrub_held, retry_names_left
 
     with contextlib.suppress(Exception):
         rescrub_held(close=True, generation=generation)
+    _let_go_deleted()
     retry_names_left(generation, last=True)
 
 

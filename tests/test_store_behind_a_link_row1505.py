@@ -258,7 +258,7 @@ def test_the_room_is_measured_beside_the_real_file(tmp_path, monkeypatch):
     monkeypatch.setattr(encrypt_tool, "_disk_free", lambda where: asked.append(where) or 0)
     with pytest.raises(encrypt_tool.EncryptNoRoom):
         encrypt_tool.encrypt_store("custody", link, KEY)
-    assert asked == [real.parent] and WORD in real.read_bytes()
+    assert set(asked) == {real.parent} and WORD in real.read_bytes()
 
 
 def test_the_report_counts_the_other_names_of_the_file(tmp_path):
