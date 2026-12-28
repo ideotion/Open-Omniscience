@@ -68,7 +68,7 @@ from src.backup.fetch_history import resolve_trust_fetch_history
 from src.database import stmt_phases as _stmt_phases
 from src.database.fts import index_articles, rebuild_index
 from src.database.stand_in import ARTICLE_HASH_END, ARTICLE_HASH_PREFIX
-from src.monitoring import sentence
+from src.monitoring import live_stats, sentence
 from src.monitoring.secret_scrub import (
     UNENCODABLE_PASSPHRASE,
     exception_text,
@@ -3382,32 +3382,43 @@ def _insert_tracked(
     if (hi_max - lo_min <= step or _keyset_hi(con, src, src_key, lo_min, hi_max, step + 1, walk) is None) and (
         not wide or _window_text_fits(con, src, src_key, lo_min, hi_max, walk)
     ):
+        live_stats.import_step(table, 0, hi_max - lo_min)
         before_window(lo_min, hi_max)
         total = _insert_window(con, batch_id, table, sql, (lo_min, hi_max))  # one window holds every row
         after_window(lo_min, hi_max)
+        live_stats.import_batch(table, total, None)  # no speed: its commit is the caller's, with other work before it
+        live_stats.import_step(None)
         return total
 
+    gaps = live_stats.any_gap(lambda past: _keyset_hi(con, src, src_key, past, hi_max, 1, walk), lo_min, hi_max)
+    live_stats.import_step(table, 0, hi_max - lo_min, gaps=gaps)
     total, lo = 0, lo_min
     while lo < hi_max:
+        began = time.monotonic()
         hi = _keyset_hi(con, src, src_key, lo, hi_max, step, walk)
         hi = hi_max if hi is None else hi  # never ``or``: a bound of 0 is a bound
+        size = step
         if wide and not _window_text_fits(con, src, src_key, lo, hi, walk):
-            hi = _keyset_hi(con, src, src_key, lo, hi_max, _MERGE_WINDOW_MAX_IDS, walk)
+            size = _MERGE_WINDOW_MAX_IDS
+            hi = _keyset_hi(con, src, src_key, lo, hi_max, size, walk)
             hi = hi_max if hi is None else hi
         before_window(lo, hi)
-        total += _insert_window(con, batch_id, table, sql, (lo, hi))
+        new = _insert_window(con, batch_id, table, sql, (lo, hi))
         after_window(lo, hi)
+        total += new
         # Commit the window, then reopen. The step's progress-handler watcher
         # (see _step_watch) still owns stop-and-tick INSIDE each statement; this
         # is what bounds the work any one statement must hold.
         con.execute("COMMIT")
         con.execute("BEGIN IMMEDIATE")
+        # The task manager's rows per minute (R1256). The commit is in the time: much of a batch's writing happens there.
+        live_stats.import_batch(table, new, time.monotonic() - began)
         lo = hi
-        _window_tick(table, lo - lo_min, hi_max - lo_min, total)
+        _window_tick(table, lo - lo_min, hi_max - lo_min, total, size)
     return total
 
 
-def _window_tick(table: str, done_ids: int, total_ids: int, rows: int) -> None:
+def _window_tick(table: str, done_ids: int, total_ids: int, rows: int, step: int = 0) -> None:
     """Publish windowed progress into the beat. Report-only, never raises.
 
     This is the first honest ROW-level progress the merge has had: the step
@@ -3418,6 +3429,7 @@ def _window_tick(table: str, done_ids: int, total_ids: int, rows: int) -> None:
     try:
         from src.backup import runlog
 
+        live_stats.import_step(table, done_ids, total_ids, step)
         runlog.statement(f"merge {table}: {done_ids:,}/{total_ids:,} ids, {rows:,} rows in")
     except Exception:  # noqa: BLE001 - reporting must never break a merge
         pass
@@ -3639,6 +3651,7 @@ def _step_watch(con, index: int, total: int, name: str, should_stop, step_cb, st
                 con.set_trace_callback(None)
         with suppress(Exception):
             con.set_progress_handler(None, 0)
+        live_stats.import_step(None)
 
 
 def _build_map(con: sqlite3.Connection, name: str, select_old_new: str) -> None:

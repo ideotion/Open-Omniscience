@@ -35,6 +35,8 @@ from collections import deque
 from dataclasses import dataclass
 from urllib.parse import urlparse
 
+from src.monitoring import live_stats
+
 
 @dataclass
 class _Current:
@@ -118,6 +120,7 @@ class ActivityMonitor:
         fetch (legacy single-fetch behaviour)."""
         if n is None or n <= 0:
             return
+        live_stats.bump("bytes_collected", int(n))
         with self._lock:
             self._bytes_total += int(n)
             now = time.time()

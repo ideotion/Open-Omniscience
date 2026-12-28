@@ -1,6 +1,6 @@
 {
   "version": 3,
-  "digest": "eedc2e0050b1c316ec3c5e7dfdb4c0664e48a3b1fd0f1556674b484f4dab9c00",
+  "digest": "8832c7e1431682692bcbbdc469aea79e8b85eec048e73d3eed73a9ea265f8857",
   "log": [
     {
       "version": 1,
@@ -283,6 +283,12 @@
       "digest": "eedc2e0050b1c316ec3c5e7dfdb4c0664e48a3b1fd0f1556674b484f4dab9c00",
       "kind": "same",
       "note": "rows 1329, 1337 and 1401 joined: worker lifecycle and the country copied from the source; what a worker computes for an article is untouched"
+    },
+    {
+      "version": 3,
+      "digest": "8832c7e1431682692bcbbdc469aea79e8b85eec048e73d3eed73a9ea265f8857",
+      "kind": "same",
+      "note": "index_article counts the finished article for the task manager's live statistics (R1256): one call after the last row is written, numbers in memory only, and no row it writes is read or changed by it"
     }
   ]
 }

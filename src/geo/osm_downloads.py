@@ -223,7 +223,7 @@ class OsmDownloadManager:
         # grew independently and have already had a fix land on one and not the
         # other (backup enumeration, resume); one shared measurement is what
         # stops that here. In-memory only, never in _save().
-        self._rates = RateRegistry()  # state-file writes only (see _save)
+        self._rates = RateRegistry(live="bytes_map")  # state-file writes only (see _save)
         self.max_concurrent = (
             max_concurrent if max_concurrent and max_concurrent > 0 else _DEFAULT_OSM_CONCURRENCY
         )

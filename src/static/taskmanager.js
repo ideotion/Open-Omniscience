@@ -561,7 +561,7 @@
     var max = opts.max != null ? opts.max : Math.max.apply(null, vals.concat([1e-9]));
     if (max <= 0) max = 1;
     var col = opts.color || "var(--accent, #4a9eff)";
-    var step = w / (PERF_N - 1), x0 = w - step * (n - 1), pts = [];
+    var step = w / ((opts.n || PERF_N) - 1), x0 = w - step * (n - 1), pts = [];
     for (var i = 0; i < n; i++) {
       var x = x0 + step * i, y = h - 2 - (h - 4) * Math.min(1, vals[i] / max);
       pts.push(x.toFixed(1) + "," + y.toFixed(1));
@@ -593,6 +593,74 @@
     _push(_perf.net, netRate);
     return { diskRate: diskRate, netRate: netRate };
   }
+  // ---- Live statistics (R1256): the server's own counts, read only while the section is open ---- //
+  // Every label and reason is a fixed English sentence of src/monitoring/live_stats.py and a key in every locale.
+  // A figure that could not be measured arrives as null with its reason; it is written "not measured", never 0.
+  var _live = null, _liveFailed = false;
+  function liveFigure(unit, v) {
+    if (v == null) return "—";
+    if (unit === "bytes_per_second") return fmtRate(v);
+    if (unit === "bytes") return fmtBytes(v);
+    if (unit === "percent") return fmtNum(v, v > 0 && v < 10 ? 1 : 0) + "%";
+    return fmtNum(v, v > 0 && v < 10 ? 1 : 0);
+  }
+  function liveRow(r) {
+    var cell = function (v) { return "<td>" + esc(liveFigure(r.unit, v)) + "</td>"; };
+    var under = r.now == null && r.why && r.why !== "not measured" ? t(r.why)
+      : r.eta_seconds != null ? tf("{time} left for this file", { time: fmtDur(r.eta_seconds) }) : "";
+    return '<tr><th scope="row">' + esc(t(r.label)) + (under ? '<div class="live-why">' + esc(under) + "</div>" : "") + "</th>" +
+      (r.now == null ? "<td>" + esc(t("not measured")) + "</td>" : cell(r.now)) + cell(r.avg) + cell(r.max) +
+      "<td>" + esc(r.total == null ? "—" : r.unit === "bytes_per_second" ? fmtBytes(r.total) : fmtNum(r.total, 0)) + "</td>" +
+      "<td>" + ((r.trend || []).length > 1 ? sparkSvg(r.trend, { n: 90, label: t("Last 15 minutes") }) : "") + "</td></tr>";
+  }
+  function liveStep(s) {
+    if (!s) return "";
+    if (s.done == null) return '<div class="vnote">' + esc(tf("{step}: how far it is and the time left are not measured.", { step: t(s.label) })) + "</div>";
+    var vars = { step: t(s.label), pct: fmtNum(Math.floor(100 * s.done / Math.max(1, s.total)), 0) };
+    if (s.eta_seconds != null) vars.time = fmtDur(s.eta_seconds);
+    return '<div class="vnote">' + esc(tf(s.eta_seconds == null ? "{step}: {pct}% done. The time left is not measured yet."
+      : "{step}: {pct}% done, {time} left in this step at the speed of its last batches.", vars)) + "</div>";
+  }
+  function renderLive() {
+    var el = $("live-body"); if (!el) return;
+    if (!_live) {
+      el.removeAttribute("data-shape");
+      el.innerHTML = '<div class="muted">' + esc(t(_liveFailed ? "The live statistics could not be read." : "Loading…")) + "</div>";
+      return;
+    }
+    var head = '<thead><tr><th scope="col"><span class="sr-only">' + esc(t("Measure")) + "</span></th>" + ["Last 60 seconds", "Average", "Highest", "Since the start", "Last 15 minutes"].map(function (h) {
+      return '<th scope="col">' + esc(t(h)) + "</th>"; }).join("") + "</tr></thead>";
+    var parts = _live.groups.map(function (g) { return { step: liveStep(g.step), rows: g.rows.map(liveRow).join("") }; });
+    var note = _liveFailed ? esc(t("The live statistics could not be read just now; these are the last ones.")) : "";
+    var shape = _langCur() + "|" + _live.groups.map(function (g) { return g.key; }).join("|");
+    if (el.getAttribute("data-shape") !== shape) {
+      el.innerHTML = '<div class="vnote" id="live-note"></div>' + _live.groups.map(function (g) {
+        return '<div class="vsect">' + esc(t(g.label)) + '</div><div class="live-step"></div>' +
+          '<div class="live-scroll" tabindex="0" role="region" aria-label="' + esc(t(g.label)) + '"><table>' + head + "<tbody></tbody></table></div>";
+      }).join("") +
+        '<div class="vnote">' + ["The app counts these as they happen; only the time left is an estimate, from the speed just measured. They are kept in memory only, so a restart begins them again.",
+          "The average leaves out the time in which nothing was counted. For the processor and the memory it is the average of all readings.",
+          "Sources that a backup import brings are not counted. The processor, memory and disk figures of the app leave out the helper processes that analyse articles again."].map(function (s) { return esc(t(s)); }).join("<br>") + "</div>";
+      el.setAttribute("data-shape", shape);
+    }
+    // Only the figures are drawn again on a reading, so a table keeps its scroll position and the keyboard's focus.
+    $("live-note").innerHTML = note;
+    var steps = el.querySelectorAll(".live-step"), bodies = el.querySelectorAll("tbody");
+    parts.forEach(function (p, k) { steps[k].innerHTML = p.step; bodies[k].innerHTML = p.rows; });
+  }
+  // One request at a time, and never waited for by the rest of the page; closed, the section keeps nothing to show as current later.
+  var _liveBusy = false;
+  async function refreshLive() {
+    var d = $("tm-live"); if (!d || !d.open || _liveBusy) return;
+    _liveBusy = true;
+    try { _live = await api("/api/system/live-stats"); _liveFailed = false; } catch (e) { _liveFailed = true; } finally { _liveBusy = false; }
+    if (d.open) renderLive(); else _live = null;
+  }
+  (function () {
+    var d = $("tm-live");
+    if (d) d.addEventListener("toggle", function () { if (d.open) { renderLive(); refreshLive(); } else { _live = null; _liveFailed = false; } });
+  })();
+
   // A count and its noun as ONE keyed frame chosen by the count (click-through B19, Q6).
   function nounCount(n, one, many) { return tf(Number(n) === 1 ? one : many, { n: fmtNum(Number(n), 0) }); }
   function renderPerformance(v, rates) {
@@ -904,6 +972,7 @@
     renderSummary(v, act, rates);
     if (_panel === "history") renderHistory();
     if (_panel === "ledger") renderLedger();
+    refreshLive();
     var c = $("tm-conn"); if (c && !/err/.test(c.className)) c.textContent = t("Live");
     _busy = false;
     return live;
@@ -1040,6 +1109,8 @@
   document.addEventListener("oo:langchange", function () {
     paintAir();
     try { if (window.OOI18N && OOI18N.apply) OOI18N.apply(document.head); } catch (e) { /* title only */ }
+    var live = $("live-body"); if (live) live.removeAttribute("data-shape");  // its headings may have been drawn before the new words arrived
+    renderLive();
     repaintFromCache();
   });
   function repaintFromCache() {

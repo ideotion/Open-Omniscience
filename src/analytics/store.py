@@ -38,6 +38,7 @@ from src.database.country_form import pins_form_for_each_call
 from src.database.derived_views import KeywordMentionRead, require_mentions_view
 from src.database.models import Article, Keyword, KeywordMention, KeywordTag, Source
 from src.database.stand_in import not_a_stand_in_article_id
+from src.monitoring import live_stats
 from src.monitoring.engine_text import engine_text
 from src.monitoring.secret_scrub import log_failure
 
@@ -1462,6 +1463,9 @@ def index_article(
             self_forms=self_forms,
         ),
     )
+    # Counted for the task manager when this transaction commits (R1256): one call per article.
+    names = int(www["places"] or 0) + int(www["entities_stored"] or 0) if www_rewritten else 0  # a failure above took its rows back
+    live_stats.stage(session, articles_analysed=1, keywords_new=len(created), names_found=names)
     if commit:
         session.commit()
     return {

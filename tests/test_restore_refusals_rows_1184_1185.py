@@ -931,11 +931,11 @@ def _measured_apart(path: Path) -> None:
 def test_a_sound_library_whose_indexes_were_measured_at_different_sizes_is_imported(tmp_path, monkeypatch):
     from src.backup import merge as merge_mod
 
-    asked: list[tuple[str, str]] = []
+    asked: list[tuple[str, str, int]] = []
     bound = merge_mod._keyset_hi
 
     def _seen(con, src, key, lo, hi_max, rows, walk):
-        asked.append((src, walk))
+        asked.append((src, walk, rows))
         return bound(con, src, key, lo, hi_max, rows, walk)
 
     monkeypatch.setattr(merge_mod, "_keyset_hi", _seen)
@@ -947,9 +947,9 @@ def test_a_sound_library_whose_indexes_were_measured_at_different_sizes_is_impor
     assert "TEMP B-TREE" in plan, "the scenario needs SQLite to choose a sort by itself"
     merge_mod.merge_corpus(inc, work, _META, cache_mb=8)
     assert _rows(work, "SELECT count(*) FROM articles") == [(1800,)]
-    windows = [a for a in asked if a[0] == "articles"]
+    windows = [a for a in asked if a[0] == "articles" and a[2] > 1]  # one row: a look for a gap in the numbers (R1256)
     assert len(windows) == 10, "two steps read the articles in windows: one look ahead and four bounds each"
-    assert {walk for _src, walk in asked} == {"NOT INDEXED"}, "every window names the order it is read in"
+    assert {walk for _src, walk, _rows_asked in asked} == {"NOT INDEXED"}, "every window names the order it is read in"
 
 
 def test_every_window_walks_its_key_whatever_sizes_are_stored(tmp_path):
