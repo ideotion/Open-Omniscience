@@ -976,13 +976,13 @@ class ModelsTarget(NamedTuple):
     beside_another: bool = False  # ``others``, or a folder of models that may not even be read
 
 
-def models_target(rels: Callable[[], Iterable[str]] | None = None) -> ModelsTarget:
+def models_target(members: Callable[[], dict[str, Path]] | None = None) -> ModelsTarget:
     """The Ollama model folder a restore writes into: the one that holds the models of this computer, or the app's own when
     that one cannot be written (a recent Ollama's service folder can be read, and written by its own user only).
 
     A folder the person named in ``OLLAMA_MODELS`` is never exchanged for another: nothing would read the app's own then.
-    ``rels`` gives the members to restore: when the folder that cannot be written already holds every one of them it stays
-    the target, so they count as already there and no second copy is made."""
+    ``members`` gives what to restore, each name with its file: when the folder that cannot be written already holds every one
+    of them it stays the target, so they count as already there and no second copy is made."""
     from src.backup.ollama_models import candidate_stores, default_store, has_models, is_protected
     from src.llm.model_store import ollama_store
 
@@ -992,7 +992,7 @@ def models_target(rels: Callable[[], Iterable[str]] | None = None) -> ModelsTarg
         return ModelsTarget(found, refused)
     own = ollama_store()
     if refused and found != own:
-        if _all_there(found, rels):
+        if _all_there(found, members() if members is not None else {}):
             return ModelsTarget(found, holds_all=True)
         found, refused = own, models_target_refusal(own)
     if found != own:
@@ -1002,26 +1002,37 @@ def models_target(rels: Callable[[], Iterable[str]] | None = None) -> ModelsTarg
     return ModelsTarget(own, refused, others=others, beside_another=bool(others) or any(is_protected(p) for p in rest))
 
 
-def _all_there(store: Path, rels: Callable[[], Iterable[str]] | None) -> bool:
-    """Whether ``store`` already holds every model member of ``rels`` (at least one). The blob that a manifest itself
-    is in the newer layout counts as there when the store names a model by those bytes in the older one."""
-    from src.backup.ollama_models import model_name, named_models
+def _all_there(store: Path, members: dict[str, Path]) -> bool:
+    """Whether ``store`` already holds every model member (at least one), its names for the same models. The blob that a manifest
+    itself is in the newer layout counts as there when the store names a model by those bytes in the older one."""
+    from src.backup.ollama_models import differs, model_name, named_models, places_by_name
 
-    theirs = named_models(store)
+    theirs, places = named_models(store), places_by_name(store)
     names, bytes_of = {model_name(m.path_rel) for m in theirs}, {f"blobs/sha256-{m.digest}" for m in theirs}
-    here = [r for r in (rels() if rels is not None else ()) if member_shape_ok("models", r)]
+    here = {rel: at for rel, at in members.items() if member_shape_ok("models", rel)}
     return bool(here) and all(
-        r in bytes_of or os.path.lexists(store / r) if r.startswith("blobs/") else model_name(r) in names for r in here
+        rel in bytes_of or os.path.lexists(store / rel) if rel.startswith("blobs/")
+        else model_name(rel) in names and not any(differs(at, p) for p in _seen_places(store, places, rel))
+        for rel, at in here.items()
     )
+
+
+def _seen_places(store: Path, places: dict[tuple[str, ...], set[str]], rel: str) -> list[Path]:
+    """Where ``store`` (``places``: its ``places_by_name``) names the model of ``rel`` as Ollama sees it: the newer folder hides
+    the older."""
+    from src.backup.ollama_models import TREES, model_name
+
+    named = places.get(model_name(rel), set())
+    return [store / p for p in {p for p in named if p.startswith(TREES[0] + "/")} or named]
 
 
 class _ModelsRestore:
     """The Ollama models of one restore, for both ways of restoring: where they go, which are not placed and why. A failure to
     write one is kept in ``why``, a fixed code, and never costs the other kinds of data."""
 
-    def __init__(self, targets: dict[str, Path] | None, rels: Callable[[], Iterable[str]]) -> None:
+    def __init__(self, targets: dict[str, Path] | None, members: Callable[[], dict[str, Path]]) -> None:
         chosen = (targets or {}).get("models")
-        self.to = models_target(rels) if chosen is None else ModelsTarget(Path(chosen), models_target_refusal(Path(chosen)))
+        self.to = models_target(members) if chosen is None else ModelsTarget(Path(chosen), models_target_refusal(Path(chosen)))
         self.why: str | None = None
         self.names_placed = 0
         self._names = _ModelNames()
@@ -1057,18 +1068,14 @@ class _ModelsRestore:
     def placed(self, rel: str) -> None:
         """Count a member that was placed. A name that one of ``to.others`` gives to a different model is noted: both are kept,
         and which one is opened depends on the folder an Ollama reads."""
-        from src.backup.ollama_models import TREES, differs, model_name, places_by_name
+        from src.backup.ollama_models import differs, places_by_name
 
         if rel.startswith("blobs/"):
             return
         self.names_placed += 1
         if self._theirs is None:
             self._theirs = [(p, places_by_name(p)) for p in self.to.others]
-        seen: list[Path] = []
-        for p, names in self._theirs:
-            places = names.get(model_name(rel), set())
-            seen += [p / at for at in {at for at in places if at.startswith(TREES[0] + "/")} or places]  # the newer hides the older
-        if any(differs(self.to.path / rel, at) for at in seen):
+        if any(differs(self.to.path / rel, at) for p, places in self._theirs for at in _seen_places(p, places, rel)):
             self.same_name += 1
             if len(self.same_name_list) < _PROBLEM_CAP:
                 self.same_name_list.append({"category": "models", "rel": rel.encode("utf-8", "surrogateescape").decode("utf-8", "replace")})
@@ -1403,7 +1410,9 @@ def place_artifact_file_members(
     models = [fm for fm in file_members if str(fm.get("category") or "") == "models"]
     by_files_first = iter(sorted(models, key=lambda fm: not str(fm.get("rel") or "").startswith("blobs/")))
     file_members = [next(by_files_first) if str(fm.get("category") or "") == "models" else fm for fm in file_members]
-    ours = _ModelsRestore(targets, lambda: [str(fm.get("rel") or "") for fm in models])
+    ours = _ModelsRestore(targets, lambda: {
+        rel: staging / name for fm in models
+        if _unsafe_placement_reason(name := str(fm.get("name") or ""), rel := str(fm.get("rel") or "")) is None})
     tgt = live_targets({**(targets or {}), "models": ours.to.path})
     placed = skipped = 0
     placed_bytes = 0
@@ -2170,7 +2179,8 @@ def restore_folder_backup(
     whole restore before anything is placed."""
     src = Path(src_root)
     cats = set(categories) if categories is not None else set(_CATEGORIES)
-    ours = _ModelsRestore(targets, lambda: [p.relative_to(src / "models").as_posix() for p, _st in _category_members(src / "models")[0]])
+    ours = _ModelsRestore(targets, lambda: {
+        p.relative_to(src / "models").as_posix(): p for p, _st in _category_members(src / "models")[0]})
     tgt = live_targets({**(targets or {}), "models": ours.to.path})
 
     refusal = folder_manifest_refusal(src)

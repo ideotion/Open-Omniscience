@@ -152,6 +152,21 @@ def test_another_model_of_the_same_name_in_the_services_folder_is_said(only, clo
     assert res["models_beside_another"] is True and not res["incomplete"] and _tree(service) == seen
 
 
+@ordinary_user
+@both
+@pytest.mark.parametrize("theirs", [V2, OLD])
+def test_a_tag_the_service_moved_to_another_model_comes_back_and_is_said(only, closing, how, theirs):  # noqa: F811
+    """The service has the backup's model, under another tag: every name and every file of the backup is there, the model is not."""
+    service = only / "service"
+    _model(service, f"{theirs}/m/latest", b"newer")
+    _model(service, f"{theirs}/m/old", b"older")
+    made = _backups(only, (f"{V2}/m/latest", b"older"))
+    closing(service)
+    res = _restore(how, made)
+    assert [m.ref.rsplit("/", 1)[1] for m in om.named_models(model_store.ollama_store()) if not m.missing] == ["m:latest"]
+    assert res["models_same_name"] == 1 and not res["incomplete"]
+
+
 @pytest.mark.parametrize("crafted", ["other case", "padded", "other types", "no manifest"])
 def test_a_manifest_made_to_look_the_same_is_a_different_model(tmp_path, crafted):
     """Ollama reads ``Config`` as ``config``; this app does not, and never reads a manifest whole that is far too large."""
