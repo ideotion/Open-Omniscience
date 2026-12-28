@@ -220,9 +220,9 @@ def test_a_small_depth_sends_files_to_the_full_rescore_and_stays_exact(tmp_path,
     fallbacks: list[int] = []
     real = gr.file_counts
 
-    def spy(con, label, phrases, ids):
+    def spy(con, label, phrases, ids, **kw):
         fallbacks.append(len(ids))
-        return real(con, label, phrases, ids)
+        return real(con, label, phrases, ids, **kw)
 
     monkeypatch.setattr(gr, "file_counts", spy)
     cases = [{"query": q, "offset": 0, "limit": 5} for q in ("harbour", "harbour OR rail", "har*", "price index")]
@@ -355,8 +355,8 @@ def test_the_self_check_refuses_exact_when_a_files_own_score_is_not_reproduced(t
     monkeypatch.setattr(gr, "_zeroed_under_and", lambda *a, **k: False)
     real = gr.score_rows
 
-    def off(tree, phrases, fc, shared, weights, ids):
-        out = real(tree, phrases, fc, shared, weights, ids)
+    def off(tree, phrases, fc, shared, weights, ids, **kw):
+        out = real(tree, phrases, fc, shared, weights, ids, **kw)
         return {i: v * 1.5 for i, v in out.items()}  # as a wrong reproduction would
 
     monkeypatch.setattr(gr, "score_rows", off)

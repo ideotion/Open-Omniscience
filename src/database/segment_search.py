@@ -185,10 +185,15 @@ def ensure_mirror(con: Any, rows: list[tuple], digest: str) -> None:
 
 
 def _stopped_by(watch: Any, exc: BaseException) -> bool:
-    """True when ``exc`` is the interrupt the watch's stop caused: SQLite's "interrupted", raw or wrapped by SQLAlchemy, from
+    """True when ``exc`` is the watch's own stop, seen between Python steps (row 1270), or the interrupt it caused: SQLite's "interrupted", raw or wrapped by SQLAlchemy, from
     the stdlib driver or SQLCipher's (whose ``OperationalError`` is its own class, not a subclass of the stdlib one)."""
     if watch is None or watch.stopped is None:
         return False
+    from src.database.global_rank import ReadCancelled
+    from src.database.maintenance import StatementTimeout
+
+    if isinstance(exc, StatementTimeout | ReadCancelled):
+        return True
     orig = getattr(exc, "orig", None) or exc
     return type(orig).__name__ == "OperationalError" and "interrupt" in str(orig).lower()
 
