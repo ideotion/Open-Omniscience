@@ -2708,7 +2708,7 @@
       // Row 1678: another program has the library open. The run goes on and can only be put in place once that program is closed, so it
       // is said from the start (the server looks again every few seconds; at the end the line above says the wait itself).
       const elsewhereLine = running && st.library_open_elsewhere
-        ? `<div>${esc(t("Another program has your library open (for example a second Open Omniscience on the same data folder). The import goes on, but at its end it waits until that program is closed. You can stop the import at any time."))}</div>`
+        ? `<div>${esc(t("Another program has your library open (for example a second Open Omniscience on the same data folder). The import goes on, but at its end it waits until that program is closed. What that program saves to your library meanwhile can be lost. You can stop the import at any time."))}</div>`
         : "";
       // Row 1110: the run waits for other work to finish before an import (work the person started, an export, a rebuild, or a
       // job of the app's own that has not reached a safe point yet) and goes on by itself when it ends. Said while the server's own

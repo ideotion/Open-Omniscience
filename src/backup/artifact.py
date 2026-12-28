@@ -158,8 +158,11 @@ def preflight_free_space(target: Path, needed: int, *, what: str, suggest_volume
     Reuses the folder-backup free-space probe (fails safe to 0 on an unreadable path, so an
     unmountable target fails the preflight rather than being silently written to)."""
     from src.backup.folder_backup import free_bytes, human_bytes
+    from src.database.shut_out import wait_for_space
 
     free = free_bytes(target)
+    if needed > free and wait_for_space(target):  # row 1678: a library replaced less than a minute ago was still held
+        free = free_bytes(target)
     if needed > free:
         # Row 1073 (audit D3-11): the large-data/volume backup is suggested only where it is another way to do the same job (a
         # single-file backup); a restore, or the volume backup itself, is told only to free space or choose another place

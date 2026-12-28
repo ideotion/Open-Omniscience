@@ -4604,6 +4604,9 @@ def quick_crypto_erase(
     try:
         # R802: the erase latches its folder before it touches a byte; its own overwrites, on this thread, are the writes let through.
         with erase_owned():
+            from src.database.shut_out import erase_kept
+
+            erase_kept()  # row 1678: a library replaced less than a minute ago has no name left for the erase to find it by
             report = _quick_crypto_erase(data_dir=data_dir, generation=generation, missed=missed, close_own_pool=own,
                                          drive_fds=drive_fds, off_drive_only=off_drive_only, audit_dir=audit_dir)
             report["files_not_kept"] = len(missed)  # a count: the names are never reported

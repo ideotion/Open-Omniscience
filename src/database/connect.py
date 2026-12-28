@@ -1617,8 +1617,11 @@ def _open_in_this_process(path: Path | str) -> bool | None:
 
 
 def _parked_reader_numbers() -> set[str]:
-    """The descriptor numbers that are still R789's parked header readers, each checked (row 335). A loop of its own (R163)."""
-    out: set[str] = set()
+    """The descriptor numbers that are still R789's parked header readers, each checked (row 335), and those row 1678 locks a file through
+    (``shut_out``): none of them is a connection. A loop of its own (R163)."""
+    from src.database.shut_out import descriptor_numbers
+
+    out: set[str] = descriptor_numbers()
     with _hdr_lock:
         for key, held in _hdr_fds.items():
             for fd in held:

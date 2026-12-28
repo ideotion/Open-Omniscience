@@ -24,6 +24,9 @@ import pytest
 from src.backup import merge, swap_wait
 from src.database import encrypt_tool, library_generation, rebuild, repair, shut_out
 from src.database.connect import connect
+from tests.os_scope import scope_os
+from tests.test_rebuild_lanes_row256 import PASSPHRASE as _LANE_KEY
+from tests.test_rebuild_lanes_row256 import _old_lane, data_dir  # noqa: F401 - the fixture
 
 _REPO = Path(__file__).resolve().parents[1]
 _KEY = "a-long-enough-passphrase-for-the-test-9Q"
@@ -264,7 +267,7 @@ def test_a_file_that_cannot_be_opened_or_locked_is_refused(tmp_path, monkeypatch
     def denied(*_a, **_k):
         raise PermissionError(13, "no")
 
-    monkeypatch.setattr(shut_out, "_descriptor", denied)
+    monkeypatch.setattr(shut_out, "_descriptor_locked", denied)
     with pytest.raises(shut_out.LibraryOpenElsewhere), shut_out.others_shut_out(live):
         pytest.fail("never entered")
 
@@ -278,13 +281,13 @@ def test_the_replaced_file_is_let_go_after_its_time_and_a_kept_one_is_not_closed
     kept = shut_out._PARKED[shut_out._key(live)]
     os.fstat(kept)  # still open: closing it would drop the locks of our own connections
     merge.swap_in_corpus(new, live)
-    assert any(fd == kept for fd, _until in shut_out._KEPT), "the same descriptor now guards the replaced file"
+    assert any(fd == kept for fd, _until, _key in shut_out._KEPT), "the same descriptor now guards the replaced file"
     deadline = time.monotonic() + 10
     while time.monotonic() < deadline:
-        if not any(fd == kept for fd, _until in shut_out._KEPT):
+        if not any(fd == kept for fd, _until, _key in shut_out._KEPT):
             break
         time.sleep(0.05)
-    assert not any(fd == kept for fd, _until in shut_out._KEPT)
+    assert not any(fd == kept for fd, _until, _key in shut_out._KEPT)
 
 
 def test_a_log_that_appears_right_before_the_replace_is_never_left_beside_the_new_file(tmp_path, monkeypatch):
@@ -307,6 +310,192 @@ def _nobody_shut_out(_path, **_kw):
     from contextlib import nullcontext
 
     return nullcontext(shut_out.Held(None))
+
+
+# --------------------------------------------------------------------------- #
+#  what the descriptors kept open must never do (the reads of the first version)
+# --------------------------------------------------------------------------- #
+def _in_a_thread(fn):
+    out: list = []
+    t = threading.Thread(target=lambda: out.append(fn()))
+    t.start()
+    t.join(20)
+    return out[0]
+
+
+@_POSIX
+def test_a_look_from_another_thread_right_after_the_replace_leaves_the_lock_in_place(tmp_path, monkeypatch, other):
+    """The import dialog's status looks while the swap runs: the replaced file has no name then, and its descriptor was closed as a
+    deleted file's, which let the early program in and left the new library's own number in the keeper."""
+    live, new = _store(tmp_path / "live.db", 300), _store(tmp_path / "new.db", 900)
+    early, looked = other(live), []
+    early("raw")
+    real = merge._flush_live_corpus_parent
+
+    def flush(target):  # the replace has happened, the lock's end has not
+        looked.append(_in_a_thread(lambda: shut_out.used_by_another_process(target)))
+        real(target)
+
+    monkeypatch.setattr(merge, "_flush_live_corpus_parent", flush)
+    merge.swap_in_corpus(new, live)
+    assert looked == [False]
+    mine = connect(live)
+    try:
+        mine.execute("INSERT INTO notes VALUES ('mine')")
+        mine.commit()
+        assert "locked" in early("sql INSERT INTO notes VALUES ('early')")
+    finally:
+        mine.close()
+    late = other(live)
+    late("open")
+    assert late("sql SELECT count(*) FROM notes") == "[(901,)]", "nobody is locked out of the new library"
+    late("close")
+    with shut_out.others_shut_out(live):
+        pass
+    _whole(live, 901)
+    assert shut_out._USED == {}
+
+
+@_POSIX
+def test_a_number_that_was_handed_on_is_neither_locked_nor_closed(tmp_path, monkeypatch):
+    live, foreign = _store(tmp_path / "live.db", 3), tmp_path / "foreign"
+    foreign.write_bytes(b"x")
+    with shut_out.others_shut_out(live):
+        pass
+    key = shut_out._key(live)
+    number = shut_out._PARKED[key]
+    os.close(number)  # closed by other code, and the number given to another file
+    taken = os.open(foreign, os.O_RDWR)
+    if taken != number:
+        os.dup2(taken, number)
+        os.close(taken)
+    try:
+        assert str(number) not in shut_out.descriptor_numbers()
+        with shut_out.others_shut_out(live):
+            assert shut_out._PARKED[key] != number
+        os.fstat(number)
+        monkeypatch.setattr(shut_out, "_KEPT", [(number, 0.0, key)])
+        shut_out.erase_kept()
+        assert os.pread(number, 1, 0) == b"x"
+    finally:
+        os.close(number)
+
+
+@_POSIX
+def test_a_store_that_was_looked_at_or_refused_is_not_counted_as_open_here(tmp_path, other):
+    from src import sqlite_opens
+
+    live = _store(tmp_path / "live.db", 3)
+    there = other(live)
+    there("open")
+    there("sql SELECT count(*) FROM notes")
+    with pytest.raises(shut_out.LibraryOpenElsewhere), shut_out.others_shut_out(live):
+        pass
+    there("close")
+    st = os.stat(live)
+    assert sqlite_opens._held_by_a_descriptor({(st.st_dev, st.st_ino)}) is False
+
+
+@_POSIX
+def test_a_file_nobody_may_write_is_still_replaced_and_still_refused_while_it_is_read(tmp_path, monkeypatch, other):
+    """No lock for writing can be taken on it, and no program of this account can write it either."""
+    live, new = _store(tmp_path / "live.db", 3), _store(tmp_path / "new.db", 5)
+    real = os.open
+
+    def read_only(path, flags, *a, **k):
+        if flags & os.O_RDWR and str(path) == str(live):
+            raise PermissionError(13, "Permission denied")
+        return real(path, flags, *a, **k)
+
+    scope_os(monkeypatch, shut_out, open=read_only)
+    there = other(live)
+    there("open")
+    there("sql SELECT count(*) FROM notes")
+    with pytest.raises(shut_out.LibraryOpenElsewhere):
+        merge.swap_in_corpus(new, live)
+    there("close")
+    merge.swap_in_corpus(new, live)
+    _whole(live, 5)
+
+
+@_POSIX
+def test_only_ordinary_files_are_opened(tmp_path):
+    live, elsewhere = _store(tmp_path / "live.db", 3), tmp_path / "elsewhere"
+    elsewhere.write_bytes(b"x")
+    index = Path(str(live) + "-shm")
+    index.symlink_to(elsewhere)
+    assert shut_out.used_by_another_process(live) is False
+    assert shut_out._key(elsewhere) not in shut_out._PARKED
+    index.unlink()
+    os.mkfifo(index)
+    assert shut_out.used_by_another_process(live) is False
+    assert shut_out._key(index) not in shut_out._PARKED
+
+
+@_POSIX
+def test_the_erase_reaches_a_replaced_library_and_lets_it_go(tmp_path):
+    from src.safety.crypto_erase import quick_crypto_erase
+
+    live, new = _store(tmp_path / "live.db", 300, _KEY), _store(tmp_path / "new.db", 5, _KEY)
+    start = live.read_bytes()[:4096]
+    merge.swap_in_corpus(new, live)
+    fd, _until, _file = shut_out._KEPT[-1]
+    mine = os.dup(fd)  # to read what became of it
+    try:
+        assert os.pread(mine, 4096, 0) == start
+        data = tmp_path / "data"
+        data.mkdir()
+        quick_crypto_erase(True, data_dir=data)
+        assert os.pread(mine, 4096, 0) != start and not shut_out._KEPT
+    finally:
+        os.close(mine)
+
+
+@_POSIX
+def test_nothing_is_closed_once_an_erase_has_begun(tmp_path, monkeypatch):
+    """The erase locks the files it removed; a close of any descriptor of this process on one of them would drop that lock."""
+    from src import paths
+
+    monkeypatch.setattr(shut_out, "KEEP_S", 0.0)
+    parked, live, new = _store(tmp_path / "parked.db", 3), _store(tmp_path / "live.db", 3), _store(tmp_path / "new.db", 5)
+    assert shut_out.used_by_another_process(parked) is False
+    number = shut_out._PARKED[shut_out._key(parked)]
+    monkeypatch.setattr(paths, "_ERASED", (str(tmp_path / "erased"),))
+    parked.unlink()
+    merge.swap_in_corpus(new, live)
+    fd = shut_out._KEPT[-1][0]
+    time.sleep(0.4)
+    shut_out.used_by_another_process(live)
+    os.fstat(number), os.fstat(fd)
+    monkeypatch.setattr(paths, "_ERASED", ())
+    shut_out.erase_kept()
+
+
+@_POSIX
+def test_a_caller_that_read_the_replaced_file_locks_it_again_at_once(tmp_path, monkeypatch, other):
+    live, new, old = _store(tmp_path / "live.db", 3), _store(tmp_path / "new.db", 5), tmp_path / "old.db"
+    os.link(live, old)  # it keeps a name, as a safety copy
+    early = other(live)
+    early("raw")
+    monkeypatch.setattr(shut_out, "_AGAIN_S", 5.0)  # the keeper alone would be late
+    merge.swap_in_corpus(new, live)
+    time.sleep(0.3)  # the keeper's first round is over
+    old.read_bytes()
+    shut_out.lock_again()
+    assert "locked" in early("sql SELECT count(*) FROM notes")
+
+
+@_POSIX
+def test_a_room_check_waits_for_the_space_of_a_replaced_library(tmp_path, monkeypatch):
+    from src.backup import artifact, folder_backup
+
+    shut_out.erase_kept()
+    monkeypatch.setattr(shut_out, "KEEP_S", 0.5)
+    live, new = _store(tmp_path / "live.db", 3), _store(tmp_path / "new.db", 5)
+    merge.swap_in_corpus(new, live)
+    monkeypatch.setattr(folder_backup, "free_bytes", lambda _p: 1 if shut_out._KEPT else 100)
+    artifact.preflight_free_space(tmp_path, 50, what="restore", suggest_volume=False)
+    assert not shut_out._KEPT and shut_out.wait_for_space(tmp_path) is False
 
 
 # --------------------------------------------------------------------------- #
@@ -341,10 +530,54 @@ def test_the_encryption_is_refused_while_another_program_uses_the_file(tmp_path,
 def test_a_program_that_first_reads_after_the_encryption_changes_nothing(tmp_path, other):
     live = _store(tmp_path / "live.db", 30)
     early = other(live)
-    early("open")
+    early("raw")
     assert encrypt_tool.encrypt_database(live, _KEY, library=True)["encrypted"] is True
-    assert early("sql INSERT INTO notes VALUES ('early')").startswith("error")
-    _whole(live, 30, _KEY)
+    mine = connect(live, key=_KEY)
+    try:
+        mine.execute("INSERT INTO notes VALUES ('mine')")  # the encrypted file's log is there to be joined
+        mine.commit()
+        assert "locked" in early("sql INSERT INTO notes VALUES ('early')")
+    finally:
+        mine.close()
+    _whole(live, 31, _KEY)
+
+
+@_POSIX
+def test_a_program_that_first_reads_after_a_lane_was_rebuilt_cannot_join_its_log(data_dir, other):  # noqa: F811
+    path = _old_lane("law")
+    early = other(path, _LANE_KEY)
+    early("raw")
+    early("sql PRAGMA cipher_page_size = 4096")  # as the old file was written; still nothing read
+    rebuild.run("have_backup", None, "law")
+    mine = connect(path)
+    try:
+        mine.execute("CREATE TABLE mine(x)")
+        mine.commit()
+        assert "locked" in early("sql SELECT count(*) FROM lane_meta")
+    finally:
+        mine.close()
+    con = connect(path)
+    try:
+        assert con.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
+    finally:
+        con.close()
+
+
+@_POSIX
+def test_a_program_that_opens_a_lane_right_before_its_replace_is_told_it_is_locked(data_dir, monkeypatch, other):  # noqa: F811
+    from src.versioned import store
+
+    path = _old_lane("law")
+    late, said, real = other(path, _LANE_KEY), [], store.quiet
+
+    def quiet(kind):  # asked again right before the name moves
+        if any("rebuild-" in p.name and p.name != path.name and p.stat().st_nlink == 2 for p in data_dir.iterdir()):
+            said.append((late("raw"), late("sql PRAGMA cipher_page_size = 4096"), late("sql SELECT count(*) FROM lane_meta"))[-1])
+        return real(kind)
+
+    monkeypatch.setattr(store, "quiet", quiet)
+    rebuild.run("have_backup", None, "law")
+    assert said and "locked" in said[0], said
 
 
 @_POSIX
@@ -400,8 +633,8 @@ def open_elsewhere():
     child.append(p)
 
 def later():
-    time.sleep(2.0)
-    if mode == "stop":
+    time.sleep(0.2 if mode == "direct-brief" else 2.0)
+    if mode.endswith("stop"):
         stopped.append(time.monotonic())
     else:
         child[-1].kill()
@@ -413,11 +646,11 @@ def sample():
 def on_stage(name):
     if name == "swap":
         threading.Thread(target=sample, daemon=True).start()
-        if mode != "late":
+        if not mode.startswith("late"):
             open_elsewhere()
             threading.Thread(target=later, daemon=True).start()
 
-if mode == "late":  # it opens the library only when the swap itself begins
+if mode.startswith("late"):  # it opens the library only when the swap itself begins
     real = M.swap_in_corpus
     def swap(*a, **k):
         if not child:
@@ -430,7 +663,7 @@ if mode == "direct":
 staged = read_artifact(open(artifact, "rb").read(), passphrase=passphrase)
 refused, report, stages = None, {}, []
 try:
-    kw = {} if mode == "direct" else dict(exclusive=True, should_stop=lambda: bool(stopped))
+    kw = {} if mode.startswith("direct") else dict(exclusive=True, should_stop=lambda: bool(stopped))
     report = run_restore(staged, commit=True, reindex_imported=False,
                          stage_progress_cb=lambda n: (stages.append(n), mode != "direct" and on_stage(n)), **kw)
 except (M.RestoreRefused, M.RestoreAborted) as exc:
@@ -476,6 +709,20 @@ def test_a_stop_ends_the_wait_for_the_other_program_with_nothing_written(tmp_pat
     out = _import(tmp_path, "stop")
     assert out["refused"] and out["refused"].startswith("RestoreAborted: stopped before 'swap'"), out
     assert out["imported"] == 0 and out["committed"] is None and out["stop_took_s"] < 2.0, out
+
+
+@_POSIX
+def test_a_stop_after_a_refused_swap_leaves_the_safety_copy_as_it_was(tmp_path):
+    """Its record says the library may have changed only once every other program is shut out."""
+    out = _import(tmp_path, "late-stop")
+    assert out["refused"] and out["refused"].startswith("RestoreAborted: stopped before 'swap'"), out
+    assert out["activations"] == 0 and out["imported"] == 0, out
+
+
+@_POSIX
+def test_a_restore_that_cannot_wait_is_not_refused_for_a_program_that_only_looked(tmp_path):
+    out = _import(tmp_path, "direct-brief")
+    assert out["refused"] is None and out["imported"] == 1, out
 
 
 @_POSIX
@@ -577,3 +824,21 @@ def test_many_swaps_beside_a_program_that_never_rests(tmp_path, monkeypatch, key
             if one.stdout:
                 one.stdout.close()
     assert done == 25 and threading.current_thread() is threading.main_thread()
+
+
+def test_settings_brought_over_before_a_wait_stay_counted(tmp_path, monkeypatch):
+    """The first try carried them, so the second finds nothing left to carry; the report must not say none were."""
+    rounds = iter([{"carried": 4, "of": 9}, {"carried": 1, "of": 9}])
+    monkeypatch.setattr(merge, "_carry_live_settings", lambda _w: next(rounds))
+    refusals = iter([shut_out.LibraryOpenElsewhere()])
+
+    def swap(*_a, **_k):
+        for exc in refusals:
+            raise exc
+
+    monkeypatch.setattr(merge, "swap_in_corpus", swap)
+    report: dict = {}
+    with pytest.raises(shut_out.LibraryOpenElsewhere):
+        merge._carry_and_swap(tmp_path / "w.db", tmp_path / "live.db", report, comes_back=True)
+    merge._carry_and_swap(tmp_path / "w.db", tmp_path / "live.db", report, comes_back=True)
+    assert report["settings_carry"] == {"carried": 5, "of": 9}

@@ -20,7 +20,7 @@ import os
 import shutil
 import threading
 from collections.abc import Callable, Iterator
-from contextlib import AbstractContextManager, ExitStack, contextmanager, nullcontext
+from contextlib import AbstractContextManager, ExitStack, contextmanager, nullcontext, suppress
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -286,6 +286,12 @@ def room_refusal(name: str, path: Path | str, *, copies: int = 3) -> str | None:
     # row 1020 (R1015): the snapshot, the private copy the export reads, the encrypted copy; row 1021 (R1062): at the next start,
     # where no other connection is proven, no private copy (``copies=2``)
     needed = copies * size
+    if free < needed:
+        from src.database.shut_out import wait_for_space
+
+        if wait_for_space(p.parent):  # row 1678: a library replaced less than a minute ago was still held
+            with suppress(OSError):
+                free = _disk_free(p.parent)
     if free >= needed:
         return None
     words = NO_ROOM if copies == 3 else NO_ROOM_AT_START
@@ -846,7 +852,7 @@ def _export_and_swap(
             except LibraryOpenElsewhere:
                 if direct and library:
                     raise AtStartRefused(AT_START_OTHER_PROGRAM) from None
-                if not library:  # said by name, and it is tried again at the next unlock
+                if not library and not copy:  # said by name, and it is tried again at the next unlock (a leftover copy is not)
                     raise EncryptToolError(sentence.said(_IN_USE_BEFORE_ENCRYPTING, name=p.name)) from None
                 raise EncryptToolError(HELD_LOG_REMOVED if "-wal" in removed else OPEN_ELSEWHERE) from None
             except OSError as refused:

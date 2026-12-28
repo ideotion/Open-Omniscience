@@ -10347,6 +10347,7 @@ def _carry_and_swap(
     stop_point: Callable[[], None] | None = None,
     on_busy: Callable[[], None] | None = None,
     comes_back: bool = False,
+    check: Callable[[], None] | None = None,
 ) -> None:
     """The settings carry and the replace, under ONE hold of settings writes, then the settings cache emptied.
 
@@ -10428,12 +10429,15 @@ def _carry_and_swap(
             ) from None
         # Carry the settings the live file holds NOW into the copy that is about to become it, as late as the swap allows: under the
         # hold nothing can be saved to the live file between this read and the replace.
-        report["settings_carry"] = _carry_live_settings(working)
+        before = report.get("settings_carry") or {}
+        carry = report["settings_carry"] = _carry_live_settings(working)
+        if before.get("carried"):  # a round that had to wait for another program brought these over already
+            carry["carried"] = min(carry["carried"] + before["carried"], carry.get("of", before.get("of", before["carried"])))
         try:
             # The engine is disposed, the live log names cleared and the file replaced inside ONE window (swap_in_corpus), in
             # which no connection is being opened and every connection made before it is refused: a save that waited out the
             # restore fails loudly instead of committing into a file nobody reads (the deep read of E3, B1 and NEW-1).
-            swap_in_corpus(working, target, handle_wait_s=_SWAP_HANDLE_PIECE_S if comes_back else None)
+            swap_in_corpus(working, target, check=check, handle_wait_s=_SWAP_HANDLE_PIECE_S if comes_back else None)
         except LibraryOpenElsewhere:
             raise
         except LibraryBusy:
@@ -14325,7 +14329,11 @@ def run_restore(
             # that ends by any path stops being said within seconds). The barrier asks this only while a lease is held. Row 833: with
             # what it waits for, and a line in the run journal every ten minutes (``_SwapWaitJournal``).
             from src.backup import swap_wait
-            from src.database.shut_out import LibraryOpenElsewhere, used_by_another_process
+            from src.database.shut_out import (
+                LibraryOpenElsewhere,
+                still_used_by_another_process,
+                used_by_another_process,
+            )
 
             swap_began_wall = time.time()
             waited_on: list[str | None] = [None]  # the lease names or the gate holder last seen
@@ -14362,6 +14370,8 @@ def run_restore(
                 while True:  # the guard-clause form (src/utils/interrupts.py)
                     if not used_by_another_process(target):
                         break
+                    if not long_swap and not still_used_by_another_process(target):
+                        return True  # it only looked
                     if not long_swap or _swap_clock() >= named_ends:
                         raise RestoreRefused(OPEN_ELSEWHERE_REFUSAL)
                     seen = True
@@ -14375,6 +14385,29 @@ def run_restore(
                 return seen
 
             activated = False
+
+            def _activate() -> None:
+                """The swap's ``check``: it runs with every other program shut out and nothing changed yet, so a swap refused for one leaves
+                the safety copy as it was (row 1678)."""
+                nonlocal activated
+                if activated:  # written once, however often the swap goes round again
+                    return
+                # R833 (row 426): from here the safety copy is the state to return to, never removed as "refused before any
+                # change"; written down before the live corpus changes (a record that could not be written reads the same).
+                if _own_net().note_activation(_run_scoped_snapshot() or _reuse or snapshot) is False:
+                    # Rows 1046/1048 (security reads): a copy whose record still says "made" may later be offered for deletion
+                    # as one its restore never used, so the corpus is not replaced unless "activated" is on the disk first.
+                    raise RestoreRefused(_ACTIVATION_UNRECORDED)
+                # R827 R7(a): an activation checked only on the tables it wrote is written down, durably, BEFORE the
+                # live corpus changes; a whole-file check passing on the corpus is what clears it.
+                if _scoped:
+                    _note_unverified_activation(_run_scoped_snapshot() or _reuse or snapshot)
+                else:
+                    # A whole-file-checked activation also gives the record a new token before the swap, so an owed check
+                    # still reading the file this replaces never writes, latches or clears against the new one.
+                    _supersede_unverified_activation()
+                activated = True
+
             unseen_since: float | None = None  # the first of the swaps in a row refused for a program no look could see
             _scoped = verification.get("file_check") == "scoped"
             first_round = True
@@ -14433,27 +14466,12 @@ def run_restore(
                 swap_stop_point = (lambda: _abort_point("swap")) if named_ends == math.inf else None
                 # A Stop pressed during the last try is honoured here, while the live corpus is still untouched (row 819).
                 _abort_point("swap")
-                if not activated:
-                    # R833 (row 426): from here the safety copy is the state to return to, never removed as "refused before any
-                    # change"; written down before the live corpus changes (a record that could not be written reads the same).
-                    if _own_net().note_activation(_run_scoped_snapshot() or _reuse or snapshot) is False:
-                        # Rows 1046/1048 (security reads): a copy whose record still says "made" may later be offered for deletion
-                        # as one its restore never used, so the corpus is not replaced unless "activated" is on the disk first.
-                        raise RestoreRefused(_ACTIVATION_UNRECORDED)
-                    # R827 R7(a): an activation checked only on the tables it wrote is written down, durably, BEFORE the
-                    # live corpus changes; a whole-file check passing on the corpus is what clears it.
-                    if _scoped:
-                        _note_unverified_activation(_run_scoped_snapshot() or _reuse or snapshot)
-                    else:
-                        # A whole-file-checked activation also gives the record a new token before the swap, so an owed check
-                        # still reading the file this replaces never writes, latches or clears against the new one.
-                        _supersede_unverified_activation()
-                    activated = True  # row 1678: written once, however often another program sends the swap round again
                 # The carry and the replace under one hold of settings writes, so a settings save in between waits for the new file.
                 # Row 833: a long swap waits there too while another thread holds the gate a settings save is queued behind.
                 swap_wait.clear()
                 try:
-                    _carry_and_swap(working, target, report, stop_point=swap_stop_point, on_busy=_say_waiting, comes_back=long_swap)
+                    _carry_and_swap(working, target, report, stop_point=swap_stop_point, on_busy=_say_waiting,
+                                    comes_back=long_swap, check=_activate)
                 except LibraryOpenElsewhere:
                     pass
                 else:

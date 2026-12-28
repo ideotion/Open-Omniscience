@@ -36,8 +36,10 @@ network drive that does not pass locks between computers.
 
 from __future__ import annotations
 
+import errno
 import logging
 import os
+import stat
 import threading
 import time
 from collections.abc import Iterator
@@ -74,9 +76,16 @@ class LibraryOpenElsewhere(LibraryBusy):
 _LOCK = threading.Lock()
 #: (device, inode) -> the one descriptor this process keeps on a file it may have connections to. Never closed while the file is in use.
 _PARKED: dict[tuple[int, int], int] = {}
-#: Descriptors of replaced files: [descriptor, until when it is kept].
-_KEPT: list[tuple[int, float]] = []
+#: Descriptors some :func:`others_shut_out` works with right now, and how many do: never closed by a look of another thread.
+_USED: dict[int, int] = {}
+#: Descriptors of replaced files: (descriptor, until when it is kept, which file it is).
+_KEPT: list[tuple[int, float, tuple[int, int]]] = []
 _keeper: threading.Thread | None = None
+
+#: Marks a descriptor of this module: nothing SQLite opens carries it, and on an ordinary file it has no effect.
+_MARK = getattr(os, "O_NONBLOCK", 0)
+_FLAGS = _MARK | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOCTTY", 0) | getattr(os, "O_BINARY", 0)
+_NOT_WRITABLE = frozenset({errno.EACCES, errno.EPERM, errno.EROFS})
 
 
 def _key(path: Path | str) -> tuple[int, int]:
@@ -84,28 +93,77 @@ def _key(path: Path | str) -> tuple[int, int]:
     return st.st_dev, st.st_ino
 
 
-def _descriptor(path: Path | str) -> tuple[int, tuple[int, int]]:
-    """This process's one descriptor on the file at ``path``, and which file that is. Raises ``OSError``."""
-    with _LOCK:
-        for old, parked in tuple(_PARKED.items()):
-            _drop_if_deleted(old, parked)
-        held = _PARKED.get(_key(path))
-        if held is not None:
-            return held, _key(path)
-        fd = os.open(path, os.O_RDWR | getattr(os, "O_BINARY", 0))  # to lock for writing; nothing is read or written through it
+def _ours(fd: int, key: tuple[int, int]) -> bool:
+    """Whether the number ``fd`` is still this module's descriptor on the file ``key``: a close by other code can hand a number on
+    (row 335), and one that is not ours any more is neither locked nor closed here."""
+    import fcntl
+
+    try:
         st = os.fstat(fd)
-        # Put in place even if the name moved to another file in between, and even over an entry of the same file: a descriptor is
-        # never closed here, because closing one drops every lock our own connections have on that file.
-        _PARKED[(st.st_dev, st.st_ino)] = fd
-        return fd, (st.st_dev, st.st_ino)
+        return (st.st_dev, st.st_ino) == key and bool(fcntl.fcntl(fd, fcntl.F_GETFL) & _MARK)
+    except (OSError, ValueError):
+        return False
+
+
+def _descriptor_locked(path: str, *, follow: bool) -> tuple[int, tuple[int, int]]:
+    """This process's one descriptor on the ordinary file at ``path``, and which file that is. Raises ``OSError``. ``_LOCK`` is held."""
+    for old, parked in tuple(_PARKED.items()):
+        _drop_if_deleted(old, parked)
+    st = os.stat(path, follow_symlinks=follow)
+    if not stat.S_ISREG(st.st_mode):
+        raise OSError(errno.EINVAL, "not an ordinary file")
+    key = (st.st_dev, st.st_ino)
+    held = _PARKED.get(key)
+    if held is not None:
+        if _ours(held, key):
+            return held, key
+        del _PARKED[key]
+    flags = _FLAGS | (0 if follow else getattr(os, "O_NOFOLLOW", 0))
+    try:
+        fd = os.open(path, flags | os.O_RDWR)  # to lock for writing; nothing is read or written through it
+    except OSError as exc:
+        if exc.errno not in _NOT_WRITABLE:
+            raise
+        fd = os.open(path, flags | os.O_RDONLY)  # a file nobody may write: see :func:`_take`
+    st = os.fstat(fd)
+    # Kept even if the name moved to another file in between: a descriptor is never closed here, because closing one drops every lock
+    # our own connections have on that file.
+    key = (st.st_dev, st.st_ino)
+    _PARKED[key] = fd
+    if not stat.S_ISREG(st.st_mode):
+        raise OSError(errno.EINVAL, "not an ordinary file")
+    return fd, key
+
+
+def _erasing() -> bool:
+    from src import paths
+
+    return bool(paths._ERASED)
 
 
 def _drop_if_deleted(key: tuple[int, int], fd: int) -> None:
-    """A parked file that has no name any more is nobody's database: its descriptor goes, and its space with it. Called with the lock held."""
+    """A parked file that has no name any more is nobody's database: its descriptor goes, and its space with it. ``_LOCK`` is held. Not
+    while :func:`others_shut_out` works with it: the file a swap has just replaced has no name either, and its lock must stay. Nor once
+    an erase has begun: a close would drop the locks the erase itself takes on the files it removed (R792)."""
+    if fd in _USED or _erasing():
+        return
+    if not _ours(fd, key):
+        del _PARKED[key]
+        return
     with suppress(OSError):
         if os.fstat(fd).st_nlink == 0:
             del _PARKED[key]
             os.close(fd)
+
+
+def descriptor_numbers() -> set[str]:
+    """The numbers of this module's descriptors, each checked: they are no connections, and the counts of what this process has open on
+    a store leave them out (``connect._parked_reader_numbers``)."""
+    if os.name != "posix":
+        return set()
+    with _LOCK:
+        mine = [(fd, key) for key, fd in _PARKED.items()] + [(fd, key) for fd, _until, key in _KEPT]
+        return {str(fd) for fd, key in mine if _ours(fd, key)}
 
 
 def _take(fd: int) -> bool:
@@ -113,17 +171,26 @@ def _take(fd: int) -> bool:
 
     try:
         fcntl.lockf(fd, fcntl.LOCK_EX | fcntl.LOCK_NB, _TWO + _SHARED, _START)
-    except OSError:  # another process has them, or the drive gives no locks: either way nobody was shut out
-        return False
+    except OSError as exc:
+        if exc.errno == errno.EBADF:
+            # A file this account may not write, opened for reading: it cannot be locked for writing, and another program of the account
+            # cannot write it (or a log for it) either. Whoever has it open is still refused.
+            from src.safety.crypto_erase import _other_holder
+
+            return _other_holder(fd) is False
+        return False  # another process has them, or the drive gives no locks: either way nobody was shut out
     return True
 
 
-def _index_shared(path: Path | str) -> bool:
-    """Whether another process holds a lock in the index of the log beside ``path``. False when there is none or it cannot be told."""
+def _seen_by_another(path: Path | str, side: str = "") -> bool:
+    """Whether another process holds a lock on the file at ``path`` (``side``: on that file of its log). False when there is no such file
+    or it cannot be told. Under ``_LOCK`` for the whole look, so no other thread closes the descriptor meanwhile."""
     from src.safety.crypto_erase import _other_holder
 
     try:
-        return bool(_other_holder(_descriptor(str(path) + "-shm")[0]))
+        real = os.path.realpath(path)
+        with _LOCK:
+            return bool(_other_holder(_descriptor_locked(real + side, follow=False)[0]))
     except OSError:
         return False
 
@@ -144,8 +211,11 @@ def _keep_locked() -> None:
         with _LOCK:
             now = time.monotonic()
             for entry in tuple(_KEPT):
-                fd, until = entry
-                if now < until:
+                fd, until, key = entry
+                if not _ours(fd, key):
+                    _KEPT.remove(entry)
+                    continue
+                if now < until or _erasing():  # an erase's own locks would go with the close
                     _take(fd)
                     continue
                 _KEPT.remove(entry)
@@ -157,12 +227,31 @@ def _keep_locked() -> None:
         time.sleep(_AGAIN_S)
 
 
-def _keep(fd: int, key: tuple[int, int]) -> None:
+def lock_again() -> None:
+    """For a caller that has just opened and closed a replaced file itself (its close dropped the lock): every replaced file still kept is
+    locked again now, not at the keeper's next round. Never raises."""
+    if os.name != "posix":
+        return
+    with _LOCK:
+        for fd, _until, key in _KEPT:
+            if _ours(fd, key):
+                _take(fd)
+
+
+def _done(fd: int, key: tuple[int, int], *, keep: bool) -> None:
+    """The end of one :func:`others_shut_out`: the descriptor is no longer in use, and with ``keep`` it goes to the keeper, in one step."""
     global _keeper
     with _LOCK:
+        left = _USED.get(fd, 1) - 1
+        if left > 0:
+            _USED[fd] = left
+        else:
+            _USED.pop(fd, None)
+        if not keep:
+            return
         if _PARKED.get(key) == fd:
             del _PARKED[key]
-        _KEPT.append((fd, time.monotonic() + KEEP_S))
+        _KEPT.append((fd, time.monotonic() + KEEP_S, key))
         if _keeper is None:
             thread = threading.Thread(target=_keep_locked, name="oo-replaced-file-lock", daemon=True)
             try:
@@ -171,6 +260,61 @@ def _keep(fd: int, key: tuple[int, int]) -> None:
                 _LOG.warning("the replaced database file stays locked until the app ends: no thread could be started")
                 return
             _keeper = thread
+
+
+def wait_for_space(folder: Path | str) -> bool:
+    """A room check that is about to refuse: whether a replaced file without a name still took space on the drive of ``folder`` and has
+    now let it go (at most :data:`KEEP_S`). True: measure again."""
+    if os.name != "posix":
+        return False
+    try:
+        drive = os.stat(folder).st_dev
+    except OSError:
+        return False
+    waited = False
+    until = time.monotonic() + KEEP_S + 5
+    while True:  # the guard-clause form (src/utils/interrupts.py)
+        if time.monotonic() >= until or not _takes_space(drive):
+            return waited
+        waited = True
+        time.sleep(_AGAIN_S)
+
+
+def _takes_space(drive: int) -> bool:
+    with _LOCK:
+        for fd, _until, key in _KEPT:
+            if key[0] != drive or not _ours(fd, key):
+                continue
+            if os.fstat(fd).st_nlink == 0:
+                return True
+    return False
+
+
+def erase_kept() -> None:
+    """For the erase (panic wipe, uninstall): a replaced library this module still holds has no name the erase could reach it by. Its first
+    pages, the salt included, are overwritten, and it is let go, so the overwrite of the free space reaches the rest. Never raises."""
+    if os.name != "posix":
+        return
+    with suppress(Exception), _LOCK:
+        for entry in tuple(_KEPT):
+            _KEPT.remove(entry)
+            _erase_one(entry[0], entry[2])
+
+
+def _erase_one(fd: int, key: tuple[int, int]) -> None:
+    if not _ours(fd, key):
+        return
+    with suppress(OSError):
+        st = os.fstat(fd)
+        if st.st_nlink == 0:  # one with a name (a kept damaged or unencrypted file) is the erase's own to find
+            os.pwrite(fd, os.urandom(min(st.st_size, _HEAD)), 0)
+            os.fsync(fd)
+    with suppress(OSError):
+        os.close(fd)
+
+
+#: How much of a kept file's start :func:`erase_kept` overwrites: the largest page SQLite has.
+_HEAD = 65536
 
 
 class Held:
@@ -186,6 +330,13 @@ class Held:
             raise LibraryOpenElsewhere
 
 
+def _begin(path: Path | str) -> tuple[int, tuple[int, int]]:
+    with _LOCK:
+        fd, key = _descriptor_locked(os.fspath(path), follow=True)
+        _USED[fd] = _USED.get(fd, 0) + 1
+        return fd, key
+
+
 @contextmanager
 def others_shut_out(path: Path | str, *, wait_s: float | None = None) -> Iterator[Held]:
     """No other process uses the database file at ``path`` from here on, and none can. If the body gave the name to another file, the old
@@ -195,32 +346,34 @@ def others_shut_out(path: Path | str, *, wait_s: float | None = None) -> Iterato
         yield Held(None)
         return
     try:
-        fd, key = _descriptor(path)
+        fd, key = _begin(path)
     except FileNotFoundError:
         yield Held(None)
         return
     except OSError:
         raise LibraryOpenElsewhere from None
-    until = time.monotonic() + (WAIT_S if wait_s is None else wait_s)
-    while True:  # the guard-clause form (src/utils/interrupts.py)
-        if _take(fd):
-            if not _index_shared(path):
-                break
-            _give_back(fd)
-        if time.monotonic() >= until:
-            raise LibraryOpenElsewhere
-        time.sleep(_TRY_S)
+    keep = taken = False
     try:
+        until = time.monotonic() + (WAIT_S if wait_s is None else wait_s)
+        while True:  # the guard-clause form (src/utils/interrupts.py)
+            if _take(fd):
+                if not _seen_by_another(path, "-shm"):
+                    break
+                _give_back(fd)
+            if time.monotonic() >= until:
+                raise LibraryOpenElsewhere
+            time.sleep(_TRY_S)
+        taken = True
         yield Held(fd)
     finally:
-        try:
-            replaced = _key(path) != key
-        except OSError:
-            replaced = True  # the name is gone or cannot be read: the careful answer
-        if replaced:
-            _keep(fd, key)
-        else:
-            _give_back(fd)
+        if taken:
+            try:
+                keep = _key(path) != key
+            except OSError:
+                keep = True  # the name is gone or cannot be read: the careful answer
+            if not keep:
+                _give_back(fd)
+        _done(fd, key, keep=keep)
 
 
 def used_by_another_process(path: Path | str) -> bool:
@@ -229,9 +382,7 @@ def used_by_another_process(path: Path | str) -> bool:
     try:
         if os.name != "posix":
             return _windows_others(path)
-        from src.safety.crypto_erase import _other_holder
-
-        return bool(_other_holder(_descriptor(path)[0])) or _index_shared(path)
+        return _seen_by_another(path) or _seen_by_another(path, "-shm")
     except Exception:  # noqa: BLE001 - a look that fails says nothing; the swap's own lock is what protects
         return False
 
