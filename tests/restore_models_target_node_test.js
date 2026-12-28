@@ -38,14 +38,16 @@ const WHY = {
   "not-a-folder": HEAD + "their folder could not be used",
   "unresolved": HEAD + "their folder could not be used",
 };
-const WENT = "The Ollama models were put into the app's own model folder (models/ollama in your data folder), because this app cannot write to another folder of Ollama models on this computer. If your Ollama does not list them, it reads that other folder: Settings → AI shows what to do.";
+const WENT = "The Ollama models were put into the app's own model folder (models/ollama in your data folder). This app cannot write to another folder of Ollama models on this computer: if your Ollama does not list the restored models, it reads that other folder. To use them, let the app run Ollama itself (Settings → AI).";
+const OTHER = "Restore incomplete — models not restored, because another folder of Ollama models on this computer, which this app cannot write to, has a different model of that name";
+const rel = "manifests/registry.ollama.ai/library/m/latest";
 for (const file of fs.readdirSync(path.join(STATIC, "locales"))) {
   const lang = file.replace(".json", "");
   const cat = JSON.parse(read("locales", file));
   const t = (k) => (cat[k] != null ? cat[k] : k);
   const tf = (s, v) => String(t(s)).replace(/\{(\w+)\}/g, (m, k) => (v && v[k] != null) ? String(v[k]) : m);
   const OOI18N = { t, tf };
-  for (const k of [...Object.values(WHY), WENT]) assert(lang === "en" || t(k) !== k, lang + ": not translated: " + k);
+  for (const k of [...Object.values(WHY), WENT, OTHER]) assert(lang === "en" || t(k) !== k, lang + ": not translated: " + k);
   // eslint-disable-next-line no-new-func
   const [folder, artifact] = new Function("window", "OOI18N", "esc", "fmtNum",
     [extract("ooLabelText", CORE), extract("_hfTargetWhy", SRC), extract("_fbRefusalLines", SRC), extract("_uxImArtifactFileLines", SRC),
@@ -57,6 +59,11 @@ for (const file of fs.readdirSync(path.join(STATIC, "locales"))) {
   }
   const went = artifact({ models_beside_another: true }, t);
   assert(JSON.stringify([folder({ models_beside_another: true }), went.lines]) === JSON.stringify([[t(WENT)], [t(WENT)]]) && !went.incomplete, lang + ": where they went");
+  const two = artifact({ refused_other_model_total: 1, refused: [{ category: "models", rel, why: "another model of that name elsewhere" }] }, t);
+  for (const lines of [folder({ refused_other_model: 1, refused_other_model_list: [{ category: "models", rel }] }), two.lines]) {
+    assert(lines.length === 1 && lines[0].includes(t(OTHER)) && lines[0].includes("models/" + rel), lang + ": another model of that name: " + JSON.stringify(lines));
+  }
+  assert(two.incomplete === true, lang + ": a model left out and the artifact restore is not called incomplete");
   assert(folder({ models_beside_another: false }).length === 0 && artifact({}, t).lines.length === 0, lang + ": a clean restore says something");
 }
 console.log("ok");

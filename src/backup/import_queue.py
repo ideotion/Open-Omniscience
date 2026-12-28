@@ -2582,6 +2582,8 @@ class ImportQueueManager:
             # Models a closed folder of the live store may already hold; named by backup-relative name only.
             "refused_closed": p.get("refused_closed", 0),
             "refused_closed_list": list(p.get("refused_closed_list") or []),
+            "refused_other_model": p.get("refused_other_model", 0),
+            "refused_other_model_list": list(p.get("refused_other_model_list") or []),
             # Row 615: model weight files placed, whose contents were checked for format only.
             "hf_weights_restored": p.get("hf_weights_restored", 0),
             "incomplete": bool(p.get("incomplete")) or part_way,

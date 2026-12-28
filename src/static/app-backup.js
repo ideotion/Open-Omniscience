@@ -5242,7 +5242,7 @@
         })[modelsWhy] || t("Restore incomplete — Ollama models not restored, or not all of them, because their folder could not be used"));
         out.incomplete = true;
       }
-      if (fm.models_beside_another) out.lines.push(t("The Ollama models were put into the app's own model folder (models/ollama in your data folder), because this app cannot write to another folder of Ollama models on this computer. If your Ollama does not list them, it reads that other folder: Settings → AI shows what to do."));
+      if (fm.models_beside_another) out.lines.push(t("The Ollama models were put into the app's own model folder (models/ollama in your data folder). This app cannot write to another folder of Ollama models on this computer: if your Ollama does not list the restored models, it reads that other folder. To use them, let the app run Ollama itself (Settings → AI)."));
       const left = fm.hf_not_chosen || 0;
       if (left) {
         out.lines.push(left === 1
@@ -5277,6 +5277,7 @@
         [fm.refused_shape_total || 0, "not a file this kind of data has", t("Restore incomplete — files whose names are not ones the app writes for that kind of data, never placed")],
         [fm.refused_reserved_total || 0, "inside a reserved folder", t("Restore incomplete — files that would have landed in a folder other programs run code from (the Hugging Face home outside its model cache, or the vLLM install), never placed there")],
         [fm.refused_closed_total || 0, "perhaps in a closed model folder", t("Restore incomplete — models not restored, because a model of that name may already be in a folder of Ollama's models on this computer that this app is not allowed to open")],
+        [fm.refused_other_model_total || 0, "another model of that name elsewhere", t("Restore incomplete — models not restored, because another folder of Ollama models on this computer, which this app cannot write to, has a different model of that name")],
       ]) {
         if (!n) continue;
         const names = (fm.refused || []).filter((r) => String(r.why || "").startsWith(prefix))
@@ -5336,7 +5337,7 @@
           "no-space": t("Restore incomplete — Ollama models not restored, or not all of them, because the disk is full"),
         })[modelsWhy] || t("Restore incomplete — Ollama models not restored, or not all of them, because their folder could not be used"));
       }
-      if (p.models_beside_another) lines.push(t("The Ollama models were put into the app's own model folder (models/ollama in your data folder), because this app cannot write to another folder of Ollama models on this computer. If your Ollama does not list them, it reads that other folder: Settings → AI shows what to do."));
+      if (p.models_beside_another) lines.push(t("The Ollama models were put into the app's own model folder (models/ollama in your data folder). This app cannot write to another folder of Ollama models on this computer: if your Ollama does not list the restored models, it reads that other folder. To use them, let the app run Ollama itself (Settings → AI)."));
       if (linkedCats.length) {
         lines.push(ooLabelText(t("Restore incomplete — these folders in the backup are links, and a restore never follows a link, so nothing in them was restored. To restore them, copy the real folder into the backup in place of the link"),
           linkedCats.join(" · ")));
@@ -5431,6 +5432,11 @@
         lines.push(ooLabelText(t("Restore incomplete — models not restored, because a model of that name may already be in a folder of Ollama's models on this computer that this app is not allowed to open"),
           fmtNum(closedRefused, 0) + named(p.refused_closed_list || [], closedRefused, (u) => `${u.category}/${u.rel}`)));
         lines.push(t("Let the app read that folder, then import again"));  // not said for models inside an artifact: its second import is skipped as already merged
+      }
+      const otherModel = p.refused_other_model || 0;
+      if (otherModel) {
+        lines.push(ooLabelText(t("Restore incomplete — models not restored, because another folder of Ollama models on this computer, which this app cannot write to, has a different model of that name"),
+          fmtNum(otherModel, 0) + named(p.refused_other_model_list || [], otherModel, (u) => `${u.category}/${u.rel}`)));
       }
       const reservedRefused = p.refused_reserved || 0;
       if (reservedRefused) {

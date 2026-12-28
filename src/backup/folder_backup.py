@@ -307,6 +307,15 @@ class _ModelNames:
             return "taken"
         return "closed" if there else None
 
+    def unreadable(self, store: Path, rel: str) -> bool:
+        """Whether ``store`` names the model of ``rel`` in a file that is there and that this app may not read."""
+        from src.backup.ollama_models import other_places
+
+        if rel.startswith("blobs/") or self.held(store, rel) != "taken":
+            return False
+        at = [store / p for p in (rel, *other_places(self._by_store[store][0], rel))]
+        return any(os.path.exists(p) and not os.access(p, os.R_OK) for p in at)
+
 
 #: Files huggingface_hub leaves behind mid-download or for locking. Never model data.
 _HF_SKIP_SUFFIXES = (".incomplete", ".lock", _PART_SUFFIX)
@@ -970,10 +979,10 @@ class ModelsTarget(NamedTuple):
     path: Path
     refused: str | None = None  # why ``path`` cannot be written, one of the codes above
     holds_all: bool = False  # every member to restore is there already: nothing is written
-    passed_over: Path | None = None  # the folder that holds the models of this computer and cannot be written
-    #: ``path`` is the app's own folder because another folder of Ollama models on this computer cannot be written: an Ollama
-    #: that reads that one does not see what is restored here.
-    beside_another: bool = False
+    #: ``path`` is the app's own folder and these, on this computer too, hold models and cannot be written. An Ollama that reads
+    #: one of them does not see what is restored here.
+    others: tuple[Path, ...] = ()
+    beside_another: bool = False  # ``others``, or a folder of models that may not even be read
 
 
 def models_target(rels: Callable[[], Iterable[str]] | None = None) -> ModelsTarget:
@@ -994,21 +1003,25 @@ def models_target(rels: Callable[[], Iterable[str]] | None = None) -> ModelsTarg
     if refused and found != own:
         if _all_there(found, rels):
             return ModelsTarget(found, holds_all=True)
-        return ModelsTarget(own, models_target_refusal(own), passed_over=found, beside_another=True)
-    # Nothing was found, and a folder of models that may not even be read is there.
-    beside = found == own and not has_models(own) and any(is_protected(p) for p in candidate_stores() if p != own)
-    return ModelsTarget(found, refused, beside_another=beside)
+        found, refused = own, models_target_refusal(own)
+    if found != own:
+        return ModelsTarget(found, refused)
+    rest = [p for p in candidate_stores() if p != own]
+    others = tuple(p for p in rest if has_models(p) and models_target_refusal(p))
+    return ModelsTarget(own, refused, others=others, beside_another=bool(others) or any(is_protected(p) for p in rest))
 
 
 def _all_there(store: Path, rels: Callable[[], Iterable[str]] | None) -> bool:
-    """Whether ``store`` already holds every model member of ``rels`` (at least one). The blob that a manifest itself is in the
-    newer layout counts as there when the store names a model by those bytes in the older one."""
-    from src.backup.ollama_models import named_models
+    """Whether ``store`` already holds every model member of ``rels`` (at least one), its names with their files. The blob that a
+    manifest itself is in the newer layout counts as there when the store names a model by those bytes in the older one."""
+    from src.backup.ollama_models import model_name, named_models
 
-    names = _ModelNames()
+    whole = [m for m in named_models(store) if not m.missing]
+    names, bytes_of = {model_name(m.path_rel) for m in whole}, {f"blobs/sha256-{m.digest}" for m in whole}
     here = [r for r in (rels() if rels is not None else ()) if member_shape_ok("models", r)]
-    away = [r for r in here if names.held(store, r) != "taken" and not os.path.lexists(store / r)]
-    return bool(here) and (not away or set(away) <= {f"blobs/sha256-{m.digest}" for m in named_models(store)})
+    return bool(here) and all(
+        r in bytes_of or os.path.lexists(store / r) if r.startswith("blobs/") else model_name(r) in names for r in here
+    )
 
 
 class _ModelsRestore:
@@ -1022,11 +1035,11 @@ class _ModelsRestore:
         self.names_placed = 0
         self._names = _ModelNames()
         self._blob_failed = False
-        self._theirs: dict[tuple[str, ...], set[str]] | None = None
+        self._theirs: list[dict[tuple[str, ...], set[str]]] | None = None  # of each of ``to.others``: name -> manifest digests
 
     def held(self, rel: str) -> str | None:
-        """Why the member ``rel`` is not placed, or None. ``"taken"`` and ``"closed"`` are :meth:`_ModelNames.held`'s, asked of
-        the folder passed over too; ``"refused"``: it cannot be written (``why``)."""
+        """Why the member ``rel`` is not placed, or None. ``"taken"`` and ``"closed"`` are :meth:`_ModelNames.held`'s, the second
+        one asked of ``to.others`` too; ``"refused"``: it cannot be written (``why``)."""
         to = self.to
         if to.holds_all and member_shape_ok("models", rel):
             return "taken"
@@ -1037,34 +1050,38 @@ class _ModelsRestore:
         if (to.refused or failed) and not os.path.lexists(to.path / rel):
             self.why = self.why or to.refused
             return "refused"
-        if to.passed_over is not None and self._names.held(to.passed_over, rel) == "closed":
-            return "closed"
-        return None
+        return "closed" if any(self._names.held(p, rel) == "closed" or self._names.unreadable(p, rel) for p in to.others) else None
 
     def accept(self, rel: str) -> Callable[[Path], str | None] | None:
-        """What a model's name must meet once copied, judged on the copy before it takes its place: the folder passed over
-        names no OTHER model so (placed here, an Ollama the app starts would open it in that one's place), and, after a file of
-        a model could not be written, every file it names is there."""
+        """What a model's name must meet once copied, judged on the copy before it takes its place: none of ``to.others`` gives
+        that name to another model (placed here, an Ollama the app starts would open it in that one's place), and, after a file
+        of a model could not be written, every file it names is there. A damaged entry there names no model."""
         from src.backup.ollama_models import lacks_files, model_name, named_models
 
         if rel.startswith("blobs/") or not member_shape_ok("models", rel):
             return None
-        there: set[str] | None = None
-        if self.to.passed_over is not None and self._names.held(self.to.passed_over, rel) == "taken":
-            if self._theirs is None:
-                self._theirs = {}
-                for m in named_models(self.to.passed_over):
-                    self._theirs.setdefault(model_name(m.path_rel), set()).add(m.digest)
-            there = self._theirs.get(model_name(rel), set())
-        if there is None and not self._blob_failed:
+        if self._theirs is None:
+            self._theirs = []
+            for p in self.to.others:
+                theirs: dict[tuple[str, ...], set[str]] = {}
+                for m in named_models(p):
+                    theirs.setdefault(model_name(m.path_rel), set()).add(m.digest)
+                self._theirs.append(theirs)
+        there = [digests for theirs in self._theirs if (digests := theirs.get(model_name(rel)))]
+        if not there and not self._blob_failed:
             return None
 
         def _judge(copy: Path) -> str | None:
-            if there is not None and _sha256_file(copy) not in there:
+            if there and not all(_sha256_file(copy) in digests for digests in there):
                 return MODEL_NAMED_THERE
             return MODEL_LACKS_FILES if self._blob_failed and lacks_files(copy, self.to.path) else None
 
         return _judge
+
+    @staticmethod
+    def stops_all(exc: OSError) -> bool:
+        """Whether a failure to write is the process's own (no file handle left): every file after it would fail too."""
+        return exc.errno in (errno.EMFILE, errno.ENFILE) or not _process_can_open()
 
     def failed(self, rel: str, exc: OSError) -> str:
         """Keep, and return, the fixed code for a member that could not be written (never the system's words)."""
@@ -1411,6 +1428,7 @@ def place_artifact_file_members(
     refused_overlap = 0  # row 613
     refused_shape = refused_reserved = 0  # row 621
     refused_closed = 0  # models a closed folder of the live store may already hold
+    refused_other_model = 0  # models whose name another folder of this computer, which cannot be written, gives to another model
     if place_hf and tgt.get("hf_models") is not None and not hf_target_refusal(tgt["hf_models"]):
         hf_plan = [(r, HF_NOT_RESTORED) for fm in file_members
                    if str(fm.get("category") or "") == "hf_models" and hf_live_rel(r := str(fm.get("rel") or ""))]
@@ -1532,7 +1550,8 @@ def place_artifact_file_members(
             if category == "models":
                 _remove_made_dirs(made_dirs)
                 if exc.args[0] == MODEL_NAMED_THERE:
-                    skipped += 1
+                    refused_other_model += 1
+                    refused.append({"category": category, "rel": rel, "why": "another model of that name elsewhere"})
                 else:
                     refused.append({"category": category, "rel": rel, "why": f"model folder {ours.why}"})
                 continue
@@ -1548,7 +1567,7 @@ def place_artifact_file_members(
                 hf_left.append((rel, HF_REFUSED_NAME))
             continue
         except OSError as exc:
-            if category != "models" or not _process_can_open():
+            if category != "models" or ours.stops_all(exc):
                 raise
             # The models never cost the rest of the restore: said by a fixed code, and what comes after them is placed.
             _remove_made_dirs(made_dirs)
@@ -1583,6 +1602,8 @@ def place_artifact_file_members(
         "refused_reserved_total": refused_reserved,
         # Of those, models that a folder of the live store, which this app may not look into, may already hold.
         "refused_closed_total": refused_closed,
+        # Of those, models whose name another folder of Ollama models, which this app cannot write, gives to another model.
+        "refused_other_model_total": refused_other_model,
         "missing": missing[:_PROBLEM_CAP],
         "missing_total": len(missing),
         "stopped": stopped,
@@ -2224,9 +2245,10 @@ def restore_folder_backup(
     refused_overlap_list: list[dict] = []
     refused_shape = 0  # row 621
     refused_shape_list: list[dict] = []
-    refused_reserved = refused_closed = 0
+    refused_reserved = refused_closed = refused_other_model = 0
     refused_reserved_list: list[dict] = []
     refused_closed_list: list[dict] = []
+    refused_other_model_list: list[dict] = []
     changed_after_placing = 0  # placed, then found with other bytes when read again: never removed by this restore
     changed_after_placing_list: list[dict] = []
     placed_not_read_back = 0  # placed (its bytes matched before the rename), but it could not be read again
@@ -2437,7 +2459,10 @@ def restore_folder_backup(
             except RefusedFormat as exc:
                 if cat == "models":
                     _remove_made_dirs(made_dirs)
-                    skipped += exc.args[0] == MODEL_NAMED_THERE  # else its files are not all there: said in ``refused_targets``
+                    if exc.args[0] == MODEL_NAMED_THERE:  # else its files are not all there: said in ``refused_targets``
+                        refused_other_model += 1
+                        if len(refused_other_model_list) < _PROBLEM_CAP:
+                            refused_other_model_list.append({"category": cat, "rel": _shown(rel.as_posix())})
                     continue
                 refused_format_total += 1
                 if len(refused_format) < _PROBLEM_CAP:
@@ -2465,7 +2490,7 @@ def restore_folder_backup(
                     hf_left.append((rel.as_posix(), HF_REFUSED_NAME))
                 continue
             except OSError as exc:
-                if cat != "models" or not _process_can_open():
+                if cat != "models" or ours.stops_all(exc):
                     raise
                 # The models never cost the rest of the restore: said by a fixed code, and the next category goes on.
                 _remove_made_dirs(made_dirs)
@@ -2540,7 +2565,8 @@ def restore_folder_backup(
         # Row 497 (R861, R778): a file refused for its checksum was not restored either, so it makes the restore incomplete.
         "incomplete": bool(refused_categories or refused_targets or refused_dest_links or refused_symlinks or unread_total or unread_folders
                            or refused_layout or corrupt_total or refused_format_total or refused_overlap
-                           or refused_shape or refused_reserved or refused_closed or changed_after_placing or placed_not_read_back),
+                           or refused_shape or refused_reserved or refused_closed or refused_other_model or changed_after_placing
+                           or placed_not_read_back),
         # Row 613 (R904): members whose place lies inside ANOTHER category's live folder (the person pointed two of
         # them at overlapping places). Never placed there; each named with the folder it would have entered.
         "refused_overlap": refused_overlap,
@@ -2555,6 +2581,9 @@ def restore_folder_backup(
         # Models that a folder of the live store, which this app may not look into, may already hold: never placed.
         "refused_closed": refused_closed,
         "refused_closed_list": refused_closed_list,
+        # Models whose name another folder of Ollama models, which this app cannot write, gives to another model: never placed.
+        "refused_other_model": refused_other_model,
+        "refused_other_model_list": refused_other_model_list,
         # R777: files in the model-cache folder outside the shape the backup writes there (hidden names,
         # anything outside hub/models--*/refs|snapshots). Never placed in the Hugging Face home.
         "refused_layout": refused_layout,
@@ -3740,6 +3769,7 @@ class FolderBackupManager:
                     refused_shape=res.get("refused_shape"),  # row 621: counts, never a path
                     refused_reserved=res.get("refused_reserved"),
                     refused_closed=res.get("refused_closed"),
+                    refused_other_model=res.get("refused_other_model"),
                     restored_unlisted=sum((res.get("restored_unlisted") or {}).values()),
                     # counts and fixed reason codes only, never a name
                     changed_after_placing=res.get("changed_after_placing"),

@@ -97,7 +97,7 @@ def test_models_go_to_the_apps_own_folder_when_the_services_cannot_be_written(on
     assert res["models_beside_another"] is True and not res["refused_targets"] and not res["incomplete"]
     assert _hf_here() and _tree(service) == before
     again = _restore(how, made)
-    assert again["models_beside_another"] is False and again["skipped"] and not again["incomplete"]
+    assert again["models_beside_another"] is False and again["skipped"] and not again["incomplete"]  # nothing was put there
 
 
 @ordinary_user
@@ -134,10 +134,57 @@ def test_another_model_of_the_same_name_in_the_services_folder_is_kept(only, clo
     _model(service, f"{V2}/same/1b", b"same")
     made = _backups(only, (f"{OLD}/Other/1b", b"mine"), (f"{OLD}/same/1b", b"same"), (f"{V2}/new/1b", b"new"))
     closing(service)
+    for again in (False, True):  # also when the app's folder holds models already
+        res = _restore(how, made)
+        assert {m.ref.rsplit("/", 1)[1] for m in om.named_models(own)} == {"same:1b", "new:1b"}
+        assert (res["refused_other_model"] if how == "folder" else res["refused_other_model_total"]) == 1
+        assert res["incomplete"] and res["models_beside_another"] is not again and not (own / OLD / "Other").exists()
+
+
+@ordinary_user
+@both
+@pytest.mark.parametrize("damage", ["empty", "text", "to nothing"])
+def test_a_damaged_entry_in_the_services_folder_keeps_no_model_away(only, closing, how, damage):  # noqa: F811
+    service = only / "service"
+    _model(service, f"{V2}/served/1b", b"served")
+    at = service / V2 / "mine" / "1b"
+    at.parent.mkdir()
+    if damage == "to nothing":
+        os.symlink("../nowhere", at)
+    else:
+        at.write_text("" if damage == "empty" else "no manifest", encoding="utf-8")
+    made = _backups(only, (f"{V2}/mine/1b", b"mine"))
+    closing(service)
     res = _restore(how, made)
-    assert {m.ref.rsplit("/", 1)[1] for m in om.named_models(own)} == {"same:1b", "new:1b"}
-    assert res["skipped"] == 1 and not res["incomplete"] and res["models_beside_another"] is True
-    assert not (own / OLD / "Other").exists()
+    [m] = om.named_models(model_store.ollama_store())
+    assert m.ref.endswith("mine:1b") and not m.missing and not res["incomplete"]
+
+
+@ordinary_user
+@both
+def test_an_entry_of_the_service_that_cannot_be_read_may_be_another_model(only, closing, how):  # noqa: F811
+    service, own = only / "service", model_store.ollama_store()
+    _model(service, f"{V2}/served/1b", b"served")
+    _model(service, f"{OLD}/mine/1b", b"theirs")
+    os.chmod(service / OLD / "mine" / "1b", 0o000)
+    made = _backups(only, (f"{V2}/mine/1b", b"mine"))
+    closing(service)
+    res = _restore(how, made)
+    assert not om.named_models(own) and res["incomplete"]
+    assert (res["refused_closed"] if how == "folder" else res["refused_closed_total"]) == 1
+
+
+@ordinary_user
+@both
+def test_a_damaged_model_of_the_service_is_not_one_it_holds_already(only, closing, how):  # noqa: F811
+    service = only / "service"
+    _model(service, f"{V2}/served/1b", b"served")
+    _model(service, f"{V2}/mine/1b", b"mine")
+    (service / V2 / "mine" / "1b").unlink()
+    (service / V2 / "mine" / "1b").write_bytes(b"")
+    made = _backups(only, (f"{V2}/mine/1b", b"mine"))
+    closing(service)
+    assert not _restore(how, made)["incomplete"] and om.named_models(model_store.ollama_store())
 
 
 @ordinary_user
@@ -156,16 +203,15 @@ def test_a_name_the_services_closed_folder_may_hold_is_left_out(only, closing, h
 
 @ordinary_user
 @both
-def test_nothing_is_said_where_the_models_went_where_they_always_went(only, closing, how, monkeypatch):  # noqa: F811
-    """A closed folder beside the app's own, which holds models already, or beside the one the person named, is not the reason."""
+def test_where_the_models_went_is_said_each_time_and_only_of_the_apps_own_folder(only, closing, how, monkeypatch):  # noqa: F811
     _model(only / "service", f"{V2}/served/1b", b"served")
     made = _backups(only, (f"{V2}/mine/1b", b"mine"))
-    closing(only / "service", 0o000)
+    closing(only / "service")
     monkeypatch.setenv("OLLAMA_MODELS", str(only / "named"))
     assert _restore(how, made)["models_beside_another"] is False and om.named_models(only / "named")
     monkeypatch.delenv("OLLAMA_MODELS")
     _model(model_store.ollama_store(), f"{V2}/before/1b", b"before")
-    assert _restore(how, made)["models_beside_another"] is False and len(om.named_models(model_store.ollama_store())) == 2
+    assert _restore(how, made)["models_beside_another"] is True and len(om.named_models(model_store.ollama_store())) == 2
 
 
 @ordinary_user
@@ -303,14 +349,15 @@ def test_a_disk_that_fills_up_after_the_models_leaves_them_their_names(only, mon
 
 
 @both
-def test_a_process_out_of_file_handles_still_stops_the_restore(only, monkeypatch, how):  # noqa: F811
+@pytest.mark.parametrize("code, opens", [(errno.EMFILE, True), (errno.EIO, False)])
+def test_a_process_out_of_file_handles_still_stops_the_restore(only, monkeypatch, how, code, opens):  # noqa: F811
     made = _backups(only, (f"{V2}/mine/1b", b"mine"))
 
     def _fails(src, dst, **kw):
-        raise OSError(errno.EMFILE, "no", str(dst))
+        raise OSError(code, "no", str(dst))
 
     monkeypatch.setattr(fb, "_atomic_copy", _fails)
-    monkeypatch.setattr(fb, "_process_can_open", lambda: False)
+    monkeypatch.setattr(fb, "_process_can_open", lambda: opens)
     with pytest.raises(OSError, match="no"):
         _restore(how, made)
 
@@ -356,8 +403,9 @@ def test_an_app_folder_that_is_a_file_is_refused_before_anything_is_written(only
 
 
 def test_the_queue_passes_on_where_the_models_went():
-    assert '"models_beside_another": bool(p.get("models_beside_another"))' in (
-        Path(__file__).parents[1] / "src" / "backup" / "import_queue.py").read_text(encoding="utf-8")
+    src = (Path(__file__).parents[1] / "src" / "backup" / "import_queue.py").read_text(encoding="utf-8")
+    for key in ("models_beside_another", "refused_other_model", "refused_other_model_list"):
+        assert f'"{key}": ' in src
 
 
 def test_the_page_says_where_the_models_went_or_why_not():
