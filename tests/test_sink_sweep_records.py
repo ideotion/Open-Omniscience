@@ -297,6 +297,7 @@ CLASSIFIED: dict[str, dict[tuple[str, str], int]] = {
         ("_lock_holder_note", 'name = getattr(exc, "filename", None)'): 1,
         ("classify_restore_error", "msg = str(exc)"): 1,
         ("classify_restore_error", "if _file_is_locked(exc):"): 1,
+        ("_carry_and_swap", "if not comes_back or not _file_is_locked(exc):"): 1,  # row 1678: a code is read, nothing is written
         # Row 1047: the full-drive probe reads codes (errno, winerror, sqlite_errorcode) and SQLite's fixed words; it writes nothing
         ("classify_restore_error", "space = _space_cause(exc)"): 1,
         ("_space_cause", "todo: list[BaseException | None] = [exc]"): 1,

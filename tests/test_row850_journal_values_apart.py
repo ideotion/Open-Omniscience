@@ -694,7 +694,7 @@ def test_every_said_call_names_exactly_the_fields_of_a_fixed_template():
             total += n
             found += bad
     assert found == []
-    assert total == 191  # 177 of them inside a raise (rows 1005, 1017 and 1018 added twelve, row 1031 two, row 1081 one, row 1023 two, row 1107 one, row 1073 one, row 1184 two, row 1195 three, row 1019 one, row 1021 six, row 1231 one, row 1331 one, row 1408 two, row 1505 one, row 1489 two); the rest build a reason, a list's item or a helper's sentence
+    assert total == 192  # 178 of them inside a raise (rows 1005, 1017 and 1018 added twelve, row 1031 two, row 1081 one, row 1023 two, row 1107 one, row 1073 one, row 1184 two, row 1195 three, row 1019 one, row 1021 six, row 1231 one, row 1331 one, row 1408 two, row 1505 one, row 1489 two, row 1678 one); the rest build a reason, a list's item or a helper's sentence
 
 
 @pytest.mark.parametrize(
@@ -833,7 +833,7 @@ _HANDED_ON_RAISES = {
     "src/backup/folder_backup.py": 9,  # row 776: _TempCreateRefused(num) is handed the errno only; its sentence is fixed. Row 1489: folder_manifest_refusal, twice, a said sentence with a fixed reason
     "src/backup/import_queue.py": 5,  # row 1110: WaitStopped(a module constant) came; the start refuses a window-parking writer by name
     "src/backup/lane_merge.py": 3,  # row 1019: LaneMemberInUse / LaneMergeError(str(SharedOpenRefused)), one of its two fixed sentences
-    "src/backup/merge.py": 16,  # rows 1046/1048: RestoreRefused(_ACTIVATION_UNRECORDED); row 1110: WaitStopped(STOPPED_WHILE_WAITING), constants; row 1654: MergeError(_DEFINITION_UNKNOWN_KIND), a module constant
+    "src/backup/merge.py": 19,  # rows 1046/1048: RestoreRefused(_ACTIVATION_UNRECORDED); row 1110: WaitStopped(STOPPED_WHILE_WAITING), constants; row 1654: MergeError(_DEFINITION_UNKNOWN_KIND), a module constant; row 1678: RestoreRefused(OPEN_ELSEWHERE_REFUSAL), three times, a module constant
     "src/backup/newsletter_export.py": 2,
     "src/backup/own_net.py": 3,  # row 1046: OSError(ELOOP, fixed words, the copy's own name), never a value; row 1497: NotADirectoryError the same way
     "src/backup/runlog.py": 1,

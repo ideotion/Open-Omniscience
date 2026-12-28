@@ -2865,6 +2865,15 @@ class ImportQueueManager:
         if swap_wait_info is not None and swap_waiting and swap_waiting.get("holder_labels"):
             # row 833: what it waits for, as job labels the app already shows (locale keys); never a raw thread or lease name
             swap_wait_info["holder_labels"] = list(swap_waiting["holder_labels"])
+        # Row 1678: another program has the library open. The run goes on, and waits at its end until that program is closed: said from the
+        # start, so it can be closed before then. A look of its own, up to a few seconds old; gone when the program is.
+        open_elsewhere = False
+        if state == "running" and swap_wait_info is None:
+            with suppress(Exception):
+                from src.backup.sqlite_backup import live_db_path
+                from src.database.shut_out import lately_used_by_another_process
+
+                open_elsewhere = lately_used_by_another_process(live_db_path())
         # Row 1110: while the run waits for background work the operator started (or an export, a rebuild, an app job that has
         # not reached its safe point yet): since when, on the server's clock, and the job labels the app already shows.
         writer_waiting = writer_wait.wait_state() if state == "running" else None
@@ -2940,6 +2949,8 @@ class ImportQueueManager:
             # While the swap waits for another job to finish writing before the import is put in place (row 823): how long
             # it has waited. None otherwise.
             "swap_wait": swap_wait_info,
+            # Row 1678: True while the run goes on and another program has the library open (it will be waited for at the end).
+            "library_open_elsewhere": open_elsewhere,
             # Row 1110: while the run waits for other work to finish before an import (it goes on by itself). None otherwise.
             "writer_wait": writer_wait_info,
             # True when the run could not pause collection at all (the exclusive window failed to open). Not the same as

@@ -38,8 +38,8 @@ STATED LIMITS: one store at a time. A lane's switch is a plain rename: on Window
 (an antivirus scan) makes it fail, with the files as they were and the kept name removed again. A lane writer that opens the
 file during the switch waits for it (at most ``versioned.store.SWAP_WAIT_S``), then is refused by name; nothing is written. A file system that cannot give a file a second name is refused before anything is copied. A reader that is still reading when the swap comes is
 refused from its next statement, as at a restore or a repair. A Stop takes effect up to the moment the switch begins, never
-after it. A second server on the same data folder is not held by this process's swap window (the R176 limit a restore and a
-repair share): its writes after the switch land in the kept file, not the library.
+after it. A second server on the same data folder is not held by this process's swap window (R176), so the switch is refused while
+one has the store open, and one that comes later finds the old file locked (``shut_out``, row 1678).
 """
 
 from __future__ import annotations
@@ -51,6 +51,7 @@ import re
 import shutil
 import threading
 import time
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -718,6 +719,7 @@ def _switch(target: Path, finished: Path, kept: Path, watch: Any, origin: tuple[
     from src.database import library_generation, repair
     from src.database.connect import _last_good_page_size
     from src.database.session import dispose_engine, init_db
+    from src.database.shut_out import LibraryOpenElsewhere
 
     dispose_engine()
     repair_cancel = repair._CANCEL  # _empty_the_log polls the repair's stop: a rebuild runs only when no repair does
@@ -768,12 +770,15 @@ def _switch(target: Path, finished: Path, kept: Path, watch: Any, origin: tuple[
             raise Declined("saved-during-the-copy", "something was saved to the library while it was copied, so nothing was switched; start the rebuild again")
         watch.close()
 
+    busy = elsewhere = False
     try:
         swap_in_corpus(finished, target, check=written_to_since)
+    except LibraryOpenElsewhere:
+        elsewhere = True
     except library_generation.LibraryBusy:
         busy = True
-    else:
-        busy = False
+    if elsewhere:
+        raise Declined("store-in-use", _OPEN_ELSEWHERE_WORDS)
     if busy:
         raise Declined("writer-busy", "a connection opened before the switch was still in use, so nothing was switched")
     # From here the library IS the new file: what follows is best effort, and a step that fails is logged by its class and never
@@ -801,6 +806,7 @@ def _switch_lane(kind: str, target: Path, finished: Path, kept: Path, watch: Any
     from src.database import repair
     from src.database.at_rest_state import probes_held
     from src.database.connect import _last_good_page_size
+    from src.database.shut_out import LibraryOpenElsewhere
     from src.versioned import store as lane_store
 
     if repair._CANCEL.is_set():
@@ -808,6 +814,8 @@ def _switch_lane(kind: str, target: Path, finished: Path, kept: Path, watch: Any
     try:
         with lane_store.held_for_swap(kind), probes_held():  # probes_held: no status probe on the file while it is switched (row 149)
             _switch_lane_held(kind, target, finished, kept, watch, origin)
+    except LibraryOpenElsewhere:  # raised only while the old file still has its name
+        raise Declined("store-in-use", _OPEN_ELSEWHERE_WORDS) from None
     except lane_store.LaneAlreadyHeld:
         raise Declined("running", "this store is already being switched, so nothing was switched") from None
     except lane_store.LaneInUse as held:  # raised only as the hold begins, before anything was changed
@@ -832,8 +840,7 @@ def _switch_lane_held(kind: str, target: Path, finished: Path, kept: Path, watch
     """The body of :func:`_switch_lane`, under the lane's hold. Raises :class:`Declined` (or :class:`Stopped`) with the lane's file
     as it was; returns once the new file has the name."""
     from src.database import repair, salvage
-    from src.database.connect import invalidate_header_cache
-    from src.database.file_identity import note_replaced
+    from src.database.shut_out import others_shut_out
     from src.versioned import store as lane_store
 
     stopped = refused = None
@@ -864,7 +871,20 @@ def _switch_lane_held(kind: str, target: Path, finished: Path, kept: Path, watch
     # The probe was the last connection of THIS process (the hold says so): closing it removed the log and its index. A side file
     # still there is held by another program (a second server on the same folder): never removed under it, the switch refused.
     if any(Path(str(target) + side).exists() for side in ("-wal", "-shm")):
-        raise Declined("store-in-use", "another program still has this store open, so nothing was switched; start the rebuild again")
+        raise Declined("store-in-use", _OPEN_ELSEWHERE_WORDS)
+    with others_shut_out(target) as others:  # row 1678: from here no other process can open the old file, until a minute after the replace
+        _switch_lane_name(kind, target, finished, kept, others.again)
+
+
+def _switch_lane_name(kind: str, target: Path, finished: Path, kept: Path, again: Callable[[], None]) -> None:
+    """The last steps of :func:`_switch_lane_held`, with every other process shut out of the old file."""
+    from src.database import repair
+    from src.database.connect import invalidate_header_cache
+    from src.database.file_identity import note_replaced
+    from src.versioned import store as lane_store
+
+    if any(Path(str(target) + side).exists() for side in ("-wal", "-shm")):  # opened between the look above and the lock
+        raise Declined("store-in-use", _OPEN_ELSEWHERE_WORDS)
     try:
         os.link(target, kept)
     except FileExistsError:
@@ -877,6 +897,9 @@ def _switch_lane_held(kind: str, target: Path, finished: Path, kept: Path, watch
     _ars.record_copy(kept, target, f"lane:{kind}")  # R823: the kept file is the very lane file, named only on the record's evidence
     if not lane_store.quiet(kind):  # read once more right before the name moves: nothing of this process may be open on the old file
         raise Declined("store-in-use", _IN_USE_WORDS)
+    again()
+    if Path(str(target) + "-wal").exists():  # Windows, where the lock step does nothing: another program opened it since
+        raise Declined("store-in-use", _OPEN_ELSEWHERE_WORDS)
     try:
         os.replace(finished, target)  # atomic on the same file system
     finally:
@@ -892,6 +915,8 @@ def _forget_damage_verdict(kind: str) -> None:
 
     damage.registry.verification_forget(kind)  # an earlier check's verdict is about the file that was switched out
 
+
+_OPEN_ELSEWHERE_WORDS = "another program still has this store open, so nothing was switched; start the rebuild again"
 
 _IN_USE_WORDS = "a connection to this store was opened while it was being switched, so nothing was switched; start the rebuild again"
 

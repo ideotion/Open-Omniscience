@@ -637,9 +637,9 @@ def test_every_holder_label_is_a_job_label_keyed_in_all_twelve_locales_and_shown
             assert label in data and data[label], f"{lang}: no translation for {label!r} ({name})"
         value = data["It is waiting for: {holder}."]
         assert value.count("{holder}") == 1, f"{lang}: the placeholder is not intact"
-    for label in set(swap_wait.HOLDER_LABELS.values()):
+    for label in set(swap_wait.HOLDER_LABELS.values()) - {swap_wait.HOLDER_LABELS[swap_wait.OTHER_PROGRAM]}:  # row 1678: no job of this app
         assert f'"{label}"' in shown_elsewhere, f"{label!r} is not a label the app already shows"
-    assert set(swap_wait.HOLDER_LABELS) - set(swap_wait.FIXED_LEASES) <= {"oo-wiki-drain", "oo-wiki-stream"}
+    assert set(swap_wait.HOLDER_LABELS) - set(swap_wait.FIXED_LEASES) <= {"oo-wiki-drain", "oo-wiki-stream", swap_wait.OTHER_PROGRAM}
 
 
 def test_the_fixed_lease_names_are_the_ones_src_gives():
@@ -745,7 +745,7 @@ def _settings_save_queued_behind(holder_name: str, hold_s: float):
 def _carry_without_files(monkeypatch) -> list[str]:
     done: list[str] = []
     monkeypatch.setattr(merge, "_carry_live_settings", lambda working: done.append("carry") or {})
-    monkeypatch.setattr(merge, "swap_in_corpus", lambda working, target: done.append("swap"))
+    monkeypatch.setattr(merge, "swap_in_corpus", lambda working, target, **_kw: done.append("swap"))
     monkeypatch.setattr(merge, "_SWAP_SETTINGS_HOLD_S", 0.3)
     return done
 

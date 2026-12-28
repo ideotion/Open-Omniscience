@@ -754,5 +754,5 @@ def test_a_refusal_at_the_swap_names_the_time_actually_waited():
     assert "swap_began = _swap_clock()" in src
     assert "RestoreRefused(_barrier_refusal(still_held, _swap_clock() - swap_began))" in src
     assert "RestoreRefused(_swap_refusal(why[0] if why else _CKPT_BLOCKED, _swap_clock() - swap_began))" in src
-    loop_end = src.index("break  # folded, and no batch began")
+    loop_end = src.index("# folded, and no batch began")
     assert src.index('_abort_point("swap")', loop_end) < src.index("note_activation(", loop_end)

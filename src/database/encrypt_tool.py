@@ -781,11 +781,13 @@ def _export_and_swap(
             retired = _retired_name(p, ts)
             from src.backup import own_net
             from src.database.at_rest_state import probes_held
+            from src.database.shut_out import OPEN_ELSEWHERE, LibraryOpenElsewhere, others_shut_out
 
             try:
                 # Row 149: no status probe holds a connection on the store while it is swapped (on Windows it would refuse the replace);
                 # held around the swap only, never the export, so a status read waits a moment at most.
-                with probes_held(), _library_window(enc_tmp) if library else nullcontext():
+                # Row 1678: no other PROCESS either, from before anything goes until a minute after the replace.
+                with probes_held(), _library_window(enc_tmp) if library else nullcontext(), others_shut_out(p) as others:
                     if seen is not None and _store_seen(p) != seen:  # row 1005: another connection wrote since the drain
                         raise EncryptToolError(sentence.said(_CHANGED_WHILE_ENCRYPTING, name=p.name))
                     if direct_seen is not None and _store_seen(p) != direct_seen:  # written since the export began
@@ -803,6 +805,7 @@ def _export_and_swap(
                         if noted is not None:
                             noted.append(snapshot.name)
                     vanished = False
+                    others.again()  # the looks above open and close the file, which drops the lock
                     for suffix in ("-wal", "-shm"):
                         stale = p.with_name(p.name + suffix)
                         # the guard-clause form, not ``if stale.exists(): stale.unlink()``: a loop whose body ends in a bare ``if`` has its back-edge
@@ -823,6 +826,9 @@ def _export_and_swap(
                     if copy and retired is None:  # row 1497: without it, the replace would remove the only unencrypted copy for good
                         raise CopyCannotBeUndone("no second name for the copy")
                     try:
+                        others.again()
+                        if library and _holds_bytes(wal, unreadable=True):  # Windows, where the lock step does nothing: opened and written since
+                            raise LibraryOpenElsewhere
                         os.replace(enc_tmp, p)  # atomic on the same filesystem
                         if snapshot is not None and at_risk:
                             own_net.note_complete_copy(snapshot.name, False)
@@ -834,9 +840,15 @@ def _export_and_swap(
 
                             main = pinned.given  # the record lies beside the name the app uses
                             at_rest_state.drop_pending_delete(main, at_rest_state.pending_delete_nonces(main))
-                    except OSError:
+                    except (OSError, LibraryOpenElsewhere):
                         _drop_name(retired)  # only the second NAME goes: the plaintext file is still the library under its own name
                         raise
+            except LibraryOpenElsewhere:
+                if direct and library:
+                    raise AtStartRefused(AT_START_OTHER_PROGRAM) from None
+                if not library:  # said by name, and it is tried again at the next unlock
+                    raise EncryptToolError(sentence.said(_IN_USE_BEFORE_ENCRYPTING, name=p.name)) from None
+                raise EncryptToolError(HELD_LOG_REMOVED if "-wal" in removed else OPEN_ELSEWHERE) from None
             except OSError as refused:
                 # Windows: a request of this app or another program still had the file open (R741, row 145). No retry here: the gate this
                 # holds may be what that request waits on. Fixed words, the chain cut (the OS's text names a path). ONLY for the library:
@@ -880,11 +892,14 @@ def _library_window(enc_tmp: Path) -> Iterator[None]:
     earlier connections their validity back. A window that cannot be had (a connection still being opened after its wait) is a named
     refusal before anything was touched."""
     from src.database import library_generation
+    from src.database.shut_out import LibraryOpenElsewhere
 
     try:
         with library_generation.swap_window(enc_tmp):
             library_generation.disk_changing()
             yield
+    except LibraryOpenElsewhere:  # its own words, said by the caller
+        raise
     except library_generation.LibraryBusy:
         raise EncryptToolError(
             "a connection to the library was still being opened, so the file was not replaced; the original file is untouched"
