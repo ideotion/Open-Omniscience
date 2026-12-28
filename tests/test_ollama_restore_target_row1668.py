@@ -112,14 +112,90 @@ def test_a_service_folder_that_cannot_even_be_read_is_said_too(only, closing, ho
 
 @ordinary_user
 @both
-def test_no_second_copy_of_models_the_service_holds_already(only, closing, how):  # noqa: F811
+@pytest.mark.parametrize("theirs", [V2, OLD])
+@pytest.mark.parametrize("ours", [V2, OLD])
+def test_no_second_copy_of_models_the_service_holds_already(only, closing, how, theirs, ours):  # noqa: F811
     service = only / "service"
-    _model(service, f"{V2}/mine/1b", b"mine")
-    made = _backups(only, (f"{V2}/mine/1b", b"mine"))
+    _model(service, f"{theirs}/mine/1b", b"mine")
+    made = _backups(only, (f"{ours}/mine/1b", b"mine"))
     closing(service)
     res = _restore(how, made)
     assert not model_store.ollama_store().exists() and res["skipped"] and not res["incomplete"]
     assert res["models_beside_another"] is False and _hf_here()
+
+
+@ordinary_user
+@both
+def test_another_model_of_the_same_name_in_the_services_folder_is_kept(only, closing, how):  # noqa: F811
+    """Placed in the app's folder, the backup's model would be opened in its place by an Ollama that the app starts. The same
+    model is placed: the app's folder is then whole when the service is switched off."""
+    service, own = only / "service", model_store.ollama_store()
+    _model(service, f"{V2}/other/1b", b"theirs")
+    _model(service, f"{V2}/same/1b", b"same")
+    made = _backups(only, (f"{OLD}/Other/1b", b"mine"), (f"{OLD}/same/1b", b"same"), (f"{V2}/new/1b", b"new"))
+    closing(service)
+    res = _restore(how, made)
+    assert {m.ref.rsplit("/", 1)[1] for m in om.named_models(own)} == {"same:1b", "new:1b"}
+    assert res["skipped"] == 1 and not res["incomplete"] and res["models_beside_another"] is True
+    assert not (own / OLD / "Other").exists()
+
+
+@ordinary_user
+@both
+def test_a_name_the_services_closed_folder_may_hold_is_left_out(only, closing, how):  # noqa: F811
+    service, own = only / "service", model_store.ollama_store()
+    _model(service, f"{V2}/shut/1b", b"theirs")
+    _model(service, f"{V2}/open/1b", b"open")
+    made = _backups(only, (f"{V2}/shut/1b", b"mine"), (f"{V2}/new/1b", b"new"))
+    closing(service)
+    os.chmod(service / V2 / "shut", 0o000)
+    res = _restore(how, made)
+    assert [m.ref.rsplit("/", 1)[1] for m in om.named_models(own)] == ["new:1b"] and res["incomplete"]
+    assert (res["refused_closed"] if how == "folder" else res["refused_closed_total"]) == 1
+
+
+@ordinary_user
+@both
+def test_nothing_is_said_where_the_models_went_where_they_always_went(only, closing, how, monkeypatch):  # noqa: F811
+    """A closed folder beside the app's own, which holds models already, or beside the one the person named, is not the reason."""
+    _model(only / "service", f"{V2}/served/1b", b"served")
+    made = _backups(only, (f"{V2}/mine/1b", b"mine"))
+    closing(only / "service", 0o000)
+    monkeypatch.setenv("OLLAMA_MODELS", str(only / "named"))
+    assert _restore(how, made)["models_beside_another"] is False and om.named_models(only / "named")
+    monkeypatch.delenv("OLLAMA_MODELS")
+    _model(model_store.ollama_store(), f"{V2}/before/1b", b"before")
+    assert _restore(how, made)["models_beside_another"] is False and len(om.named_models(model_store.ollama_store())) == 2
+
+
+@ordinary_user
+@pytest.mark.parametrize("shut, why", [(("blobs",), True), (("manifests",), False), (("manifests", "manifests-v2"), True)])
+def test_what_makes_a_folder_unfit_for_a_restore(only, closing, shut, why):  # noqa: F811
+    store = only / "live"
+    _model(store, f"{V2}/a/1b", b"a")
+    _model(store, f"{OLD}/b/1b", b"b")
+    for name in shut:
+        closing(store / name)
+    assert fb.models_target_refusal(store) == (fb.HF_TARGET_NOT_WRITABLE if why else None)
+    assert fb.models_target_refusal(only / "not" / "there") is None
+
+
+@ordinary_user
+@both
+def test_a_target_that_is_given_is_looked_at_and_never_exchanged(only, closing, how):  # noqa: F811
+    made, given = _backups(only, (f"{V2}/mine/1b", b"mine")), only / "given"
+    _model(given, f"{V2}/kept/1b", b"kept")
+    closing(given)
+    res = _restore(how, made, targets={"models": given})
+    assert res["refused_targets"] == {"models": fb.HF_TARGET_NOT_WRITABLE} and not model_store.ollama_store().exists()
+
+
+@ordinary_user
+def test_every_caller_is_told_the_same_folder(only, closing):  # noqa: F811
+    _model(only / "service", f"{V2}/served/1b", b"served")
+    assert fb.live_targets()["models"] == only / "service"
+    closing(only / "service")
+    assert fb.live_targets()["models"] == model_store.ollama_store()
 
 
 @ordinary_user
@@ -166,7 +242,8 @@ def test_only_the_folder_that_names_the_models_must_be_writable(only, closing, h
 
 @both
 @pytest.mark.parametrize("code, why", [(errno.ENOSPC, fb.MODELS_NO_SPACE), (errno.EIO, fb.MODELS_WRITE_FAILED),
-                                       (errno.EACCES, fb.HF_TARGET_NOT_WRITABLE)])
+                                       (errno.EACCES, fb.HF_TARGET_NOT_WRITABLE), (errno.EPERM, fb.HF_TARGET_NOT_WRITABLE),
+                                       (errno.EROFS, fb.HF_TARGET_NOT_WRITABLE)])
 def test_a_failure_among_the_models_leaves_no_name_without_its_files_and_the_rest_goes_on(only, monkeypatch, how, code, why):  # noqa: F811
     made, copy = _backups(only, (f"{V2}/mine/1b", b"mine"), (f"{OLD}/more/1b", b"more")), fb._atomic_copy
     seen = {"n": 0}
@@ -182,6 +259,75 @@ def test_a_failure_among_the_models_leaves_no_name_without_its_files_and_the_res
     res = _restore(how, made)
     assert res["refused_targets"] == {"models": why} and res["incomplete"] and not res["stopped"]
     assert om.list_models(model_store.ollama_store()) == [] and seen["n"] == 2 and _hf_here()
+
+
+@both
+def test_a_disk_that_fills_up_leaves_the_models_already_whole_usable(only, monkeypatch, how):  # noqa: F811
+    """The second model's weights do not fit: the first model, whose files are there, still gets its name."""
+    made, copy = _backups(only, (f"{V2}/a/1b", b"a"), (f"{V2}/b/1b", b"b")), fb._atomic_copy
+    full = next(p for p in (made[0] / "models" / "blobs").iterdir() if p.read_bytes() == b"b")
+
+    def _fails(src, dst, **kw):
+        if dst.name == full.name:
+            raise OSError(errno.ENOSPC, "no", str(dst))
+        return copy(src, dst, **kw)
+
+    # The weights that do not fit come last, as in a backup of both models.
+    if how == "artifact":
+        made[2].sort(key=lambda m: m["rel"].endswith(full.name))
+    else:
+        members = fb._category_members
+        monkeypatch.setattr(fb, "_category_members", lambda *a, **kw: (
+            sorted((got := members(*a, **kw))[0], key=lambda m: (m[0].parent.name != "blobs", m[0].name == full.name)), got[1]))
+    monkeypatch.setattr(fb, "_atomic_copy", _fails)
+    res = _restore(how, made)
+    [m] = om.list_models(model_store.ollama_store())
+    assert (m.ref.rsplit("/", 1)[1], m.missing) == ("a:1b", 0)
+    assert res["refused_targets"] == {"models": fb.MODELS_NO_SPACE} and res["incomplete"]
+    assert not (model_store.ollama_store() / V2 / "b").exists()
+
+
+def test_a_disk_that_fills_up_after_the_models_leaves_them_their_names(only, monkeypatch):  # noqa: F811
+    """An artifact's Hugging Face files come after its Ollama models, names included."""
+    made, copy = _backups(only, (f"{V2}/mine/1b", b"mine")), fb._atomic_copy
+
+    def _fails(src, dst, **kw):
+        if dst.name == "config.json":
+            raise OSError(errno.ENOSPC, "no", str(dst))
+        return copy(src, dst, **kw)
+
+    monkeypatch.setattr(fb, "_atomic_copy", _fails)
+    with pytest.raises(OSError, match="no"):
+        _restore("artifact", made)
+    assert len(om.named_models(model_store.ollama_store())) == 1
+
+
+@both
+def test_a_process_out_of_file_handles_still_stops_the_restore(only, monkeypatch, how):  # noqa: F811
+    made = _backups(only, (f"{V2}/mine/1b", b"mine"))
+
+    def _fails(src, dst, **kw):
+        raise OSError(errno.EMFILE, "no", str(dst))
+
+    monkeypatch.setattr(fb, "_atomic_copy", _fails)
+    monkeypatch.setattr(fb, "_process_can_open", lambda: False)
+    with pytest.raises(OSError, match="no"):
+        _restore(how, made)
+
+
+@both
+def test_a_folder_made_for_a_name_that_was_not_written_goes_again(only, monkeypatch, how):  # noqa: F811
+    made, link = _backups(only, (f"{V2}/mine/1b", b"mine")), fb._place_new
+
+    def _fails(tmp, dst):
+        if dst.name == "1b":
+            raise OSError(errno.EIO, "no", str(dst))
+        link(tmp, dst)
+
+    monkeypatch.setattr(fb, "_place_new", _fails)
+    res = _restore(how, made)
+    assert res["refused_targets"] == {"models": fb.MODELS_WRITE_FAILED}
+    assert not (model_store.ollama_store() / "manifests-v2").exists() and _hf_here()
 
 
 @both

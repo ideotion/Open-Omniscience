@@ -958,7 +958,7 @@ MODELS_WRITE_FAILED = "write-failed"
 def models_target_refusal(store: Path) -> str | None:
     """Why the Ollama model folder ``store`` cannot take a restore, or ``None``: its ``blobs`` folder, or every folder that
     names models, cannot be written (:func:`hf_target_refusal`, with its stated limit on Windows). Where only one of the two
-    naming folders can, the models of the other fail one by one."""
+    naming folders can, the names in the other fail one by one."""
     from src.backup.ollama_models import TREES
 
     here = Path(os.path.abspath(store))
@@ -968,10 +968,12 @@ def models_target_refusal(store: Path) -> str | None:
 
 class ModelsTarget(NamedTuple):
     path: Path
-    refused: str | None  # why ``path`` cannot be written, one of the codes above
-    #: ``path`` is the app's own folder while another folder of this computer holds Ollama models and cannot be written: an
-    #: Ollama that reads that other one does not see what is restored here.
-    beside_another: bool
+    refused: str | None = None  # why ``path`` cannot be written, one of the codes above
+    holds_all: bool = False  # every member to restore is there already: nothing is written
+    passed_over: Path | None = None  # the folder that holds the models of this computer and cannot be written
+    #: ``path`` is the app's own folder because another folder of Ollama models on this computer cannot be written: an Ollama
+    #: that reads that one does not see what is restored here.
+    beside_another: bool = False
 
 
 def models_target(rels: Callable[[], Iterable[str]] | None = None) -> ModelsTarget:
@@ -987,36 +989,101 @@ def models_target(rels: Callable[[], Iterable[str]] | None = None) -> ModelsTarg
     found = default_store()
     refused = models_target_refusal(found)
     if os.getenv("OLLAMA_MODELS"):
-        return ModelsTarget(found, refused, False)
+        return ModelsTarget(found, refused)
     own = ollama_store()
-    if refused and found != own and not _all_there(found, rels):
-        found, refused = own, models_target_refusal(own)
-    beside = found == own and any(
-        is_protected(p) or (has_models(p) and models_target_refusal(p) is not None) for p in candidate_stores() if p != own
-    )
-    return ModelsTarget(found, refused, beside)
+    if refused and found != own:
+        if _all_there(found, rels):
+            return ModelsTarget(found, holds_all=True)
+        return ModelsTarget(own, models_target_refusal(own), passed_over=found, beside_another=True)
+    # Nothing was found, and a folder of models that may not even be read is there.
+    beside = found == own and not has_models(own) and any(is_protected(p) for p in candidate_stores() if p != own)
+    return ModelsTarget(found, refused, beside_another=beside)
 
 
 def _all_there(store: Path, rels: Callable[[], Iterable[str]] | None) -> bool:
-    """Whether ``store`` already holds every model member of ``rels`` (at least one)."""
+    """Whether ``store`` already holds every model member of ``rels`` (at least one). The blob that a manifest itself is in the
+    newer layout counts as there when the store names a model by those bytes in the older one."""
+    from src.backup.ollama_models import named_models
+
     names = _ModelNames()
     here = [r for r in (rels() if rels is not None else ()) if member_shape_ok("models", r)]
-    return bool(here) and all(names.held(store, r) == "taken" or os.path.lexists(store / r) for r in here)
+    away = [r for r in here if names.held(store, r) != "taken" and not os.path.lexists(store / r)]
+    return bool(here) and (not away or set(away) <= {f"blobs/sha256-{m.digest}" for m in named_models(store)})
 
 
-def _models_write_failure(exc: OSError) -> str:
-    """The fixed code for a model file that could not be written (never the system's words)."""
-    if exc.errno in (errno.EACCES, errno.EPERM, errno.EROFS):
-        return HF_TARGET_NOT_WRITABLE
-    if exc.errno in (errno.ENOSPC, getattr(errno, "EDQUOT", errno.ENOSPC)):
-        return MODELS_NO_SPACE
-    return MODELS_WRITE_FAILED
+class _ModelsRestore:
+    """The Ollama models of one restore, for both ways of restoring: where they go, which are not placed and why. A failure to
+    write one is kept in ``why``, a fixed code, and never costs the other kinds of data."""
+
+    def __init__(self, targets: dict[str, Path] | None, rels: Callable[[], Iterable[str]]) -> None:
+        chosen = (targets or {}).get("models")
+        self.to = models_target(rels) if chosen is None else ModelsTarget(Path(chosen), models_target_refusal(Path(chosen)))
+        self.why: str | None = None
+        self.names_placed = 0
+        self._names = _ModelNames()
+        self._blob_failed = False
+        self._theirs: dict[tuple[str, ...], set[str]] | None = None
+
+    def held(self, rel: str) -> str | None:
+        """Why the member ``rel`` is not placed, or None. ``"taken"`` and ``"closed"`` are :meth:`_ModelNames.held`'s, asked of
+        the folder passed over too; ``"refused"``: it cannot be written (``why``)."""
+        to = self.to
+        if to.holds_all and member_shape_ok("models", rel):
+            return "taken"
+        own = self._names.held(to.path, rel)
+        if own is not None:
+            return own
+        failed = self._blob_failed and rel.startswith("blobs/")
+        if (to.refused or failed) and not os.path.lexists(to.path / rel):
+            self.why = self.why or to.refused
+            return "refused"
+        if to.passed_over is not None and self._names.held(to.passed_over, rel) == "closed":
+            return "closed"
+        return None
+
+    def accept(self, rel: str) -> Callable[[Path], str | None] | None:
+        """What a model's name must meet once copied, judged on the copy before it takes its place: the folder passed over
+        names no OTHER model so (placed here, an Ollama the app starts would open it in that one's place), and, after a file of
+        a model could not be written, every file it names is there."""
+        from src.backup.ollama_models import lacks_files, model_name, named_models
+
+        if rel.startswith("blobs/") or not member_shape_ok("models", rel):
+            return None
+        there: set[str] | None = None
+        if self.to.passed_over is not None and self._names.held(self.to.passed_over, rel) == "taken":
+            if self._theirs is None:
+                self._theirs = {}
+                for m in named_models(self.to.passed_over):
+                    self._theirs.setdefault(model_name(m.path_rel), set()).add(m.digest)
+            there = self._theirs.get(model_name(rel), set())
+        if there is None and not self._blob_failed:
+            return None
+
+        def _judge(copy: Path) -> str | None:
+            if there is not None and _sha256_file(copy) not in there:
+                return MODEL_NAMED_THERE
+            return MODEL_LACKS_FILES if self._blob_failed and lacks_files(copy, self.to.path) else None
+
+        return _judge
+
+    def failed(self, rel: str, exc: OSError) -> str:
+        """Keep, and return, the fixed code for a member that could not be written (never the system's words)."""
+        if exc.errno in (errno.EACCES, errno.EPERM, errno.EROFS):
+            self.why = HF_TARGET_NOT_WRITABLE
+        elif exc.errno in (errno.ENOSPC, getattr(errno, "EDQUOT", errno.ENOSPC)):
+            self.why = MODELS_NO_SPACE
+        else:
+            self.why = MODELS_WRITE_FAILED
+        self._blob_failed = self._blob_failed or rel.startswith("blobs/")
+        return self.why
+
+    def beside_another(self) -> bool:
+        return self.to.beside_another and self.names_placed > 0
 
 
-def _models_failure_ends_them(rel: str, why: str) -> bool:
-    """Whether a failure to write ``rel`` leaves out the models after it too. A name in a folder of another owner is that one
-    name's; anything else (a full disk, a ``blobs`` folder that refuses) would fail again, or leave names without files."""
-    return why != HF_TARGET_NOT_WRITABLE or rel.startswith("blobs/")
+#: Why the copy of a model's name was not given its place (:meth:`_ModelsRestore.accept`).
+MODEL_NAMED_THERE = "named-there"
+MODEL_LACKS_FILES = "lacks-files"
 
 
 def hf_restore_target() -> dict:
@@ -1291,8 +1358,8 @@ def place_artifact_file_members(
 
     The counterpart of :func:`restore_folder_backup` for the files that rode INSIDE the
     signed artifact (S6.2). Same additive rule -- an existing destination file is kept and
-    counted in ``skipped``; a model that cannot be written never stops the rest (``refused_targets``); each copy uses its own temporary file and is placed without
-    overwriting (``_place_new``, with its stated fallback where there are no hard links), so an
+    counted in ``skipped``; a model that cannot be written never stops the rest (``refused_targets``); each copy
+    uses its own temporary file and is placed without overwriting (``_place_new``, with its stated fallback where there are no hard links), so an
     interrupted placement leaves no half-written dump for the app to read as its own. There is
     no recorded checksum here and no read again from the live name: ``placed`` counts files
     placed, not files verified at their live name.
@@ -1321,17 +1388,12 @@ def place_artifact_file_members(
     thing -- the same mislabelling the pre-swap barriers were fixed for."""
     staging = Path(staging_dir)
     file_members = list(file_members)
-    # A model's name is placed after the files it names, so that a failure among them leaves no name without its files.
-    file_members.sort(key=lambda fm: str(fm.get("category") or "") == "models" and not str(fm.get("rel") or "").startswith("blobs/"))
-    models_to = None
-    if not (targets or {}).get("models"):
-        models_to = models_target(lambda: [str(fm.get("rel") or "") for fm in file_members if fm.get("category") == "models"])
-        targets = {**(targets or {}), "models": models_to.path}
-    tgt = live_targets(targets)
-    models_refused = models_to.refused if models_to else models_target_refusal(tgt["models"])
-    models_ended = False
-    models_placed = 0
-    model_names = _ModelNames()
+    # Among the models' own places in the list, a name comes after the files, so that a failure leaves no name without its files.
+    models = [fm for fm in file_members if str(fm.get("category") or "") == "models"]
+    by_files_first = iter(sorted(models, key=lambda fm: not str(fm.get("rel") or "").startswith("blobs/")))
+    file_members = [next(by_files_first) if str(fm.get("category") or "") == "models" else fm for fm in file_members]
+    ours = _ModelsRestore(targets, lambda: [str(fm.get("rel") or "") for fm in models])
+    tgt = live_targets({**(targets or {}), "models": ours.to.path})
     placed = skipped = 0
     placed_bytes = 0
     refused: list[dict] = []
@@ -1407,14 +1469,13 @@ def place_artifact_file_members(
         # snapshot entries are links into its blobs), so it is kept and counted as skipped; a link in a
         # folder on the way is still refused. A name the system cannot look at (too long, a file where
         # a folder is needed) refuses that one member and never stops the others.
-        held = model_names.held(root, rel) if category == "models" else None
+        held = ours.held(rel) if category == "models" else None
         if held == "closed":
             refused_closed += 1
             refused.append({"category": category, "rel": rel, "why": "perhaps in a closed model folder"})
             continue
-        if category == "models" and (models_ended or (models_refused and held != "taken" and not os.path.lexists(dst))):
-            refused_targets[category] = refused_targets.get(category) or str(models_refused)
-            refused.append({"category": category, "rel": rel, "why": f"model folder {refused_targets[category]}"})
+        if held == "refused":
+            refused.append({"category": category, "rel": rel, "why": f"model folder {ours.why}"})
             continue
         try:
             parent_link = link_on_the_way(root, Path(place_rel).parent)
@@ -1457,15 +1518,24 @@ def place_artifact_file_members(
         # Row 607 (R899): in the model cache, the COPIED bytes are judged before they take the live name (the same
         # hook as the folder path), and a file that cannot be judged is never placed.
         fmt_why: list[str | None] = [None]
-        accept = functools.partial(_hf_accept, rel, fmt_why) if category == "hf_models" else None
+        accept = functools.partial(_hf_accept, rel, fmt_why) if category == "hf_models" else ours.accept(rel) if category == "models" else None
         if category == "hf_models":
             hf_record_failed += _record_plan_once(tgt, rel, plan_by_repo, planned_repos)
+        made_dirs: list[Path] = []
         try:
-            copied = _restore_copy(src_path, dst, name_root=root, should_stop=should_stop, accept=accept, no_replace=True)
+            copied = _restore_copy(src_path, dst, name_root=root, should_stop=should_stop, accept=accept, no_replace=True,
+                                   made_dirs=made_dirs)
         except AlreadyPresent:
             skipped += 1  # placed without overwriting (see ``_place_new`` for file systems without hard links)
             continue
-        except RefusedFormat:
+        except RefusedFormat as exc:
+            if category == "models":
+                _remove_made_dirs(made_dirs)
+                if exc.args[0] == MODEL_NAMED_THERE:
+                    skipped += 1
+                else:
+                    refused.append({"category": category, "rel": rel, "why": f"model folder {ours.why}"})
+                continue
             refused_format += 1
             refused.append({"category": category, "rel": rel, "why": f"model file format: {fmt_why[0]}"})
             hf_left.append((rel, str(fmt_why[0])))
@@ -1481,20 +1551,20 @@ def place_artifact_file_members(
             if category != "models" or not _process_can_open():
                 raise
             # The models never cost the rest of the restore: said by a fixed code, and what comes after them is placed.
-            why = _models_write_failure(exc)
-            refused_targets[category] = why
-            refused.append({"category": category, "rel": rel, "why": f"model folder {why}"})
-            models_ended = _models_failure_ends_them(rel, why)
+            _remove_made_dirs(made_dirs)
+            refused.append({"category": category, "rel": rel, "why": f"model folder {ours.failed(rel, exc)}"})
             continue
         if not copied:
             stopped = True
             break
         placed += 1
-        models_placed += category == "models"
+        ours.names_placed += category == "models" and not rel.startswith("blobs/")
         placed_bytes += src_path.stat().st_size
         if category == "hf_models" and _hf_weight(rel):
             hf_weights_restored += 1
     hf_record_failed += _record_hf_left(tgt, _for_repos(hf_left + hf_plan, planned_repos))
+    if ours.why:
+        refused_targets["models"] = ours.why
     return {
         "placed": placed,
         # Row 615: model weight files placed from the backup; their contents are checked for format only.
@@ -1520,8 +1590,8 @@ def place_artifact_file_members(
         # the models makes the restore incomplete, as does any refused or missing member.
         "hf_not_chosen": hf_not_chosen,
         "refused_targets": refused_targets,
-        # Models went to the app's own folder, beside one this app cannot write that holds models too.
-        "models_beside_another": bool(models_placed and models_to and models_to.beside_another),
+        # Models went to the app's own folder, because this app cannot write to another one with models.
+        "models_beside_another": ours.beside_another(),
         "incomplete": bool(refused or missing or stopped),
         "method": (
             "Files carried inside the artifact are placed additively: an existing local "
@@ -2082,18 +2152,14 @@ def restore_folder_backup(
     live folder: the copy goes through a temp file that is removed, and an existing live file is never
     touched, so running the import again restores exactly what was missed. A failure on the WRITING
     side still stops the restore with an error, since every file after it would fail the same way,
-    except among the Ollama models (:func:`models_target`): theirs is said in ``refused_targets``. A
+    except among the Ollama models (:class:`_ModelsRestore`): theirs is said in ``refused_targets``. A
     folder backup holds no critical member: its four categories (``_CATEGORIES``) are wiki dumps, map
     extracts and AI models, never the main store or key material, so nothing here needs to stop the
     whole restore before anything is placed."""
     src = Path(src_root)
     cats = set(categories) if categories is not None else set(_CATEGORIES)
-    models_to = None
-    if "models" in cats and not (targets or {}).get("models"):
-        models_to = models_target(lambda: [p.relative_to(src / "models").as_posix() for p, _st in _category_members(src / "models")[0]])
-        targets = {**(targets or {}), "models": models_to.path}
-    tgt = live_targets(targets)
-    models_placed = 0
+    ours = _ModelsRestore(targets, lambda: [p.relative_to(src / "models").as_posix() for p, _st in _category_members(src / "models")[0]])
+    tgt = live_targets({**(targets or {}), "models": ours.to.path})
 
     refusal = folder_manifest_refusal(src)
     if refusal:  # row 1489: before anything is placed
@@ -2108,7 +2174,6 @@ def restore_folder_backup(
     listing = _manifest_listing(src)
     unlisted: dict[str, int] = {}
 
-    model_names = _ModelNames()
     restored = skipped = refused_symlinks = refused_dest_links = refused_layout = 0
     refused_format_total = 0  # row 607: model-cache files left out for their format
     refused_format: list[dict] = []
@@ -2205,9 +2270,6 @@ def restore_folder_backup(
             if why_target is not None:
                 refused_targets[cat] = why_target
                 continue
-        models_refused = None
-        if cat == "models":
-            models_refused = models_to.refused if models_to else models_target_refusal(dest_dir)
         # Containment is measured from where the folders really are: the backup folder the person
         # picked may itself be a link (their choice), and so may a live data folder they moved.
         cat_real = os.path.realpath(cat_root)
@@ -2294,15 +2356,14 @@ def restore_folder_backup(
             # R787 reads: a link AT the file's own name is that file already present (a Hugging Face
             # cache's snapshot entries are links into its blobs): kept and counted as skipped, never
             # written through. A link in a folder on the way is still refused.
-            held = model_names.held(dest_dir, rel.as_posix()) if cat == "models" else None
+            held = ours.held(rel.as_posix()) if cat == "models" else None
             if held == "closed":
                 refused_closed += 1
                 if len(refused_closed_list) < _PROBLEM_CAP:
                     refused_closed_list.append({"category": cat, "rel": _shown(rel.as_posix())})
                 continue
-            if models_refused and held != "taken" and not os.path.lexists(dst):
-                refused_targets[cat] = models_refused  # what is there already still counts as skipped below
-                continue
+            if held == "refused":
+                continue  # why is said once for all of them, in ``refused_targets``
             if link_on_the_way(dest_dir, rel_live.parent) or not stays_inside(dst.parent, dest_real):
                 refused_dest_links += 1
                 continue
@@ -2346,7 +2407,7 @@ def restore_folder_backup(
                 # Row 607 (R899): in the model cache, the COPIED bytes are what is judged (never a second read of
                 # the backup drive, which could answer differently), before the copy takes its live name.
                 fmt_why: list[str | None] = [None]
-                accept = functools.partial(_hf_accept, rel.as_posix(), fmt_why) if cat == "hf_models" else None
+                accept = functools.partial(_hf_accept, rel.as_posix(), fmt_why) if cat == "hf_models" else ours.accept(rel.as_posix()) if cat == "models" else None
                 if cat == "hf_models":
                     hf_record_failed += _record_plan_once(tgt, rel.as_posix(), plan_by_repo, planned_repos)
                 if dst.parent not in visited:
@@ -2373,7 +2434,11 @@ def restore_folder_backup(
                 if cat == "hf_models":
                     hf_left.append((rel.as_posix(), HF_CORRUPT))
                 continue
-            except RefusedFormat:
+            except RefusedFormat as exc:
+                if cat == "models":
+                    _remove_made_dirs(made_dirs)
+                    skipped += exc.args[0] == MODEL_NAMED_THERE  # else its files are not all there: said in ``refused_targets``
+                    continue
                 refused_format_total += 1
                 if len(refused_format) < _PROBLEM_CAP:
                     refused_format.append({"category": cat, "rel": _shown(rel.as_posix()), "why": str(fmt_why[0])})
@@ -2404,9 +2469,7 @@ def restore_folder_backup(
                     raise
                 # The models never cost the rest of the restore: said by a fixed code, and the next category goes on.
                 _remove_made_dirs(made_dirs)
-                refused_targets[cat] = _models_write_failure(exc)
-                if _models_failure_ends_them(rel.as_posix(), refused_targets[cat]):
-                    break
+                ours.failed(rel.as_posix(), exc)
                 continue
             if not done:
                 stopped = True
@@ -2438,7 +2501,7 @@ def restore_folder_backup(
             if listing is None or rel.as_posix() not in listing.get(cat, ()):
                 unlisted[cat] = unlisted.get(cat, 0) + 1
             restored += 1
-            models_placed += cat == "models"
+            ours.names_placed += cat == "models" and rel.parts[0] != "blobs"
             if cat == "hf_models":
                 hf_done.append(rel.as_posix())  # placed, and read again where a checksum was recorded
                 if _hf_weight(rel.as_posix()):
@@ -2447,6 +2510,8 @@ def restore_folder_backup(
                 progress_cb({"restored": restored, "skipped": skipped})
         if stopped:
             break
+    if ours.why:
+        refused_targets["models"] = ours.why
     hf_record_failed += _record_hf_left(tgt, _for_repos(hf_left + hf_plan, planned_repos),
                                         done=_for_repos([(r, "") for r in hf_done], planned_repos))
     leftovers_uncounted: dict[str, int] = {}
@@ -2466,8 +2531,8 @@ def restore_folder_backup(
         # R784: categories whose live folder cannot take a restore here, ``{category: reason code}``
         # (HF_TARGET_*). Nothing of them was restored.
         "refused_targets": refused_targets,
-        # Models went to the app's own folder, beside one this app cannot write that holds models too.
-        "models_beside_another": bool(models_placed and models_to and models_to.beside_another),
+        # Models went to the app's own folder, because this app cannot write to another one with models.
+        "models_beside_another": ours.beside_another(),
         # R779: files not placed because a link sat on the way to their place in the live folder.
         "refused_dest_links": refused_dest_links,
         # A member link was never written by a backup, but its place in the restore is still empty:
