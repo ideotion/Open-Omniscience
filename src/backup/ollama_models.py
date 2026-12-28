@@ -98,7 +98,7 @@ def candidate_stores() -> list[Path]:
     return uniq
 
 
-def _has_manifests(store: Path) -> bool:
+def has_models(store: Path) -> bool:
     """True if the store holds at least one manifest we can SEE (readable). A
     PermissionError (the protected service store) reads as 'not here for us'."""
     for tree in TREES:
@@ -111,7 +111,8 @@ def _has_manifests(store: Path) -> bool:
 
 
 def default_store() -> Path:
-    """The Ollama model store path (may not exist yet — used as a restore target too).
+    """The Ollama model store path (may not exist yet). A restore writes there too, unless this app cannot
+    (``folder_backup.models_target``).
 
     ``$OLLAMA_MODELS`` always wins (explicit operator intent). Otherwise we pick the
     first candidate that actually holds READABLE models — so a service install whose
@@ -130,7 +131,7 @@ def default_store() -> Path:
     if env:
         return Path(env)
     for p in candidate_stores():
-        if _has_manifests(p):
+        if has_models(p):
             return p
     try:
         from src.llm.model_store import ollama_store
