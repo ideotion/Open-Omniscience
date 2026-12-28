@@ -728,11 +728,14 @@ def ensure_article_detected_language_column(engine: Engine) -> list[str]:
 # Additive, NO backfill -- an existing watch has no filters, which is what NULL says.
 _WATCH_FILTERS_COLUMN: dict[str, str] = {
     "filters": "ALTER TABLE watches ADD COLUMN filters TEXT",
+    # Row 1248 (R1117): the kept articles' content hashes. Additive, NO backfill: NULL compares nothing, and the watch
+    # pass records it on its own (``src.analytics.watches``).
+    "last_seen_hashes": "ALTER TABLE watches ADD COLUMN last_seen_hashes TEXT",
 }
 
 
 def ensure_watch_filters_column(engine: Engine) -> list[str]:
-    """Self-heal the ``watches.filters`` column (idempotent, additive)."""
+    """Self-heal the ``watches.filters`` and ``watches.last_seen_hashes`` columns (idempotent, additive)."""
     if engine.url.get_backend_name() != "sqlite":
         return []
     added: list[str] = []

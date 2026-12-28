@@ -9,7 +9,7 @@ pending column is declared additive, is the audit's judgement and is not written
 
 ## 1. Main database: the migration chain
 
-Head: `f1150a7c2b9e` (96 migrations, base first).
+Head: `b1248d3e5f7a` (97 migrations, base first).
 
 | # | revision | after | file |
 |---|---|---|---|
@@ -109,6 +109,7 @@ Head: `f1150a7c2b9e` (96 migrations, base first).
 | 94 | `d1085a5c3e7b` | `c3f7a1e9d5b2` | `d1085a5c3e7b_article_sample_checks.py` |
 | 95 | `e1149c0f1a7d` | `d1085a5c3e7b` | `e1149c0f1a7d_conflict_events.py` |
 | 96 | `f1150a7c2b9e` | `e1149c0f1a7d` | `f1150a7c2b9e_conflict_event_country_covering_index.py` |
+| 97 | `b1248d3e5f7a` | `f1150a7c2b9e` | `b1248d3e5f7a_watch_seen_hashes.py` |
 
 ## 2. Main database: tables (70, from `src/database/models.py`)
 
@@ -1108,6 +1109,7 @@ Head: `f1150a7c2b9e` (96 migrations, base first).
 | `last_matched_at` | DATETIME | yes |  |
 | `last_seen_ids` | TEXT | yes |  |
 | `filters` | TEXT | yes |  |
+| `last_seen_hashes` | TEXT | yes |  |
 
 ### `wiki_pages`
 
