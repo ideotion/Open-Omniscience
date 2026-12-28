@@ -55,7 +55,7 @@ from src.paths import data_dir
 
 _LOG = logging.getLogger("llm.model_store")
 
-_MANIFESTS = "manifests"
+_TREES = ("manifests-v2", "manifests")  # src/backup/ollama_models.py TREES: the folders that name models (held together by a test)
 _BLOBS = "blobs"
 
 # R114: ``scripts/launch.sh`` starts the app SERVER with ``MALLOC_ARENA_MAX=2`` when nobody chose a
@@ -420,10 +420,10 @@ def store_report() -> dict:
     # 2026-08-11 report reached us). One list, one look.
     stores: list[dict] = []
     try:
-        from src.backup.ollama_models import candidate_stores, list_models
+        from src.backup.ollama_models import candidate_stores, named_models
 
         for p in candidate_stores():
-            models = list_models(p)
+            models = named_models(p)
             if not models:
                 continue
             stores.append(
@@ -875,10 +875,10 @@ def _listing_state(src: Path, models: list) -> dict:
     state: dict = {}
     for m in models:
         try:
-            seen: _Seen | None = _seen(src / _MANIFESTS / m.manifest_rel, through_links=True)
+            seen: _Seen | None = _seen(src / m.path_rel, through_links=True)
         except OSError:
             seen = None
-        state[m.manifest_rel] = (seen, tuple(m.blobs), m.unmapped)
+        state[m.path_rel] = (seen, tuple(m.blobs), m.unmapped)
     return state
 
 
@@ -935,26 +935,47 @@ def _second_view(fb: Any, src_dir: Path, dst_dir: Path) -> str:
 
 
 def _manifests_not_listed(src: Path, models: list) -> int:
-    """How many entries under the source's manifests folder the listing did NOT return as a model: a manifest that
+    """How many entries under the source's manifests folders the listing did NOT return as a model: a manifest that
     could not be read or parsed, a link to a folder, a pipe, a temporary file, a folder that could not be listed. What
     such a manifest names is not known, so a blob it shares with a listed model must not be removed. A FILE whose name
     starts with a dot or ends with ``~`` is passed over: no model tag has such a name (a file manager's or an editor's
     own file). A folder with such a name is walked and counted like any other. A plain file with exactly the name
     form of this module's own test file (:data:`_CANARY_NAME`; a kill leaves one) is passed over too, and never
     removed."""
-    root = src / _MANIFESTS
-    listed = {os.path.normpath(root / m.manifest_rel) for m in models}
+    listed = {os.path.normpath(src / m.path_rel) for m in models}
     unlistable: list[OSError] = []
     count = 0
-    for folder, dirs, files in os.walk(root, onerror=unlistable.append):
-        count += sum(1 for d in dirs if os.path.islink(os.path.join(folder, d)))
-        count += sum(
-            1
-            for f in files
-            if os.path.normpath(os.path.join(folder, f)) not in listed
-            and not (f.startswith(".") or f.endswith("~") or _own_test_file(os.path.join(folder, f)))
-        )
+    for tree in _trees_of(src):
+        for folder, dirs, files in os.walk(src / tree, onerror=unlistable.append):
+            count += sum(1 for d in dirs if os.path.islink(os.path.join(folder, d)))
+            count += sum(
+                1
+                for f in files
+                if os.path.normpath(os.path.join(folder, f)) not in listed
+                and not (f.startswith(".") or f.endswith("~") or _own_test_file(os.path.join(folder, f)))
+            )
     return count + len(unlistable)
+
+
+def _trees_of(store: Path) -> list[str]:
+    """The manifests folders the store has, a link included (what it leads to is tested apart)."""
+    return [tree for tree in _TREES if os.path.lexists(store / tree)]
+
+
+def _another_of_that_name(entry: Any, names: dict[tuple[str, ...], set[str]], ours: dict[str, str], theirs: dict[str, str]) -> bool:
+    """Whether the destination already named ``entry``'s model in another place (``names``, listed before the first copy: its
+    other manifests folder, Ollama's other public host, the same name in other letters' case) by a manifest that this store
+    does not hold there, by one that cannot be read, or perhaps in a folder that cannot be: placed beside it, one of the two
+    would hide the other from Ollama.
+    ``ours`` and ``theirs``: the manifest digests by place.
+
+    A copy that is already at its own place changes nothing there, so that a move that stopped part-way goes on. LIMIT: when
+    another entry at the destination hid that copy before this move, it still does (nothing is lost: both stay)."""
+    from src.backup.ollama_models import other_places
+
+    if theirs.get(entry.path_rel) == entry.digest:
+        return False
+    return any(theirs.get(p) not in (entry.digest, ours.get(p, entry.digest)) for p in other_places(names, entry.path_rel))
 
 
 def _already_there(fb: Any, original: Path, placed: Path) -> tuple[_Pair | None, str]:
@@ -1088,7 +1109,7 @@ def migrate_ollama_store(
     file of its own at the source (a link, another name form, nothing) or a listed
     entry gives no blob name (``blob-not-copied``): that model is not whole at the
     destination, and its manifest must stay where its files are. An original that is
-    a link is never removed. A listed file with nothing at its source name counts only
+    a link is never removed, a ``manifests-v2`` entry apart (below). A listed file with nothing at its source name counts only
     when the destination file under that name is the bytes its ``sha256-<hex>`` name
     says. The source is listed again just before the first removal: any difference
     from the first listing, and nothing is removed. Every copy AND its original are looked at again, all
@@ -1096,7 +1117,9 @@ def migrate_ollama_store(
     no longer the file that was read, and the removal stops there. A model's blobs go first and
     its manifest last, and only once none of its blobs is left, so a stop part-way
     never leaves an original blob that no manifest lists (a blob two models share goes
-    with the first of them). An original the system refuses to remove stays, is not
+    with the first of them). A ``manifests-v2`` entry is a link to its manifest among the blobs: it is copied
+    as a plain file, and that blob (like the manifests that a list of them names) goes after every entry that leads
+    to it, so a stop between the two leaves a small blob behind, never a model's files. An original the system refuses to remove stays, is not
     counted, and the run is not ok (``not-removed``). A partial copy leaves the source completely intact; that
     is deliberate, because "move" on a multi-GB store interrupted halfway is how an
     operator loses both copies.
@@ -1104,7 +1127,7 @@ def migrate_ollama_store(
     Never raises for an ordinary problem: an unreadable source (the protected
     systemd store) comes back as a refusal with a reason.
     """
-    from src.backup.ollama_models import list_models
+    from src.backup.ollama_models import list_models, places_by_name, unknown_indexes
 
     dst = Path(dest) if dest else ollama_store()
 
@@ -1187,15 +1210,11 @@ def migrate_ollama_store(
         return out
     worked_from = _listing_state(src, models)  # compared with a second listing just before the first removal
 
-    if _same_place(src / _BLOBS, dst / _BLOBS) or _same_place(src / _MANIFESTS, dst / _MANIFESTS):
+    trees = _trees_of(src)
+    if any(_same_place(src / sub, dst / sub) for sub in (_BLOBS, *trees)):
         out["why"] = "same-file"  # one folder under two names: every "copy" would be its own original
         return out
-    if (
-        _inside(dst, src / _MANIFESTS)
-        or _inside(dst, src / _BLOBS)
-        or _inside(src, dst / _MANIFESTS)
-        or _inside(src, dst / _BLOBS)
-    ):
+    if any(_inside(dst, src / sub) or _inside(src, dst / sub) for sub in (_BLOBS, *_TREES)):
         out["why"] = "nested"  # one store inside the other's own folders: its files would be listed or walked as the other's
         return out
 
@@ -1206,6 +1225,10 @@ def migrate_ollama_store(
     confirmed: dict[Path, tuple[Path, _Seen, _Seen]] = {}
     present: dict[Path, Path] = {}  # blob originals whose destination name was already taken: {original: destination}
     plan: list[tuple[Path, list[Path]]] = []  # per model copied: its manifest original, then its blob originals
+    #: The blobs that are manifests, with the entries that lead to them (a ``manifests-v2`` entry's own, or one a list of
+    #: manifests names): an entry cannot be read without them, so these go last of all, each once no entry leads to it.
+    own_blobs: dict[Path, list[Path]] = {}
+    manifest_blobs = {b for m in models for b in (m.manifest_blob, *m.children) if b}
     differs = ""  # why a model was left out (its manifest name is taken by other bytes, or by the original itself)
     #: A file some manifest lists that is not a plain file of its own at the source (a link, a missing file, another
     #: name form), or a listed entry with no blob name: that model is not whole at the destination. No removal.
@@ -1215,39 +1238,48 @@ def migrate_ollama_store(
     absent: dict[Path, None] = {}
     try:
         (dst / _BLOBS).mkdir(parents=True, exist_ok=True)
-        (dst / _MANIFESTS).mkdir(parents=True, exist_ok=True)
+        for tree in trees:
+            (dst / tree).mkdir(parents=True, exist_ok=True)
         # Before any copy, and before any file "already there" is believed: are the two stores one place under two
         # views? A file made on one side must not show on the other, both ways, in both folders.
-        for sub in (_BLOBS, _MANIFESTS):
+        for sub in (_BLOBS, *trees):
             view = _second_view(fb, src / sub, dst / sub)
             if view == "same-file":
                 out["why"] = view
                 return out
             unknown = unknown or bool(view)
-        # A folder below either manifests folder that is a link is another place, perhaps the other store: refused.
-        if _linked_folder_under(src / _MANIFESTS) or _linked_folder_under(dst / _MANIFESTS):
+        # A folder below a manifests folder that is a link is another place, perhaps the other store: refused.
+        if any(_linked_folder_under(store / tree) for store in (src, dst) for tree in _TREES):
             out["why"] = "same-file"
             return out
         # The same test in every folder that holds a manifest (a second view may cover a subfolder only), all of
         # them before the first copy.
-        tested: set[Path] = {src / _MANIFESTS}
+        tested: set[Path] = {src / tree for tree in trees}
         for entry in models:
-            folder = (src / _MANIFESTS / entry.manifest_rel).parent
+            folder = (src / entry.path_rel).parent
             if folder in tested:
                 continue
             tested.add(folder)
-            there = (dst / _MANIFESTS / entry.manifest_rel).parent
+            there = (dst / entry.path_rel).parent
             there.mkdir(parents=True, exist_ok=True)
             view = _second_view(fb, folder, there)
             if view == "same-file":
                 out["why"] = view
                 return out
             unknown = unknown or bool(view)
+        ours, theirs = ({m.path_rel: m.digest for m in found} for found in (models, list_models(dst)))
+        names = places_by_name(dst)
         for entry in models:
-            mf_src = src / _MANIFESTS / entry.manifest_rel
-            mf_dst = dst / _MANIFESTS / entry.manifest_rel
+            mf_src = src / entry.path_rel
+            mf_dst = dst / entry.path_rel
+            if _another_of_that_name(entry, names, ours, theirs):
+                out["not_verified"] += 1
+                differs = differs or "manifest-differs"
+                continue
             mf_dst.parent.mkdir(parents=True, exist_ok=True)
-            not_copied += entry.unmapped + (1 if os.path.islink(mf_src) else 0)
+            # A link is expected where the listing saw it lead to the blob of its own bytes; the copy is a plain file, which
+            # Ollama reads the same. Any other link may lead anywhere: no removal.
+            not_copied += entry.unmapped + (1 if os.path.islink(mf_src) and not entry.manifest_blob else 0)
             how = "present"
             if not os.path.lexists(mf_dst):
                 how, pair, _n = _copy_verified(fb, mf_src, mf_dst)
@@ -1282,7 +1314,12 @@ def migrate_ollama_store(
                         not_copied += 1
                 if not b_src.is_file():
                     continue
-                blobs.append(b_src)
+                if blob == entry.manifest_blob or blob in entry.children:
+                    own_blobs.setdefault(b_src, []).append(mf_src)
+                elif blob in manifest_blobs:
+                    own_blobs.setdefault(b_src, [])  # a list of manifests names it, and another entry leads to it
+                else:
+                    blobs.append(b_src)
                 if b_src in confirmed:
                     out["skipped"] += 1  # copied a moment ago for another model
                     continue
@@ -1316,7 +1353,7 @@ def migrate_ollama_store(
         out["why"] = differs
         return out  # the two stores disagree: nothing is removed, whatever was asked
 
-    if delete_source and _manifests_not_listed(src, models):
+    if delete_source and (_manifests_not_listed(src, models) or unknown_indexes(src)):
         out["why"] = "manifest-unread"  # what such a manifest names is not known: no removal for this store
         return out
     if delete_source and not_copied:
@@ -1348,7 +1385,7 @@ def migrate_ollama_store(
     if delete_source:
         # Before the FIRST removal, every file that is to be removed is looked at, copy and original: one that is no
         # longer what was read, and nothing is removed at all (fewer half-done removals).
-        for mf_src, blobs in plan:
+        for mf_src, blobs in (*plan, *((b, []) for b in own_blobs)):
             for f in (*blobs, mf_src):
                 if f in confirmed and os.path.lexists(f) and not _still_the_copy(f, *confirmed[f]):
                     out["not_verified"] += 1
@@ -1381,7 +1418,7 @@ def migrate_ollama_store(
                 # Row 1016 (R1060): on Windows each copy is first held shut to writing and deleting, and stays so until the
                 # removal loop ends (the ``finally`` below closes them): the bytes compared are then the bytes that stay.
                 compared: set[Path] = set()
-                for mf_src, blobs in reversed(plan):
+                for mf_src, blobs in (*((b, []) for b in own_blobs), *reversed(plan)):
                     for f in (mf_src, *reversed(blobs)):
                         if f in compared or f not in confirmed:
                             continue
@@ -1426,6 +1463,12 @@ def migrate_ollama_store(
                 if not stopped and not any(os.path.lexists(b) for b in blobs):
                     stopped = _remove(mf_src) is None
                 if stopped:
+                    out["not_verified"] += 1
+                    out["why"] = "changed-before-removal"
+                    out["ok"] = False
+                    return out
+            for b_src, entries in own_blobs.items():
+                if os.path.lexists(b_src) and not any(os.path.lexists(e) for e in entries) and _remove(b_src) is None:
                     out["not_verified"] += 1
                     out["why"] = "changed-before-removal"
                     out["ok"] = False
