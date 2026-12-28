@@ -5232,6 +5232,24 @@
       if (tgtWhy) {
         out.lines.push(ooLabelText(t("Restore incomplete — the Hugging Face model cache was not restored"), _hfTargetWhy(tgtWhy, t)));
       }
+      // Ollama models: why they were not (all) written, one whole sentence each; and where they went when that is not the
+      // folder an Ollama that runs as a service of the computer reads.
+      const modelsWhy = (fm.refused_targets || {}).models;
+      if (modelsWhy) {
+        out.lines.push(({
+          "not-writable": t("Restore incomplete — Ollama models not restored, or not all of them, because this app cannot write to their folder"),
+          "no-space": t("Restore incomplete — Ollama models not restored, or not all of them, because the disk is full"),
+        })[modelsWhy] || t("Restore incomplete — Ollama models not restored, or not all of them, because their folder could not be used"));
+        out.incomplete = true;
+      }
+      if (fm.models_beside_another) out.lines.push(t("The Ollama models were put into the app's own model folder (models/ollama in your data folder). This app cannot write to another folder of Ollama models on this computer: if your Ollama does not list the restored models, it reads that other folder. To use them, let the app run Ollama itself (Settings → AI)."));
+      const sameName = fm.models_same_name || 0;
+      if (sameName) {
+        const names = (fm.models_same_name_list || []).slice(0, 6).map((r) => `${r.category}/${r.rel}`);
+        const hidden = sameName - names.length;
+        out.lines.push(ooLabelText(t("That other folder has a different model of the same name. Both are kept, and the one you get depends on the folder your Ollama reads"),
+          fmtNum(sameName, 0) + (names.length ? " — " + names.join(" · ") + (hidden > 0 ? " " + tf("+ {n} more (not shown)", { n: hidden }) : "") : "")));
+      }
       const left = fm.hf_not_chosen || 0;
       if (left) {
         out.lines.push(left === 1
@@ -5315,6 +5333,23 @@
       const tgtWhy = (p.refused_targets || {}).hf_models;
       if (tgtWhy) {
         lines.push(ooLabelText(t("Restore incomplete — the Hugging Face model cache was not restored"), _hfTargetWhy(tgtWhy, t)));
+      }
+      // Ollama models: why they were not (all) written, one whole sentence each; and where they went when that is not the
+      // folder an Ollama that runs as a service of the computer reads.
+      const modelsWhy = (p.refused_targets || {}).models;
+      if (modelsWhy) {
+        lines.push(({
+          "not-writable": t("Restore incomplete — Ollama models not restored, or not all of them, because this app cannot write to their folder"),
+          "no-space": t("Restore incomplete — Ollama models not restored, or not all of them, because the disk is full"),
+        })[modelsWhy] || t("Restore incomplete — Ollama models not restored, or not all of them, because their folder could not be used"));
+      }
+      if (p.models_beside_another) lines.push(t("The Ollama models were put into the app's own model folder (models/ollama in your data folder). This app cannot write to another folder of Ollama models on this computer: if your Ollama does not list the restored models, it reads that other folder. To use them, let the app run Ollama itself (Settings → AI)."));
+      const sameName = p.models_same_name || 0;
+      if (sameName) {
+        const names = (p.models_same_name_list || []).slice(0, 6).map((r) => `${r.category}/${r.rel}`);
+        const hidden = sameName - names.length;
+        lines.push(ooLabelText(t("That other folder has a different model of the same name. Both are kept, and the one you get depends on the folder your Ollama reads"),
+          fmtNum(sameName, 0) + (names.length ? " — " + names.join(" · ") + (hidden > 0 ? " " + tf("+ {n} more (not shown)", { n: hidden }) : "") : "")));
       }
       if (linkedCats.length) {
         lines.push(ooLabelText(t("Restore incomplete — these folders in the backup are links, and a restore never follows a link, so nothing in them was restored. To restore them, copy the real folder into the backup in place of the link"),
