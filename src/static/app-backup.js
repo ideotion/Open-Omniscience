@@ -448,7 +448,13 @@
           // R746: a store the backup does not carry yet is said in plain, VISIBLE words under
           // its row (never only in a hover), with why that costs little.
           const waitingNote = d.waiting_note ? `<div class="muted" data-waiting-note="1" style="font-size:12px;margin:0 0 4px 28px">${esc(t(d.waiting_note))}</div>` : "";
-          return `<label class="switch" style="margin:0"${title ? ` title="${esc(title)}"` : ""}><input type="checkbox" id="ux-c-${id}" data-cats="${esc((Array.isArray(d.categories) ? d.categories : []).join(","))}"${needs} ${state}> ${esc(label)} <span class="muted">${esc(tf("({text})", { text: `${files(d.count || 0)} · ${humanBytes(d.bytes || 0)}` }))}</span></label>${waitingNote}`;
+          // Ollama models that are here and that the tick does not carry: said in words, never by a smaller count alone.
+          const lo = d.left_out || {models: 0};
+          const leftNote = [lo.models === null ? t("Whether this backup leaves out some of your Ollama models could not be checked.")
+              : lo.models ? tf("Ollama models this backup leaves out: {n}. They are in another model folder, their entry could not be read, or some of their files are missing.", {n: fmtNum(lo.models, 0)}) : "",
+            lo.protected ? t("Ollama may also keep models in a folder this app is not allowed to read. This backup leaves out any that are there.") : ""]
+            .filter(Boolean).map((s) => `<div class="card-caveat" data-left-out="1" style="margin:0 0 4px 28px">${esc(s)}</div>`).join("");
+          return `<label class="switch" style="margin:0"${title ? ` title="${esc(title)}"` : ""}><input type="checkbox" id="ux-c-${id}" data-cats="${esc((Array.isArray(d.categories) ? d.categories : []).join(","))}"${needs} ${state}> ${esc(label)} <span class="muted">${esc(tf("({text})", { text: `${files(d.count || 0)} · ${humanBytes(d.bytes || 0)}` }))}</span></label>${waitingNote}${leftNote}`;
         };
         // ONE ordered list from the server drives the rows AND the categories each one
         // exports (`data-cats`), so a lane that lands later becomes a row with a real
@@ -5259,6 +5265,7 @@
       for (const [n, prefix, label] of [
         [fm.refused_shape_total || 0, "not a file this kind of data has", t("Restore incomplete — files whose names are not ones the app writes for that kind of data, never placed")],
         [fm.refused_reserved_total || 0, "inside a reserved folder", t("Restore incomplete — files that would have landed in a folder other programs run code from (the Hugging Face home outside its model cache, or the vLLM install), never placed there")],
+        [fm.refused_closed_total || 0, "perhaps in a closed model folder", t("Restore incomplete — models not restored, because a model of that name may already be in a folder of Ollama's models on this computer that this app is not allowed to open")],
       ]) {
         if (!n) continue;
         const names = (fm.refused || []).filter((r) => String(r.why || "").startsWith(prefix))
@@ -5397,6 +5404,12 @@
       if (shapeRefused) {
         lines.push(ooLabelText(t("Restore incomplete — files whose names are not ones the app writes for that kind of data, never placed"),
           fmtNum(shapeRefused, 0) + named(p.refused_shape_list || [], shapeRefused, (u) => `${u.category}/${u.rel}`)));
+      }
+      const closedRefused = p.refused_closed || 0;
+      if (closedRefused) {
+        lines.push(ooLabelText(t("Restore incomplete — models not restored, because a model of that name may already be in a folder of Ollama's models on this computer that this app is not allowed to open"),
+          fmtNum(closedRefused, 0) + named(p.refused_closed_list || [], closedRefused, (u) => `${u.category}/${u.rel}`)));
+        lines.push(t("Let the app read that folder, then import again"));  // not said for models inside an artifact: its second import is skipped as already merged
       }
       const reservedRefused = p.refused_reserved || 0;
       if (reservedRefused) {
