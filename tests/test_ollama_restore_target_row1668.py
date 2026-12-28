@@ -126,52 +126,67 @@ def test_no_second_copy_of_models_the_service_holds_already(only, closing, how, 
 
 @ordinary_user
 @both
-def test_another_model_of_the_same_name_in_the_services_folder_is_kept(only, closing, how):  # noqa: F811
-    """Placed in the app's folder, the backup's model would be opened in its place by an Ollama that the app starts. The same
-    model is placed: the app's folder is then whole when the service is switched off."""
+@pytest.mark.parametrize("before", [False, True])  # also when the app's folder holds models already
+@pytest.mark.parametrize("linked", [False, True])  # Ollama reads through a linked folder of its store
+def test_another_model_of_the_same_name_in_the_services_folder_is_said(only, closing, how, before, linked):  # noqa: F811
+    """Both are kept, each in its folder: which one is opened depends on the folder the Ollama of the moment reads."""
     service, own = only / "service", model_store.ollama_store()
-    _model(service, f"{V2}/other/1b", b"theirs")
+    _model(service, f"{V2}/other/1b", b"theirs", link=False if linked else None)
     _model(service, f"{V2}/same/1b", b"same")
-    made = _backups(only, (f"{OLD}/Other/1b", b"mine"), (f"{OLD}/same/1b", b"same"), (f"{V2}/new/1b", b"new"))
+    _model(service, f"{OLD}/spaced/1b", b"spaced")
+    at = service / OLD / "spaced" / "1b"
+    at.write_bytes(at.read_bytes() + b"\n")  # the same files, in a manifest of other bytes
+    _model(service, f"{OLD}/served/1b", b"served")
+    if linked:
+        (service / V2 / "other").rename(only / "moved")
+        os.symlink(only / "moved", service / V2 / "other")
+    if before:
+        _model(own, f"{V2}/before/1b", b"before")
+    made = _backups(only, (f"{OLD}/Other/1b", b"mine"), (f"{OLD}/same/1b", b"same"), (f"{V2}/new/1b", b"new"), (f"{V2}/spaced/1b", b"spaced"))
+    seen = _tree(service)
     closing(service)
-    for again in (False, True):  # also when the app's folder holds models already
-        res = _restore(how, made)
-        assert {m.ref.rsplit("/", 1)[1] for m in om.named_models(own)} == {"same:1b", "new:1b"}
-        assert (res["refused_other_model"] if how == "folder" else res["refused_other_model_total"]) == 1
-        assert res["incomplete"] and res["models_beside_another"] is not again and not (own / OLD / "Other").exists()
+    res = _restore(how, made)
+    assert {m.ref.rsplit("/", 1)[1] for m in om.named_models(own)} - {"before:1b"} == {"Other:1b", "same:1b", "new:1b", "spaced:1b"}
+    assert (res["models_same_name"], res["models_same_name_list"]) == (1, [{"category": "models", "rel": f"{OLD}/Other/1b"}])
+    assert res["models_beside_another"] is True and not res["incomplete"] and _tree(service) == seen
 
 
 @ordinary_user
 @both
-@pytest.mark.parametrize("damage", ["empty", "text", "to nothing"])
+def test_a_folder_that_can_be_written_is_not_one_the_app_cannot_write_to(only, closing, how):  # noqa: F811
+    _model(only / "service", f"{V2}/mine/1b", b"theirs")
+    _model(model_store.ollama_store(), f"{V2}/before/1b", b"before")
+    res = _restore(how, _backups(only, (f"{V2}/mine/1b", b"mine")))
+    assert res["models_beside_another"] is False and res["models_same_name"] == 0
+
+
+@ordinary_user
+@both
+@pytest.mark.parametrize("damage", ["empty", "text", "to nothing", "closed", "no files"])
 def test_a_damaged_entry_in_the_services_folder_keeps_no_model_away(only, closing, how, damage):  # noqa: F811
     service = only / "service"
     _model(service, f"{V2}/served/1b", b"served")
     at = service / V2 / "mine" / "1b"
-    at.parent.mkdir()
-    if damage == "to nothing":
-        os.symlink("../nowhere", at)
+    if damage in ("closed", "no files"):
+        _model(service, f"{V2}/mine/1b", b"mine")
+        for p in (service / "blobs").iterdir():
+            if damage == "no files" and p.read_bytes() == b"mine":
+                p.unlink()
+        if damage == "closed":
+            os.chmod(at.parent, 0o000)
     else:
-        at.write_text("" if damage == "empty" else "no manifest", encoding="utf-8")
+        at.parent.mkdir()
+        if damage == "to nothing":
+            os.symlink("../nowhere", at)
+        else:
+            at.write_text("" if damage == "empty" else "no manifest", encoding="utf-8")
     made = _backups(only, (f"{V2}/mine/1b", b"mine"))
     closing(service)
+    if damage == "closed":
+        os.chmod(at.parent, 0o000)
     res = _restore(how, made)
     [m] = om.named_models(model_store.ollama_store())
-    assert m.ref.endswith("mine:1b") and not m.missing and not res["incomplete"]
-
-
-@ordinary_user
-@both
-def test_an_entry_of_the_service_that_cannot_be_read_may_be_another_model(only, closing, how):  # noqa: F811
-    service, own = only / "service", model_store.ollama_store()
-    _model(service, f"{V2}/served/1b", b"served")
-    _model(service, f"{OLD}/mine/1b", b"theirs")
-    os.chmod(service / OLD / "mine" / "1b", 0o000)
-    made = _backups(only, (f"{V2}/mine/1b", b"mine"))
-    closing(service)
-    res = _restore(how, made)
-    assert not om.named_models(own) and res["incomplete"]
-    assert (res["refused_closed"] if how == "folder" else res["refused_closed_total"]) == 1
+    assert m.ref.endswith("mine:1b") and not m.missing and not res["incomplete"] and not res["models_same_name"]
 
 
 @ordinary_user
@@ -185,20 +200,6 @@ def test_a_damaged_model_of_the_service_is_not_one_it_holds_already(only, closin
     made = _backups(only, (f"{V2}/mine/1b", b"mine"))
     closing(service)
     assert not _restore(how, made)["incomplete"] and om.named_models(model_store.ollama_store())
-
-
-@ordinary_user
-@both
-def test_a_name_the_services_closed_folder_may_hold_is_left_out(only, closing, how):  # noqa: F811
-    service, own = only / "service", model_store.ollama_store()
-    _model(service, f"{V2}/shut/1b", b"theirs")
-    _model(service, f"{V2}/open/1b", b"open")
-    made = _backups(only, (f"{V2}/shut/1b", b"mine"), (f"{V2}/new/1b", b"new"))
-    closing(service)
-    os.chmod(service / V2 / "shut", 0o000)
-    res = _restore(how, made)
-    assert [m.ref.rsplit("/", 1)[1] for m in om.named_models(own)] == ["new:1b"] and res["incomplete"]
-    assert (res["refused_closed"] if how == "folder" else res["refused_closed_total"]) == 1
 
 
 @ordinary_user
@@ -351,10 +352,12 @@ def test_a_disk_that_fills_up_after_the_models_leaves_them_their_names(only, mon
 @both
 @pytest.mark.parametrize("code, opens", [(errno.EMFILE, True), (errno.EIO, False)])
 def test_a_process_out_of_file_handles_still_stops_the_restore(only, monkeypatch, how, code, opens):  # noqa: F811
-    made = _backups(only, (f"{V2}/mine/1b", b"mine"))
+    made, copy = _backups(only, (f"{V2}/mine/1b", b"mine")), fb._atomic_copy
 
     def _fails(src, dst, **kw):
-        raise OSError(code, "no", str(dst))
+        if dst.parent.name == "blobs":
+            raise OSError(code, "no", str(dst))
+        return copy(src, dst, **kw)
 
     monkeypatch.setattr(fb, "_atomic_copy", _fails)
     monkeypatch.setattr(fb, "_process_can_open", lambda: opens)
@@ -404,7 +407,7 @@ def test_an_app_folder_that_is_a_file_is_refused_before_anything_is_written(only
 
 def test_the_queue_passes_on_where_the_models_went():
     src = (Path(__file__).parents[1] / "src" / "backup" / "import_queue.py").read_text(encoding="utf-8")
-    for key in ("models_beside_another", "refused_other_model", "refused_other_model_list"):
+    for key in ("models_beside_another", "models_same_name", "models_same_name_list"):
         assert f'"{key}": ' in src
 
 

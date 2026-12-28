@@ -426,6 +426,18 @@ def lacks_files(manifest: Path, store: Path) -> bool:
     return any(not (isinstance(d, str) and (fn := _digest_to_blob(d)) and _is_file(store / _BLOBS / fn)) for d in got[0])
 
 
+def differs(ours: Path, theirs: Path) -> bool:
+    """Whether the manifest ``theirs`` names a different model than ``ours``: other bytes, and other files. False when it cannot
+    be read or is no manifest Ollama would run: it names no model then, as far as this app can tell."""
+    a, b = _read_manifest(ours), _read_manifest(theirs)
+    if a is None or b is None or a[0] == b[0]:
+        return False
+    if _MANIFEST_LIST in (a[1].get("mediaType"), b[1].get("mediaType")):
+        return True
+    named = _own_digests(b[1])
+    return named is not None and named != _own_digests(a[1])
+
+
 def _own_digests(data: dict) -> tuple[list, int] | None:
     """:func:`_digests` of one manifest that is not a list of them."""
     # A manifest is a JSON object whose layers, when it has any, are a list: anything else is skipped like a

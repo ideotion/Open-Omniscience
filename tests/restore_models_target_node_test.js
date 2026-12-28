@@ -39,7 +39,7 @@ const WHY = {
   "unresolved": HEAD + "their folder could not be used",
 };
 const WENT = "The Ollama models were put into the app's own model folder (models/ollama in your data folder). This app cannot write to another folder of Ollama models on this computer: if your Ollama does not list the restored models, it reads that other folder. To use them, let the app run Ollama itself (Settings → AI).";
-const OTHER = "Restore incomplete — models not restored, because another folder of Ollama models on this computer, which this app cannot write to, has a different model of that name";
+const OTHER = "That other folder has a different model of the same name. Both are kept, and the one you get depends on the folder your Ollama reads";
 const rel = "manifests/registry.ollama.ai/library/m/latest";
 for (const file of fs.readdirSync(path.join(STATIC, "locales"))) {
   const lang = file.replace(".json", "");
@@ -59,11 +59,11 @@ for (const file of fs.readdirSync(path.join(STATIC, "locales"))) {
   }
   const went = artifact({ models_beside_another: true }, t);
   assert(JSON.stringify([folder({ models_beside_another: true }), went.lines]) === JSON.stringify([[t(WENT)], [t(WENT)]]) && !went.incomplete, lang + ": where they went");
-  const two = artifact({ refused_other_model_total: 1, refused: [{ category: "models", rel, why: "another model of that name elsewhere" }] }, t);
-  for (const lines of [folder({ refused_other_model: 1, refused_other_model_list: [{ category: "models", rel }] }), two.lines]) {
-    assert(lines.length === 1 && lines[0].includes(t(OTHER)) && lines[0].includes("models/" + rel), lang + ": another model of that name: " + JSON.stringify(lines));
+  const same = { models_same_name: 8, models_same_name_list: [{ category: "models", rel }] };
+  for (const lines of [folder(same), artifact(same, t).lines]) {
+    assert(lines.length === 1 && lines[0].includes(t(OTHER)) && lines[0].includes("models/" + rel), lang + ": a different model of that name: " + JSON.stringify(lines));
+    assert(lines[0].includes(tf("+ {n} more (not shown)", { n: 7 })), lang + ": the names left out are not counted: " + lines[0]);
   }
-  assert(two.incomplete === true, lang + ": a model left out and the artifact restore is not called incomplete");
   assert(folder({ models_beside_another: false }).length === 0 && artifact({}, t).lines.length === 0, lang + ": a clean restore says something");
 }
 console.log("ok");

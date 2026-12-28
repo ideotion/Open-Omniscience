@@ -2566,6 +2566,8 @@ class ImportQueueManager:
             # (fixed codes, never the path).
             "refused_targets": dict(p.get("refused_targets") or {}),
             "models_beside_another": bool(p.get("models_beside_another")),
+            "models_same_name": p.get("models_same_name", 0),
+            "models_same_name_list": list(p.get("models_same_name_list") or []),
             "refused_dest_links": p.get("refused_dest_links", 0),
             "refused_layout": p.get("refused_layout", 0),
             # Row 607 (R899) and row 613 (R904): model-cache files left out for their format, and members whose place lay
@@ -2582,8 +2584,6 @@ class ImportQueueManager:
             # Models a closed folder of the live store may already hold; named by backup-relative name only.
             "refused_closed": p.get("refused_closed", 0),
             "refused_closed_list": list(p.get("refused_closed_list") or []),
-            "refused_other_model": p.get("refused_other_model", 0),
-            "refused_other_model_list": list(p.get("refused_other_model_list") or []),
             # Row 615: model weight files placed, whose contents were checked for format only.
             "hf_weights_restored": p.get("hf_weights_restored", 0),
             "incomplete": bool(p.get("incomplete")) or part_way,
