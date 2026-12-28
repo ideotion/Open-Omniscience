@@ -319,7 +319,13 @@ def test_the_merge_reports_its_batches_and_clears_its_step(clock, monkeypatch):
     seen = []
     monkeypatch.setattr(ls, "import_batch", lambda table, rows, seconds: seen.append((table, rows, seconds)))
     monkeypatch.setattr(merge.time, "monotonic", lambda: clock.t)
-    con = sqlite3.connect(":memory:", isolation_level=None)
+
+    class SlowCommit(sqlite3.Connection):
+        def execute(self, sql, *args):
+            clock.t += 2 if sql == "COMMIT" else 0
+            return super().execute(sql, *args)
+
+    con = sqlite3.connect(":memory:", isolation_level=None, factory=SlowCommit)
     con.execute("ATTACH ':memory:' AS inc")
     for store in ("main", "inc"):
         con.execute(f"CREATE TABLE {store}.articles (id INTEGER PRIMARY KEY)")
@@ -336,11 +342,13 @@ def test_the_merge_reports_its_batches_and_clears_its_step(clock, monkeypatch):
                                      before_window=takes(4), after_window=takes(3))
 
     assert copy() == 5
-    assert seen == [("articles", 5, 7)]  # what a batch does before and after its insert is part of its time
+    assert seen == [("articles", 5, None)]  # made in one go: counted, but its commit comes later, so it has no speed
+    assert ls._read_step() is None  # and never left standing at 0 %
     monkeypatch.setattr(merge, "_window_ids_for", lambda *a: 2)
     seen.clear()
     assert copy() == 5
-    assert seen == [("articles", 2, 7), ("articles", 2, 7), ("articles", 1, 7)]
+    # what a batch does before and after its insert, and its commit, are part of its time
+    assert seen == [("articles", 2, 9), ("articles", 2, 9), ("articles", 1, 9)]
     ls.import_step("articles", 0, 10)
     with pytest.raises(ZeroDivisionError), merge._step_watch(con, 1, 1, "articles", None, None, None):
         raise ZeroDivisionError
@@ -435,3 +443,26 @@ def test_the_route(clock):
 
     got = TestClient(app).get("/api/system/live-stats").json()
     assert [g["key"] for g in got["groups"]] == ["collection", "engine", "downloads", "import", "machine"]
+
+
+def test_the_highest_machine_figure_is_a_minutes_mean_and_a_count_keeps_its_highest_reading(clock):
+    g = ls._GAUGES["disk_write"]
+    for v in [1.0] * 13 + [120.0] + [1.0] * 5:
+        clock.t += 5
+        g.put(v)
+    got = g.read()
+    assert got["max"] == got["now"] == pytest.approx(132 / 13)  # one burst of five seconds is not a minute
+    waiting = ls._GAUGES["writes_waiting"]
+    waiting.put(3)
+    waiting.put(1)
+    assert waiting.read()["max"] == 3
+
+
+def test_a_copy_made_in_one_go_adds_to_the_total_and_to_no_speed(clock):
+    ls.import_batch("articles", 40, None)
+    row = _rows("import")["import_articles"]
+    assert (row["now"], row["avg"], row["max"], row["total"]) == (None, None, None, 40)
+    ls.import_step("articles", 0, 100)
+    ls.import_batch("articles", 10, 2.0)
+    row = _rows("import")["import_articles"]
+    assert (row["now"], row["avg"], row["max"], row["total"]) == (300, 300, 300, 50)

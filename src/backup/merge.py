@@ -3383,17 +3383,18 @@ def _insert_tracked(
         not wide or _window_text_fits(con, src, src_key, lo_min, hi_max, walk)
     ):
         live_stats.import_step(table, 0, hi_max - lo_min)
-        began = time.monotonic()
         before_window(lo_min, hi_max)
         total = _insert_window(con, batch_id, table, sql, (lo_min, hi_max))  # one window holds every row
         after_window(lo_min, hi_max)
-        live_stats.import_batch(table, total, time.monotonic() - began)
+        live_stats.import_batch(table, total, None)  # no speed: its commit is the caller's, with other work before it
+        live_stats.import_step(None)
         return total
 
     gaps = live_stats.any_gap(lambda past: _keyset_hi(con, src, src_key, past, hi_max, 1, walk), lo_min, hi_max)
     live_stats.import_step(table, 0, hi_max - lo_min, gaps=gaps)
     total, lo = 0, lo_min
     while lo < hi_max:
+        began = time.monotonic()
         hi = _keyset_hi(con, src, src_key, lo, hi_max, step, walk)
         hi = hi_max if hi is None else hi  # never ``or``: a bound of 0 is a bound
         size = step
@@ -3401,17 +3402,17 @@ def _insert_tracked(
             size = _MERGE_WINDOW_MAX_IDS
             hi = _keyset_hi(con, src, src_key, lo, hi_max, size, walk)
             hi = hi_max if hi is None else hi
-        began = time.monotonic()  # the lookups before the insert and the map after it are part of the batch's work
         before_window(lo, hi)
         new = _insert_window(con, batch_id, table, sql, (lo, hi))
         after_window(lo, hi)
-        live_stats.import_batch(table, new, time.monotonic() - began)  # the task manager's rows per minute (R1256)
         total += new
         # Commit the window, then reopen. The step's progress-handler watcher
         # (see _step_watch) still owns stop-and-tick INSIDE each statement; this
         # is what bounds the work any one statement must hold.
         con.execute("COMMIT")
         con.execute("BEGIN IMMEDIATE")
+        # The task manager's rows per minute (R1256). The commit is in the time: much of a batch's writing happens there.
+        live_stats.import_batch(table, new, time.monotonic() - began)
         lo = hi
         _window_tick(table, lo - lo_min, hi_max - lo_min, total, size)
     return total
