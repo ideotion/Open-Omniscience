@@ -110,17 +110,20 @@ oo_panel_input() {
 # a foreground command ends. `<&9` is needed for another reason too: without an input of its own bash gives a background command /dev/null.
 # env -u: the panel never needs the passphrases, and a browser it opens must not inherit them (secret_scrub.HELD_ENV_VARS).
 oo_panel_show() {
-    local mode=""
+    local mode="" ended=0
     mode="$(stty -g <&9 2>/dev/null || true)"
     [ -t 2 ] || set -- "$@" --no-messages  # the server's messages go to a file or a pipe: they are not held back, and there is nothing to show
     env -u OO_DB_PASSPHRASE -u OO_KEY_PASSPHRASE "$PANEL_PY" -m src.tui.panel --port "$PORT" --url "$URL" "$@" <&9 9<&- &
     PANEL=$!
-    while kill -0 "$PANEL" 2>/dev/null; do
-        wait "$PANEL" 2>/dev/null || true
+    wait "$PANEL" 2>/dev/null || ended=$?
+    while kill -0 "$PANEL" 2>/dev/null; do  # a trapped signal ends `wait` while the panel is still stopping
+        ended=0
+        wait "$PANEL" 2>/dev/null || ended=$?
     done
     PANEL=""
-    # The panel puts the terminal back itself. One that was killed outright could not: the keys, the ordinary screen, the mouse and the cursor.
-    if [ -n "$mode" ] && [ "$(stty -g <&9 2>/dev/null || true)" != "$mode" ]; then
+    # The panel puts the terminal back itself. One that was killed outright (a status above 128) could not: the keys, the ordinary screen, the
+    # mouse and the cursor. The settings alone do not tell: macOS adds a flag of its own when line input returns.
+    if [ "$ended" -gt 128 ] && [ -n "$mode" ] && [ "$(stty -g <&9 2>/dev/null || true)" != "$mode" ]; then
         (trap '' TTOU; stty "$mode" <&9 2>/dev/null) || true
         # || true: in a window that was closed there is nothing to repair, and a failed write must not end this shell before it has
         # recorded how the server ended.

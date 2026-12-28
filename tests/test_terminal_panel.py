@@ -2151,6 +2151,20 @@ def test_a_long_answer_is_wrapped_so_its_address_can_be_read():
 # --------------------------------------------------------------------------- the audit of 28 December: rows 1669 and 1670
 
 
+def _modes(fd: int) -> list:
+    """The terminal's settings, without the mark macOS sets by itself when line input returns (PENDIN: what was typed is read again)."""
+    import termios
+
+    got = termios.tcgetattr(fd)
+    if sys.platform == "darwin":
+        got[3] &= ~0x20000000
+    return got
+
+
+#: No other panel of this computer is on this port, and two runs of these tests do not see each other's.
+_WATCHED_PORT = str(20000 + os.getpid() % 10000)
+
+
 @posix_only
 @pytest.mark.skipif(P.curses is None, reason="no curses")
 def test_the_held_messages_are_written_on_the_ordinary_screen_not_on_the_panels_own(server, monkeypatch):
@@ -2210,16 +2224,16 @@ def test_a_terminal_that_cannot_be_put_back_while_the_panel_ends_is_not_told_as_
 @pytest.mark.skipif(P.curses is None, reason="no curses")
 def test_the_terminal_is_put_back_even_when_curses_could_not():
     import pty
-    import termios
 
     master, slave = pty.openpty()
     try:
-        before = termios.tcgetattr(slave)
+        before = _modes(slave)
         code = ("import sys, termios, tty\nfrom src.tui import panel as P\nm = P._terminal_mode()\ntty.setraw(0)\n"
-                "assert termios.tcgetattr(0) != m\nP.curses = None\nP._put_back(m)\n")
+                "assert termios.tcgetattr(0) != m\nP.curses = None\nP._put_back(m)\n"
+                "import signal\nassert signal.getsignal(signal.SIGTTOU) is signal.SIG_IGN, 'or it is stopped when it is not in front'\n")
         done = subprocess.run([sys.executable, "-c", code], cwd=str(REPO), stdin=slave, capture_output=True, text=True, timeout=60)
         assert done.returncode == 0, done.stderr
-        assert termios.tcgetattr(slave) == before
+        assert _modes(slave) == before
     finally:
         os.close(slave)
         os.close(master)
@@ -2231,7 +2245,7 @@ def test_ctrl_c_in_a_window_that_only_watches_waits_for_the_panel_to_put_the_ter
     root, env = _tree_with_panel(tmp_path, 'trap "sleep 0.7; : > \\"$OO_TEST_PANEL_ARGS.back\\"; exit 0" TERM\n: > "$OO_TEST_PANEL_ARGS.up"\n'
                                            "while :; do sleep 0.1; done\n")
     Path(env["OO_TEST_CURLCOUNT"]).write_text("1\n", encoding="utf-8")  # an app is already running: this window watches it
-    env["OO_PORT"] = "18231"  # no other panel of this computer is on it
+    env["OO_PORT"] = _WATCHED_PORT
     proc, master = _launch(root, env)
     try:
         assert _wait_file(Path(env["OO_TEST_PANEL_ARGS"] + ".up"), 20), "the panel is shown"
@@ -2247,20 +2261,19 @@ def test_ctrl_c_in_a_window_that_only_watches_waits_for_the_panel_to_put_the_ter
 @posix_only
 def test_the_launcher_puts_the_terminal_back_after_a_panel_that_was_killed(tmp_path):
     import pty
-    import termios
 
     root, env = _tree_with_panel(tmp_path, "stty -echo -icanon\nkill -9 $$\n")
     Path(env["OO_TEST_CURLCOUNT"]).write_text("1\n", encoding="utf-8")
-    env["OO_PORT"] = "18231"
+    env["OO_PORT"] = _WATCHED_PORT
     master, slave = pty.openpty()
-    before = termios.tcgetattr(slave)
+    before = _modes(slave)
     proc = subprocess.Popen(["bash", str(root / "scripts" / "launch.sh")], cwd=str(root), env=env, stdin=slave, stdout=slave,
                             stderr=subprocess.DEVNULL, start_new_session=True)
     try:
         code, out = _wait_reading(proc, master, 20)
         assert code == 0
         assert Path(env["OO_TEST_PANEL_ARGS"]).exists(), "the panel was started"
-        assert termios.tcgetattr(slave) == before, "the keys read as before"
+        assert _modes(slave) == before, "the keys read as before"
         assert b"\x1b[?1049l" in out and b"\x1b[?25h" in out, "the ordinary screen and the cursor"
     finally:
         with contextlib.suppress(OSError):
@@ -2274,7 +2287,7 @@ def test_a_window_closed_while_its_panel_is_up_still_records_how_the_server_ende
     """The repair after a panel writes to the terminal; in a closed window that write fails, and it ended the launcher before its record."""
     from tests.test_exit_evidence import _exits
 
-    root, env = _tree_with_panel(tmp_path, ': > "$OO_TEST_PANEL_ARGS.up"\n' + _WAIT_FOR_SERVER,
+    root, env = _tree_with_panel(tmp_path, ': > "$OO_TEST_PANEL_ARGS.up"\n' + _WAIT_FOR_SERVER + "kill -9 $$\n",
                                  'trap "kill -9 \\$\\$" TERM HUP\nwhile [ ! -e "$OO_TEST_PANEL_ARGS.closed" ]; do sleep 0.1; done\nkill -9 $$\n')
     proc, master = _launch(root, env)
     try:
