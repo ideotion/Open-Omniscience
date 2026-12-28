@@ -466,3 +466,27 @@ def test_a_copy_made_in_one_go_adds_to_the_total_and_to_no_speed(clock):
     ls.import_batch("articles", 10, 2.0)
     row = _rows("import")["import_articles"]
     assert (row["now"], row["avg"], row["max"], row["total"]) == (300, 300, 300, 50)
+
+
+def test_an_average_of_bursts_is_not_above_the_highest(clock):
+    g = ls._GAUGES["disk_read"]
+    for i in range(96):  # five seconds of reading every two minutes
+        clock.t += 5
+        g.put(60e6 if i % 24 == 0 else 0.0)
+    got = g.read()
+    assert 0 < got["avg"] <= got["max"]
+    b = ls.Batches()
+    b.add(5000, 0.5)  # a copy too short for a speed
+    b.begin()
+    b.add(100, 2.0)
+    got = b.read(True)
+    assert (got["now"], got["avg"], got["max"], got["total"]) == (3000, 3000, 3000, 5100)
+
+
+def test_an_import_row_gives_a_reason_only_for_its_own_step(clock):
+    why = lambda: [_rows("import")[k]["why"] for k in ("import_articles", "import_keywords")]  # noqa: E731 - read three times
+    assert why() == [ls.WHY_NO_IMPORT] * 2
+    ls.import_step("keywords", 0, 100)
+    assert why() == [ls.NOT_MEASURED, ls.WHY_FIRST_BATCH]
+    ls.import_step("article_links", 0, 100)
+    assert why() == [ls.NOT_MEASURED] * 2

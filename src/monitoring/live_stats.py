@@ -17,8 +17,8 @@ THE RULES (R1256).
 
 WHAT THE THREE FIGURES MEAN.
   * ``now``  the last 60 seconds: a count per minute, or bytes per second averaged over them.
-  * ``avg``  the average over the time in which something was counted: whole minutes with at least one, or readings that
-    were not zero. Idle time is left out. ``None`` until there is some. Processor and memory: the average of every reading.
+  * ``avg``  the average over the time in which something was counted: whole minutes with at least one, or the 60-second
+    figures (for the "right now" counts the readings) that were not zero. Idle time is left out. ``None`` until there is some. Processor and memory: the average of every reading.
   * ``max``  the highest 60-second figure since the app started; for the two "right now" counts, the highest reading.
 A backup import inserts in batches that can each take minutes, so its two rows are read differently: see :class:`Batches`.
 """
@@ -122,10 +122,11 @@ class Gauge:
             return
         with self._lock:
             self._seen.append((_clock(), float(value)))
-            if value or not self._idle_zero:
-                self._n += 1
-                self._sum += value
             top = float(value) if self._single else self._mean_locked()
+            each = top if self._idle_zero else float(value)  # with idle time left out, the same measure as the highest
+            if each or not self._idle_zero:
+                self._n += 1
+                self._sum += each
             self._max = top if self._max is None else max(self._max, top)
 
     def _mean_locked(self) -> float:
@@ -175,14 +176,16 @@ class Batches:
         self._lock = threading.Lock()
         self._done: deque[tuple[float, int, float]] = deque(maxlen=400)  # (ended at, rows, seconds), of the copy in progress
         self._total = 0
-        self._rows = 0  # of the batches with a known time
+        self._rows = 0  # of the batches that made a speed
         self._secs = 0.0
+        self._new = (0, 0.0)  # rows and seconds of a copy that has no speed yet; dropped when it never gets one
         self._max: float | None = None
 
     def begin(self) -> None:
         """A new copy of this table begins: the last one's speed is not its speed."""
         with self._lock:
             self._done.clear()
+            self._new = (0, 0.0)
 
     def add(self, rows: int, seconds: float | None) -> None:
         with self._lock:
@@ -191,10 +194,10 @@ class Batches:
                 return
             seconds = max(float(seconds), 1e-3)
             self._done.append((_clock(), rows, seconds))
-            self._rows += rows
-            self._secs += seconds
+            self._new = (self._new[0] + rows, self._new[1] + seconds)
             now = self._now_locked()
             if now is not None:
+                self._rows, self._secs, self._new = self._rows + self._new[0], self._secs + self._new[1], (0, 0.0)
                 self._max = now if self._max is None else max(self._max, now)
 
     def _now_locked(self) -> float | None:
@@ -553,7 +556,12 @@ def snapshot() -> dict[str, Any]:
     step = _read_step()
     model = _speed("bytes_model", "AI models from Ollama")
     model["eta_seconds"] = _model_eta()
-    copying = WHY_FIRST_BATCH if step else WHY_NO_IMPORT
+    at = step["label"] if step else None
+
+    def copied(table: str) -> tuple[dict[str, Any], str | None]:
+        here = at == STEP_LABELS[table]
+        return _BATCHES[table].read(here), WHY_FIRST_BATCH if here else None if step else WHY_NO_IMPORT
+
     return {
         "window_s": WINDOW_S,
         "trend_s": TREND_S,
@@ -570,10 +578,8 @@ def snapshot() -> dict[str, Any]:
                 "label": "Backup import",
                 "step": step,
                 "rows": [
-                    _row("import_articles", "Articles copied per minute", "per_minute",
-                         _BATCHES["articles"].read(bool(step and step["label"] == STEP_LABELS["articles"])), copying),
-                    _row("import_keywords", "Keywords filed per minute", "per_minute",
-                         _BATCHES["keywords"].read(bool(step and step["label"] == STEP_LABELS["keywords"])), copying),
+                    _row("import_articles", "Articles copied per minute", "per_minute", *copied("articles")),
+                    _row("import_keywords", "Keywords filed per minute", "per_minute", *copied("keywords")),
                 ],
             },
             {
