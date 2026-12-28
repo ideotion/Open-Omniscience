@@ -28,7 +28,7 @@ from src.analytics.engine_identity import (
     www_engine_record,
 )
 from src.backup import sample_check as sc
-from src.backup.merge import merge_corpus, sample_mark_value
+from src.backup.merge import MergeError, merge_corpus, sample_mark_value
 from tests.test_derived_carry import _BATCH_META, _backup, _schema
 
 
@@ -442,8 +442,8 @@ def _plan_sample(backup: Path, tmp: Path) -> tuple[bool, dict, dict]:
 
 def test_repeating_keyword_ids_are_never_sampled(backup, tmp_path):
     """The comparison reads one term per mention, the carry one mention per keyword row: a keywords table whose ids repeat (a staged
-    file need not declare its key) keeps the keyword half out of the sample altogether. Row 1212: today the keyword merge refuses such
-    a file first (rep_keywords), so the guard is the second line; it is reached here by running the sample plan on its own."""
+    file need not declare its key) keeps the keyword half out of the sample altogether. Row 1212: the keyword merge refuses such
+    a file first (row 1654: its ids are not the table's own row ids), so the guard is the second line; it is reached here by running the sample plan on its own."""
     forged = _forge(backup, kw={"python": "3.99"}, www={"python": "3.99"})
     clean = tmp_path / "clean.db"
     shutil.copyfile(backup, clean)
@@ -460,7 +460,7 @@ def test_repeating_keyword_ids_are_never_sampled(backup, tmp_path):
     assert forged["www"] in eligible["www"]  # the other half is judged as before
 
     # End to end the first line holds: the keyword merge refuses the file before any carry or sample is written.
-    with pytest.raises(sqlite3.IntegrityError, match="rep_keywords"):
+    with pytest.raises(MergeError, match="holds a definition of an unknown kind; it was not read"):
         _restore(backup, tmp_path, sample=True)
 
 
