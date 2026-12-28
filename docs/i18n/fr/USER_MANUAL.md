@@ -320,8 +320,15 @@ la plus récente. Cliquez sur les boutons, ou appuyez sur la touche indiquée su
   par sa fenêtre de consentement, jamais par le terminal.
 - **Messages du serveur (Server messages) (l)** affiche les messages propres du serveur
   (pas sous Windows, ni après une mise à jour faite depuis les Paramètres) ; appuyez sur n'importe quelle touche pour revenir.
-- **Arrêter l'application (Stop app) (s)** arrête l'application, après un second appui.
+- **Arrêter l'application (Stop app) (s)** arrête l'application, une fois que vous appuyez sur la touche **y** pour confirmer.
   Il nomme les tâches qui prendraient fin.
+- **Vitesse de collecte (Collection speed) (m)** passe du maximum à l'objectif de 500 kbit/s et inversement, comme le bouton de
+  vitesse de la barre du haut de l'application.
+- **Tab** (Maj-Tab revient en arrière, un clic sur la ligne marche aussi) choisit une tâche dans la liste Processus (la collecte garde son propre bouton, **p**). Les boutons
+  que le gestionnaire de tâches propose pour cette tâche apparaissent alors : **Suspendre (a)**, **Reprendre (r)**, **Annuler**
+  ou **Arrêter (x)**, que vous confirmez avec la touche **y**, et **+** et **-** pour avancer ou reculer un téléchargement en attente.
+  Échap libère la tâche. Un téléchargement ne reprend d'ici que si l'application est en ligne et que ses réglages de connexion
+  sont ceux avec lesquels vous l'avez approuvé ; sinon rien n'est envoyé, et votre navigateur s'ouvre et vous le demande.
 
 Entre l'en-tête et le journal d'activité, **Processus (Processes)** liste les tâches comme le gestionnaire de tâches du
 navigateur : collecte, importations, téléchargements, sauvegardes et tâches d'IA, chacune avec sa progression, ses

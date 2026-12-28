@@ -32,10 +32,13 @@ WHAT IT MAY DO, AND WHAT IT NEVER DOES.
   * It reads only what the browser's own task manager reads (``/api/health``, ``/api/system/lock-state``, ``/api/system/vitals``,
     ``/api/scheduler/status``, ``/api/jobs``, and ``/api/backup/import-queue/status`` while an import runs), plus the interface language the browser reported (``/api/ai/interface-language``, a
     read-only GET, once a minute), and only while it is on screen.
-  * It POSTs exactly two things: ``/api/scheduler/stop`` (pause collection, which engages airplane mode, a move TOWARD offline) and
-    ``/api/system/shutdown`` (the app's own power button, after a second press). It NEVER resumes collection or brings the app online
-    (R601): every offline-to-online move passes the browser's one consent popup (invariant #14), which lists the local interfaces and
-    names the action; a key in a terminal would be a second, lesser gate beside it.
+  * On the app it changes two things: ``/api/scheduler/stop`` (pause collection, which engages airplane mode, a move TOWARD offline) and
+    ``/api/system/shutdown`` (the app's own power button, once ``y`` is typed). On ONE chosen job (R1255) it does what the task manager's
+    row offers and through the same routes (:func:`job_controls`): pause, cancel or stop (these two once ``y`` is typed under a question that names the job), a
+    place in the download queue, resume; and the collection speed, a setting. A download is resumed only while the app says it is online,
+    and that it would go over the transport the user approved it on (R772, and the server checks again); in every other case nothing is sent
+    and the browser opens where the question is asked. The summary and translation queue is resumed only while the local AI answers; nothing here starts one.
+    It NEVER resumes collection or brings the app online (R601): every offline-to-online move passes the browser's one consent popup (invariant #14), which lists the local interfaces and names the action; a key in a terminal would be a second, lesser gate beside it.
   * It NEVER asks for, reads, holds or prints the passphrase. A locked app is shown as locked, with the way to unlock: open the UI.
   * It imports nothing from the app but the list of held secret variables (``secret_scrub.HELD_ENV_VARS``, standard library only), so
     it costs a few megabytes, not the server's footprint twice. It drops those variables from its own environment as it starts, so
@@ -96,9 +99,16 @@ REFRESH_BUSY_S = 3.0
 REFRESH_IDLE_S = 8.0
 #: The whole screen is written again this often, over any line printed on it (never cleared first: a clear is a flicker).
 REPAINT_S = 2.0
-#: A second press of Stop within this many seconds confirms it; anything else cancels.
+#: "Stop app", Cancel and Stop ask first. Only this key answers yes, within this many seconds; every other key and any click withdraws the
+#: question. It is not a key that asks, so no key held down and no repeat of a press can ever confirm (R1255).
+CONFIRM_KEY = "y"
 STOP_CONFIRM_S = 10.0
-STOP_MIN_GAP_S = 0.8  # a confirming press sooner than this after the question is ignored
+NOTICE_LINES = 4  # a question or an answer above the buttons takes up to this many lines
+#: The same key this soon after itself is a key held down: it does nothing. Any key or click this soon after a question came before the
+#: question could be read: it leaves it open and answers nothing.
+KEY_QUIET_S = 0.3
+KEY_REPEAT_S = 1.2  # the first repeat of a held key comes later than the others: the same key sooner than this is not a second "speed" or "open"
+SAME_AGAIN_S = 3.0  # the same control on the same job sooner than this is not sent twice
 #: ONLY when the server's identity cannot be pinned (a pid given but psutil missing or refused): a pid can be REUSED by another process
 #: once the server has ended, so a long silence still ends the panel there. With the identity pinned, silence never ends it (R658).
 GONE_WITH_PID_S = 300.0
@@ -228,6 +238,10 @@ class Job:
     idle_s: float | None = None
     elapsed_s: float | None = None
     queue_position: int | None = None
+    actions: tuple[str, ...] = ()  # what the server says can be done with it
+    retrying: bool = False  # a failed download that tries again by itself
+    held: bool = False  # a download that waits for a click because the transport changed
+    as_approved: bool = False  # a stopped download whose transport is, known and read just now, the one it was approved on
 
     @property
     def key(self) -> str:
@@ -396,7 +410,7 @@ def whole_pct(done: float | None, total: float | None, percent: float | None) ->
 def _collect_row(job: Job, snap: Snapshot, sch: dict[str, Any]) -> None:
     """The collection row says how far the pass is, or when the next one starts, from the scheduler's own status."""
     prog = sch.get("progress") if isinstance(sch.get("progress"), dict) else None
-    phase = str(sch.get("phase") or "")
+    phase = _printable(str(sch.get("phase") or ""))
     if prog and _num(prog.get("total")) and snap.online is not False:
         job.done, job.total, job.unit = _num(prog.get("done")) or 0.0, _num(prog.get("total")), "sources"
         job.percent = None
@@ -409,6 +423,43 @@ def _collect_row(job: Job, snap: Snapshot, sch: dict[str, Any]) -> None:
         job.why = _TR.t(_COLLECT_PAUSED[phase])
 
 
+def read_jobs(payload: Any) -> list[Job] | None:
+    """The rows of ``GET /api/jobs``, or None when it did not answer with a list."""
+    if not isinstance(payload, dict) or not isinstance(payload.get("jobs"), list):
+        return None
+    out: list[Job] = []
+    for j in payload["jobs"]:
+        if not isinstance(j, dict):
+            continue
+        prog: dict[str, Any] = j["progress"] if isinstance(j.get("progress"), dict) else {}
+        rate: dict[str, Any] = j["rate"] if isinstance(j.get("rate"), dict) else {}
+        state = _printable(str(j.get("state") or ""))
+        pos = _num(j.get("queue_position"))
+        left_out = _num(j.get("items_left_out"))
+        out.append(Job(
+            kind=str(j.get("kind") or ""),
+            label=server_text(j.get("label") or j.get("kind") or "job", j.get("label_i18n"), j.get("label_vars")),
+            state=state,
+            percent=_num(prog.get("percent")) if _num(prog.get("total")) else None,  # without a total the server's 0 % is no measure
+            done=_num(prog.get("done")),
+            total=_num(prog.get("total")),
+            unit=_printable(str(prog.get("unit") or "")),
+            id=str(j.get("id") or ""),
+            detail=server_text(j.get("detail"), j.get("detail_i18n"), j.get("detail_vars")),
+            why=_tf("{prefix}: {text}", prefix=_t("Left out"), text=fmt_num(left_out)) if left_out else _job_why(j, state),
+            rate=_num(rate.get("bytes_per_s")) if rate.get("measured") else None,
+            eta_s=_num(rate.get("eta_seconds")) if rate.get("measured") else None,
+            idle_s=_num(rate.get("idle_s")) if not rate.get("measured") else None,
+            elapsed_s=_num(j.get("elapsed_s")),
+            queue_position=int(pos) if pos else None,
+            actions=tuple(a for a in j["actions"] if isinstance(a, str)) if isinstance(j.get("actions"), list) else (),
+            retrying=j.get("retry_in_s") is not None,
+            held=bool(j.get("held_by")),
+            as_approved=j.get("resume_as_approved") is True,
+        ))
+    return out
+
+
 def take_snapshot(port: int, fetch: Fetch = api) -> Snapshot:
     """Read the app's state the way the browser's task manager does. Every read may fail on its own; what failed is shown as unknown."""
     snap = Snapshot()
@@ -416,7 +467,7 @@ def take_snapshot(port: int, fetch: Fetch = api) -> Snapshot:
     if not isinstance(health, dict) or "_error" in health:
         return snap
     snap.reachable = True
-    snap.version = str(health.get("version") or "")
+    snap.version = _printable(str(health.get("version") or ""))
     lock = fetch(port, "GET", "/api/system/lock-state")
     if isinstance(lock, dict) and "_error" not in lock:
         snap.lock_state = str(lock.get("state") or "")
@@ -436,35 +487,10 @@ def take_snapshot(port: int, fetch: Fetch = api) -> Snapshot:
     if isinstance(sch, dict) and "_error" not in sch:
         snap.online = bool(sch["online"]) if isinstance(sch.get("online"), bool) else None
         snap.collecting = bool(sch.get("running") or sch.get("active"))
-        snap.collect_phase = str(sch.get("phase") or "")
-    jobs = fetch(port, "GET", "/api/jobs")
-    if isinstance(jobs, dict) and isinstance(jobs.get("jobs"), list):
-        snap.jobs_known = True
-        for j in jobs["jobs"]:
-            if not isinstance(j, dict):
-                continue
-            prog: dict[str, Any] = j["progress"] if isinstance(j.get("progress"), dict) else {}
-            rate: dict[str, Any] = j["rate"] if isinstance(j.get("rate"), dict) else {}
-            state = str(j.get("state") or "")
-            pos = _num(j.get("queue_position"))
-            left_out = _num(j.get("items_left_out"))
-            snap.jobs.append(Job(
-                kind=str(j.get("kind") or ""),
-                label=server_text(j.get("label") or j.get("kind") or "job", j.get("label_i18n"), j.get("label_vars")),
-                state=state,
-                percent=_num(prog.get("percent")) if _num(prog.get("total")) else None,  # without a total the server's 0 % is no measure
-                done=_num(prog.get("done")),
-                total=_num(prog.get("total")),
-                unit=str(prog.get("unit") or ""),
-                id=str(j.get("id") or ""),
-                detail=server_text(j.get("detail"), j.get("detail_i18n"), j.get("detail_vars")),
-                why=_tf("{prefix}: {text}", prefix=_t("Left out"), text=fmt_num(left_out)) if left_out else _job_why(j, state),
-                rate=_num(rate.get("bytes_per_s")) if rate.get("measured") else None,
-                eta_s=_num(rate.get("eta_seconds")) if rate.get("measured") else None,
-                idle_s=_num(rate.get("idle_s")) if not rate.get("measured") else None,
-                elapsed_s=_num(j.get("elapsed_s")),
-                queue_position=int(pos) if pos else None,
-            ))
+        snap.collect_phase = _printable(str(sch.get("phase") or ""))
+    jobs = read_jobs(fetch(port, "GET", "/api/jobs"))
+    if jobs is not None:
+        snap.jobs_known, snap.jobs = True, jobs
         for job in snap.jobs:
             if job.id == "import-queue" and job.state == "running":
                 _read_import(job, fetch(port, "GET", "/api/backup/import-queue/status"))
@@ -749,13 +775,18 @@ def _wrap(text: str, width: int) -> list[str]:
     return out
 
 
-def job_rows(jobs: list[Job], width: int, room: int, *, dim: bool = False) -> list[Line]:
+def job_rows(jobs: list[Job], width: int, room: int, *, dim: bool = False, chosen: str | None = None,
+             at: dict[int, str] | None = None) -> list[Line]:
     """The jobs as at most ``room`` lines: a row each, its figures in one column, with what the job says about itself under it while there
-    is room for that. What does not fit is counted, never dropped in silence."""
+    is room for that. What does not fit is counted, never dropped in silence. ``chosen``: the key of the job the controls act on, marked and
+    always among those shown; ``at`` is filled with the key of the job on each line (for a click)."""
     if room <= 0 or not jobs:
         return []
     ordered = job_order(jobs)
     shown = ordered if len(ordered) <= room else ordered[: max(room - 1, 0)]
+    picked = next((j for j in ordered if j.key == chosen), None)
+    if picked is not None and picked not in shown:
+        shown = [*shown[:-1], picked]
     w = max(width - 1, 0)
     names = max((L.cols(j.label) for j in shown), default=0)
     least = min(names, 30, w // 2)  # a name keeps this much; a narrow window takes the bar first, then the time left, then the last figures
@@ -766,8 +797,12 @@ def job_rows(jobs: list[Job], width: int, room: int, *, dim: bool = False) -> li
             break
     drawn = [_fit(f, w - least - 4, "  ") for f in figures]
     name_cols = min(names, max(w - 4 - max((L.cols(f) for f in drawn), default=0), least))
-    spare = room - len(shown) - (1 if len(shown) < len(ordered) else 0)
+    counted = len(shown) < len(ordered) and room > len(shown)
+    spare = room - len(shown) - (1 if counted else 0)
     # Why a job stands still comes before what a running one says about itself, when there is not room for both.
+    # Once every reason has its first line, one is kept for the step a running import is at: a long reason must not push it out.
+    kept = 1 if spare > sum(1 for j in shown if j.why) and any(j.kind == "import" and j.detail and j.state == "running" for j in shown) else 0
+    spare -= kept
     whys = []
     for j in shown:
         lines = _wrap(j.why, w - 6)
@@ -779,15 +814,19 @@ def job_rows(jobs: list[Job], width: int, room: int, *, dim: bool = False) -> li
         whys.append(lines)
     # Then the step an import is at (its own percentage counts whole steps), and last the site collection is at, which the header names too.
     talk = sorted((i for i, j in enumerate(shown) if j.detail), key=lambda i: {"import": 0, "collect": 2}.get(shown[i].kind, 1))
-    told = set(talk[: max(spare, 0)])
+    told = set(talk[: max(spare + kept, 0)])
     out: list[Line] = []
     for i, (j, fig, why) in enumerate(zip(shown, drawn, whys, strict=True)):
         style = "dim" if dim else {"running": "ok", "failed": "warn", "paused": "warn"}.get(j.state, "normal")
-        out.append((f"  {L.pad(j.label, name_cols)}  {fig}" if fig else f"  {j.label}", style))
+        mark = "> " if j is picked else "  "
+        first = len(out)
+        out.append((f"{mark}{L.pad(j.label, name_cols)}  {fig}" if fig else f"{mark}{j.label}", "chosen" if j is picked else style))
         out.extend((f"      {ln}", "dim" if dim else "warn") for ln in why)
         if i in told:
             out.append((f"      {_fit(j.detail.split(' · '), w - 6, ' · ')}", "dim"))
-    if len(shown) < len(ordered):
+        if at is not None:
+            at.update(dict.fromkeys(range(first, len(out)), j.key))
+    if counted:
         out.append(("  " + _tf("and {n} more", n=len(ordered) - len(shown)), "dim"))
     return out
 
@@ -816,9 +855,73 @@ class PanelState:
     notice: str = ""
     notice_until: float = 0.0
     scroll: int = 0  # lines back from the newest; 0 follows the log as it grows
-    stop_armed_at: float = 0.0
     stop_sent: bool = False  # the app took this panel's Stop
+    chosen: str | None = None  # the key of the job the controls act on
+    ask: str = ""  # the control waiting for a yes ("cancel" or "halt")
+    ask_job: tuple[str, str] = ("", "")  # the key (its id) and the name of the job the question is about: a yes acts on that job or on none
+    ask_until: float = 0.0
+    asked_at: float = 0.0  # when the open question was asked, whichever it is
+    question_shown: bool = False  # the open question was drawn whole in the last frame: only then can it be answered
+    sent: tuple[str, str] = ("", "")  # the last control sent and its job
+    sent_at: float = 0.0
+    job_lines: dict[int, str] = field(default_factory=dict)  # the job drawn on each line of the screen
     log_rows: int = 10  # the log's height as last drawn: a page of PgUp / PgDn
+
+
+#: The task manager's download kinds and its local jobs (``isDl`` and ``isLocal`` in taskmanager.js), and the kinds whose own list of actions it draws.
+_DOWNLOADS = ("wiki-dump", "osm-map")
+_LOCAL_JOBS = ("reindex", "keyword-fold", "search-reindex")
+_LISTED_JOBS = ("llm-bulk-queue", "insights-backlog", "mention-places", "reindex-backlog")
+_REORDER = {"wiki-dump": "/api/jobs/dumps/reorder", "osm-map": "/api/jobs/osm/reorder"}
+
+
+def queue_of(jobs: list[Job], kind: str) -> list[str]:
+    """The waiting downloads of one kind, in their queue's order, by the name the queue gives them."""
+    waiting = sorted((j for j in jobs if j.kind == kind and j.state == "queued"), key=lambda j: j.queue_position or 0)
+    return [j.id.split(":", 1)[-1] for j in waiting]
+
+
+def job_controls(j: Job, jobs: list[Job]) -> list[str]:
+    """What can be done with ``j``: exactly what its row offers in the task manager (``jobRow`` in taskmanager.js, ``_jobRow`` in app-core.js),
+    from the server's own lists. Stopping collection is not repeated here: it is the panel's Pause collection."""
+    if j.kind in _DOWNLOADS:
+        if j.state == "running":
+            return ["halt-pause"]
+        if j.state == "queued":
+            keys = queue_of(jobs, j.kind)
+            me = j.id.split(":", 1)[-1]
+            at = keys.index(me) if me in keys else 0
+            return [*(["resume"] if j.held else []), *(["earlier"] if at > 0 else []), *(["later"] if at < len(keys) - 1 else []), "cancel"]
+        if j.state in ("paused", "failed"):
+            return [*(["halt-pause"] if j.retrying else []), "resume"]
+        return []
+    if j.kind == "osm-update":
+        return ["resume"] if j.held else []
+    if j.id.startswith("task:"):
+        return ["halt"] if "stop" in j.actions else []
+    if j.kind in _LISTED_JOBS:
+        return [a for a in ("resume", "cancel") if a in j.actions]
+    if j.kind in _LOCAL_JOBS:
+        out = [name for name, a in (("halt-pause", "pause"), ("resume", "resume")) if a in j.actions]
+        return [*out, "cancel"] if j.kind == "keyword-fold" and "cancel" in j.actions and "pause" not in j.actions else out
+    return []
+
+
+def _control_label(control: str) -> str:
+    return {"halt-pause": f"{_t('Pause')} (a)", "resume": f"{_t('Resume')} (r)", "earlier": "↑ (+)", "later": "↓ (-)",
+            "cancel": f"{_t('Cancel')} (x)", "halt": f"{_t('Stop')} (x)"}[control]
+
+
+def chosen_job(snap: Snapshot, state: PanelState) -> Job | None:
+    return next((j for j in snap.jobs if state.chosen is not None and j.key == state.chosen), None)
+
+
+def choose(snap: Snapshot, state: PanelState, step: int) -> None:
+    """Choose the next job (``step`` 1) or the one before (-1) in the order they are listed, among those something can be done with; past
+    either end, none is chosen."""
+    keys: list[str | None] = [None, *(j.key for j in job_order(snap.jobs) if job_controls(j, snap.jobs))]
+    at = keys.index(state.chosen) if state.chosen in keys else 0
+    state.chosen, state.ask_until = keys[(at + step) % len(keys)], 0.0
 
 
 def buttons_for(snap: Snapshot, *, windows: bool = IS_WINDOWS) -> list[Button]:
@@ -829,6 +932,8 @@ def buttons_for(snap: Snapshot, *, windows: bool = IS_WINDOWS) -> list[Button]:
     if not windows:  # on Windows the server's lines are not kept behind the panel
         out.append(Button("log", _t("Server messages (l)")))
     out.append(Button("stop", _t("Stop app (s)")))
+    if snap.reachable and not snap.locked:
+        out.append(Button("speed", _t("Collection speed (m)")))
     return out
 
 
@@ -853,6 +958,48 @@ def _status_line(snap: Snapshot) -> str:
     cpu = f"{snap.cpu_percent:.0f} %" if snap.cpu_percent is not None else "?"
     return "  ·  ".join([lock, net, coll, _tf("CPU {cpu}", cpu=cpu), _tf("memory {size}", size=fmt_bytes(snap.rss_bytes)),
                          _tf("up {duration}", duration=fmt_duration(snap.uptime_s))])
+
+
+def _notice(snap: Snapshot, state: PanelState, now: float, width: int, room: int, picked: Job | None) -> list[Line]:
+    """The line above the buttons, over at most ``room`` lines: an open question first, whose names are shortened until it fits whole
+    (``state.question_shown``). One that does not fit shows its beginning, not the key that would answer it: it cannot be answered."""
+    state.question_shown = False
+
+    def question(ask: Callable[[int], str]) -> list[Line]:
+        lines: list[str] = []
+        for cols in (60, 30, 15, 6, 0):
+            text = ask(cols)
+            lines = _wrap(text, width)
+            if len(lines) <= room and "".join("".join(lines).split()) == "".join(text.split()):
+                state.question_shown = True
+                return [(ln, "warn") for ln in lines]
+        return [(ln, "warn") for ln in lines[:1]]
+
+    def short(label: str, cols: int) -> str:
+        cols = max(cols, 6)
+        return label if L.cols(label) <= cols else L.clip(label, cols - 1) + "…"
+
+    if state.stop_confirm_until > now:
+        names = [j.label for j in snap.running if j.kind != "fetch"]
+
+        def stop(cols: int) -> str:
+            what = ", ".join(short(n, cols) for n in names[:3]) + (" " + _tf("and {n} more", n=len(names) - 3) if len(names) > 3 else "")
+            jobs = [] if cols == 0 else [_tf("These jobs end: {jobs}.", jobs=what) if names else _t("No job is running.")]  # the list is above
+            return " ".join([_t("Stop the app?"), *jobs,
+                             _t("Type y to confirm. Any other key cancels.")])
+
+        return question(stop)
+    if state.ask and state.ask_until > now and picked is not None and picked.key == state.ask_job[0]:
+        label = state.ask_job[1]
+        if state.ask == "cancel":
+            return question(lambda cols: _tf("Cancel {job}? Type y to confirm. Any other key keeps it.", job=short(label, cols)))
+        return question(lambda cols: _tf("Stop {job}? Type y to confirm. Any other key keeps it.", job=short(label, cols)))
+    if state.notice and state.notice_until > now:
+        lines = _wrap(state.notice, width)
+        if len(lines) > room:
+            lines = [*lines[: room - 1], L.clip(" ".join(lines[room - 1:]), max(width - 1, 0)) + "…"]
+        return [(ln, "warn") for ln in lines]
+    return [(_t("You can close the browser: jobs keep running here. Reopen it with Open UI."), "dim")]
 
 
 def build_screen(snap: Snapshot, width: int, state: PanelState, url: str, now: float, *, log: ActivityLog | None = None,
@@ -887,38 +1034,42 @@ def build_screen(snap: Snapshot, width: int, state: PanelState, url: str, now: f
             now_line += "  ·  " + _tf("fetching {host}", host=snap.fetching)
         head.append((now_line, "ok" if running else "dim"))
 
-    # The bottom block: a rule, the notice, the buttons (wrapped to the width), the footer.
-    if state.stop_confirm_until > now:
-        names = [j.label for j in snap.running if j.kind != "fetch"]
-        what = ", ".join(names[:3]) + (" " + _tf("and {n} more", n=len(names) - 3) if len(names) > 3 else "")
-        notice: Line = (" ".join([_t("Stop the app?"), _tf("These jobs end: {jobs}.", jobs=what) if names else _t("No job is running."),
-                                  _t("Press s again (or click Stop again) to confirm. Any other key cancels.")]), "warn")
-    elif state.notice and state.notice_until > now:
-        notice = (state.notice, "warn")
-    else:
-        notice = (_t("You can close the browser: jobs keep running here. Reopen it with Open UI."), "dim")
-    btns = buttons_for(snap, windows=windows or not watched)  # a panel that only watches has no server messages behind it
-    brow, col = 0, 0
-    for b in btns:
-        if col and col + b.width > max(width - 1, 1):
-            brow, col = brow + 1, 0
-        b.row, b.col = brow, col
-        col += b.width + 2
-    button_rows = brow + 1
+    # The bottom block: a rule, the notice, the buttons (wrapped to the width; the chosen job's first, on lines of their own), the footer.
+    # The jobs are above it, under their own rule, as the task manager lists them; the log fills what is left, newest at the bottom.
+    picked = chosen_job(snap, state)
+    can_act = snap.reachable and not snap.locked and snap.jobs_at is None
     if watched:
         footer = _t("Closing this window stops the app (Ctrl-C too).  ↑↓ PgUp PgDn or the wheel scroll the log; End follows it.")
     else:
         footer = _t("This panel only watches the app: Ctrl-C closes the panel and the app keeps running.")
-    bottom_n = 2 + button_rows + 1  # rule + notice + buttons + footer
-
-    # The jobs under their own rule, as the task manager lists them; the log fills what is left, newest at the bottom.
-    left = height - len(head) - 1 - bottom_n
-    rows = job_rows(snap.jobs, width, left - 1 - LOG_MIN_ROWS, dim=snap.jobs_at is not None)
+    offered = job_controls(picked, snap.jobs) if picked is not None and can_act else []
+    while True:
+        own = [Button(c, _control_label(c)) for c in offered]
+        btns = [*own, *buttons_for(snap, windows=windows or not watched)]  # a panel that only watches has no server messages behind it
+        brow, col = 0, 0
+        for i, b in enumerate(btns):
+            if col and (i == len(own) or col + b.width > max(width - 1, 1)):
+                brow, col = brow + 1, 0
+            b.row, b.col = brow, col
+            col += b.width + 2
+        button_rows = brow + 1
+        spare = height - len(head) - 1 - (2 + button_rows) - 1  # what the rules, the buttons, the footer and one line of the log leave
+        notices = _notice(snap, state, now, width - 1, max(1, min(NOTICE_LINES, spare)), picked if offered else None)
+        bottom_n = 1 + len(notices) + button_rows + 1  # rule + notice + buttons + footer
+        left = height - len(head) - 1 - bottom_n
+        at: dict[int, str] = {}
+        rows = job_rows(snap.jobs, width, max(left - 1 - LOG_MIN_ROWS, 1 if offered and left > 2 else 0), dim=snap.jobs_at is not None,
+                        chosen=state.chosen, at=at)
+        if not offered or state.chosen in at.values():
+            break
+        offered = []  # no line for the chosen job in a window this small: nothing is offered on a job that is not on the screen
+    state.job_lines = {len(head) + 1 + y: key for y, key in at.items()}
     if rows:
         read_at = time.strftime("%H:%M:%S", time.localtime(snap.jobs_at)) if snap.jobs_at is not None else ""
         if read_at and snap.reachable:  # when nothing answers at all, the header says what that may be
             read_at = _tf("as of {time} (server busy)", time=read_at)
-        rows.insert(0, (_rule(_t("Processes"), width, read_at), "dim"))
+        rows.insert(0, (_rule(_t("Processes"), width, read_at or (_t("Tab: choose a job") if can_act and any(
+            job_controls(j, snap.jobs) for j in snap.jobs) else "")), "dim"))
         head.extend(rows)
     area = state.log_rows = max(height - len(head) - 1 - bottom_n, 1)
     total = len(log.lines)
@@ -940,8 +1091,9 @@ def build_screen(snap: Snapshot, width: int, state: PanelState, url: str, now: f
             lines.append((f"{time.strftime('%H:%M:%S', time.localtime(ln.at))}  {ln.text}", ln.style))
     lines.extend([("", "normal")] * (area - len(shown)))
     lines.append((_rule("", width), "dim"))
-    lines.append(notice)
+    lines.extend(notices)
     first_button_row = len(lines)
+    state.question_shown = state.question_shown and first_button_row <= height
     for b in btns:
         b.row += first_button_row
     lines.extend([("", "button")] * button_rows)
@@ -983,17 +1135,127 @@ def open_ui(url: str) -> bool:
         return False
 
 
+def do_control(control: str, state: PanelState, snap: Snapshot, port: int, url: str, now: float, *, fetch: Fetch, opener: Callable[[str], bool],
+               say: Callable[..., None], confirmed: bool = False) -> None:
+    """Apply one control to the chosen job, through the route its row uses in the task manager. The job is read again first: a control is
+    applied to what the job is now, not to the row drawn seconds ago. Cancel and Stop only ask, unless ``confirmed``."""
+    from urllib.parse import quote, urljoin
+
+    shown = chosen_job(snap, state)
+    if shown is None:
+        return
+    if control in ("cancel", "halt"):
+        if not confirmed:
+            state.ask, state.ask_job, state.ask_until, state.asked_at = control, (shown.key, shown.label), now + STOP_CONFIRM_S, now
+            return
+        if (shown.key, shown.label) != state.ask_job:
+            return
+    elif control not in ("earlier", "later") and state.sent == (control, shown.key) and 0 <= now - state.sent_at < SAME_AGAIN_S:
+        return
+    state.sent, state.sent_at = (control, shown.key), now
+
+    failed = _t("That did not go through. Do it in the UI.")
+    jobs = read_jobs(fetch(port, "GET", "/api/jobs"))
+    if jobs is None:
+        state.sent = ("", "")
+        say(failed, "warn")
+        return
+    job = next((j for j in jobs if j.key == shown.key), None)
+    if job is None or control not in job_controls(job, jobs) or (control in ("cancel", "halt") and job.label != shown.label):  # not what was named
+        say(_tf("{job}: it changed in the meantime, so nothing was sent.", job=shown.label), "warn")
+        return
+    job_id = quote(job.id, safe=":")
+
+    def post(where: str, body: dict[str, Any], done: str) -> None:
+        r = fetch(port, "POST", where, body)
+        refused = not isinstance(r, dict) or "_error" in r
+        if not refused and control == "resume" and job.kind in _DOWNLOADS:  # answered, and yet left paused or held: the app went offline since
+            refused = r.get("status") not in ("downloading", "queued") or bool(r.get("held_by"))
+        if not refused:
+            say(_tf("{prefix}: {text}", prefix=job.label, text=done))
+            return
+        state.sent = ("", "")  # it may be asked again at once
+        say(_t("No answer yet. The list shows whether it went through.") if r is None else failed, "warn")
+
+    def in_browser(rest: str, text: str) -> None:
+        there = urljoin(url, rest)
+        say(text if opener(there) else _tf("Could not open a browser. Open this address yourself: {url}", url=there), "warn")
+
+    if control == "halt-pause":
+        post(f"/api/jobs/{job_id}/cancel", {"only": "pause"}, _t("Paused."))
+    elif control == "cancel":
+        if job.kind in _DOWNLOADS:
+            done = _t("Paused.")  # what the server does with a waiting download: it leaves the queue and can be resumed
+        elif job.kind == "llm-bulk-queue":
+            done = _t("Waiting runs cancelled; finished articles stay stored.")
+        else:
+            done = _t("Cancelled.")
+        post(f"/api/jobs/{job_id}/cancel", {}, done)
+    elif control == "halt":
+        post(f"/api/jobs/{job_id}/cancel", {}, _t("Stopping after the articles in flight; finished articles stay stored."))
+    elif control in ("earlier", "later"):
+        keys = queue_of(jobs, job.kind)
+        me = keys.index(job.id.split(":", 1)[-1])
+        other = me + (-1 if control == "earlier" else 1)
+        keys[me], keys[other] = keys[other], keys[me]
+        post(_REORDER[job.kind], {"keys": keys}, f"#{other + 1} {_t('in queue')}")
+    elif control == "resume":
+        if job.kind in _DOWNLOADS or job.held:  # it opens a connection (R601, R1255): sent from here only on what the user already approved
+            net = fetch(port, "GET", "/api/scheduler/status")
+            online = net.get("online") if isinstance(net, dict) else None
+            if online is False and not job.held:
+                in_browser(f"/?resume={quote(job.id, safe='')}", _t("The app is offline, so nothing was sent. The browser opens and asks first."))
+                return
+            if online is not True and not job.held:  # not that page: it asks only when the app is offline, and resumes at once when it is not
+                in_browser("/tasks", _t("The app's state could not be read, so nothing was sent. The browser opens the task manager: resume it there."))
+                return
+            if job.held or not job.as_approved:
+                in_browser("/tasks", _t("The connection settings changed since this download was approved, so nothing was sent. The browser opens the "
+                                        "task manager, which names the connection first."))
+                return
+        elif job.kind == "llm-bulk-queue":
+            ai = fetch(port, "GET", "/api/llm/health", timeout=10.0)
+            if not isinstance(ai, dict) or ai.get("available") is not True:
+                say(_t("The local AI is not running, so nothing was sent. Start it in the UI, then resume."), "warn")
+                return
+        post(f"/api/jobs/{job_id}/resume", {}, _t("Resumed."))
+
+
+def do_speed(port: int, fetch: Fetch, say: Callable[..., None]) -> None:
+    """The top bar's speed button: maximum, or the 500 kbit/s target. A setting, read again before it is turned; it opens no connection."""
+    now_set = fetch(port, "GET", "/api/scheduler/config")
+    mode = now_set.get("collect_rate_mode") if isinstance(now_set, dict) else None
+    if mode in ("maximum", "target"):
+        wanted = "target" if mode == "maximum" else "maximum"
+        r = fetch(port, "PUT", "/api/scheduler/config", {"collect_rate_mode": wanted})
+        if isinstance(r, dict) and r.get("collect_rate_mode") == wanted and (r.get("reset") or r.get("written_off")):
+            say(_t("Your collection settings were rebuilt and some went back to their defaults. Open the UI to check them."), "warn")
+            return
+        if isinstance(r, dict) and r.get("collect_rate_mode") == wanted:
+            say(_t("Collection speed set to Maximum — applies from the next pass.") if wanted == "maximum"
+                else _t("Collection speed set to the 500 kbit/s target — applies from the next pass."))
+            return
+    say(_t("That did not go through. Do it in the UI."), "warn")
+
+
+def withdraw(state: PanelState) -> None:
+    """Close whichever question is open, unanswered."""
+    state.stop_confirm_until = state.ask_until = 0.0
+
+
 def do_action(action: str, state: PanelState, snap: Snapshot, port: int, url: str, now: float,
               *, fetch: Fetch = api, opener: Callable[[str], bool] = open_ui, log: ActivityLog | None = None) -> str | None:
-    """Apply one action. Returns "log" to show the server's messages, else None. Pure apart from fetch/opener. What an action did is
+    """Apply one action; "confirm" is the yes to the question that is open, and does nothing without one. Returns "log" to show the server's messages, else None. Pure apart from fetch/opener. What an action did is
     both the notice above the buttons and a line in the activity log."""
+    began = time.monotonic()
+
     def say(text: str, style: str = "normal") -> None:
-        state.notice, state.notice_until = text, now + 8.0
+        state.notice, state.notice_until = text, now + (time.monotonic() - began) + 8.0  # from when it is said: a read may take seconds
         if log is not None:
             log.add(text, style, at=now)
 
-    if action != "stop":
-        state.stop_confirm_until = 0.0
+    stop_asked, control_asked = state.stop_confirm_until > now, state.ask_until > now
+    withdraw(state)
     if action == "open":
         say(_t("Opening the UI in your browser...") if opener(url) else _tf("Could not open a browser. Open this address yourself: {url}",
                                                                               url=url))
@@ -1004,28 +1266,28 @@ def do_action(action: str, state: PanelState, snap: Snapshot, port: int, url: st
         else:
             say(_t("Pause did not go through. Try again, or use the UI."), "warn")
     elif action == "stop":
-        if state.stop_confirm_until > now and now - state.stop_armed_at < STOP_MIN_GAP_S:  # a negative gap (the clock moved back) too
-            # A press too soon after the last one (a held key repeats every few ms, two presses queued behind a frozen screen): it stays a
-            # question, and the gap restarts, so only a press after a real pause answers it.
-            state.stop_armed_at = now
-            return None
-        if state.stop_confirm_until > now:
-            state.stop_confirm_until = 0.0
-            r = fetch(port, "POST", "/api/system/shutdown", {"confirm": True})
-            if isinstance(r, dict) and "_error" not in r:
-                state.stop_sent = True
-                say(_t("Stopping the app... running jobs end now."), "warn")
-            else:
-                say(_t("The stop did not go through. Close this window or press Ctrl-C to stop the app."), "warn")
+        state.stop_confirm_until, state.asked_at = now + STOP_CONFIRM_S, now
+    elif action == "confirm" and stop_asked:
+        r = fetch(port, "POST", "/api/system/shutdown", {"confirm": True})
+        if isinstance(r, dict) and "_error" not in r:
+            state.stop_sent = True
+            say(_t("Stopping the app... running jobs end now."), "warn")
         else:
-            state.stop_confirm_until = now + STOP_CONFIRM_S
-            state.stop_armed_at = now
+            say(_t("The stop did not go through. Close this window or press Ctrl-C to stop the app."), "warn")
+    elif action == "confirm":
+        if control_asked:
+            do_control(state.ask, state, snap, port, url, now, fetch=fetch, opener=opener, say=say, confirmed=True)
     elif action == "log":
         return "log"
+    elif action == "speed":
+        do_speed(port, fetch, say)
+    else:
+        do_control(action, state, snap, port, url, now, fetch=fetch, opener=opener, say=say)
     return None
 
 
-KEYS = {"o": "open", "p": "pause", "l": "log", "s": "stop"}
+KEYS = {"o": ("open",), "p": ("pause",), "l": ("log",), "s": ("stop",), "m": ("speed",),
+        "a": ("halt-pause",), "r": ("resume",), "x": ("cancel", "halt"), "+": ("earlier",), "-": ("later",)}
 
 
 def key_action(ch: int, buttons: list[Button], mouse: tuple[int, int] | None = None) -> str | None:
@@ -1035,11 +1297,11 @@ def key_action(ch: int, buttons: list[Button], mouse: tuple[int, int] | None = N
         for b in buttons:
             if b.hit(*mouse):
                 return b.action
-        return "other"  # a click beside the buttons cancels a pending Stop, as any other key does
+        return "other"
     if 0 <= ch < 256:
-        a = KEYS.get(chr(ch).lower())
-        if a in offered:
-            return a
+        for a in KEYS.get(chr(ch).lower(), ()):
+            if a in offered:
+                return a
     return "other"
 
 
@@ -1118,7 +1380,7 @@ class _Stop(Exception):
     """Raised by the signal handler so a blocking read (a key, the log view) ends at once and curses.wrapper restores the terminal."""
 
 
-_STYLES = ("title", "ok", "warn", "dim", "button", "normal", "date")
+_STYLES = ("title", "ok", "warn", "dim", "button", "normal", "date", "chosen")
 
 
 def _attrs() -> dict[str, int]:
@@ -1127,6 +1389,7 @@ def _attrs() -> dict[str, int]:
     a["title"] = curses.A_BOLD | curses.A_REVERSE
     a["dim"] = curses.A_DIM
     a["date"] = curses.A_DIM
+    a["chosen"] = curses.A_BOLD | curses.A_REVERSE
     if curses.has_colors():
         with contextlib.suppress(CursesError):
             curses.use_default_colors()
@@ -1173,11 +1436,12 @@ def _draw(scr: Any, lines: list[Line], buttons: list[Button], attrs: dict[str, i
     scr.refresh()
 
 
-def _show_log(scr: Any, server: ServerProcess, stopping: list[bool] | None = None) -> bool:
+def _show_log(scr: Any, server: ServerProcess, stopping: list[bool] | None = None, release: Callable[[], None] = lambda: None) -> bool:
     """Step out of the panel: the terminal shows the server's own output again until ANY key (it was Enter, which a click never sends,
     so a click on "Show log" read as the panel vanishing). POSIX only (on Windows the panel runs in the server's window). Returns False
     when the server ended meanwhile, so the panel ends instead of waiting on a key nobody presses: the launcher waits for this process
-    before it reports how the server ended."""
+    before it reports how the server ended. ``release`` asks the server for the lines it held: called once the panel's own screen is left,
+    because lines written on that one go with it (they were never seen; audit of 2026-12-28, V-2)."""
     assert curses is not None
     import select
     import termios
@@ -1200,6 +1464,7 @@ def _show_log(scr: Any, server: ServerProcess, stopping: list[bool] | None = Non
         sys.stdout.write("\n--- " + _t("The server's own messages appear below as it prints them. Press any key to return to the panel.")
                          + " ---\n\n")
         sys.stdout.flush()
+        release()
         while True:
             if not server.alive() or (stopping is not None and stopping[0]):
                 back = False
@@ -1321,6 +1586,11 @@ def _tell_window(session: Session, word: str) -> None:
     api(session.port, "GET", "/api/health", timeout=1.0)
 
 
+def _question(state: PanelState, now: float) -> bool:
+    """Whether a question is open and on the screen, whole."""
+    return state.question_shown and max(state.stop_confirm_until, state.ask_until) > now
+
+
 def run(scr: Any, session: Session) -> int:
     assert curses is not None
     with contextlib.suppress(CursesError):
@@ -1331,7 +1601,7 @@ def run(scr: Any, session: Session) -> int:
     wheel_down = getattr(curses, "BUTTON5_PRESSED", 0)
     try:
         # ONE event per click: the press only. With press, release and click all in the mask (and mouseinterval 0), one physical
-        # click arrived as two events, and the second confirmed the Stop the first had armed (Opus read, 8 Nov). The wheel is two
+        # click arrived as two events, and the second answered the question the first had asked (Opus read, 8 Nov). The wheel is two
         # other buttons, so it adds no event to a click.
         curses.mousemask(curses.BUTTON1_PRESSED | wheel_up | wheel_down)
         curses.mouseinterval(0)
@@ -1343,18 +1613,27 @@ def run(scr: Any, session: Session) -> int:
     next_repaint = 0.0
     clear = True  # the first frame of a screen, and the one after its size changed or the server's messages were shown
     buttons: list[Button] = []
+    before: Any = None  # where the buttons and the jobs were in the last frame, and when that last changed
+    moved_at = 0.0
+    last_ch, last_at = -1, 0.0  # the last key read, and when keys were last read or dropped
+    yes_at = -KEY_REPEAT_S  # when the yes key was last seen, whatever came after it: one held down since before the question answers nothing
+    withdrew = -1  # the key that withdrew the last question, until another comes: held down, it does not go on to act
     while not session.stopping[0]:
         now = time.monotonic()
         if not session.server.alive():
             return 0
         full = False
-        if now >= next_fetch:
+        # No read while a question is open (STOP_CONFIRM_S at most): it would freeze the screen and drop the answer typed meanwhile. The
+        # control reads its job again before it sends anything.
+        if now >= next_fetch and max(state.stop_confirm_until, state.ask_until) <= time.time():
+            repeating = now - last_at < KEY_QUIET_S
             refresh(session, now)
-            if time.monotonic() - now > 1.0 and state.stop_confirm_until <= time.time():
-                # A slow read: keys typed into a frozen screen were not answering anything it showed. Not while the Stop question is up:
-                # a press then is the answer (or the cancel), and the gap above already guards against repeats.
+            if repeating:
+                last_at = time.monotonic()  # a key held down across the read is still that key
+            if time.monotonic() - now > 1.0:  # keys typed into a frozen screen were not answering anything it showed
                 with contextlib.suppress(CursesError):
                     curses.flushinp()
+                last_at = time.monotonic()
             snap = session.snap
             if state.stop_sent and not snap.reachable and session.server.pid is None:
                 return 0  # a panel that only watches an app its own Stop has ended
@@ -1368,6 +1647,9 @@ def run(scr: Any, session: Session) -> int:
         lines, buttons = build_screen(session.snap, w, state, session.url, time.time(), log=session.activity,
                                       starting=not session.watcher.ever, height=h, silent_for=session.watcher.silent_for(now),
                                       watched=bool(session.server.pid), windows=not session.messages)
+        there = ([(b.action, b.row, b.col) for b in buttons], state.job_lines)
+        if there != before:
+            before, moved_at = there, time.monotonic()
         _draw(scr, lines, buttons, attrs, full, clear)
         clear = False
         session.drawn = True
@@ -1377,6 +1659,11 @@ def run(scr: Any, session: Session) -> int:
         if IS_WINDOWS and ch == 3:
             _console_ctrl_c()
             continue
+        since = time.monotonic() - last_at
+        same = ch == last_ch
+        withdrew = withdrew if same else -1
+        pressed = time.time()
+        last_ch, last_at = ch, time.monotonic()
         click = None
         if ch == curses.KEY_MOUSE:
             try:
@@ -1391,6 +1678,8 @@ def run(scr: Any, session: Session) -> int:
                 continue
             if not bstate & curses.BUTTON1_PRESSED:
                 continue
+            if time.monotonic() - moved_at < KEY_QUIET_S:
+                continue  # clicked on the screen as it was before this one: the button under it may be another by now
             click = (x, y)
         elif ch == curses.KEY_RESIZE:
             if IS_WINDOWS:  # PDCurses reports the new size only after resize_term; ncurses does it on its own
@@ -1400,22 +1689,59 @@ def run(scr: Any, session: Session) -> int:
             continue
         else:
             step = scroll_by(ch, state.log_rows)
-            if step is not None:  # scrolling is reading, not answering: it leaves a pending Stop as it is
+            if step is not None:  # scrolling is reading, not answering: it leaves a question as it is
                 state.scroll = max(0, state.scroll + step)
                 continue
+        yes = click is None and 0 <= ch < 256 and chr(ch).lower() == CONFIRM_KEY
+        yes_held = yes and last_at - yes_at < KEY_REPEAT_S
+        yes_at = last_at if yes else yes_at
+        if _question(state, pressed):
+            if 0 <= pressed - state.asked_at < KEY_QUIET_S or yes_held or (click is None and same and since < KEY_QUIET_S):
+                pass  # sooner than it could be read (a double click), or a key held down: it stays open
+            elif yes:
+                do_action("confirm", state, session.snap, session.port, session.url, pressed, log=session.activity)
+                next_fetch = time.monotonic() + 0.5
+            else:  # anything else withdraws it and does nothing more
+                withdraw(state)
+                withdrew = ch
+            with contextlib.suppress(CursesError):  # what was typed meanwhile, or the letters after the Esc of a key this terminal does not know
+                curses.flushinp()
+            last_at = time.monotonic()
+            continue
+        if ch in (9, getattr(curses, "KEY_BTAB", -2), 27):  # Tab and Shift-Tab go through the jobs, Esc lets go
+            withdraw(state)
+            if ch == 27:
+                state.chosen = None
+                with contextlib.suppress(CursesError):  # a key this terminal's description does not know arrives as Esc and letters: not controls
+                    curses.flushinp()
+            else:
+                choose(session.snap, state, 1 if ch == 9 else -1)
+                if time.monotonic() - moved_at < KEY_QUIET_S:  # typed for the list as it was: another job may be chosen now than was meant
+                    with contextlib.suppress(CursesError):
+                        curses.flushinp()
+            continue
         action = key_action(ch, buttons, click)
         if action is None:
             continue
         if action == "other":
-            state.stop_confirm_until = 0.0
+            withdraw(state)
+            if click is not None:
+                key = state.job_lines.get(click[1])
+                state.chosen = next((j.key for j in session.snap.jobs if j.key == key and job_controls(j, session.snap.jobs)), state.chosen)
             continue
-        result = do_action(action, state, session.snap, session.port, session.url, time.time(), log=session.activity)
+        slow_repeat = action in ("speed", "open") or ch == withdrew
+        if click is None and same and (ch == withdrew or action not in ("earlier", "later")) and since < (KEY_REPEAT_S if slow_repeat else KEY_QUIET_S):
+            continue  # a key held down
+        result = do_action(action, state, session.snap, session.port, session.url, pressed, log=session.activity)
         if action == "stop" and state.stop_confirm_until:
             state.scroll = 0  # the question is at the bottom, beside the newest lines
-        next_fetch = time.monotonic() + 0.5 if action in ("pause", "stop") else next_fetch
+        with contextlib.suppress(CursesError):
+            curses.flushinp()  # what was typed while it was being done
+        last_at = time.monotonic()
+        next_fetch = time.monotonic() + 0.5 if action not in ("open", "log", "speed") else next_fetch
         if result == "log":
-            _tell_window(session, "messages")  # the server writes what it held back, and its next lines as they come
-            if not _show_log(scr, session.server, session.stopping):
+            # The server writes what it held back, and its next lines as they come.
+            if not _show_log(scr, session.server, session.stopping, lambda: _tell_window(session, "messages")):
                 return 0
             _tell_window(session, "drawing")
             clear = True
@@ -1427,6 +1753,36 @@ def _recent(times: list[float], now: float) -> list[float]:
     back-edge outside the cleanup (src/utils/interrupts.py; tests/test_loop_heads_reach.py). Not imported from there, so the panel
     keeps importing nothing of the app but HELD_ENV_VARS."""
     return [f for f in times if now - f < RESTART_WINDOW_S]
+
+
+def _terminal_mode() -> Any:
+    """How the terminal reads its keys, before the panel changes it (None where there is no such thing: Windows, no terminal)."""
+    with contextlib.suppress(Exception):
+        import termios
+
+        return termios.tcgetattr(sys.stdin.fileno())
+    return None
+
+
+def _keep_the_terminal() -> None:
+    """A program that is no longer in the terminal's foreground is stopped (SIGTTOU), or refused, when it puts the terminal back: a launcher
+    that a Ctrl-C ended first gave the terminal to the shell while the panel was still restoring it (V-3). Ignored, the restore goes through."""
+    with contextlib.suppress(AttributeError, OSError, ValueError):
+        signal.signal(signal.SIGTTOU, signal.SIG_IGN)
+
+
+def _put_back(mode: Any) -> None:
+    """Leave the terminal as it was found, whatever curses managed to undo: its screen, then how it reads keys."""
+    _keep_the_terminal()
+    if curses is not None:
+        with contextlib.suppress(Exception):
+            if not curses.isendwin():
+                curses.endwin()
+    if mode is not None:
+        with contextlib.suppress(Exception):
+            import termios
+
+            termios.tcsetattr(sys.stdin.fileno(), termios.TCSADRAIN, mode)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1461,8 +1817,10 @@ def main(argv: list[str] | None = None) -> int:
         if session.stopping[0]:
             return  # a second signal (TERM after Ctrl-C, HUP as the window closes) must not cut the terminal's restore short
         session.stopping[0] = True
+        _keep_the_terminal()
         raise _Stop
 
+    mode = _terminal_mode()
     # The panel is a process of its own, started by the launcher and imported by no server code (tests/test_event_loop_signal_exemption.py).
     for sig in (signal.SIGINT, signal.SIGTERM, *([signal.SIGHUP] if hasattr(signal, "SIGHUP") else [])):
         with contextlib.suppress(OSError, ValueError):
@@ -1475,6 +1833,9 @@ def main(argv: list[str] | None = None) -> int:
             except _Stop:
                 raise
             except Exception as exc:  # noqa: BLE001 - the panel redraws itself rather than leave the window to the server's output
+                if session.stopping[0]:  # asked to end: what failed is curses putting the terminal back, which is done below
+                    return 0
+                _put_back(mode)
                 if not session.drawn and isinstance(exc, CursesError):
                     _tell_window(session, "messages")
                     print(_tf("The terminal panel could not start ({error}). The app keeps running.", error=type(exc).__name__),
@@ -1482,7 +1843,7 @@ def main(argv: list[str] | None = None) -> int:
                     return 3
                 t = time.monotonic()
                 failures = [*_recent(failures, t), t]
-                if len(failures) > RESTARTS_MAX or session.stopping[0]:
+                if len(failures) > RESTARTS_MAX:
                     _tell_window(session, "messages")  # the window is the server's again, and its held lines may say why
                     print("\n" + _tf("The terminal panel stopped after repeated errors ({error}). The app keeps running: open {url} "
                                       "in the browser.", error=type(exc).__name__, url=url) + "\n", file=sys.stderr, flush=True)
@@ -1492,8 +1853,11 @@ def main(argv: list[str] | None = None) -> int:
                 time.sleep(0.5)
                 continue
             break
-    except _Stop:  # a signal: curses.wrapper has already restored the terminal
+    except _Stop:
         return 0
+    finally:
+        session.stopping[0] = True  # a signal that comes now must not cut the restore short
+        _put_back(mode)
     if code == SILENT_EXIT:
         _tell_window(session, "messages")
         print(silent_message(url), flush=True)
