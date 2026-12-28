@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-27,ai,Models that Ollama records in manifests-v2 are listed moved backed up restored and erased,shipped,PR #2824,src/backup/ollama_models.py;src/llm/model_store.py;src/backup/folder_backup.py;src/backup/member_shapes.py;src/safety/data_scope.py;src/backup/inventory.py;src/static/app-backup.js,"Both of Ollama's manifests folders are read (newer one first), a move or a restore never takes over a name the other folder holds, and the export dialog says which Ollama models a backup leaves out."

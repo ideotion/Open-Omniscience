@@ -35,7 +35,7 @@ def _touch(p: Path, data: bytes) -> Path:
 # ``models``: a blob at the top and the folder ``sub`` below ``manifests/`` (``SUB``), holding the manifest ``c``.
 CAT = "models"
 A = "blobs/sha256-" + "a" * 64
-SUB = "manifests/sub"
+SUB = "manifests/host/library/sub"
 C = SUB + "/c"
 
 
@@ -310,7 +310,7 @@ def test_a_folder_nested_deeper_than_the_process_has_handles_restores_whole(tmp_
     import sys
 
     backup, _, _ = _setup(tmp_path)
-    # Row 621: an Ollama manifest is at most eight folders deep, so the deep file is a model-cache snapshot file
+    # Row 621: an Ollama manifest is four names deep, so the deep file is a model-cache snapshot file
     # (R777: any depth below ``snapshots/<revision>/``), of a name and content the model cache restores (row 607).
     deep = backup / "hf_models" / "hub" / "models--org--m" / "snapshots" / ("0" * 40)
     for i in range(120):
@@ -328,7 +328,7 @@ def test_both_walks_agree_on_a_tricky_tree(tmp_path, monkeypatch):
     the walk by handle and the walk by path give the same members, counts and result."""
     _fd_only()
     backup, outside, _ = _setup(tmp_path)
-    w = backup / CAT / "manifests"  # the folder that holds ``sub``, as the category folder did before row 621
+    w = (backup / CAT / SUB).parent  # the folder that holds ``sub``, as the category folder did before row 621
     os.symlink(outside, w / "to_dir")
     os.symlink(outside, w / "x.oopart")
     os.symlink(tmp_path / "nowhere", w / "dangling")

@@ -128,9 +128,9 @@ def test_disjoint_folders_are_untouched_by_the_rule(tmp_path):
     store, hub = tmp_path / "ollama", tmp_path / "hub"
     store.mkdir()
     hub.mkdir()
-    # Row 621: the store places only its own shapes, so the hub-like path sits below ``manifests/``, where depth is
-    # the store's own; it still names a model-cache layout, and disjoint folders still leave it to the store.
-    rel = "manifests/hf/hub/" + _HUB_REL
+    # Row 621: the store places only its own shapes, so the hub-like path sits below ``manifests/`` with a manifest's four
+    # parts; it still names a folder like the model cache's, and disjoint folders still leave it to the store.
+    rel = "manifests/hf/hub/models--a--b/snapshots"
     bk = _backup(tmp_path, {"models/" + rel: _PICKLE})
     r = _restore(bk, {"models": store, "hf_models": hub})
     assert r["refused_overlap"] == 0 and (store / rel).is_file()  # the store's own folder

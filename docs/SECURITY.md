@@ -1403,7 +1403,7 @@ imply a protection we cannot deliver.
   not a plain file or folder is left and counted, never followed and never named, and a folder still holding one stays, with the
   data folder, the result saying the erase of the data folder is not complete (what is left may be the app's own under an older
   name). `models/ollama` and `models/huggingface` are the app's only while their own first level holds nothing but Ollama's
-  `blobs` and `manifests`, or Hugging Face's `hub`, `xet`, `token` and `stored_tokens`, checked again through the handle that
+  `blobs`, `manifests` and `manifests-v2`, or Hugging Face's `hub`, `xet`, `token` and `stored_tokens`, checked again through the handle that
   walks and removes them. Hugging Face's two token files are credentials and go in the early pass, right after the keys, overwritten
   and removed through their folder's handle (plaintext: never said "destroyed"): in a folder the app owns by their exact names in
   `models/huggingface` and `cache/huggingface` whatever else that folder holds, in a shared folder only in a home that fits the
