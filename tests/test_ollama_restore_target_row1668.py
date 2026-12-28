@@ -9,6 +9,7 @@ Copyright (C) 2026 Ideotion. GPL-3.0-or-later.
 from __future__ import annotations
 
 import errno
+import json
 import os
 import shutil
 import stat
@@ -136,7 +137,7 @@ def test_another_model_of_the_same_name_in_the_services_folder_is_said(only, clo
     _model(service, f"{OLD}/spaced/1b", b"spaced")
     at = service / OLD / "spaced" / "1b"
     at.write_bytes(at.read_bytes() + b"\n")  # the same files, in a manifest of other bytes
-    _model(service, f"{OLD}/served/1b", b"served")
+    _model(service, f"{OLD}/same/1b", b"hidden by the newer one")
     if linked:
         (service / V2 / "other").rename(only / "moved")
         os.symlink(only / "moved", service / V2 / "other")
@@ -149,6 +150,22 @@ def test_another_model_of_the_same_name_in_the_services_folder_is_said(only, clo
     assert {m.ref.rsplit("/", 1)[1] for m in om.named_models(own)} - {"before:1b"} == {"Other:1b", "same:1b", "new:1b", "spaced:1b"}
     assert (res["models_same_name"], res["models_same_name_list"]) == (1, [{"category": "models", "rel": f"{OLD}/Other/1b"}])
     assert res["models_beside_another"] is True and not res["incomplete"] and _tree(service) == seen
+
+
+@pytest.mark.parametrize("crafted", ["other case", "padded", "other types", "no manifest"])
+def test_a_manifest_made_to_look_the_same_is_a_different_model(tmp_path, crafted):
+    """Ollama reads ``Config`` as ``config``; this app does not, and never reads a manifest whole that is far too large."""
+    theirs, ours = tmp_path / "theirs", tmp_path / "ours"
+    good = {"config": {"digest": "sha256:aa"}, "layers": [{"digest": "sha256:bb", "mediaType": "x"}]}
+    theirs.write_text(json.dumps(good), encoding="utf-8")
+    ours.write_text(json.dumps(good, indent=3) + "\n", encoding="utf-8")
+    assert not om.differs(ours, theirs) and not om.differs(theirs, ours)
+    text = {"other case": json.dumps({**good, "Layers": [{"digest": "sha256:cc"}]}),
+            "padded": json.dumps(good) + " " * (om._MANIFEST_MAX_BYTES + 1),
+            "other types": json.dumps({**good, "layers": [{"digest": "sha256:bb", "mediaType": "y"}]}),
+            "no manifest": "x"}[crafted]
+    ours.write_text(text, encoding="utf-8")
+    assert om.differs(ours, theirs)
 
 
 @ordinary_user

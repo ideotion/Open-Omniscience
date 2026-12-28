@@ -427,15 +427,13 @@ def lacks_files(manifest: Path, store: Path) -> bool:
 
 
 def differs(ours: Path, theirs: Path) -> bool:
-    """Whether the manifest ``theirs`` names a different model than ``ours``: other bytes, and other files. False when it cannot
-    be read or is no manifest Ollama would run: it names no model then, as far as this app can tell."""
+    """Whether the manifest ``theirs`` names another model than ``ours``: anything but the spacing is not the same. False when
+    ``theirs`` cannot be read or is no manifest Ollama would run: it names no model then, as far as this app can tell. An ``ours``
+    that cannot be read differs."""
     a, b = _read_manifest(ours), _read_manifest(theirs)
-    if a is None or b is None or a[0] == b[0]:
+    if b is None or (a is not None and a[1] == b[1]):
         return False
-    if _MANIFEST_LIST in (a[1].get("mediaType"), b[1].get("mediaType")):
-        return True
-    named = _own_digests(b[1])
-    return named is not None and named != _own_digests(a[1])
+    return b[1].get("mediaType") == _MANIFEST_LIST or _own_digests(b[1]) is not None
 
 
 def _own_digests(data: dict) -> tuple[list, int] | None:

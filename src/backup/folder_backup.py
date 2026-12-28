@@ -1057,14 +1057,18 @@ class _ModelsRestore:
     def placed(self, rel: str) -> None:
         """Count a member that was placed. A name that one of ``to.others`` gives to a different model is noted: both are kept,
         and which one is opened depends on the folder an Ollama reads."""
-        from src.backup.ollama_models import differs, model_name, places_by_name
+        from src.backup.ollama_models import TREES, differs, model_name, places_by_name
 
         if rel.startswith("blobs/"):
             return
         self.names_placed += 1
         if self._theirs is None:
             self._theirs = [(p, places_by_name(p)) for p in self.to.others]
-        if any(differs(self.to.path / rel, p / at) for p, names in self._theirs for at in names.get(model_name(rel), ())):
+        seen: list[Path] = []
+        for p, names in self._theirs:
+            places = names.get(model_name(rel), set())
+            seen += [p / at for at in {at for at in places if at.startswith(TREES[0] + "/")} or places]  # the newer hides the older
+        if any(differs(self.to.path / rel, at) for at in seen):
             self.same_name += 1
             if len(self.same_name_list) < _PROBLEM_CAP:
                 self.same_name_list.append({"category": "models", "rel": rel.encode("utf-8", "surrogateescape").decode("utf-8", "replace")})
