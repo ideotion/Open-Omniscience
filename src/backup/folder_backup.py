@@ -976,12 +976,12 @@ class ModelsTarget(NamedTuple):
     beside_another: bool = False  # ``others``, or a folder of models that may not even be read
 
 
-def models_target(members: Callable[[], dict[str, Path]] | None = None) -> ModelsTarget:
+def models_target(to_restore: Callable[[], dict[str, Path]] | None = None) -> ModelsTarget:
     """The Ollama model folder a restore writes into: the one that holds the models of this computer, or the app's own when
     that one cannot be written (a recent Ollama's service folder can be read, and written by its own user only).
 
     A folder the person named in ``OLLAMA_MODELS`` is never exchanged for another: nothing would read the app's own then.
-    ``members`` gives what to restore, each name with its file: when the folder that cannot be written already holds every one
+    ``to_restore`` gives what to restore, each name with its file: when the folder that cannot be written already holds every one
     of them it stays the target, so they count as already there and no second copy is made."""
     from src.backup.ollama_models import candidate_stores, default_store, has_models, is_protected
     from src.llm.model_store import ollama_store
@@ -992,7 +992,7 @@ def models_target(members: Callable[[], dict[str, Path]] | None = None) -> Model
         return ModelsTarget(found, refused)
     own = ollama_store()
     if refused and found != own:
-        if _all_there(found, members() if members is not None else {}):
+        if _all_there(found, to_restore() if to_restore is not None else {}):
             return ModelsTarget(found, holds_all=True)
         found, refused = own, models_target_refusal(own)
     if found != own:
