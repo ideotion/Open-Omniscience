@@ -32,7 +32,7 @@ fetches packages from the internet.
 
 **What this release does not claim.** Rows A to C of [the 0.7 gate](product/RELEASE_0.7_GATE.md) are still open on the
 same operator steps as in 0.7.0. The translated text is written by AI and says so.
-**The two per-release checks:** they ran on this release's code (`6b6d476fd`, 2026-12-29), in a sandbox. The
+**The two per-release checks:** they ran on this release's code (`10abe7c3c`, 2026-12-29), in a sandbox. The
 no-telemetry claim was re-checked: the socket-importer ratchet, the airplane socket guard and the guard against
 private addresses pass (101 tests); no entry joined the ratchet's allowlist since 0.7.1, and the app reaches no new
 host. The encrypted click-through walked two seeded encrypted states in through the real unlock screen, each measured
@@ -58,10 +58,21 @@ particular, the setting `OO_NO_SCHEDULER=1` still starts the app online (row 157
 - **A model, dump or map file that is also the library** (row 1742): In 0.2.0 to 0.7.1 on Linux and macOS, if a model
   file, a Wikipedia dump or a map was also a second name (a hard link) of the app's library, which only happens when
   someone makes one by hand, a backup that includes it (for Hugging Face models from 0.3.0) read it in a way that
-  dropped the app's own locks on the library. A second program that used the same library at that moment could then
-  act as if the app were not using it, and what the app had just saved could be lost. The app never makes such a hard
-  link, and one running app alone is not concerned. Backups no longer do this in 0.7.2, except in the
-  rare cases that `docs/SECURITY.md` names.
+  dropped the app's own locks on the library. For an Ollama model file, just showing the list of models could do the
+  same. A second program that used the same library at that moment could then act as if the app were not using it, and
+  what the app had just saved could be lost. The app never makes such a hard link, and one running app alone is not
+  concerned. 0.7.2 no longer does either, except in the rare cases that `docs/SECURITY.md` names.
+- **What you save while an import runs** (row 1805): What you save in the app while a backup import runs can be gone
+  after it, although the app said it was saved: saved searches and alerts, changes to sources, tags, groups, your own
+  AI prompts, price rules, laws and Wikipedia pages you follow, AI answers. This can happen from the import's first
+  minute on. Make such changes after the whole import has ended. Excluded keywords are kept, and an import that stops
+  or fails before it has brought in any backup loses nothing you saved. Affected: 0.2.0 to 0.7.2. To be fixed in 0.8.
+- **The same backup ticked twice, in earlier versions** (row 1822): If the same backup was ticked twice in one import
+  (a folder and a copy of it) and the copy came last, that backup and the one just before it (more, if you raised the
+  number of backups saved together in Settings) could be thrown away at the end and read "discarded"; in 0.4.0 and
+  0.5.0 the second copy read "done" although nothing of it came in. Your library stayed as it was and the backups
+  themselves are untouched, but importing the same list again ended the same way. In those versions, tick each backup
+  once. If this happened to you, import the backups again, each ticked once. Affected: 0.4.0 to 0.7.1. Fixed in 0.7.2.
 - **An import ended at the wrong moment** (row 1733): If the app is ended in the moment an import puts the new library
   in place, the backup's Wikipedia, law and map content and its large files may be missing, and a later import of the
   same backup says there is nothing to do. Keep that backup: version 0.8 recognises most such imports and brings in
@@ -98,6 +109,9 @@ particular, the setting `OO_NO_SCHEDULER=1` still starts the app online (row 157
 - **Links of articles already stored** (row 1696): Every earlier version missed many links when it stored an article,
   often more than half of a page's links to other sites, more on some sites than on others. Those articles cannot be
   corrected without fetching their pages again, because the pages are not kept. Do not compare sites by these counts.
+- **Agenda dates with titles in other scripts** (row 1820): Calendar dates whose titles have no Latin letters (Arabic,
+  Russian, Chinese, Hindi, Japanese and others) are taken for one date when they fall on the same day: only the first
+  of them is stored and shown. Affected: 0.2.0 to 0.7.2. To be fixed in 0.8.
 - **Newsletters: the date** (row 1745): An imported newsletter is dated by its sender's clock, not in UTC like every
   other article: its time can be up to 14 hours off, and its day the day before or after. To be fixed in 0.8 for
   newsletters imported from then on; those already in the library keep their date, because the time zone was not
@@ -211,6 +225,10 @@ On Windows it is `.venv\Scripts\python.exe -m pip install --upgrade sqlcipher3==
   why; as a comparison it says how long the later steps took in an earlier import on the same computer (row 1663).
 - The backup page, the export window, the end of an import and the question before an uninstall that wipes your data
   name the eight things a backup does not hold, with their files (rows 1751 and 1756).
+- When the same backup is listed twice in one import, every backup of the list now reaches the library, and the second
+  copy is listed as already merged. One damaged backup no longer costs the backups next to it: they are imported again
+  by themselves in the same import, which takes longer. After a Stop they are not, and read "discarded" as before (row
+  1822).
 - The keyword step of a large import does much less disk work: 202 seconds instead of 1,019 in a made-up library at a
   tenth of the size of a real 1.8-million-article import, on a drive limited to 1,200 operations a second. No real
   hard disk was measured. On a fast disk with a library that fits in memory the step is slower (44 seconds instead of
