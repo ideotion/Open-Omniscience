@@ -22,13 +22,15 @@ from tests.test_uninstall_library_elsewhere_row1499 import _entry
 _DISK = """
 import collections as _c, json as _j, os as _o, shutil as _sh
 _U = _c.namedtuple("usage", "total used free")
-_calls = [0]
+_calls, _early = [0], [0]
 def _started():
     try:
         with open(%(log)r, encoding="utf-8") as fh: return "the overwrite of free disk space starts now" in fh.read()
     except FileNotFoundError: return False
 def _usage(p):
-    if not _started(): return _U(1 << 30, 0, 1 << 30)
+    if not _started():
+        _early[0] += 1
+        return _U(1 << 30, 0, 1 << 30 if _early[0] < 200 else 0)  # never without end, should the overwrite start before its line
     _calls[0] += 1
     if _calls[0] == 1:
         with open(%(seen)r, "w") as fh:
