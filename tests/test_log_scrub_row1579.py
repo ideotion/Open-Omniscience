@@ -9,6 +9,7 @@ import sqlite3
 import subprocess
 import sys
 import textwrap
+import time
 from pathlib import Path
 
 import pytest
@@ -253,6 +254,7 @@ def test_another_programs_saves_meanwhile_are_all_kept(store):
     while writer.poll() is None:
         scrubbed += _overwrite(path, conn) is not None
         conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+        time.sleep(0.05)  # row 1715: with no pause at all the writer's waits between two tries can miss every gap for its 20 s
     assert writer.returncode == 0
     assert scrubbed, "the overwrite never ran beside the writer"
     assert _rows(path) == int(writer.stdout.read())
