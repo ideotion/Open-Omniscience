@@ -10,12 +10,13 @@ pages (65 % of the outbound links missed); none of their text is copied here.
 
 from __future__ import annotations
 
+import random
 import subprocess
 from datetime import UTC, datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import event
+from sqlalchemy import event, text
 from sqlalchemy.orm import sessionmaker
 
 from src.analytics.link_reading import MISSED, READ_BY_BOTH, READ_ONLY_NOW, note, of_articles, tally
@@ -100,6 +101,27 @@ def test_the_old_ways_links_are_all_there_and_marked():
     assert [x["link_text"] for x in now if x["classification"] == READ_ONLY_NOW] == ["two"]
 
 
+def test_the_old_ways_links_are_the_same_on_odd_pages():
+    """Random pages from pieces that move the old way's search about: repeats, tags in comments and scripts, broken tags."""
+    a = '<a href="https://b.example/1">'
+    pieces = [
+        a + "w</a>", a + "&lt</a>", a, "</a>", f"<!-- {a}w</a> -->", f"<script>'{a}w</a>'</script>", "<img src='x'/>",
+        '<img src="x"/>', '<!-- <img src="x"/> -->', '<img src=x>', "<a href='https://b.example/2'>w</a>", "\r\n", "\n", "<b>", "</b>",
+        '<a href="https://b.example/2">w</a>', '<a href="https://b.example/3" title="&lt;a&gt;">w</a>', "é", "<", ">",
+        '<a href="/in">w</a>', '<!-- <a href="https://b.example/3" title="&lt;a&gt;">w</a> -->', '<link href="https://b.example/4"/>',
+    ]
+    rnd, seen, moved = random.Random(1696), 0, 0
+    keys = ("url", "normalized_url", "link_text", "position")
+    for _ in range(1500):
+        page = "".join(rnd.choices(pieces, k=12))
+        now = LinkExtractor().outbound_links(page, BASE)
+        old = sorted(_old_way(page), key=lambda x: x["position"])
+        assert [[x[k] for k in keys] for x in now if x["classification"] == READ_BY_BOTH] == [[x[k] for k in keys] for x in old], page
+        assert all(page.startswith("<a", x["position"]) for x in now if x["classification"] == READ_ONLY_NOW), page
+        seen, moved = seen + len(old), moved + (len(now) > len(old))
+    assert seen > 1000 and moved > 100, "the pages hold both kinds"
+
+
 def test_past_the_limit_the_old_ways_links_come_first():
     found = "".join(f'<a href="https://c.example/old{i}">o</a>' for i in range(200))
     missed = "".join(f"<a href='https://c.example/new{i}'>n</a>" for i in range(200))
@@ -135,6 +157,19 @@ def test_a_page_of_many_links_takes_time_by_its_length():
     assert large < small * 10, (small, large)
 
 
+def test_one_tag_repeated_is_no_slower_than_the_plain_search():
+    import time
+
+    a = '<a href="https://e.example/">'
+    page = _page(f"<!-- {(a + 'w</a>') * 6000} -->" + f"{a}&lt</a>" * 6000)
+    t = time.process_time()
+    old = _old_way(page)
+    before, t = time.process_time() - t, time.process_time()
+    now = LinkExtractor().outbound_links(page, BASE)
+    assert (len(old), [x["classification"] for x in now]) == (0, [READ_ONLY_NOW])
+    assert time.process_time() - t < before * 2.5 + 0.3
+
+
 # -- stored --------------------------------------------------------------- #
 
 
@@ -161,8 +196,9 @@ def _article(s, sid: int, n: int, links: dict[str, str | None], **kw) -> int:
     s.add(a)
     s.flush()
     for i, (url, word) in enumerate(links.items()):
-        s.add(ArticleLink(article_id=a.id, url=url, normalized_url=url, position=i, link_type="external", classification=word))
+        s.add(ArticleLink(article_id=a.id, url=url, normalized_url=url, position=i, link_type="external", classification=word or "NULL"))
     s.flush()
+    s.execute(text("UPDATE article_links SET classification = NULL WHERE classification = 'NULL'"))  # the default would fill a None
     return int(a.id)
 
 
@@ -198,7 +234,11 @@ def test_a_newsletters_links_are_marked_as_read_in_full():
 def test_a_limit_counts_what_the_old_way_finds(maker):
     from src.analytics.article_length import article_length_report
     from src.analytics.latest import latest_articles
-    from src.analytics.source_quality import iter_sample_records, link_dense_article_ids
+    from src.analytics.source_quality import (
+        iter_sample_records,
+        link_dense_article_ids,
+        select_cheap_signals,
+    )
 
     old = {f"https://l.example/{i}": w for i, w in enumerate(["other", None])}
     now = {"https://l.example/0": READ_BY_BOTH, "https://l.example/1": READ_BY_BOTH}
@@ -210,6 +250,7 @@ def test_a_limit_counts_what_the_old_way_finds(maker):
         c = _article(s, sid, 3, more, word_count=100, language="en")
         s.commit()
         assert link_dense_article_ids(s) == link_dense_article_ids(s, article_ids={a, b, c}) == set()
+        assert select_cheap_signals(s, {sid}, cap_per_source=9) == set()
         recs = iter_sample_records(s, {a: ["x"], b: ["x"], c: ["x"]}, set(), include_newsletter_text=True)
         assert [r["external_link_count"] for r in recs] == [2, 2, 0]
         shown = latest_articles(s, min_words=0, min_sources=2)["articles"]
@@ -229,8 +270,10 @@ def test_the_count_of_articles_read_the_old_way(maker):
             _article(s, sid, 3, {"https://k.example/a": READ_BY_BOTH}),
             _article(s, sid, 4, {"https://k.example/b": READ_ONLY_NOW}),
             _article(s, sid, 5, {}),
-            # A copy read the old way, then completed by a newer backup: the newest link speaks for it.
+            # A copy read the old way, then completed by a newer backup.
             _article(s, sid, 6, {"https://k.example/a": "other", "https://k.example/c": READ_ONLY_NOW}),
+            # And one read the present way, to which an older backup added its own row.
+            _article(s, sid, 7, {"https://k.example/a": READ_BY_BOTH, "https://k.example/d": "other"}),
         ]
         s.commit()
         plans: list[str] = []
@@ -242,13 +285,20 @@ def test_the_count_of_articles_read_the_old_way(maker):
         event.listen(s.get_bind(), "before_cursor_execute", _see)
         got = of_articles(s, ids)
         event.remove(s.get_bind(), "before_cursor_execute", _see)
-        assert got == {"articles": 6, "read_before": 2, "no_link": 1}
-        assert any("article_links_1" in p or "COVERING INDEX" in p for p in plans), plans
+        assert got == {"articles": 7, "read_before": 2, "no_link": 1, "say": True}
+        assert any("idx_article_link_article_id" in p for p in plans), plans
         assert not any(p.startswith("SCAN") and "article_links" in p for p in plans), plans
         assert not any("TEMP B-TREE" in p for p in plans), "one row per article, never all its links sorted"
-        assert note(got).startswith("2 of these 6 articles were stored before") and note(got).endswith(MISSED)
-        assert note({"articles": 3, "read_before": 0, "no_link": 1}) == note(None) == ""
-    assert tally([(1, "other"), (1, READ_ONLY_NOW), (2, None)]) == {"articles": 2, "read_before": 1, "no_link": 0}
+        assert "2 of these 7 articles. With no link recorded: 1. " + MISSED in note(got)
+        assert note({"articles": 3, "read_before": 0, "no_link": 1, "say": False}) == note(None) == ""
+        # An article without a link: worth a word only where some were read the old way.
+        assert of_articles(s, [ids[2], ids[4]]) == {"articles": 2, "read_before": 0, "no_link": 1, "say": True}
+        for left in ("other", None):
+            s.execute(text("DELETE FROM article_links WHERE classification = 'other'"))
+            assert of_articles(s, [ids[4]])["say"] is (left == "other"), "a link with no word at all is an old one"
+            s.execute(text("DELETE FROM article_links WHERE classification IS NULL"))
+        s.rollback()
+    assert tally([(1, "other"), (1, READ_ONLY_NOW), (2, None)]) == {"articles": 2, "read_before": 1, "no_link": 0, "say": True}
 
 
 @pytest.fixture
@@ -280,7 +330,7 @@ def _four_outlets(maker, words: tuple[str, ...] = ("other", "other", READ_BY_BOT
 
 def test_every_figure_over_links_says_so(maker, client):
     ids = _four_outlets(maker)
-    half = {"articles": 4, "read_before": 2, "no_link": 0}
+    half = {"articles": 4, "read_before": 2, "no_link": 0, "say": True}
     got = client.get("/api/links/corpus", params={"article_ids": ",".join(map(str, ids))}).json()
     assert got["items"][0]["citations"] == 4 and got["link_reading"] == half
     for by in ("url", "domain"):
@@ -295,30 +345,40 @@ def test_every_figure_over_links_says_so(maker, client):
     graph = client.get("/api/links/export.json").json()
     assert MISSED in str(graph) and "'read_before': 2" in str(graph)
     assert "2 of these 4 articles" in client.get("/api/links/export.graphml").text
+    with maker() as s:  # an article that is not in the file is not in its count
+        _article(s, 1, 50, {"https://elsewhere.example/": "other"})
+        s.commit()
+    assert "'read_before': 2" in str(client.get("/api/links/export.json", params={"min_citations": 2}).json())
     page = client.get(f"/api/articles/{ids[0]}/view").text
     assert "<span class='shared' data-old='2' data-n='4'>also cited by 3" in page and MISSED in page
     got = client.get("/api/medical/corpus-papers", params={"article_ids": ",".join(map(str, ids))}).json()
     assert got["link_reading"] == half
-    [cand] = client.post("/api/sources/promote-cited?dry_run=true").json()["candidates"]
-    assert (cand["article_citers"], cand["read_before"]) == (4, 2)
-    tally_ = client.get("/api/sources/1/citation-tally").json()
-    assert tally_["link_reading"] == {"articles": 1, "read_before": 1, "no_link": 0}
+    assert client.post("/api/sources/promote-cited?dry_run=true").json()["link_reading"] == half
+    assert client.get("/api/sources/2/citation-tally").json()["link_reading"]["read_before"] == 1
+    from src.discovery.channels import citation_candidates
+
+    with maker() as s:
+        [found] = [d for d in citation_candidates(s, cap=9)["decisions"] if d["domain"] == "agency.example"]
+        assert found["evidence"]["link_reading"] == half
 
 
 def test_a_corpus_read_in_full_has_no_such_line(maker, client):
     ids = _four_outlets(maker, (READ_BY_BOTH,) * 4)
     assert MISSED not in client.get(f"/api/articles/{ids[0]}/view").text
+    assert client.get("/api/links/corpus", params={"article_ids": ",".join(map(str, ids))}).json()["link_reading"]["say"] is False
     assert "of these 4 articles" not in client.get("/api/links/export.graphml").text
 
 
 def test_the_cards_and_the_claim_trail_say_so(maker, tmp_path):
     from src.analytics.claim_workspace import build_workspace
-    from src.briefing.producers import source_laundering
+    from src.briefing.producers import _links_read_before, source_laundering
     from tests.test_claim_workspace import make_corpus
 
     _four_outlets(maker)
     with maker() as s:
         [card] = source_laundering(s)
+        unknown = {"articles": 5, "read_before": 0, "no_link": 5, "say": True}
+        assert [f["t"] for f in _links_read_before(unknown)][1:] == [MISSED] and _links_read_before({**unknown, "say": False}) == []
     assert "Stored before the app read every link of a page: 2 of the 4 counted." in card.summary and MISSED in card.summary
     TS, _ids = make_corpus(tmp_path)
     with TS() as s:
@@ -343,6 +403,9 @@ def test_a_footer_found_only_now_is_furniture_after_ten_articles(maker, newly, c
             _article(s, sid, i, {"https://f.example/x": "other"})
         for i in range(newly):
             _article(s, sid, 100 + i, {FOOTER: READ_ONLY_NOW} if i < carrying else {f"https://f.example/{i}": READ_ONLY_NOW})
+        # Newer articles of the old kind, as an older backup brings them: 90 of them leave the ten in the newest hundred.
+        for i in range(90):
+            _article(s, sid, 300 + i, {"https://f.example/x": "other"})
         others = [_article(s, _source(s, f"small{i}"), 1, {FOOTER: "other"}) for i in range(3)]
         s.commit()
         assert furniture_pairs(s, [(sid, FOOTER)]) == ({(sid, FOOTER): (carrying, newly)} if furniture else {})
@@ -362,6 +425,7 @@ def test_backups_of_before_and_after_join(tmp_path):
     from tests.test_merge_incoming_collapse import _BATCH_META, _add_article, _corpus
 
     before = {("https://m.example/a", 10): "other"}
+    moved = {("https://m.example/a", 12): "other"}  # the same page, fetched with another banner above the text
     after = {("https://m.example/a", 10): READ_BY_BOTH, ("https://m.example/b", 20): READ_ONLY_NOW}
 
     def _store(path, links):
@@ -376,6 +440,7 @@ def test_backups_of_before_and_after_join(tmp_path):
     for name, mine, theirs, words, read_before in [
         ("older-in", after, before, {READ_BY_BOTH, READ_ONLY_NOW}, 0),
         ("newer-in", before, after, {"other", READ_ONLY_NOW}, 0),
+        ("moved-in", after, moved, {"other", READ_BY_BOTH, READ_ONLY_NOW}, 0),
     ]:
         (tmp_path / name).mkdir()
         here, there = tmp_path / name / "here.db", tmp_path / name / "there.db"
@@ -384,7 +449,7 @@ def test_backups_of_before_and_after_join(tmp_path):
         merge_corpus(there, here, _BATCH_META)
         with make() as s:
             got = [(r.url, r.classification) for r in s.query(ArticleLink)]
-            assert sorted(u for u, _ in got) == ["https://m.example/a", "https://m.example/b"], name
+            assert sorted({u for u, _ in got}) == ["https://m.example/a", "https://m.example/b"], name
             assert {w for _, w in got} == words, name
             assert of_articles(s, [1])["read_before"] == read_before, name
 
@@ -397,9 +462,9 @@ def test_the_line_in_the_app():
         "const window = {}; const fmtNum = (x) => String(x);"
         "const _tfn = (s, v) => s.replace(/\\{(\\w+)\\}/g, (m, k) => v[k]);"
         + function_source(app_js(), "ooLinkReadingText") + "\nconst f = ooLinkReadingText;"
-        "const out = [f(null), f({articles: 3, read_before: 0, no_link: 1}), f({articles: 0, read_before: 0, no_link: 0}),"
-        " f({articles: 9, read_before: 4, no_link: 2}), f({articles: 9, read_before: 4, no_link: 0}, true),"
-        " f({articles: 3, read_before: 0, no_link: 3})]; console.log(JSON.stringify(out));"
+        "const out = [f(null), f({articles: 3, read_before: 0, no_link: 1, say: false}), f(undefined),"
+        " f({articles: 9, read_before: 4, no_link: 2, say: true}), f({articles: 9, read_before: 4, no_link: 0, say: true}, true),"
+        " f({articles: 3, read_before: 0, no_link: 3, say: true})]; console.log(JSON.stringify(out));"
     )
     import json
 
@@ -407,4 +472,12 @@ def test_the_line_in_the_app():
     assert out[:3] == ["", "", ""]
     assert out[3] == "Stored before the app read every link of a page: 4 of these 9 articles. With no link recorded: 2. " + MISSED
     assert "Stored before the app read every link of a page: 4 of the 9 counted. " + MISSED in out[4]
-    assert out[5], "a set in which no article has a link: nobody can say they have none"
+    assert "0 of these 3 articles. With no link recorded: 3." in out[5]
+
+
+@pytest.mark.parametrize("name", [
+    "_anLinksHtml", "_anRelatedHtml", "loadCitedSources", "loadConvergences", "promoteCitedSources", "openLinkPreview", "loadCandidates",
+    "claimIndependenceHtml", "_srcTrailHtml", "renderAnPapers", "patternListHtml",
+])
+def test_every_place_that_shows_such_a_figure_draws_the_line(name):
+    assert "ooLinkReading" in function_source(app_js(), name)

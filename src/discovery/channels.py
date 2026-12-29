@@ -305,6 +305,7 @@ def citation_candidates(
     """
     import time as _time
 
+    from src.analytics.link_reading import of_articles
     from src.catalog.normalize import host_name, is_social
     from src.database.models import ArticleLink
     from src.database.stand_in import not_a_stand_in_article_id
@@ -389,6 +390,7 @@ def citation_candidates(
             )
             evidence["distinct_citing_articles_at_least"] = len(ids)
             evidence["rows_scanned"] = rows_scanned
+        evidence["link_reading"] = of_articles(session, ids)  # R1265: how many of them were read the old way
         decisions.append({"domain": dom, "name": None, "channel": "citation", "evidence": evidence})
         known.add(dom)  # never propose the same domain twice in one batch (UNIQUE guard)
 

@@ -1311,7 +1311,7 @@
         }
         const max = Math.max(...d.items.map(i => i.citations), 1);
         const old = d.items.some((it) => it.read_before > 0);
-        box.innerHTML = (old ? `<p class="card-caveat">${esc(t("For articles stored before the app read every link of a page, often more than half of the links are missing, more on some sites than on others. Do not compare sites by these counts."))}</p>` : "")
+        ooLiveHtml(box, () => (old ? `<p class="card-caveat">${esc(t("For articles stored before the app read every link of a page, often more than half of the links are missing, more on some sites than on others. Do not compare sites by these counts."))}</p>` : "")
           + d.items.map(it => {
           const label = by === "domain" ? it.domain : (it.link_text || it.domain || it.sample_url || it.normalized_url);
           const key = by === "domain" ? `domain=${encodeURIComponent(it.domain)}` : `url=${encodeURIComponent(it.normalized_url)}`;
@@ -1319,9 +1319,9 @@
           return `<div class="cs-row"><div class="cs-head" data-key="${esc(key)}" data-on-click="expandCitedSource(this)" tabindex="0" role="button" data-on-key="Enter Space" data-on-keydown="ooPrevent(event);expandCitedSource(this)">
             <div class="cs-bar" style="width:${(it.citations/max*100).toFixed(1)}%"></div>
             <div class="cs-main"><span class="cs-label">${esc(label || "—")}</span>${sub}</div>
-            <span class="cs-count"${it.read_before > 0 ? ` title="${esc(ooLinkReadingText({articles: it.citations, read_before: it.read_before, no_link: 0}, true))}"` : ""}>${it.citations}</span></div>
+            <span class="cs-count"${it.read_before > 0 ? ` title="${esc(ooLinkReadingText({articles: it.citations, read_before: it.read_before, no_link: 0, say: true}, true))}"` : ""}>${it.citations}</span></div>
             <div class="cs-arts"></div></div>`;
-        }).join("");
+        }).join(""));   // held, so a language switch draws the note again (row 367)
       } catch (e) { box.innerHTML = `<div class="muted">Could not load: ${esc(e.message)}</div>`; }
     }
 
@@ -1340,9 +1340,10 @@
           if (out) out.textContent = `No new domain is cited by ≥${gate} distinct sources yet.`;
           return;
         }
-        const sample = cands.slice(0, 8).map(c => `${c.domain} (${c.source_citers} sources; ${c.read_before} of ${c.article_citers} articles read the old way)`).join("\n");
+        const sample = cands.slice(0, 8).map(c => `${c.domain} (${c.source_citers} sources)`).join("\n");
         const more = cands.length > 8 ? `\n…and ${cands.length - 8} more` : "";
-        const old = cands.some(c => c.read_before > 0) ? "\n\n" + t("For articles stored before the app read every link of a page, often more than half of the links are missing, more on some sites than on others. Do not compare sites by these counts.") : "";
+        const said = ooLinkReadingText(preview.link_reading, true);
+        const old = said ? "\n\n" + said : "";
         if (!confirm(`Register ${cands.length} frequently-cited domain(s) as new DISABLED “cited” sources?\n\n${sample}${more}\n\nMetadata only — they are never fetched until you enable them.${old}`)) {
           if (out) out.textContent = "Cancelled.";
           return;

@@ -87,7 +87,10 @@ class _Places:
 
     def find(self, text: str, start: int) -> int:
         places = self._at.get(text[: text.index(">") + 1], [])
-        for i in range(bisect_left(places, start), len(places)):
+        first = bisect_left(places, start)
+        if len(places) - first > 200:  # one tag repeated over a whole page: the plain search is the faster one
+            return self._html.find(text, places[first])
+        for i in range(first, len(places)):
             if self._html.startswith(text, places[i]):
                 return places[i]
         return -1
@@ -271,9 +274,7 @@ class LinkExtractor:
             return list(before.values())
 
         places = _Places(html_content)
-        lines = [0]
-        for m in re.finditer("\n", html_content):
-            lines.append(m.end())
+        line, line_start = 1, 0  # the parser gives a line and a column, in page order
         both: dict[str, dict[str, Any]] = {}
         every: dict[str, dict[str, Any]] = {}
         old_position = 0
@@ -281,8 +282,10 @@ class LinkExtractor:
             link: dict[str, Any] | None = None
             try:
                 if element.name in ("a", "link"):  # no other tag is ever an outbound link (_determine_link_type)
-                    at = lines[(element.sourceline or 1) - 1] + (element.sourcepos or 0)
-                    link = self._extract_link_from_element(element, base_url, None, at)
+                    while line < (element.sourceline or 1):
+                        line, line_start = line + 1, html_content.index("\n", line_start) + 1
+                    link = self._extract_link_from_element(
+                        element, base_url, None, line_start + (element.sourcepos or 0))
             except Exception as e:  # noqa: BLE001 - one bad link never breaks the rest
                 log_failure(logger, "skipping a link element", e, level=logging.DEBUG)
             found = places.find(str(element), old_position)

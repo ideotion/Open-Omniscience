@@ -937,7 +937,7 @@
   }
   // Row 1696: on a cited link, how many of the articles counted as citing it were read the old way.
   function paintLinkReading() {
-    Array.prototype.forEach.call(document.querySelectorAll(".shared[data-old]"), function (el) {
+    Array.prototype.forEach.call(document.querySelectorAll(".shared[data-old]:not([data-old='0'])"), function (el) {
       el.title = TF("More of your articles may link here than are counted. Stored before the app read every link of a page: {old} of the {n} counted.",
         {old: el.getAttribute("data-old"), n: el.getAttribute("data-n")});
     });

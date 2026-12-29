@@ -1124,7 +1124,7 @@
       // --- Shared origins: articles citing the SAME outbound page (one origin,
       // not independent confirmation — the anti-false-triangulation lens). ---
       html += `<div class="hint" style="margin-top:16px"><b>${links.length}</b> ${esc(t("Shared origins"))}`
-        + ` <span class="muted">· ${esc(t("articles in this corpus citing the same outbound page"))}</span></div>`;
+        + ` <span class="muted">· ${esc(t("articles in this corpus citing the same outbound page"))}</span></div>` + ooLinkReadingHtml(ld && ld.link_reading);
       if (!links.length) {
         html += `<div class="muted" style="margin:6px 0 2px">${esc(t("No outbound page is cited by 2+ articles in this corpus yet."))}</div>`;
       } else {

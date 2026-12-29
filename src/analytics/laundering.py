@@ -46,8 +46,8 @@ def _noise_origin(url: str | None) -> bool:
     return is_social(dom) or is_commerce_domain(dom) or is_infrastructure_domain(dom)
 
 
-def _without_furniture(session, members: list, url: str) -> list:
-    """``members`` (article id, source id, ..., the word on the link) less the articles of every source whose share of articles carrying this
+def _without_furniture(session, members: list, url: str, known: dict[int, list[int]]) -> list:
+    """``members`` (article id, source id, ...) less the articles of every source whose share of articles carrying this
     origin makes it that source's page furniture (:func:`src.analytics.link_furniture.is_furniture`). ``members`` are
     every kept article citing the one origin, so a source's count among them is its ``carried`` figure."""
     from collections import Counter
@@ -60,7 +60,6 @@ def _without_furniture(session, members: list, url: str) -> list:
         lately_furniture,
         source_article_totals,
     )
-    from src.analytics.link_reading import READ_NOW
 
     carried = Counter(m[1] for m in members if m[1] is not None)
     if not carried:
@@ -68,10 +67,9 @@ def _without_furniture(session, members: list, url: str) -> list:
     totals = source_article_totals(session, carried)
     furniture = {sid for sid, c in carried.items() if is_furniture(c, totals.get(sid, 0))}
     # The share among a source's newest articles is only asked where enough of them can carry the link to reach it.
-    now = Counter(m[1] for m in members if m[1] is not None and m[-1] in READ_NOW)
-    for sid, c in now.items():
+    for sid, c in carried.items():
         enough = c >= FURNITURE_SHARE * LATELY_MIN and totals.get(sid, 0) >= FURNITURE_MIN_ARTICLES
-        if sid not in furniture and enough and lately_furniture(session, sid, [url]):
+        if sid not in furniture and enough and lately_furniture(session, sid, [url], known=known):
             furniture.add(sid)
     return [m for m in members if m[1] not in furniture] if furniture else members
 
@@ -126,6 +124,7 @@ def find_source_laundering(
     outlets = OutletMap(session)
     clusters = []
     seen_domains: set[str] = set()
+    known: dict[int, list[int]] = {}  # each source's newest articles, asked once
     for url, n_arts, n_srcs in rows:
         if _noise_origin(url):
             continue
@@ -151,7 +150,7 @@ def find_source_laundering(
         # enough of them), and the citing articles of such a source leave the cluster; the gates are then re-read on
         # what is left. STATED LIMIT: a footer link on fewer than half of a source's stored articles, or from a source
         # under the rule's article floor, still counts.
-        members = _without_furniture(session, members, url)
+        members = _without_furniture(session, members, url, known)
         if cutoff is not None:
             # the furniture share is read over ALL the source's stored articles (the rule's own denominator); the
             # cluster's counts, gates and article set are the window's, as the grouped query above is (review read)
@@ -182,12 +181,10 @@ def find_source_laundering(
         "min_sources": min_sources,
         "min_articles": min_articles,
         "method": (
-            "Outbound origins cited by >= {ms} distinct sources (and >= {ma} articles); "
+            f"Outbound origins cited by >= {min_sources} distinct sources (and >= {min_articles} articles); "
             "social/storefront/infrastructure origins excluded (CDNs, cookie/privacy-policy "
             "pages, share widgets, license footers); at most one card per registrable origin "
-            "domain. Independence = distinct OUTLETS (one site's several feeds count once), not article count.".format(
-                ms=min_sources, ma=min_articles
-            )
+            "domain. Independence = distinct OUTLETS (one site's several feeds count once), not article count."
         ),
         "caveat": LAUNDERING_CAVEAT,
     }

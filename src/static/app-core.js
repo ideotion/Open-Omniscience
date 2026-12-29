@@ -429,10 +429,10 @@
     }
 
     // Row 1696 (R1265): what a figure built on links says about the way its articles were read. ``r`` is the server's
-    // {articles, read_before, no_link}. ``citing``: the figure counts the articles that link to one page, so the articles
-    // that link to it unseen are not among them. "" when every article was read the present way.
+    // {articles, read_before, no_link, say}. ``citing``: the figure counts the articles that link to one page, so the articles
+    // that link to it unseen are not among them. "" when the server has nothing to say.
     function ooLinkReadingText(r, citing) {
-      if (!r || !(r.read_before > 0 || (r.articles > 0 && r.no_link === r.articles))) return "";
+      if (!r || !r.say) return "";
       const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : (s) => s;
       const n = (x) => fmtNum(x, 0);
       return (citing

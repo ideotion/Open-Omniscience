@@ -55,16 +55,13 @@ def _min_sources() -> int:
 def cited_domain_stats(session) -> dict[str, dict]:
     """Per externally-cited registrable domain: the distinct citing SOURCES + ARTICLES.
 
-    Returns ``{domain: {"sources": set[int], "articles": set[int], "read_before": int}}``: ``read_before`` of the
-    articles were read the old way (R1265, ``src.analytics.link_reading``). Independence is
+    Returns ``{domain: {"sources": set[int], "articles": set[int]}}``. Independence is
     the size of ``sources`` (distinct outlets, each named by its oldest source's id), never ``articles``.
     """
-    from src.analytics.link_reading import READ_NOW
     from src.catalog.normalize import host_name
     from src.database.models import Article, ArticleLink
-    from src.database.stand_in import not_a_stand_in_article_id
-
     from src.database.outlet import OutletMap
+    from src.database.stand_in import not_a_stand_in_article_id
 
     # article_id -> source_id, via the covering source_id index (no row decrypt).
     art_source: dict[int, int] = dict(session.query(Article.id, Article.source_id))
@@ -81,13 +78,10 @@ def cited_domain_stats(session) -> dict[str, dict]:
 
     # A stand-in article (the placeholder a salvage copy writes for a lost one) is no outlet: the links kept for it are left out, so its
     # placeholder source never counts as a distinct citer and never promotes a domain into a new source.
-    q = session.query(ArticleLink.id, ArticleLink.normalized_url, ArticleLink.article_id, ArticleLink.classification).filter(
+    q = session.query(ArticleLink.id, ArticleLink.normalized_url, ArticleLink.article_id).filter(
         ArticleLink.link_type == "external", not_a_stand_in_article_id(ArticleLink.article_id)
     )
-    read_now: set[int] = set()
-    for _link_id, nu, aid, word in keyset_scan(q, ArticleLink.id):
-        if word in READ_NOW:
-            read_now.add(aid)
+    for _link_id, nu, aid in keyset_scan(q, ArticleLink.id):
         dom = host_name(nu)  # row 809: a non-host (a word, a stray scheme, an IP address) is no cited site
         if not dom:
             continue
@@ -98,7 +92,7 @@ def cited_domain_stats(session) -> dict[str, dict]:
             by_sources.setdefault(dom, set()).add(outlets.primary_id(sid))
 
     return {
-        dom: {"sources": by_sources.get(dom, set()), "articles": arts, "read_before": len(arts - read_now)}
+        dom: {"sources": by_sources.get(dom, set()), "articles": arts}
         for dom, arts in by_articles.items()
     }
 
@@ -112,6 +106,7 @@ def promote_cited_sources(
     ``dry_run=True`` reports the candidates without creating anything (the preview the UI
     uses). Returns ``{"created": [...], "candidates": [...], "skipped": {...}, ...}``.
     """
+    from src.analytics.link_reading import of_articles
     from src.catalog.normalize import is_social
     from src.catalog.provenance import CITED
     from src.database.models import Source
@@ -131,6 +126,7 @@ def promote_cited_sources(
     stats = cited_domain_stats(session)
     created: list[dict] = []
     candidates: list[dict] = []
+    citing: set[int] = set()  # the articles behind the candidates
     skipped = {
         "below_gate": 0, "commerce": 0, "social": 0, "infrastructure": 0,
         "already_a_source": 0,
@@ -178,9 +174,9 @@ def promote_cited_sources(
             "domain": dom,
             "source_citers": n_sources,
             "article_citers": len(s["articles"]),
-            "read_before": s["read_before"],
         }
         candidates.append(entry)
+        citing |= s["articles"]
         if not dry_run:
             session.add(
                 Source(
@@ -203,5 +199,6 @@ def promote_cited_sources(
         "candidates": candidates,
         "skipped": skipped,
         "min_source_citers": threshold,
+        "link_reading": of_articles(session, citing),  # R1265: how many of them were read the old way
         "dry_run": dry_run,
     }

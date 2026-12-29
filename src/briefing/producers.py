@@ -144,7 +144,7 @@ def _links_read_before(reading: dict | None, *, citing: bool = False) -> list[di
     """What a card built on links says when some of its articles were read the old way (row 1696, R1265); else nothing."""
     from src.analytics.link_reading import MISSED
 
-    if not reading or not reading["read_before"]:
+    if not reading or not reading["say"]:
         return []
     old, n = reading["read_before"], reading["articles"]
     return [

@@ -27,7 +27,7 @@ from sqlalchemy.orm import Session
 
 from src.analytics.link_furniture import METHOD as FURNITURE_METHOD
 from src.analytics.link_furniture import furniture_pairs
-from src.analytics.link_reading import MISSED, READ_NOW, note, of_articles, tally
+from src.analytics.link_reading import MISSED, READ_NOW, note, of_articles
 from src.api.search_filters import AdvancedSearch, advanced_search_params
 from src.catalog.normalize import registrable_domain
 from src.database.models import Article, ArticleLink, Source
@@ -686,14 +686,13 @@ def _citation_graph_compute(db, *, min_citations: int = 1, max_nodes: int = 2000
     # The links kept for a lost article stay in the table; the condition is on the child row (a join to ``articles`` would read whole article
     # rows), BEFORE the per-domain sets and both caps, so a stand-in neither takes a node nor counts toward ``min_citations``.
     pairs = (
-        db.query(ArticleLink.normalized_url, ArticleLink.article_id, ArticleLink.classification)
+        db.query(ArticleLink.normalized_url, ArticleLink.article_id)
         .filter(not_a_stand_in_article_id(ArticleLink.article_id))
         .distinct()
         .all()
     )
     by_domain: dict[str, set[int]] = defaultdict(set)
-    reading = tally((aid, word) for _nu, aid, word in pairs)
-    for nu, aid, _word in pairs:
+    for nu, aid in pairs:
         dom = registrable_domain(nu)
         if dom:
             by_domain[dom].add(aid)
@@ -715,7 +714,7 @@ def _citation_graph_compute(db, *, min_citations: int = 1, max_nodes: int = 2000
         for aid in sorted(domains[d])
         if aid in kept_articles
     ]
-    return {"caveat": _GRAPH_CAVEAT, "link_reading": reading, "nodes": nodes, "edges": edges}
+    return {"caveat": _GRAPH_CAVEAT, "link_reading": of_articles(db, article_ids), "nodes": nodes, "edges": edges}
 
 
 @router.get("/export.json")
