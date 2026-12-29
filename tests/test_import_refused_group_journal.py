@@ -296,7 +296,7 @@ def test_a_thread_asking_mid_run_reads_the_running_queue_not_a_copy_of_its_file(
     assert queue_state_for_diagnostics()["by_state"] == {"discarded": 2, "error": 1}
 
 
-def test_a_bundle_taken_after_a_restart_settles_the_queue_before_it_reads_it(data):
+def test_a_bundle_taken_after_a_restart_settles_the_queue_before_it_reads_it(data, monkeypatch):
     """Correctness read: no manager exists yet in a fresh process, and the file still says "staged"/"done". The zip's
     section builds the manager first, so it reads the settled states and the journals are marked by then."""
     from src.backup.import_queue import queue_state_for_diagnostics
@@ -312,7 +312,10 @@ def test_a_bundle_taken_after_a_restart_settles_the_queue_before_it_reads_it(dat
              "summary": _twin("d1", _IDS[1])["summary"]},
         ],
     }), encoding="utf-8")
-    assert iq._MANAGER is None
+    # A thread an earlier test left running may have asked "does an import run?" since the fixture, which builds a manager from the
+    # folder as it stood then (row 1100, seen on Windows CI). Taken away once the queue file is written: whoever builds the next one
+    # reads that file.
+    monkeypatch.setattr(iq, "_MANAGER", None)
     st = queue_state_for_diagnostics()
     assert [r["state"] for r in st["items"]] == ["interrupted", "interrupted"]
     assert st["by_state"] == {"interrupted": 2}
