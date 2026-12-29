@@ -750,11 +750,11 @@ def _sweep() -> None:
             idle = _idle_names_locked()
             names = [_hdr_names.get(k, "") for k in _hdr_fds]
             ours = _ours_locked()
+        if not idle or any(_leads_out_of_an_erase(name) for name in names):
+            return  # row 1603: the steps below ask every descriptor of ours. All are kept then, and a kept descriptor drops nothing
         from src.database.shut_out import held_files
 
         locked = held_files()  # row 1678: no connections; but closing a reader of the same file would drop their lock on it
-        if not idle or any(_leads_out_of_an_erase(name) for name in names):
-            return  # row 1603: the steps below ask every descriptor of ours. All are kept then, and a kept descriptor drops nothing
         foreign = _foreign_fd_keys(ours | locked.keys())
         if foreign is None:
             return  # cannot tell: keep them all (a kept descriptor drops nothing)

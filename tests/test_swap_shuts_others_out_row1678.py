@@ -502,12 +502,34 @@ def test_a_replace_that_ends_after_the_erase_looked_overwrites_its_own_file(tmp_
         os.close(mine)
 
 
-def test_the_erase_never_waits_for_a_look_that_does_not_end(tmp_path):
-    """A drive that stops answering holds the look, and with it this module's lock: the erase goes on without it."""
-    with shut_out._LOCK:
-        began = time.monotonic()
-        _in_a_thread(lambda: _erase(tmp_path))
-        assert time.monotonic() - began < 10
+def test_the_erase_never_waits_for_a_look_that_does_not_end(tmp_path, monkeypatch):
+    """A drive that stops answering holds the look, and with it this module's lock: the erase goes on without it, also where it asks
+    whether the library was read under its key, before the first key goes."""
+    from src.safety.crypto_erase import quick_crypto_erase
+    from src.api import unlock
+
+    data = tmp_path / "data"
+    data.mkdir()
+    live = _store(data / "open_omniscience.db", 30, _KEY)
+    start = live.read_bytes()[:16]
+    monkeypatch.setattr(unlock, "main_db_path", lambda: live)
+    mine = connect(live, key=_KEY, check_same_thread=False)
+    mine.execute("SELECT count(*) FROM notes").fetchone()
+    copy = os.open(live, os.O_RDONLY) if os.name == "posix" else None
+    done: list = []
+    t = threading.Thread(target=lambda: done.append(quick_crypto_erase(True, data_dir=data)), daemon=True)
+    try:
+        with shut_out._LOCK:
+            t.start()
+            t.join(15)
+            assert done, "the erase waited"
+        if copy is not None:
+            assert os.pread(copy, 16, 0) != start, "the salt is gone"
+    finally:
+        t.join(30)
+        mine.close()
+        if copy is not None:
+            os.close(copy)
 
 
 @_POSIX

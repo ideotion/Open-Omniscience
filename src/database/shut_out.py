@@ -168,12 +168,13 @@ def descriptor_numbers() -> set[str]:
 
 
 def held_files() -> dict[int, tuple[int, int]]:
-    """This module's descriptors, each checked, and the file each is on."""
+    """This module's descriptors, each checked, and the file each is on. NO LOCK: the erase asks it before it destroys the first key, and
+    ``_LOCK`` may be held by a look at a drive that stopped answering. Each collection is copied in one step, and a descriptor that moves
+    from one to another is in the new one before it leaves the old."""
     if os.name != "posix":
         return {}
-    with _LOCK:
-        mine = [(fd, key) for key, fd in _PARKED.items()] + [(fd, key) for fd, _until, key in _KEPT] + _SPARE
-        return {fd: key for fd, key in mine if _ours(fd, key)}
+    mine = [(fd, key) for key, fd in list(_PARKED.items())] + [(fd, key) for fd, _until, key in list(_KEPT)] + list(_SPARE)
+    return {fd: key for fd, key in mine if _ours(fd, key)}
 
 
 def _take(fd: int) -> bool:
@@ -272,9 +273,9 @@ def _done(fd: int, key: tuple[int, int], *, keep: bool) -> None:
             _USED.pop(fd, None)
         if not keep:
             return
+        _KEPT.append((fd, time.monotonic() + KEEP_S, key))  # first: see held_files
         if _PARKED.get(key) == fd:
             del _PARKED[key]
-        _KEPT.append((fd, time.monotonic() + KEEP_S, key))
         if _erasing():  # an erase began while this file was being replaced, and could not find it by a name
             _erase_head(fd, key)
         if _keeper is None:
