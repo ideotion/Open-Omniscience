@@ -85,6 +85,9 @@ const src = [
   extract("function _uxPlanExtras("),
   APP.slice(APP.indexOf("const _UX_KEYS_LOCKED = "), APP.indexOf("function _uxLockedKeyLines(")),  // row 1556: its sentences
   extract("function _uxLockedKeyLines("),
+  // Row 1751: the six things no backup holds, said at the end of an import of one.
+  APP.slice(APP.indexOf("const _NOT_IN_BACKUP = ["), APP.indexOf("];", APP.indexOf("const _NOT_IN_BACKUP = [")) + 2),
+  extract("function _notInBackupHtml("),
   extract("function _renderImportSummary("),
   // A per-item error is shown through the page's reading of the server's own sentence
   // (the 2026-09-26 leftovers, Y9), which writes its sizes through `_sizeText`: both are
@@ -133,6 +136,20 @@ test("a failed backup is NOT folded into the totals as a silent zero", () => {
   assert(html.includes("volume 3 failed its checksum"), "its real error must be shown, not swallowed");
   // The totals cover only what completed, and say so.
   assert(html.includes("the 1 that completed"), "the aggregate's scope must be disclosed");
+});
+
+test("the end of an import names the six things the backup did not hold, only when a backup came in (row 1751)", () => {
+  const said = "An import does not bring these six things";
+  const run = { state: "done", elapsed_s: 60, items_done: 1, items_total: 1 };
+  const html = render([{ ...ok("backup-a", 10, 0), kind: "corpus" }], run);
+  assert(html.includes(said), "the import must say what the backup did not hold");
+  for (const f of ["bulletin/editions", "import_reports", "rings/keyword_rings_local.yml", "keyword_filter.json", "briefing_draft.json", "briefing_dismissed.json, briefing_dismiss_reasons.json"]) {
+    assert(html.includes(f + "</code>"), "its file must be named: " + f);
+  }
+  // Not for a backup that did not come in, a newsletters import, or an older single-file backup (that one can hold three of them).
+  assert(!render([{ ...ok("b", 0, 0), kind: "corpus", state: "error", error: "x" }], { ...run, state: "error", items_done: 0 }).includes(said), "a failed item brought nothing");
+  assert(!render([{ ...ok("n", 5, 0), kind: "newsletters" }], run).includes(said), "newsletters are not a backup");
+  assert(!render([{ ...ok("z", 5, 0), kind: "legacy" }], run).includes(said), "an older single-file backup can hold three of the six");
 });
 
 test("a clean run keeps the plain success header and grows NO warning", () => {

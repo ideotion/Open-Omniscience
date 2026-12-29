@@ -1936,7 +1936,7 @@ Amtliche **Zahlen** stehen hier überhaupt nicht — sie sind Daten und liegen d
     Inhalt fehlt im gespeicherten Text, und das Ergebnis sagt das nicht.
   - **Von früheren Versionen gespeicherte Kopien werden nicht erneut geprüft.** Vor 0.7 konnte ein PDF mit einigen unlesbaren Seiten
     importiert werden, wobei diese Seiten fehlten, ohne ein Wort darüber. Solche Kopien bleiben, wie sie sind.
-- **Daten & Sicherung — der einheitliche Export / Import:** eine Stelle, um alles zu sichern, bei
+- **Daten & Sicherung — der einheitliche Export / Import:** eine Stelle, um Ihre Bibliothek zu sichern, bei
   **jeder Datenbankgröße**. **Exportieren / Sichern…** öffnet einen Dialog: Wählen Sie einen **Zielordner
   oder ein Laufwerk**, haken Sie an, was enthalten sein soll (Korpus, importierte Newsletter, lokale LLM-Modelle,
   Offline-Karten, Wikipedia-Dumps), und geben Sie eine **Passphrase** an — der verschlüsselte Korpus wird
@@ -1945,6 +1945,15 @@ Amtliche **Zahlen** stehen hier überhaupt nicht — sie sind Daten und liegen d
   (Modelle / Karten / Dumps) werden **unverändert** kopiert. Es gibt **keine Größenobergrenze**, und das Archiv wird
   nie als Ganzes im RAM gehalten. Die Passphrase hat **keine Wiederherstellung** — eine verlorene Passphrase bedeutet, dass die
   Korpussicherung nicht geöffnet werden kann.
+  - **Was eine Sicherung nicht enthält.** Sechs Dinge sind in keiner Sicherung und bleiben im Datenordner der
+    App: Bulletin-Ausgaben (`bulletin/editions`), Importberichte (`import_reports`), auf diesem Computer
+    geladene oder geänderte Schlagwort-Ringe (`rings/keyword_rings_local.yml`), ausgeschlossene Schlagwörter
+    (`keyword_filter.json`), der Newsletter-Entwurf (`briefing_draft.json`) und ausgeblendete Karten mit den
+    angegebenen Gründen (`briefing_dismissed.json`, `briefing_dismiss_reasons.json`). Eine Deinstallation, die
+    Ihre Daten löscht, löscht auch sie. Um sie zu behalten, schließen Sie die App und kopieren Sie sie selbst;
+    die Kopien sind nicht verschlüsselt. In einer neuen Installation, die noch nichts davon hat, legen Sie sie
+    bei geschlossener App an denselben Stellen in deren Datenordner ab. Eine Kopie des ganzen Datenordners, bei
+    geschlossener App erstellt, enthält sie alle.
   - **Jeder Export legt einen eigenen datierten Ordner an.** Das gewählte Ziel ist der ÜBERGEORDNETE Ordner:
     Darin erstellt jeder Export `YYYYMMDDHHMM_OpenOmniscience_Backup` — das lokale Datum
     und die Uhrzeit des Exportstarts, sodass die Ordner in der Reihenfolge sortiert sind, in der Sie sie angelegt haben. Ein zweiter
@@ -1997,8 +2006,7 @@ Amtliche **Zahlen** stehen hier überhaupt nicht — sie sind Daten und liegen d
     in Wirklichkeit Zeilen über viele Tabellen sind) — wie viele Artikel hinzukamen, wie viele als
     Nicht-Artikel aussortiert wurden (siehe **Aussortieren von Nicht-Artikeln** unten) und welche
     „ausgelöste Arbeit“ zurückbleibt (z. B. wie viele neu importierte Quellen noch
-    auf ihre Qualifizierung warten, siehe [§3.3](#33-quellen-unter-einstellungen--erweitert--quellen)). Der Bericht
-    selbst reist mit Ihrer **nächsten** verschlüsselten Sicherung, sodass er mit dem Korpus mitwandert. Er lässt sich
+    auf ihre Qualifizierung warten, siehe [§3.3](#33-quellen-unter-einstellungen--erweitert--quellen)). Der Bericht selbst bleibt im Datenordner dieses Computers (`import_reports`); eine Sicherung enthält ihn nicht. Er lässt sich
     herunterladen über `GET /api/backup/import-reports` (Liste) und
     `GET /api/backup/import-reports/{filename}` (als JSON oder mit `?format=md` als
     lesbare Markdown-Darstellung) — oder lesen Sie sie unter **Einstellungen → Daten & Sicherung → Importverlauf**, die neuesten
@@ -2010,7 +2018,7 @@ Amtliche **Zahlen** stehen hier überhaupt nicht — sie sind Daten und liegen d
     läuft, zeigt der Task-Manager, wie viele ausgelassen wurden (**Ausgelassen**: N). Danach bleiben sie benannt:
     **Einstellungen → Daten & Sicherung → Importverlauf** führt sie als eigenen Eintrag auf, mit dem Grund, mit dem, was jeweils
     mit ihnen ausgelassen wurde, und mit einem Link **Bericht öffnen** zu einem kurzen Bericht; die Zeile **Letzter Import** im
-    Fenster **Importieren** zählt sie. Dieser Bericht reist in Ihren Sicherungen mit wie jeder andere Importbericht. Die Dateien
+    Fenster **Importieren** zählt sie. Dieser Bericht bleibt wie jeder andere Importbericht im Datenordner; eine Sicherung enthält ihn nicht. Die Dateien
     von Diagnose und Felddaten zählen ausgelassene Sicherungen, nennen sie aber nie. Um eine davon hereinzuholen, importieren Sie
     sie erneut mit der richtigen Passphrase; konnte ihre Volume-Liste nicht geprüft werden, ist möglicherweise die Sicherung selbst
     verändert worden, und die Passphrase reicht vielleicht nicht aus. Bleibt keine Sicherung zum Importieren übrig, startet nichts,

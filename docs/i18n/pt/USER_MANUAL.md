@@ -1920,7 +1920,7 @@ Os **números** oficiais não ficam aqui de jeito nenhum — eles são dados, po
     conteúdo dela falta no texto armazenado, e o resultado não diz isso.
   - **As cópias armazenadas por versões anteriores não são reverificadas.** Antes da 0.7, um PDF com algumas páginas
     ilegíveis podia ser importado sem essas páginas, sem nenhum aviso. Essas cópias ficam como estão.
-- **Dados e cópia de segurança — a Exportação / Importação unificada:** um só lugar para fazer backup de tudo, com
+- **Dados e cópia de segurança — a Exportação / Importação unificada:** um só lugar para fazer backup da sua biblioteca, com
   **qualquer tamanho de banco de dados**. **Exportar / Cópia…** abre uma caixa de diálogo: escolha uma **pasta de destino
   ou unidade**, marque o que incluir (corpus, boletins importados, modelos LLM locais,
   mapas offline, dumps da Wikipédia) e informe uma **frase-senha** — o corpus criptografado é transmitido
@@ -1929,6 +1929,15 @@ Os **números** oficiais não ficam aqui de jeito nenhum — eles são dados, po
   (modelos / mapas / dumps) são copiados **como estão**. **Não há limite de tamanho** e o arquivo
   nunca é mantido inteiro na RAM. A frase-senha **não tem recuperação** — uma frase-senha perdida significa que o
   backup do corpus não pode ser aberto.
+  - **O que um backup não contém.** Seis coisas não estão em nenhum backup e ficam na pasta de dados do
+    aplicativo: as edições do boletim (`bulletin/editions`), os relatórios de importação (`import_reports`), os
+    anéis de palavras-chave carregados ou alterados neste computador (`rings/keyword_rings_local.yml`), as
+    palavras-chave excluídas (`keyword_filter.json`), o rascunho de boletim (`briefing_draft.json`) e os cartões
+    dispensados com os motivos informados (`briefing_dismissed.json`, `briefing_dismiss_reasons.json`). Uma
+    desinstalação que apaga seus dados também as apaga. Para mantê-las, feche o aplicativo e copie-as
+    manualmente; as cópias não são criptografadas. Em uma instalação nova que ainda não tenha nenhuma,
+    coloque-as nos mesmos lugares da pasta de dados dela, com o aplicativo fechado. Uma cópia de toda a pasta de
+    dados, feita com o aplicativo fechado, contém todas.
   - **Cada exportação cria sua própria pasta datada.** O destino que você escolhe é a pasta PAI:
     dentro dela, cada exportação cria `YYYYMMDDHHMM_OpenOmniscience_Backup` — a data e a hora
     locais em que a exportação começou, para que as pastas fiquem ordenadas na ordem em que você as criou. Uma segunda
@@ -1981,8 +1990,7 @@ Os **números** oficiais não ficam aqui de jeito nenhum — eles são dados, po
     na verdade são linhas de muitas tabelas) — quantos artigos entraram, quantos foram
     filtrados como não artigos (veja **Triagem de não artigos**, abaixo) e o
     "trabalho induzido" que ela deixa para trás (por exemplo, quantas fontes recém-importadas ainda
-    aguardam qualificação; veja [§3.3](#33-fontes-em-configurações--avançado--fontes)). O próprio
-    relatório vai junto no seu **próximo** backup criptografado, então ele viaja com o corpus. Ele pode ser
+    aguardam qualificação; veja [§3.3](#33-fontes-em-configurações--avançado--fontes)). O próprio relatório fica na pasta de dados deste computador (`import_reports`); um backup não o contém. Ele pode ser
     baixado via `GET /api/backup/import-reports` (lista) e
     `GET /api/backup/import-reports/{filename}` (como JSON, ou `?format=md` para uma
     versão legível em Markdown) — ou leia-os em **Configurações → Dados e cópia de segurança → Histórico de
@@ -1994,8 +2002,7 @@ Os **números** oficiais não ficam aqui de jeito nenhum — eles são dados, po
     gerenciador de tarefas mostra quantos foram deixados de fora (**Deixado de fora**: N). Depois, eles continuam
     identificados: **Configurações → Dados e cópia de segurança → Histórico de importações** os lista em uma entrada
     própria, com o motivo, o que ficou de fora com cada um e um link **abrir o relatório** para um relatório curto; a
-    linha **Última importação** na janela **Importar** os conta. Esse relatório viaja nos seus backups como qualquer
-    outro relatório de importação. Os arquivos de Diagnóstico e de Dados de campo contam os backups deixados de fora, mas
+    linha **Última importação** na janela **Importar** os conta. Esse relatório, como qualquer outro relatório de importação, fica na pasta de dados; um backup não o contém. Os arquivos de Diagnóstico e de Dados de campo contam os backups deixados de fora, mas
     nunca os nomeiam. Para trazer um deles, importe-o de novo com a frase-senha correta; se a lista de volumes dele não
     pôde ser verificada, o próprio backup pode ter mudado, e a frase-senha pode não bastar. Se não sobrar nenhum backup
     para importar, nada começa e a mensagem diz o motivo.
