@@ -273,6 +273,11 @@ def test_a_limit_counts_what_the_old_way_finds(maker):
         shown = latest_articles(s, min_words=0, min_sources=2)["articles"]
         assert {x["id"]: x["cited_sources"] for x in shown} == {a: 2, b: 2 + len(more)}, "one gate, and every link shown"
         assert {x["id"]: x["links_read_before"] for x in shown} == {a: True, b: False}
+        none = _article(s, sid, 4, {}, word_count=100, language="en")
+        assert [x["links_read_before"] for x in latest_articles(s, min_words=0, min_sources=0)["articles"] if x["id"] == none] == [True]
+        s.execute(text("DELETE FROM article_links WHERE article_id = :a"), {"a": a})
+        assert [x["links_read_before"] for x in latest_articles(s, min_words=0, min_sources=0)["articles"] if x["id"] == none] == [False]
+        s.rollback()
         assert article_length_report(s)["cited_sources"]["max"] == 2
 
 
@@ -485,6 +490,29 @@ def test_a_report_cited_by_an_outlet_that_rarely_links_is_no_footer(maker):
             _article(s, _source(s, f"other{i}"), 1, {REPORT: READ_BY_BOTH})
         s.commit()
         assert furniture_pairs(s, [(sid, REPORT)]) == {}
+        [origin] = find_source_laundering(s)["clusters"]
+        assert (origin["origin"], origin["n_articles"]) == (REPORT, 7)
+
+
+def test_only_what_is_a_sources_footer_leaves_its_citations(maker):
+    """Forty old articles without a link say nothing of how they were read; of the ten after them, all carry a footer and five a report."""
+    from src.analytics.laundering import find_source_laundering
+    from src.analytics.link_furniture import furniture_pairs
+
+    with maker() as s:
+        sid = _source(s, "both")
+        for i in range(40):
+            _article(s, sid, i, {})
+        for i in range(9):
+            _article(s, sid, 40 + i, {FOOTER: READ_ONLY_NOW} | ({REPORT: READ_ONLY_NOW} if i < 5 else {}))
+        _article(s, sid, 60, {})
+        for i in range(2):
+            _article(s, _source(s, f"other{i}"), 1, {REPORT: READ_BY_BOTH})
+        s.flush()
+        assert furniture_pairs(s, [(sid, FOOTER)]) == {}, "nine read the present way are too few, an article without a link does not help"
+        _article(s, sid, 61, {FOOTER: READ_ONLY_NOW})
+        s.commit()
+        assert furniture_pairs(s, [(sid, FOOTER), (sid, REPORT)]) == {(sid, FOOTER): (10, 11)}
         [origin] = find_source_laundering(s)["clusters"]
         assert (origin["origin"], origin["n_articles"]) == (REPORT, 7)
 

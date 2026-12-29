@@ -18,7 +18,7 @@ source's newest articles that were read the present way (:mod:`src.analytics.lin
 its :data:`LATELY` newest (the last stored here). An article without a link says nothing of how it was read; one stored after
 the first that says so is counted among them, so that an outlet that rarely links out does not have a page it cites a few
 times read as its furniture. STATED LIMITS: until a source has that many, such a link counts as a
-citation; and the articles a backup brings are the last stored, so a few of them can decide for the source.
+citation; ten linking articles in a row after many without a link are looked at alone; and the articles a backup brings are the last stored, so a few of them can decide for the source.
 
 Nothing is deleted or rewritten: the reader lists such links apart, with the counts that put them there.
 """
@@ -64,7 +64,7 @@ def is_furniture_lately(carried: int, read_now: int) -> bool:
 
 def _lately_read(session: Session, source_id: int) -> list[int]:
     """Of the source's :data:`LATELY` newest articles (the last stored, by id): those read the present way, and those without a
-    link stored after the first of them."""
+    link stored after the first of them. None unless :data:`LATELY_MIN` were read the present way."""
     from src.analytics.link_reading import words_of
     from src.analytics.quarantine_scope import not_counted
     from src.database.models import Article
@@ -78,8 +78,11 @@ def _lately_read(session: Session, source_id: int) -> list[int]:
         .limit(LATELY)
     ]
     words = words_of(session, newest)
-    first = min((i for i, (_has, now) in words.items() if now), default=None)
-    return [] if first is None else [i for i, (has, now) in words.items() if now or (not has and i > first)]
+    read_now = [i for i, (_has, now) in words.items() if now]
+    if len(read_now) < LATELY_MIN:
+        return []
+    first = min(read_now)
+    return [i for i, (has, now) in words.items() if now or (not has and i > first)]
 
 
 def lately_furniture(session: Session, source_id: int, urls: Iterable[str] | None = None) -> dict[str, tuple[int, int]]:
@@ -88,7 +91,7 @@ def lately_furniture(session: Session, source_id: int, urls: Iterable[str] | Non
     from src.database.models import ArticleLink
 
     ids = _lately_read(session, source_id)
-    if len(ids) < LATELY_MIN:
+    if not ids:
         return {}
     n = func.count(func.distinct(ArticleLink.article_id))
     q = session.query(ArticleLink.normalized_url, n).filter(ArticleLink.article_id.in_(ids))

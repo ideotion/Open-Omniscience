@@ -50,7 +50,7 @@ from typing import Any
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from src.analytics.link_reading import READ_NOW, as_before
+from src.analytics.link_reading import READ_NOW, as_before, holds_older
 from src.analytics.managed import UNSEGMENTED
 from src.database.models import Article, ArticleLink, Source
 from src.database.source_names import shown_source_name
@@ -203,6 +203,9 @@ def latest_articles(
         ):
             link_count[aid] = (int(n_links), int(n_before), not n_now)
 
+    # An article without a link may have lost all of them, where the library holds articles read the old way.
+    no_link = (0, 0, len(link_count) < len(ids) and holds_older(session))
+
     # Apply the two transparent gates, preserving recency order.
     candidates: list[dict] = []
     for row in rows:
@@ -210,7 +213,7 @@ def latest_articles(
         body_prefix = row[9] if want_prefix else None  # the folded near-dup prefix, or None
         base = (lang or "").split("-", 1)[0].strip().lower()
         unseg = base in UNSEGMENTED
-        cited, gate_count, read_before = link_count.get(aid, (0, 0, False))
+        cited, gate_count, read_before = link_count.get(aid, no_link)
         if gate_count < min_sources:
             continue
         # Word gate is SCRIPT-AWARE: unsegmented languages and unknown word_count
