@@ -17,12 +17,20 @@ from tests._app_install import mark_app_install, with_app_ident
 from tests._watcher_script import watcher_file
 from tests.test_uninstall_library_elsewhere_row1499 import _entry
 
-# 300 kB above the reserve once in each pass, then none: never the real disk. What is still there at the first look goes to a file.
+# 300 kB above the reserve once in each pass, then none: never the real disk. What is still there at the first look goes to a file. Before the
+# overwrite has started there is room and nothing is counted: where there is no fstatvfs (Windows) each file's own rewrite asks here too.
 _DISK = """
 import collections as _c, json as _j, os as _o, shutil as _sh
 _U = _c.namedtuple("usage", "total used free")
-_calls = [0]
+_calls, _early = [0], [0]
+def _started():
+    try:
+        with open(%(log)r, encoding="utf-8") as fh: return "the overwrite of free disk space starts now" in fh.read()
+    except FileNotFoundError: return False
 def _usage(p):
+    if not _started():
+        _early[0] += 1
+        return _U(1 << 30, 0, 1 << 30 if _early[0] < 200 else 0)  # never without end, should the overwrite start before its line
     _calls[0] += 1
     if _calls[0] == 1:
         with open(%(seen)r, "w") as fh:
@@ -32,7 +40,7 @@ def _usage(p):
     return _U(1 << 30, 0, (64 << 20) + (300000 if _calls[0] %% 2 else 0))
 _sh.disk_usage = _usage
 """
-_BY_PATH = "import os as _os\n_os.supports_fd = set()\n"
+_BY_PATH = "import os as _os\n_os.supports_fd = set()\n_os.__dict__.pop('fstatvfs', None)\n"  # as on Windows
 _WALKS = [pytest.param("", id="handles"), pytest.param(_BY_PATH, id="by-path")]
 
 

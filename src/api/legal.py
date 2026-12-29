@@ -130,4 +130,8 @@ def post_decline(body: DeclineBody) -> dict:
             status_code=400,
             detail=f"declining requires confirm=true and word={DECLINE_CONFIRM_WORD!r}",
         )
+    from src.api.safety import why_not_stopped_now
+
+    if (busy := why_not_stopped_now()) is not None:   # row 1627: it stops the app, as the uninstall and the power button do
+        raise HTTPException(status_code=409, detail=busy)
     return perform_decline_uninstall()

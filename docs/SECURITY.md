@@ -537,7 +537,7 @@ Open Omniscience targets a **single local user** on a **Qubes OS Debian AppVM**:
   seconds, until the app has closed the files it deleted, because their blocks are not free before that, and says so when some were still open
   (`files_still_open`; on macOS and Windows only the ones the erase itself keeps are counted). The `panic` command line offers no overwrite. The tab the wipe was started from is cleared of what it showed;
   the browser may still hold it in memory until the tab is closed, and other tabs and windows of the app keep what they show. It writes on the data folder's drive only, and the result says so when the
-  library file was on another one (`library_elsewhere`). It can take hours on a large disk; a page whose request was cut off asks how it ended. One pass left readable copies in tests: it always leaves 64 MB free and the file system may reserve more. Three passes left none in three
+  library file was on another one (`library_elsewhere`). It can take hours on a large disk; a page whose request was cut off asks how it ended. One pass left readable copies in tests: it always leaves 64 MB free and the file system may reserve more; a pass that a write error or the file system's largest file size (4 GB on FAT32) ends early leaves more, and is counted as a pass. Three passes left none in three
   runs, which guarantees nothing, and three are what the app recommends. The erased library's encrypted
   blocks themselves can stay in the part an overwrite leaves unwritten: on a 400 MB test disk about three quarters of a 40 MB library's were still there after one pass and after three. Without a
   copy of the first page they cannot be read, with the passphrase or without. Not measured on Windows, macOS or a real SSD. Full-disk encryption that was on
@@ -1068,7 +1068,7 @@ imply a protection we cannot deliver.
   and the unlock screen offers the panic wipe and the uninstall with the same confirmations as inside the app. Why: a panic
   wipe is for the moment the operator cannot or must not unlock, and the at-rest threat model already grants that anyone at the
   machine can delete the files. The limit: anyone who can drive this machine's browser while the server runs can wipe the
-  install without the passphrase. After a wipe in the same process `POST /api/system/shutdown` answers too (it is refused while a wipe or an overwrite runs, as the uninstall is). The four above are accepted only from the app's own page, locked or not
+  install without the passphrase. After a wipe in the same process `POST /api/system/shutdown` answers too (it is refused while a wipe or an overwrite runs, as the uninstall and the decline are). The four above are accepted only from the app's own page, locked or not
   (`src/api/action_token.py`): an `Origin` that names this server must be SENT (a client that sends none is refused, where
   other state-changing calls need only the token, above) and the `X-OO-Action-Token` header must hold a token made fresh at each start and
   handed out only by `GET /api/legal/action-token` (and the first-launch documents payload). A page on another origin cannot
@@ -1097,7 +1097,7 @@ imply a protection we cannot deliver.
   there (a database, a key, a folder) leads to inside the app folder or its `.venv` is never deleted with them, in any mode, and is named
   before the confirm, in the answer and in the log. A Secure uninstall leaves it as it is and says that it stays. When such a link
   cannot be followed in time, the app folder and its `.venv` stay whole, with that reason. **Limits:** the two install scripts do not look for such a file inside `.venv`; a link two or
-  more folders down in the data folder, or in a folder such a link leads to, is not looked for; a link that does not answer and names a
+  more folders down in the data folder, or in a folder such a link leads to, is not looked for (a copy `migrate-countries` kept that is itself a link is); a link that does not answer and names a
   place outside the app folder is taken to lead there.
 - **Panic wipe** (`src/safety/panic.py`, under **Advanced → Uninstall & wipe** — kept in a
   section of its own, apart from the tools above, because it cannot be undone):

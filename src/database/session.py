@@ -351,6 +351,12 @@ _damage.attach(engine, _damage.FILE_CORPUS)
 _library_generation.attach(engine)
 
 
+class ConnectionReplaced(exc.DisconnectionError):
+    """Not a failure: the pool is asked to open another connection (``pool_watch`` does not count it)."""
+
+    oo_planned = True
+
+
 if DB_FILE:
 
     @event.listens_for(engine, "connect")
@@ -363,7 +369,7 @@ if DB_FILE:
         through it: it is used once, and the pool opens another in its place the next time."""
         info = connection_record.info
         if info.get(STORE_FILE) is None and info.setdefault("oo_used", 0) and identity(str(DB_FILE)) is not None:
-            raise exc.DisconnectionError("this connection made the library's file; another one is opened on it")
+            raise ConnectionReplaced("this connection made the library's file; another one is opened on it")
         info["oo_used"] = 1
 
 

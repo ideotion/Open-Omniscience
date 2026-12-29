@@ -6246,6 +6246,7 @@
     // Row 1627: the wiped app's page stays for the result and its overwrite, so what the other pages showed (articles, searches, lists)
     // goes from them here. Nothing is asked of the server any more (app-core.js api()), so nothing draws them again.
     function _clearWipedPages() {
+      const choice = $("uninstall-passes"); if (choice) choice.style.display = "none";  // the overwrite is now the wipe result's own (_uninstallSel sends none)
       const keep = $("uninstall-panel");  // the result, its overwrite and the uninstall: all that still works
       for (const el of document.querySelectorAll("#main > .tab-page, dialog, #simple-root")) {
         if (el.tagName === "DIALOG" && el.open) el.close();
@@ -6321,7 +6322,7 @@
         ? !!(($("uninstall-data") || {}).checked)
         : (mode === "secure");
       const passesRaw = (($("uninstall-passes-select") || {}).value) || "";
-      const passes = (wipe_data && passesRaw) ? parseInt(passesRaw, 10) : null;
+      const passes = (wipe_data && passesRaw && !window._ooWiped) ? parseInt(passesRaw, 10) : null;
       // R1208: the box for a library outside the data folder counts only while it is shown, for the path the page named with it.
       const wipe_library = wipe_data && _uninstallLibPath && ($("uninstall-library") || {}).checked ? _uninstallLibPath : "";
       return {mode, remove_folder, wipe_data, wipe_library, passes};
@@ -6341,7 +6342,7 @@
     async function onUninstallMode() {
       const sel = _uninstallSel();
       const cust = $("uninstall-custom"); if (cust) cust.style.display = sel.mode === "custom" ? "" : "none";
-      const pdiv = $("uninstall-passes"); if (pdiv) pdiv.style.display = sel.wipe_data ? "" : "none";
+      const pdiv = $("uninstall-passes"); if (pdiv) pdiv.style.display = sel.wipe_data && !window._ooWiped ? "" : "none";  // after a wipe the overwrite is offered with the wipe's result: the uninstall sends none
       const box = $("uninstall-preview"); if (!box) return;
       try {
         const p = await api(_uninstallPlanUrl(sel));

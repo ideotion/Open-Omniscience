@@ -1078,7 +1078,7 @@
           .then((r) => showUninstalling((r && Array.isArray(r.note_parts) && r.note_parts.length
             ? r.note_parts.concat(Array.isArray(r.overwrite_limit_parts) ? r.overwrite_limit_parts : [])
               .map((p) => tfl(p.i18n, p.vars || {})).join(" ") : (r && r.note)) || "Uninstalling — you can close this window."))
-          .catch((e) => { $("lg-msg").textContent = (e.status === 403 && _legalRefused) || e.message; b.disabled = false; });
+          .catch((e) => { $("lg-msg").textContent = (e.status === 403 && _legalRefused) || t(e.message); b.disabled = false; });
       }
     });
     document.addEventListener("change", (ev) => {
