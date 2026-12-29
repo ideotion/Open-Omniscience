@@ -26,12 +26,16 @@ from __future__ import annotations
 
 import json
 import math
+import stat
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 #: How many finished imports' journals are read, newest first, whether or not they can be compared. Line by line, once.
 _PAST_RUNS = 8
+
+#: Twice what the app lets a journal's milestones grow to (``runlog._MILESTONE_CAP_BYTES``): a larger file is not one of its own.
+_MAX_JOURNAL_BYTES = 128 * 1024 * 1024
 
 
 def plan_units(phase_total: int | None = None) -> list[str]:
@@ -158,7 +162,9 @@ def nearest_past_import(staged_bytes: int | None, *, held: bool = False) -> dict
             if path.name.endswith(".beat.jsonl"):
                 continue
             try:
-                if not runlog.ended_ok(path):
+                st = path.stat()
+                # Never a named pipe (opening one waits for ever), nor a file larger than a journal can grow.
+                if not stat.S_ISREG(st.st_mode) or st.st_size > _MAX_JOURNAL_BYTES or not runlog.ended_ok(path):
                     continue
                 read += 1
                 past = _read_past(path)

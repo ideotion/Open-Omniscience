@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 
 import pytest
 
@@ -171,6 +172,20 @@ def test_a_bounded_number_of_journals_is_read(logs, monkeypatch):
     monkeypatch.setattr(ip, "_read_past", lambda p: reads.append(p.name))
     assert ip.nearest_past_import(1000) is None
     assert len(reads) == ip._PAST_RUNS and reads[0].startswith("imp-20261212")
+
+
+def test_what_is_not_a_journal_of_the_app_is_never_opened(logs, monkeypatch):
+    """A named pipe would hold the import queue for ever, and a file of gigabytes would fill the memory."""
+    _journal(logs, "imp-20261201T000000Z-aaaaaa", size=100)
+    _journal(logs, "imp-20261202T000000Z-bbbbbb", size=1000)
+    big = logs / "imp-20261202T000000Z-bbbbbb.jsonl"
+    monkeypatch.setattr(ip, "_MAX_JOURNAL_BYTES", big.stat().st_size - 1)
+    if hasattr(os, "mkfifo"):
+        os.mkfifo(logs / "imp-20261203T000000Z-cccccc.jsonl")
+    (logs / "imp-20261204T000000Z-dddddd.jsonl").mkdir()
+    opened = []
+    monkeypatch.setattr(runlog, "ended_ok", lambda p, _real=runlog.ended_ok: opened.append(p.name[-12:-6]) or _real(p))
+    assert ip.nearest_past_import(1000)["bytes"] == 100 and opened == ["aaaaaa"]
 
 
 def test_no_finished_import_means_no_comparison(logs):
