@@ -21,8 +21,10 @@ from pathlib import Path
 import pytest
 
 from src.api import action_token, selection_cut
+from src.backup.merge import OPEN_ELSEWHERE_REFUSAL
 from src.custody import wrap_keys
 from src.database import encrypt_segments, encrypt_tool
+from src.database.shut_out import OPEN_ELSEWHERE
 from src.llm import install_transport, installer
 from src.reporting.signed_read import ANOTHER_READ, READ_TIMEOUT
 from tests.js_source_helper import function_source
@@ -77,7 +79,7 @@ def _whole() -> list[str]:
             installer.STOPPED_LATER,
             *_install_refusals(), *ENCRYPT_WHOLE,
             selection_cut.CUT_EMPTY, selection_cut.CUT_EMPTY_UNCOUNTED, ANOTHER_READ, READ_TIMEOUT,
-            *encrypt_tool._SAID_TO_THE_PERSON, wrap_keys.KEYS_LEFT]
+            *encrypt_tool._SAID_TO_THE_PERSON, wrap_keys.KEYS_LEFT, OPEN_ELSEWHERE, OPEN_ELSEWHERE_REFUSAL]
 
 
 def test_the_install_refusals_are_all_found():

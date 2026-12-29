@@ -454,6 +454,13 @@ def _checkpoint_before_swap(
         pause = min(pause * 2.0, _SWAP_RETRY_PAUSE_MAX_S)
 
 
+#: Row 1678: the import's refusal while another program has the library open. Fixed words, keyed in every locale.
+OPEN_ELSEWHERE_REFUSAL = (
+    "another program has your library open (for example a second Open Omniscience on the same data folder), so the import cannot be put "
+    "in place — nothing was written to your library. Close that program, and import again."
+)
+
+
 def _barrier_refusal(held: list[str], waited_s: float) -> str:
     """The restore's refusal when another job's leased batch did not end in time: the swap barrier's words since 2026-09-07, shared
     by the wait before the copy (row 819), so both say the same thing for the same cause."""
@@ -694,6 +701,10 @@ _OWN_HOLDER_GRACE_S = float(os.environ.get("OO_SWAP_OWN_HOLDER_GRACE_S", "5") or
 _OWN_HOLDER_PROBE_S = 2.0
 
 
+#: How long one swap of a restore that comes back waits for another program's handle (row 1678): a Stop is looked at in between.
+_SWAP_HANDLE_PIECE_S = 10.0
+
+
 def _this_process_holds(path: Path, *, timeout_s: float = _OWN_HOLDER_PROBE_S) -> bool:
     """True only when ``psutil`` says, within ``timeout_s``, that this process has ``path`` open. Never raises; every other answer
     (no psutil, an error, a timeout, a list without the file) is False, which keeps the caller on its ordinary wait."""
@@ -751,7 +762,7 @@ def _lock_holder_note(exc: BaseException) -> str:
     the other holder would need privileges we do not ask for, so the honest
     answer there is "not us", never a name.
     """
-    name = getattr(exc, "filename", None)
+    name = getattr(exc, "filename2", None) or getattr(exc, "filename", None)  # a replace is refused for its destination
     if not name:
         return ""
     try:
@@ -778,7 +789,7 @@ def _lock_holder_note(exc: BaseException) -> str:
     )
 
 
-def _clear_stale_side_files(target: Path, *, wait_s: float | None = None) -> None:
+def _clear_stale_side_files(target: Path, *, wait_s: float | None = None, before_try: Callable[[], None] | None = None) -> None:
     """Remove the live -wal/-shm so the incoming database is never opened beside them.
 
     Leaving them is not an option: SQLite would apply the OLD write-ahead log to the
@@ -795,10 +806,14 @@ def _clear_stale_side_files(target: Path, *, wait_s: float | None = None) -> Non
     # allotted -- and the caller then computes the REPLACE's budget from what is
     # left, so over-spending here silently leaves the step that matters with none.
     deadline = time.monotonic() + budget
+    def remove(stale: Path) -> None:
+        if before_try is not None:
+            before_try()
+        stale.unlink(missing_ok=True)
+
     for suffix in ("-wal", "-shm"):
-        stale = target.with_name(target.name + suffix)
         _retry_while_locked(
-            lambda p=stale: p.unlink(missing_ok=True),  # type: ignore[misc]
+            functools.partial(remove, target.with_name(target.name + suffix)),
             deadline=deadline,
             on_retry=dispose_engine,
             after_grace=_refuse_if_this_process_holds,
@@ -806,7 +821,20 @@ def _clear_stale_side_files(target: Path, *, wait_s: float | None = None) -> Non
         )
 
 
-def swap_in_corpus(working: Path, target: Path, *, check: Callable[[], None] | None = None) -> None:
+def _foreign_log(target: Path) -> bool:
+    """Whether a log with content lies beside ``target`` right before its replace (row 1678). The swap removed it a moment ago, so another
+    program opened the old file since and wrote: that log would be read as the new file's. An empty one carries nothing."""
+    try:
+        return os.stat(str(target) + "-wal").st_size > 0
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True  # it cannot be told: nothing is replaced beside it
+
+
+def swap_in_corpus(
+    working: Path, target: Path, *, check: Callable[[], None] | None = None, handle_wait_s: float | None = None,
+) -> None:
     """THE swap, for the restore and for the repair (``database/repair.py``): the library's name is moved onto ``working`` inside the
     one window of ``database/library_generation.py``, and nowhere else.
 
@@ -822,34 +850,55 @@ def swap_in_corpus(working: Path, target: Path, *, check: Callable[[], None] | N
     save through it would land where no later connection reads): the earlier connections stay refused and the work is done again.
     ``library_generation.LibraryBusy`` is raised when a connection was still being opened after the wait, and (Windows) when a file step
     is refused because THIS process still holds the file after :data:`_OWN_HOLDER_GRACE_S` (R741, row 145): the holder is then a
-    connection waiting on what the caller holds, so the 300 s wait could only end in the same refusal. Any other holder keeps that wait."""
+    connection waiting on what the caller holds, so the 300 s wait could only end in the same refusal. Any other holder keeps that wait
+    (``handle_wait_s``, for a caller that asks again itself).
+
+    ANOTHER PROCESS (row 1678, R1261): the window says nothing to one, so ``shut_out.others_shut_out`` keeps every other process off the
+    old file from before ``check`` until a minute after the replace. ``shut_out.LibraryOpenElsewhere`` (a ``LibraryBusy``) when it cannot:
+    the file kept its name and everything in it."""
     from src.database import library_generation
     from src.database.session import dispose_engine
+    from src.database.shut_out import LibraryOpenElsewhere, others_shut_out, seen_as, still_as
 
     with library_generation.swap_window(working):
-        dispose_engine()
-        if check is not None:
-            check()
-        # ONE budget for the whole swap, not one per file: -wal, -shm and the replace all face the same holder, so a per-step budget would
-        # stall a doomed swap for three times as long while telling the operator it had waited once. Each step gets whatever is left.
-        swap_deadline = time.monotonic() + _SWAP_HANDLE_WAIT_S
-        library_generation.disk_changing()  # from here a failed replace does not give the earlier connections their validity back
-        _clear_stale_side_files(target, wait_s=max(0.0, swap_deadline - time.monotonic()))
-        from src.database.at_rest_state import probes_held
+        dispose_engine()  # before the lock: closing a connection of ours drops it
+        with others_shut_out(target) as others:
+            log = target.with_name(target.name + "-wal")
+            library_was, log_was = seen_as(target), seen_as(log)  # before ``check``, so nothing written during it is missed
+            if check is not None:
+                check()
+            others.again()  # ``check`` closes a connection of its own
 
-        try:
-            # Security reads (row 400): no at-rest probe (prove_corpus, the status) holds the library open while it is replaced: on
-            # Windows an open probe refuses the replace (the same hold as encrypt_tool's swap, row 149).
-            with probes_held():
-                _replace_live_corpus(
-                    working, target, wait_s=max(0.0, swap_deadline - time.monotonic()), own_holder_check=True
-                )  # atomic on the same filesystem
-        finally:
-            # R828 (4): the file the record named is no longer the library (a replace that raised may still have happened, and
-            # forgetting fails closed: the new file is recorded again at its next keyed read).
-            from src.database import at_rest_state
+            def before_removal() -> None:
+                """Nobody saved since: neither into the file nor into the log that is about to go."""
+                if not still_as(target, library_was) or (_foreign_log(target) and not still_as(log, log_was)):
+                    raise LibraryOpenElsewhere
 
-            at_rest_state.forget("corpus", at_rest_state.library_name(target))
+            def before_try() -> None:
+                others.again()
+                if _foreign_log(target) or not still_as(target, library_was):
+                    raise LibraryOpenElsewhere
+
+            # ONE budget for the whole swap, not one per file: -wal, -shm and the replace all face the same holder, so a per-step budget would
+            # stall a doomed swap for three times as long while telling the operator it had waited once. Each step gets whatever is left.
+            swap_deadline = time.monotonic() + (_SWAP_HANDLE_WAIT_S if handle_wait_s is None else handle_wait_s)
+            library_generation.disk_changing()  # from here a failed replace does not give the earlier connections their validity back
+            _clear_stale_side_files(target, wait_s=max(0.0, swap_deadline - time.monotonic()), before_try=before_removal)
+            from src.database.at_rest_state import probes_held
+
+            try:
+                # Security reads (row 400): no at-rest probe (prove_corpus, the status) holds the library open while it is replaced: on
+                # Windows an open probe refuses the replace (the same hold as encrypt_tool's swap, row 149).
+                with probes_held():
+                    _replace_live_corpus(
+                        working, target, wait_s=max(0.0, swap_deadline - time.monotonic()), own_holder_check=True, before_try=before_try
+                    )  # atomic on the same filesystem
+            finally:
+                # R828 (4): the file the record named is no longer the library (a replace that raised may still have happened, and
+                # forgetting fails closed: the new file is recorded again at its next keyed read).
+                from src.database import at_rest_state
+
+                at_rest_state.forget("corpus", at_rest_state.library_name(target))
 
 
 def _flush_live_corpus_parent(target: Path) -> None:
@@ -869,14 +918,16 @@ def _flush_live_corpus_parent(target: Path) -> None:
         log_failure(_LOG, "the corpus folder could not be flushed after the swap; a power cut now may bring the old corpus back", exc, level=logging.WARNING)
 
 
-def _replace_live_corpus(working: Path, target: Path, *, wait_s: float | None = None, own_holder_check: bool = False) -> None:
+def _replace_live_corpus(working: Path, target: Path, *, wait_s: float | None = None, own_holder_check: bool = False,
+                         before_try: Callable[[], None] | None = None) -> None:
     """Put the merged corpus in place, waiting out a lock on the DESTINATION.
 
     This is the operation the first cut of the lock fix left bare, and it is the
     one that matters. Windows ``MoveFileEx`` refuses to replace a file another
-    process still holds open, raising the SAME ERROR_SHARING_VIOLATION the unlinks
-    above meet -- so guarding only the unlinks moved the failure from
-    ``...db-wal`` to ``...db`` and changed nothing else.
+    process still holds open -- so guarding only the unlinks moved the failure from
+    ``...db-wal`` to ``...db`` and changed nothing else. The unlinks above meet
+    ERROR_SHARING_VIOLATION; the replace is refused with ERROR_ACCESS_DENIED, which
+    ``shut_out.replace_unless_held`` turns into the first when the file is open.
 
     Retrying is free here. ``os.replace`` is atomic: it either happened or it did
     not, so a refusal leaves both files exactly as they were. And by this point the
@@ -887,11 +938,18 @@ def _replace_live_corpus(working: Path, target: Path, *, wait_s: float | None = 
     from src.api.served_cache import invalidate as invalidate_served_counts
     from src.database.connect import invalidate_header_cache
     from src.database.session import dispose_engine
+    from src.database.shut_out import replace_unless_held
 
     budget = _SWAP_HANDLE_WAIT_S if wait_s is None else wait_s
+    look = before_try or (lambda: None)
+
+    def replace() -> None:
+        look()
+        replace_unless_held(lambda: os.replace(working, target), target, look)
+
     try:
         _retry_while_locked(
-            lambda: os.replace(working, target),
+            replace,
             deadline=time.monotonic() + budget,
             on_retry=dispose_engine,
             # inside the swap only: there the holder may be this process, waiting on what the swap holds (R741, row 145)
@@ -3028,10 +3086,14 @@ def _preflight_scratch_space(working_copy: Path | str, incoming_rows: dict[str, 
     """Refuse before any row moves when the working copy's drive cannot hold the scratch file,
     rather than an SQLITE_FULL part-way (the rollback would hold, but after the time was spent)."""
     from src.backup.folder_backup import free_bytes, human_bytes
+    from src.database.shut_out import wait_for_space
 
     target = Path(working_copy).parent
     needed = _scratch_disk_bytes(incoming_rows)
     free = free_bytes(target)  # fails safe to 0 on an unreadable path, as every space preflight
+    if needed > free:  # row 1678: a library replaced less than a minute ago may still have been held
+        wait_for_space(target, needed - free)
+        free = free_bytes(target)
     if needed > free:
         # artifact.preflight_free_space's sentence for "restore" (a keyed frame, _OO_SPACE_WHAT), in
         # the merge's own refusal class so callers report it beside the memory refusal
@@ -10314,6 +10376,8 @@ def _carry_and_swap(
     *,
     stop_point: Callable[[], None] | None = None,
     on_busy: Callable[[], None] | None = None,
+    comes_back: bool = False,
+    check: Callable[[], None] | None = None,
 ) -> None:
     """The settings carry and the replace, under ONE hold of settings writes, then the settings cache emptied.
 
@@ -10336,7 +10400,11 @@ def _carry_and_swap(
     waits for either way). A restore that cannot start the hold within ``_SWAP_SETTINGS_HOLD_S`` (a save is in flight, perhaps queued
     behind a long writer for the gate) refuses and nothing was written to the corpus; ``0`` does not wait at all. Row 833: unless
     ``stop_point`` is given and another thread holds the gate: then it waits for that thread until it lets go or a Stop
-    (:func:`_waited_for_a_named_gate_holder`)."""
+    (:func:`_waited_for_a_named_gate_holder`).
+
+    ANOTHER PROGRAM ON THE FILE (row 1678): ``LibraryOpenElsewhere``, never swapped under. ``comes_back``: the caller waits for that
+    program and calls again, so Windows' own refusal (it does not say who holds the file) is waited for in short pieces between which the
+    caller sees a Stop, and raised the same way."""
     from src.config.kv_store import (
         KvHoldTaken,
         KvLockStuck,
@@ -10345,6 +10413,7 @@ def _carry_and_swap(
         kv_invalidate,
     )
     from src.database.library_generation import LibraryBusy
+    from src.database.shut_out import LibraryOpenElsewhere
 
     with ExitStack() as hold:
         try:
@@ -10390,17 +10459,26 @@ def _carry_and_swap(
             ) from None
         # Carry the settings the live file holds NOW into the copy that is about to become it, as late as the swap allows: under the
         # hold nothing can be saved to the live file between this read and the replace.
-        report["settings_carry"] = _carry_live_settings(working)
+        before = report.get("settings_carry") or {}
+        carry = report["settings_carry"] = _carry_live_settings(working)
+        if before.get("carried"):  # a round that had to wait for another program brought these over already
+            carry["carried"] = min(carry["carried"] + before["carried"], carry.get("of", before.get("of", before["carried"])))
         try:
             # The engine is disposed, the live log names cleared and the file replaced inside ONE window (swap_in_corpus), in
             # which no connection is being opened and every connection made before it is refused: a save that waited out the
             # restore fails loudly instead of committing into a file nobody reads (the deep read of E3, B1 and NEW-1).
-            swap_in_corpus(working, target)
+            swap_in_corpus(working, target, check=check, handle_wait_s=_SWAP_HANDLE_PIECE_S if comes_back else None)
+        except LibraryOpenElsewhere:
+            raise
         except LibraryBusy:
             raise RestoreRefused(
                 "a connection to your corpus was still being opened or used when the file was to be switched, so nothing was "
                 "switched — nothing was written to your corpus. Import again."
             ) from None
+        except OSError as exc:
+            if not comes_back or not _file_is_locked(exc):
+                raise
+            raise LibraryOpenElsewhere from None
         finally:
             kv_invalidate()  # whatever the old file held is no longer the file: the next read goes to the one that is live
 
@@ -13857,6 +13935,13 @@ def run_restore(
             raise RestoreRefused(_barrier_refusal(leases_before_copy["held"] or ["unknown"], leases_before_copy["waited_s"]))
 
     _abort_point("snapshot_working_copy")
+    if commit and not (should_stop is not None and _owned):
+        # Row 1678: this restore cannot wait at its end for another program to close the library, so it says so before the work, not after
+        # it. One that can (the import queue's) goes on, and its dialog says from the start what it will wait for.
+        from src.database.shut_out import still_used_by_another_process
+
+        if still_used_by_another_process(live_db_path()):
+            raise RestoreRefused(OPEN_ELSEWHERE_REFUSAL)
     if commit:
         refuse_half_migrated_store()
         refuse_while_writer_jobs_run(may_wait=False)  # again at the copy: a job started while the backup was being prepared (R659)
@@ -14274,6 +14359,11 @@ def run_restore(
             # that ends by any path stops being said within seconds). The barrier asks this only while a lease is held. Row 833: with
             # what it waits for, and a line in the run journal every ten minutes (``_SwapWaitJournal``).
             from src.backup import swap_wait
+            from src.database.shut_out import (
+                LibraryOpenElsewhere,
+                still_used_by_another_process,
+                used_by_another_process,
+            )
 
             swap_began_wall = time.time()
             waited_on: list[str | None] = [None]  # the lease names or the gate holder last seen
@@ -14301,6 +14391,57 @@ def run_restore(
             def _say_leases(names: str) -> None:
                 waited_on[0] = names
 
+            target = live_db_path()
+
+            def _another_program_waited_out() -> bool:
+                """Row 1678: another process has the library open. A restore that waits for named holders waits for it too, until it is
+                closed or a Stop, and answers True (go round again); any other refuses. False: no process is seen there."""
+                seen = False
+                while True:  # the guard-clause form (src/utils/interrupts.py)
+                    if not used_by_another_process(target):
+                        break
+                    if not long_swap and _swap_clock() < named_ends and not still_used_by_another_process(target):
+                        return True  # it only looked
+                    if not long_swap or _swap_clock() >= named_ends:
+                        raise RestoreRefused(OPEN_ELSEWHERE_REFUSAL)
+                    seen = True
+                    waited_on[0] = swap_wait.OTHER_PROGRAM
+                    _named_seen()
+                    if _stop_or_say_waiting():
+                        _abort_point("swap")
+                    _swap_sleep(0.25)
+                if waited_on[0] == swap_wait.OTHER_PROGRAM:
+                    waited_on[0] = None  # it is gone: a later wait is not said to be for it
+                return seen
+
+            activated = False
+
+            def _activate() -> None:
+                """The swap's ``check``: it runs with every other program shut out and nothing changed yet, so a swap refused for one leaves
+                the safety copy as it was (row 1678)."""
+                nonlocal activated
+                if activated:  # written once, however often the swap goes round again
+                    return
+                # R833 (row 426): from here the safety copy is the state to return to, never removed as "refused before any
+                # change"; written down before the live corpus changes (a record that could not be written reads the same).
+                if _own_net().note_activation(_run_scoped_snapshot() or _reuse or snapshot) is False:
+                    # Rows 1046/1048 (security reads): a copy whose record still says "made" may later be offered for deletion
+                    # as one its restore never used, so the corpus is not replaced unless "activated" is on the disk first.
+                    raise RestoreRefused(_ACTIVATION_UNRECORDED)
+                # R827 R7(a): an activation checked only on the tables it wrote is written down, durably, BEFORE the
+                # live corpus changes; a whole-file check passing on the corpus is what clears it.
+                if _scoped:
+                    _note_unverified_activation(_run_scoped_snapshot() or _reuse or snapshot)
+                else:
+                    # A whole-file-checked activation also gives the record a new token before the swap, so an owed check
+                    # still reading the file this replaces never writes, latches or clears against the new one.
+                    _supersede_unverified_activation()
+                activated = True
+
+            # Seconds spent on swaps refused for a program no look could see, and on the pauses after them. A wait for this app's own work is
+            # left out: it neither uses this patience up nor starts it again (it can come back for ever). A program that was seen ends the count.
+            unseen_s = 0.0
+            _scoped = verification.get("file_check") == "scoped"
             first_round = True
             while True:
                 if not first_round and named_ends == math.inf:
@@ -14317,6 +14458,10 @@ def run_restore(
                     raise RestoreRefused(_barrier_refusal(still_held, _swap_clock() - swap_began))
                 if named_ends == math.inf and last_named[0] is not None:
                     swap_ends = max(swap_ends, last_named[0] + _bounded_patience_s())
+                if _another_program_waited_out():  # it may also be what keeps the log from being folded below
+                    first_round = False
+                    unseen_s = 0.0  # it was seen and is gone: the patience for one no look can see starts again
+                    continue
                 # Empty the live WAL BEFORE letting go of the engine. Two reasons, and
                 # the second is the data-safety one:
                 #   * a checkpointed WAL is usually removed by SQLite's own clean close,
@@ -14341,36 +14486,44 @@ def run_restore(
                 fresh_s = _bounded_patience_s() if until_stop else None
                 if not _checkpoint_before_swap(ckpt_wait_s, why=why, until_stop=until_stop, fresh_s=fresh_s, should_stop=should_stop, on_busy=_say_waiting):
                     _abort_point("swap")
+                    if _another_program_waited_out():
+                        first_round = False
+                        unseen_s = 0.0
+                        continue
                     raise RestoreRefused(_swap_refusal(why[0] if why else _CKPT_BLOCKED, _swap_clock() - swap_began))
-                if not active_leases():
-                    break  # folded, and no batch began while the checkpoint waited
-                first_round = False  # a batch began in the gap: wait it out and fold its log too
-                if named_ends == math.inf and last_named[0] is not None:
-                    swap_ends = max(swap_ends, last_named[0] + _bounded_patience_s())
+                if active_leases():
+                    first_round = False  # a batch began in the gap: wait it out and fold its log too
+                    if named_ends == math.inf and last_named[0] is not None:
+                        swap_ends = max(swap_ends, last_named[0] + _bounded_patience_s())
+                    continue
+                # folded, and no batch began while the checkpoint waited
+                swap_stop_point = (lambda: _abort_point("swap")) if named_ends == math.inf else None
+                # A Stop pressed during the last try is honoured here, while the live corpus is still untouched (row 819).
+                _abort_point("swap")
+                # The carry and the replace under one hold of settings writes, so a settings save in between waits for the new file.
+                # Row 833: a long swap waits there too while another thread holds the gate a settings save is queued behind.
+                swap_wait.clear()
+                try_began = _swap_clock()
+                try:
+                    _carry_and_swap(working, target, report, stop_point=swap_stop_point, on_busy=_say_waiting,
+                                    comes_back=long_swap, check=_activate)
+                except LibraryOpenElsewhere:
+                    pass
+                else:
+                    break
+                # Row 1678: another program had the file, so it kept its name and its content. Waited for while it is seen there; one no
+                # look can see (Windows does not always say who) gets the patience of what names no holder, then the refusal.
+                first_round = False
+                if _another_program_waited_out():
+                    unseen_s = 0.0
+                    continue
+                unseen_s += _swap_clock() - max(try_began, last_named[0] or try_began)  # it may have waited for our own writer first
+                if not long_swap or _swap_clock() >= named_ends or unseen_s >= _bounded_patience_s():
+                    raise RestoreRefused(OPEN_ELSEWHERE_REFUSAL)
+                swap_wait.beat(swap_began_wall, swap_wait.OTHER_PROGRAM)
+                _swap_sleep(2.0)  # saves and new connections get their turn between two tries
+                unseen_s += 2.0
             journal.done()
-            swap_wait.clear()
-            swap_stop_point = (lambda: _abort_point("swap")) if named_ends == math.inf else None
-            # A Stop pressed during the last try is honoured here, while the live corpus is still untouched (row 819).
-            _abort_point("swap")
-            target = live_db_path()
-            # R833 (row 426): from here the safety copy is the state to return to, never removed as "refused before any
-            # change"; written down before the live corpus changes (a record that could not be written reads the same).
-            if _own_net().note_activation(_run_scoped_snapshot() or _reuse or snapshot) is False:
-                # Rows 1046/1048 (security reads): a copy whose record still says "made" may later be offered for deletion
-                # as one its restore never used, so the corpus is not replaced unless "activated" is on the disk first.
-                raise RestoreRefused(_ACTIVATION_UNRECORDED)
-            # R827 R7(a): an activation checked only on the tables it wrote is written down, durably, BEFORE the
-            # live corpus changes; a whole-file check passing on the corpus is what clears it.
-            _scoped = verification.get("file_check") == "scoped"
-            if _scoped:
-                _note_unverified_activation(_run_scoped_snapshot() or _reuse or snapshot)
-            else:
-                # A whole-file-checked activation also gives the record a new token before the swap, so an owed check
-                # still reading the file this replaces never writes, latches or clears against the new one.
-                _supersede_unverified_activation()
-            # The carry and the replace under one hold of settings writes, so a settings save in between waits for the new file.
-            # Row 833: a long swap waits there too while another thread holds the gate a settings save is queued behind.
-            _carry_and_swap(working, target, report, stop_point=swap_stop_point, on_busy=_say_waiting)
             init_db()
             if not _scoped:
                 _clear_unverified_activation()  # the corpus now in place passed the whole-file walk

@@ -266,8 +266,8 @@ def test_the_swap_loop_beats_from_the_barrier_and_the_checkpoint_and_clears_befo
     src = inspect.getsource(merge_mod.run_restore)
     assert "stop_or_say=_stop_or_say_waiting" in src  # row 833: the barrier helper gets the beating stop callable
     assert "should_stop=should_stop, on_busy=_say_waiting)" in src
-    loop_end = src.index("first_round = False  # a batch began in the gap")
-    assert src.index("swap_wait.clear()", loop_end) < src.index("target = live_db_path()", loop_end)
+    folded = src.index("first_round = False  # a batch began in the gap")
+    assert src.index("swap_wait.clear()", folded) < src.index("_carry_and_swap(", folded)
 
 
 # --------------------------------------------------------------------------- #

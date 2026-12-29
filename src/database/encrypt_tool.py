@@ -20,7 +20,7 @@ import os
 import shutil
 import threading
 from collections.abc import Callable, Iterator
-from contextlib import AbstractContextManager, ExitStack, contextmanager, nullcontext
+from contextlib import AbstractContextManager, ExitStack, contextmanager, nullcontext, suppress
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -52,6 +52,8 @@ _LOG = logging.getLogger("database.encrypt_tool")
 
 class EncryptToolError(RuntimeError):
     """Raised when an in-place encryption cannot proceed safely."""
+
+    oo_snapshot_unsaid = False  # True: the words name no plaintext copy, so :func:`encrypt_database` keeps none
 
 
 class AtStartRefused(EncryptToolError):
@@ -286,6 +288,12 @@ def room_refusal(name: str, path: Path | str, *, copies: int = 3) -> str | None:
     # row 1020 (R1015): the snapshot, the private copy the export reads, the encrypted copy; row 1021 (R1062): at the next start,
     # where no other connection is proven, no private copy (``copies=2``)
     needed = copies * size
+    if free < needed:
+        from src.database.shut_out import wait_for_space
+
+        wait_for_space(p.parent, needed - free)  # row 1678: a library replaced less than a minute ago may still have been held
+        with suppress(OSError):
+            free = _disk_free(p.parent)
     if free >= needed:
         return None
     words = NO_ROOM if copies == 3 else NO_ROOM_AT_START
@@ -354,6 +362,10 @@ def encrypt_database(
     # and no file is made on the drive for it.
     passphrase_bytes(key, error=EncryptToolError)
 
+    from src.database.shut_out import OPEN_ELSEWHERE, still_used_by_another_process
+
+    if still_used_by_another_process(p):  # row 1678: asked before a plaintext snapshot is made; the swap asks again, with the lock
+        raise _open_elsewhere(p, library, direct, OPEN_ELSEWHERE)
     ts = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     snapshot = p.with_name(f"pre-encrypt-{ts}-{p.name}")
     removed: list[str] = []  # the side files already gone when a step was refused: what the message may still claim
@@ -385,7 +397,7 @@ def encrypt_database(
         # A snapshot cut short is removed by ``snapshot_to_plaintext`` itself (R794), so the name here is a whole copy or nothing;
         # one it could not remove is named in its own error and never touched again from here.
         if (
-            not keep_snapshot_on_failure
+            (not keep_snapshot_on_failure or getattr(failed, "oo_snapshot_unsaid", False))
             and not swapped
             and not removed
             and not noted
@@ -431,7 +443,7 @@ SIDE_FILE_TRIES = 12
 SIDE_FILE_PAUSE_S = 0.25
 
 
-def _unlink_side_file(path: Path, *, retry: bool, sleep: Callable[[float], None] | None = None) -> bool:
+def _unlink_side_file(path: Path, *, retry: bool, sleep: Callable[[float], None] | None = None, look: Callable[[], None] | None = None) -> bool:
     """Remove a store's ``-wal`` or ``-shm``; return True when the file VANISHED by itself instead (see below).
 
     For a store other than the library (R1010, row 1005: on Windows a connection that still holds the custody log's
@@ -440,11 +452,14 @@ def _unlink_side_file(path: Path, *, retry: bool, sleep: Callable[[float], None]
     file untouched, and the next unlock tries again. A side file that is gone when tried again (the holder closed, and
     SQLite checkpointed and removed it itself) counts as gone, and the caller must re-read the plaintext store before the
     swap: that checkpoint may have written rows the export never saw. Any other refusal is raised at once. The library is
-    never retried here (the gate it holds may be what the holder waits on, R741). Nothing is logged."""
+    never retried here (the gate it holds may be what the holder waits on, R741). ``look`` is called before every try and may raise: the
+    holder may have written meanwhile (row 1678). Nothing is logged."""
     import time
 
     pause = sleep or time.sleep
     for attempt in range(SIDE_FILE_TRIES if retry else 1):
+        if look is not None:
+            look()
         try:
             os.unlink(path)
             return False
@@ -781,11 +796,26 @@ def _export_and_swap(
             retired = _retired_name(p, ts)
             from src.backup import own_net
             from src.database.at_rest_state import probes_held
+            from src.database.shut_out import (
+                OPEN_ELSEWHERE,
+                LibraryOpenElsewhere,
+                others_shut_out,
+                replace_unless_held,
+                seen_as,
+                still_as,
+            )
 
             try:
                 # Row 149: no status probe holds a connection on the store while it is swapped (on Windows it would refuse the replace);
                 # held around the swap only, never the export, so a status read waits a moment at most.
-                with probes_held(), _library_window(enc_tmp) if library else nullcontext():
+                # Row 1678: no other PROCESS either, from before anything goes until a minute after the replace.
+                with probes_held(), _library_window(enc_tmp) if library else nullcontext(), others_shut_out(p) as others:
+                    store_was, log_was = seen_as(p), seen_as(wal)
+
+                    def log_unchanged() -> None:
+                        if _holds_bytes(wal, unreadable=True) and not still_as(wal, log_was):
+                            raise EncryptToolError(sentence.said(_CHANGED_WHILE_ENCRYPTING, name=p.name))
+
                     if seen is not None and _store_seen(p) != seen:  # row 1005: another connection wrote since the drain
                         raise EncryptToolError(sentence.said(_CHANGED_WHILE_ENCRYPTING, name=p.name))
                     if direct_seen is not None and _store_seen(p) != direct_seen:  # written since the export began
@@ -803,13 +833,14 @@ def _export_and_swap(
                         if noted is not None:
                             noted.append(snapshot.name)
                     vanished = False
+                    others.again()  # the looks above open and close the file, which drops the lock
                     for suffix in ("-wal", "-shm"):
                         stale = p.with_name(p.name + suffix)
                         # the guard-clause form, not ``if stale.exists(): stale.unlink()``: a loop whose body ends in a bare ``if`` has its back-edge
                         # outside the exception table of the ``try`` around it on CPython 3.13 (R163; tests/test_gates_survive_an_interrupt.py)
                         if not stale.exists():
                             continue
-                        if _unlink_side_file(stale, retry=not library):
+                        if _unlink_side_file(stale, retry=not library, look=None if library else log_unchanged):
                             vanished = True
                             continue
                         removed.append(suffix)
@@ -822,8 +853,18 @@ def _export_and_swap(
                     retired = _link_retired(p, retired)
                     if copy and retired is None:  # row 1497: without it, the replace would remove the only unencrypted copy for good
                         raise CopyCannotBeUndone("no second name for the copy")
+
+                    def look_again() -> None:
+                        others.again()
+                        # Windows, where the lock step does nothing: opened and written since, by a program still there or gone again
+                        if _holds_bytes(wal, unreadable=True) or not still_as(p, store_was):
+                            if library:
+                                raise LibraryOpenElsewhere
+                            raise EncryptToolError(sentence.said(_CHANGED_WHILE_ENCRYPTING, name=p.name))
+
                     try:
-                        os.replace(enc_tmp, p)  # atomic on the same filesystem
+                        look_again()
+                        replace_unless_held(lambda: os.replace(enc_tmp, p), p, look_again)  # atomic on the same filesystem
                         if snapshot is not None and at_risk:
                             own_net.note_complete_copy(snapshot.name, False)
                         note_replaced()  # row 148: a lane connection on the old file is refused at its next statement
@@ -834,9 +875,13 @@ def _export_and_swap(
 
                             main = pinned.given  # the record lies beside the name the app uses
                             at_rest_state.drop_pending_delete(main, at_rest_state.pending_delete_nonces(main))
-                    except OSError:
+                    except (OSError, LibraryOpenElsewhere, EncryptToolError):
                         _drop_name(retired)  # only the second NAME goes: the plaintext file is still the library under its own name
                         raise
+            except LibraryOpenElsewhere:
+                if copy:
+                    raise EncryptToolError(OPEN_ELSEWHERE) from None
+                raise _open_elsewhere(p, library, direct, _held_words(removed)) from None  # the words name the snapshot this run made
             except OSError as refused:
                 # Windows: a request of this app or another program still had the file open (R741, row 145). No retry here: the gate this
                 # holds may be what that request waits on. Fixed words, the chain cut (the OS's text names a path). ONLY for the library:
@@ -880,11 +925,14 @@ def _library_window(enc_tmp: Path) -> Iterator[None]:
     earlier connections their validity back. A window that cannot be had (a connection still being opened after its wait) is a named
     refusal before anything was touched."""
     from src.database import library_generation
+    from src.database.shut_out import LibraryOpenElsewhere
 
     try:
         with library_generation.swap_window(enc_tmp):
             library_generation.disk_changing()
             yield
+    except LibraryOpenElsewhere:  # its own words, said by the caller
+        raise
     except library_generation.LibraryBusy:
         raise EncryptToolError(
             "a connection to the library was still being opened, so the file was not replaced; the original file is untouched"
@@ -922,6 +970,16 @@ def _drop_name(retired: Path | None) -> None:
         _LOG.warning("encrypt: a second name of the library file could not be removed")
 
 
+def _open_elsewhere(p: Path, library: bool, direct: bool, words: str) -> EncryptToolError:
+    """The refusal for another program on the store; ``words`` for the library, any other store is said by name and tried again at the next
+    unlock."""
+    if not library:
+        refused = EncryptToolError(sentence.said(_IN_USE_BEFORE_ENCRYPTING, name=p.name))
+        refused.oo_snapshot_unsaid = True  # these words name no copy, so none is kept (:func:`encrypt_database`)
+        return refused
+    return AtStartRefused(AT_START_OTHER_PROGRAM) if direct else EncryptToolError(words)
+
+
 def _shred_retired(retired: Path | None, pinned: Pinned) -> bool:
     """Overwrite and remove the replaced plaintext file through the crypto-erase path. True only when every byte was overwritten.
     The overwrite is defence in depth only (SSDs and copy-on-write file systems may keep old blocks); the pre-encrypt snapshot
@@ -931,6 +989,7 @@ def _shred_retired(retired: Path | None, pinned: Pinned) -> bool:
     if not pinned.is_the_file(retired):  # row 1505: never another file that took the name
         _LOG.warning("encrypt: the replaced plaintext file is no longer under its second name, so it was not overwritten")
         return False
+    from src.database.shut_out import lock_again
     from src.safety.crypto_erase import _NotThePinned, _shred
 
     try:
@@ -938,6 +997,8 @@ def _shred_retired(retired: Path | None, pinned: Pinned) -> bool:
     except _NotThePinned:
         _LOG.warning("encrypt: the replaced plaintext file is no longer under its second name, so it was not overwritten")
         return False
+    finally:
+        lock_again()  # row 1678: the overwrite opened and closed the replaced file, which let its lock go
     if not unlinked:
         _LOG.warning("encrypt: the replaced plaintext file could not be removed after its overwrite")
     return bool(overwritten)
@@ -964,7 +1025,12 @@ def encrypt_copy(path: Path, key: str, ident: tuple[int, int]) -> str:
     if pinned.linked or pinned.other_names or pinned.file != ident:
         raise EncryptToolError(STORE_MOVED)
     size = path.stat().st_size
-    if _disk_free(path.parent) < size + size // 10 + 64 * 1024 * 1024:  # the encrypted copy, with a margin
+    needed = size + size // 10 + 64 * 1024 * 1024  # the encrypted copy, with a margin
+    if (free := _disk_free(path.parent)) < needed:  # row 1678: the copy encrypted just before may still have been held
+        from src.database.shut_out import wait_for_space
+
+        wait_for_space(path.parent, needed - free)
+    if _disk_free(path.parent) < needed:
         raise EncryptNoRoom("no room for the encrypted copy")
     ts = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     with _exporting():

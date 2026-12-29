@@ -247,12 +247,17 @@ def _held_open_nt(path: str, ident: tuple[int, int]) -> bool:
 
 
 def _holds_descriptor_on(ident: tuple[int, int]) -> bool:
+    from src.database.shut_out import descriptor_numbers
+
+    ours = descriptor_numbers()  # row 1678: may have been opened after the read under the key, so they are no evidence of it
     for folder in ("/proc/self/fd", "/dev/fd"):
         try:
             names = os.listdir(folder)
         except OSError:
             continue
         for n in names:
+            if n in ours:
+                continue
             try:
                 st = os.fstat(int(n))  # this process's own descriptor: a stat, never a read
             except (OSError, ValueError):
@@ -752,7 +757,10 @@ def _sweep() -> None:
             ours = _ours_locked()
         if not idle or any(_leads_out_of_an_erase(name) for name in names):
             return  # row 1603: the steps below ask every descriptor of ours. All are kept then, and a kept descriptor drops nothing
-        foreign = _foreign_fd_keys(ours)
+        from src.database.shut_out import held_files
+
+        locked = held_files()  # row 1678: no connections; but closing a reader of the same file would drop their lock on it
+        foreign = _foreign_fd_keys(ours | locked.keys())
         if foreign is None:
             return  # cannot tell: keep them all (a kept descriptor drops nothing)
         groups = {k: _group_of(name) for k, name in idle.items()}
@@ -764,7 +772,8 @@ def _sweep() -> None:
             now_foreign, unplaced = _validate_ours_locked()
             if unplaced:
                 return
-            _close_free_locked(groups, foreign | now_foreign)
+            # Asked again: a swap begun since the first list holds a file that list does not name; one ended since is still named.
+            _close_free_locked(groups, foreign | now_foreign, {*locked.values(), *held_files().values()})
     finally:
         _sweep_lock.release()
 
@@ -808,10 +817,10 @@ def let_go_of_idle_readers() -> None:
 
 
 def _close_free_locked(
-    groups: dict[tuple[int, int], tuple[str, set[tuple[int, int]], bool]], foreign: set[tuple[int, int]]
+    groups: dict[tuple[int, int], tuple[str, set[tuple[int, int]], bool]], foreign: set[tuple[int, int]], locked: set[tuple[int, int]]
 ) -> None:
     for key, (real, group, uncertain) in groups.items():
-        if key not in _hdr_fds or _hdr_uses.get(key) or uncertain:
+        if key not in _hdr_fds or _hdr_uses.get(key) or uncertain or key in locked:
             continue
         reachable = key in group  # the name still leads to this file
         if reachable and real in store_pins.PINNED:
@@ -1722,8 +1731,11 @@ def _open_in_this_process(path: Path | str) -> bool | None:
 
 
 def _parked_reader_numbers() -> set[str]:
-    """The descriptor numbers that are still R789's parked header readers, each checked (row 335). A loop of its own (R163)."""
-    out: set[str] = set()
+    """The descriptor numbers that are still R789's parked header readers, each checked (row 335), and those row 1678 locks a file through
+    (``shut_out``): none of them is a connection. A loop of its own (R163)."""
+    from src.database.shut_out import descriptor_numbers
+
+    out: set[str] = descriptor_numbers()
     with _hdr_lock:
         for key, held in _hdr_fds.items():
             for fd in held:

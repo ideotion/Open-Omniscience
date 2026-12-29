@@ -2670,6 +2670,9 @@
         "A database file, or a link to it, was replaced while the app was encrypting it, so it was not encrypted. Try again when nothing else is changing the app's files.",
         "A database file, or a link to it, was replaced while the app was encrypting it, so it was not encrypted. Its write-ahead log was already removed, so the unencrypted copy made just before (pre-encrypt-…) is the complete copy. Try again when nothing else is changing the app's files.",
         "A signing key could not be encrypted and is still stored in plain form. It still works, and the app tries again at the next unlock.",
+        // row 1678: src/database/shut_out.py OPEN_ELSEWHERE and src/backup/merge.py OPEN_ELSEWHERE_REFUSAL
+        "Another program is using this database file (for example a second Open Omniscience on the same data folder), so the file was not replaced. Close that program and try again.",
+        "another program has your library open (for example a second Open Omniscience on the same data folder), so the import cannot be put in place — nothing was written to your library. Close that program, and import again.",
         "None of this search's most relevant matches passes its filters, though other matching articles do; narrow the search words so the run can reach them.",
         "None of this search's most relevant matches passes its filters, and the full count could not be made; narrow the search words so the run can reach every match.",
       ];

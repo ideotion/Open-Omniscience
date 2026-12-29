@@ -167,7 +167,14 @@ NOT_RECORDS: dict[str, dict[str, int]] = {
     # fixed sentences; nothing of the exception is stored, served or said (the log line goes through ``log_failure``). Row 1021
     # (R1104): _settle_library_at_start reads the same, and SQLite's error name and result code, to choose among the fixed
     # at-start refusals; it keeps nothing of the exception
-    "src/database/encrypt_tool.py": {"the caught exception 'exc' is used outside a scrubbing call": 9},  # row 1505 adds three: a later store's refusal is said to the person only when it is one of three fixed sentences (_SAID_TO_THE_PERSON)
+    "src/database/encrypt_tool.py": {"the caught exception 'exc' is used outside a scrubbing call": 9, "the caught exception 'failed' is used outside a scrubbing call": 1},  # row 1505 adds three: a later store's refusal is said to the person only when it is one of three fixed sentences (_SAID_TO_THE_PERSON)
+    # row 1678: ``failed.oo_snapshot_unsaid``, a flag of this class; ``_file_is_locked(held)`` and ``exc.errno`` read the system's code only
+    "src/database/rebuild.py": {"the caught exception 'held' is used outside a scrubbing call": 2},
+    # row 1678 too: ``getattr(refused, "winerror", None)`` reads the system's code, and ``refused.winerror = _HELD`` sets it
+    "src/database/shut_out.py": {
+        "the caught exception 'exc' is used outside a scrubbing call": 2,
+        "the caught exception 'refused' is used outside a scrubbing call": 2,
+    },
     "src/analytics/rollup_serve.py": {"the caught exception 'exc' is used outside a scrubbing call": 1},  # ``_library_replaced(exc)`` walks the exception's ``__cause__``/``__context__`` chain for the generation guard's class; it reads no text, stores nothing and logs nothing
     # RobotsUnavailable's own ``cause`` word, not an exception; and ``_carries_airplane_refusal(exc)`` (R620), which walks the exception's
     # ``__cause__``/``__context__``/``args``/``MaxRetryError.reason`` links for the guard's class: it reads no text, stores nothing and logs
@@ -299,9 +306,10 @@ CLASSIFIED: dict[str, dict[tuple[str, str], int]] = {
         # R830/R7a: a corrupt answer from the live check after a scoped activation goes to the damage registry, which records
         # only corruption and only its code and name (the same call as ``country_form._note_damage``); nothing else is kept
         ("check_live_after_scoped_activation", 'damage.registry.note(damage.FILE_CORPUS, exc, statement="PRAGMA quick_check", path=live_db_path())'): 1,
-        ("_lock_holder_note", 'name = getattr(exc, "filename", None)'): 1,
+        ("_lock_holder_note", 'name = getattr(exc, "filename2", None) or getattr(exc, "filename", None)  # a replace is refused for its destination'): 2,
         ("classify_restore_error", "msg = str(exc)"): 1,
         ("classify_restore_error", "if _file_is_locked(exc):"): 1,
+        ("_carry_and_swap", "if not comes_back or not _file_is_locked(exc):"): 1,  # row 1678: a code is read, nothing is written
         # Row 1047: the full-drive probe reads codes (errno, winerror, sqlite_errorcode) and SQLite's fixed words; it writes nothing
         ("classify_restore_error", "space = _space_cause(exc)"): 1,
         ("_space_cause", "todo: list[BaseException | None] = [exc]"): 1,

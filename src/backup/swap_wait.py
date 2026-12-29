@@ -40,7 +40,10 @@ FIXED_LEASES = frozenset({
 #: Row 833 (wording approved 2026-12-09): the dialog says "It is waiting for: {holder}." only with a job label the app ALREADY
 #: shows and translates elsewhere (the background jobs list, the Wikipedia lane's button), never a raw thread or lease name. A
 #: holder with no such label gets the approved waiting sentence alone; its raw name stays in the run journal line.
+#: Row 1678: the swap waits for a program that is not this one and has the library file open.
+OTHER_PROGRAM = "another-program"
 HOLDER_LABELS: dict[str, str] = {
+    OTHER_PROGRAM: "another program that has the library open; close it",
     "wiki-lane-drain": "Wikipedia live stream",  # the Wikipedia lane's button (index.html)
     "oo-wiki-drain": "Wikipedia live stream",
     "oo-wiki-stream": "Wikipedia live stream",

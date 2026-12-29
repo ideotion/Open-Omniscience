@@ -1678,8 +1678,12 @@ def _staging_room(folder: Path, size: int) -> None:
     spare for the running app. The backup drive is not the one that is short, so the sentence says which disk is."""
     from src.backup.artifact import BackupSpaceError
     from src.backup.folder_backup import free_bytes, human_bytes
+    from src.database.shut_out import wait_for_space
 
     needed, free = size + min(size, 64 * 1024 * 1024), free_bytes(folder)
+    if needed > free:  # row 1678: a library replaced less than a minute ago may still have been held
+        wait_for_space(folder, needed - free)
+        free = free_bytes(folder)
     if needed > free:
         raise BackupSpaceError(
             sentence.said(
@@ -3374,7 +3378,8 @@ def read_stream_backup(
                         if reserve_bytes > 0:
                             from src.backup.artifact import preflight_free_space
 
-                            preflight_free_space(root, left_to_write[0] + int(reserve_bytes), what=reserve_what or "restore staging", suggest_volume=False)
+                            preflight_free_space(root, left_to_write[0] + int(reserve_bytes), what=reserve_what or "restore staging", suggest_volume=False,
+                                                 should_stop=should_stop)
                         if vname not in vol_by_name:
                             raise VolumeError(
                                 sentence.said(

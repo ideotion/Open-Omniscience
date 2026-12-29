@@ -1195,6 +1195,24 @@ def test_a_refusal_through_the_job_is_declined_not_failed(tmp_path, monkeypatch,
     assert repair.snapshot()["reason"] == "no-hard-links"
 
 
+def test_another_program_on_the_library_refuses_and_is_said_in_its_own_words(tmp_path, monkeypatch, reg, engine_calls):
+    """Row 1678: "another job was still writing" would name the wrong thing, and nothing to close."""
+    from src.backup import merge
+    from src.database import shut_out
+
+    _live(tmp_path, monkeypatch, reg)
+
+    def elsewhere(*_a, **_k):
+        raise shut_out.LibraryOpenElsewhere
+
+    monkeypatch.setattr(merge, "swap_in_corpus", elsewhere)
+    before = (tmp_path / "live.db").read_bytes()
+    with pytest.raises(repair.Declined) as refusal:  # the finished copy stays for the next start, as after any refused switch
+        repair.run(repair.plan())
+    assert refusal.value.code == "open-elsewhere" and (tmp_path / "live.db").read_bytes() == before
+    assert [n["frame"] for n in reg.notes() if n["kind"] == "repair"] == [damage.FRAME_REPAIR_OPEN_ELSEWHERE]
+
+
 def test_a_writer_that_does_not_go_quiet_refuses_and_names_it(tmp_path, monkeypatch, reg, engine_calls):
     from src.database import corpus_lease
 

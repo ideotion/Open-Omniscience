@@ -271,3 +271,34 @@ def test_a_signing_key_that_is_encrypted_is_not_listed(home):  # noqa: F811
     assert at.name not in _listed(home)
     at.write_bytes(b"-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n")
     assert _listed(home)[at.name]["state"] == "plaintext"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the locks are POSIX's")
+def test_a_copy_refused_while_another_program_reads_it_is_encrypted_at_the_next_try(home, monkeypatch):  # noqa: F811
+    """Row 1678: what the refusal keeps open on the copy is no connection of this app, so the next try is not refused for it."""
+    from src.database import shut_out
+    from tests.test_swap_shuts_others_out_row1678 import _Other
+
+    monkeypatch.setattr(shut_out, "WAIT_S", 0.3)
+    p = _db(home / PRE)
+    f = _listed(home)[PRE]
+    st = os.stat(p)
+    there = _Other(p, None)
+    real = encrypt_tool._retired_name
+
+    def read_meanwhile(*a, **k):  # right before the swap
+        there("open")
+        there("sql BEGIN")
+        there("sql SELECT count(*) FROM articles")
+        return real(*a, **k)
+
+    monkeypatch.setattr(encrypt_tool, "_retired_name", read_meanwhile)
+    try:
+        with pytest.raises(encrypt_tool.EncryptToolError) as refused:
+            encrypt_tool.encrypt_copy(p, KEY, (st.st_dev, st.st_ino))
+        assert str(refused.value) == shut_out.OPEN_ELSEWHERE, "never 'at the next unlock': nothing tries a copy again there"
+    finally:
+        there.end()
+    _still_plain(home, p)
+    monkeypatch.setattr(encrypt_tool, "_retired_name", real)
+    assert _encrypt(f)["encrypted"] is True

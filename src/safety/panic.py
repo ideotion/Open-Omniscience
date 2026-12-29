@@ -355,13 +355,14 @@ def _late_pass(generation: int | None) -> None:
 
     Row 1627: a connection a request gave back after the pool was closed is closed between two rewrites: what its close may still write
     into the deleted files is written over, and a close that hangs leaves them rewritten once."""
-    from src.safety.crypto_erase import rescrub_held, retry_names_left
+    from src.safety.crypto_erase import _let_go_deleted, rescrub_held, retry_names_left
 
     with contextlib.suppress(Exception):
         rescrub_held(close=False, generation=generation)
     close_returned()
     with contextlib.suppress(Exception):
         rescrub_held(close=True, generation=generation)
+    _let_go_deleted()
     retry_names_left(generation, last=True)
 
 

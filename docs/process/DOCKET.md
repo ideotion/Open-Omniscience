@@ -1753,3 +1753,9 @@ Rows already in this docket: the newest owner/status Plan's working log and GitH
 | 1652 | The uninstall and links in the data folder, coordinator-class. Test: `tests/test_uninstall_linked_stores_row1652.py` | F2 | built for 0.7.2 |
 | 1751 | The backup page, the end of an import and the uninstall name what a backup does not hold (R1271), coordinator-class. Test: `tests/test_not_in_backup_row1751.py` | L2 | built for 0.7.2, PR #2829 |
 | 1756 | The list also names the local anchor book and the waiting custody entries (R1272); carrying them is 0.8. Test: `tests/test_not_in_backup_row1751.py` | L2 | built for 0.7.2, PR #2829 |
+
+## 2026-12-28 (web lane C8): row 1678 (R1261)
+
+| Row | What | Who | State |
+|---|---|---|---|
+| 1678 | NOBODY ELSE ON THE LIBRARY WHILE IT IS REPLACED. An import, a repair, a rebuild and an encryption put a new file in the place of the library's file; the swap window (R176) kept this process out and no other. Another program that opened the file at that moment, or had opened it and first read afterwards, could join the old file's log and the new file, and the library could then not be read. SQLite's own lock on the old file is now held from before its log goes until 60 s after the replace, at all five places (`src/database/shut_out.py`); if it cannot be had, nothing is changed. Repair, rebuild and encryption refuse in a plain sentence; an import says so from its start, waits at its end and can be stopped; a single restore that cannot wait refuses before the work. On Windows an open file cannot be replaced, and a log is looked for right before the replace; that refusal comes as "access denied", and is now told from a missing permission, so it is waited out or said as "in use". Test: `tests/test_swap_shuts_others_out_row1678.py` | C8 (import thread reviews) | built; PR #2828 |

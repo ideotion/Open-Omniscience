@@ -198,6 +198,7 @@ def test_an_interrupt_just_after_the_log_went_keeps_the_note(tmp_path, monkeypat
     link, real = _linked(tmp_path)
     wal = real.with_name(real.name + "-wal")
     monkeypatch.setattr(encrypt_tool.Pinned, "holds", lambda _self: wal.write_bytes(b"saves") > 0)
+    monkeypatch.setattr("src.database.shut_out.still_as", lambda *_a: True)  # row 1678's look refuses such a log; the note must hold if it is missed
     unlink = encrypt_tool._unlink_side_file
 
     def then_stop(path, **kw):
@@ -258,7 +259,7 @@ def test_the_room_is_measured_beside_the_real_file(tmp_path, monkeypatch):
     monkeypatch.setattr(encrypt_tool, "_disk_free", lambda where: asked.append(where) or 0)
     with pytest.raises(encrypt_tool.EncryptNoRoom):
         encrypt_tool.encrypt_store("custody", link, KEY)
-    assert asked == [real.parent] and WORD in real.read_bytes()
+    assert set(asked) == {real.parent} and WORD in real.read_bytes()
 
 
 def test_the_report_counts_the_other_names_of_the_file(tmp_path):

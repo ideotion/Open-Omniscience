@@ -243,6 +243,9 @@ NOT_OUTPUT_AFFECTING: dict[str, str] = {
         "open; numbers and two closed vocabularies only); it sees no keyword row and writes nothing a pass reads, "
         "so a change here can make no indexed article stale"
     ),
+    "src/database/shut_out.py": (
+        "keeps other programs off a library file while it is replaced (row 1678); a pass only asks it which open files are its own"
+    ),
     "src/database/stand_in.py": (
         "says which row is a salvage copy's PLACE-HOLDER (a lost article's stand-in has no text) so a pass "
         "leaves it out; a real article is written exactly as before, so a change here can make no indexed "

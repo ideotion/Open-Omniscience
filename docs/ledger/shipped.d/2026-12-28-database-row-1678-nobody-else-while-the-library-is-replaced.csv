@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-28,database,"row 1678: no other program on the library while its file is replaced (R1261)",shipped,PR #2828,src/database/shut_out.py;src/backup/merge.py;src/database/rebuild.py;src/database/encrypt_tool.py;src/backup/import_queue.py;src/static/app-backup.js;tests/test_swap_shuts_others_out_row1678.py,"SQLite's lock on the old file is held from before its log goes until 60 s after the replace, at all five places; without it nothing changes. An import says so from its start, waits at its end and can be stopped."

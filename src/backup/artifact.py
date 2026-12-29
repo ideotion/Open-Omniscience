@@ -151,15 +151,20 @@ class BackupSpaceError(ArtifactError):
 _BUILD_SPACE_FACTOR = 3
 
 
-def preflight_free_space(target: Path, needed: int, *, what: str, suggest_volume: bool = True) -> None:
+def preflight_free_space(target: Path, needed: int, *, what: str, suggest_volume: bool = True,
+                         should_stop: Callable[[], bool] | None = None) -> None:
     """Refuse LOUDLY (BackupSpaceError, needs-X-vs-Y-free) if ``target``'s filesystem lacks
     ``needed`` bytes, BEFORE any write starts — never a mid-write ENOSPC crash (H3).
 
     Reuses the folder-backup free-space probe (fails safe to 0 on an unreadable path, so an
     unmountable target fails the preflight rather than being silently written to)."""
     from src.backup.folder_backup import free_bytes, human_bytes
+    from src.database.shut_out import wait_for_space
 
     free = free_bytes(target)
+    if needed > free:  # row 1678: a library replaced less than a minute ago may still have been held
+        wait_for_space(target, needed - free, should_stop)
+        free = free_bytes(target)
     if needed > free:
         # Row 1073 (audit D3-11): the large-data/volume backup is suggested only where it is another way to do the same job (a
         # single-file backup); a restore, or the volume backup itself, is told only to free space or choose another place

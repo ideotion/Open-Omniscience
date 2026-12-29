@@ -182,13 +182,21 @@ def test_a_replace_that_fails_after_the_log_names_went_does_not_revive_the_earli
         # reached (row 151). The state this test measures is "the log names went, then the replace failed", so here the removal is
         # stood in for; on POSIX it is the real one. The held-file refusal itself is the next test, on every OS.
         real_unlink = encrypt_tool.os.unlink
+        real_holds = encrypt_tool._holds_bytes
+        gone: set[str] = set()
 
         def unlink(path, *a, **kw):
             if str(path).endswith(("-wal", "-shm")):
+                gone.add(str(path))
                 return None
             return real_unlink(path, *a, **kw)
 
+        # Row 1678: the last look before the replace asks whether a log is there again. One that "went" holds nothing, as on POSIX.
+        def holds(path, **kw):
+            return str(path) not in gone and real_holds(path, **kw)
+
         scope_os(monkeypatch, encrypt_tool, unlink=unlink)
+        monkeypatch.setattr(encrypt_tool, "_holds_bytes", holds)
         # (The R742 second name made before the replace may stay in tmp_path here: Windows can refuse to drop it while SQLite holds the
         # file, and ``_drop_name`` only logs that. Harmless to this test.)
     # A refusal that is NOT a held file (EIO, no ``winerror``), so the generic path raises the OS error on every OS.

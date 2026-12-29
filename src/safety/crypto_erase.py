@@ -4719,6 +4719,12 @@ def quick_crypto_erase(
             report = _quick_crypto_erase(data_dir=data_dir, generation=generation, missed=missed, close_own_pool=own,
                                          drive_fds=drive_fds, off_drive_only=off_drive_only, audit_dir=audit_dir)
             report["files_not_kept"] = len(missed)  # a count: the names are never reported
+            if not (off_drive_only or report.get("drive_absent") or report.get("drive_lost")):
+                from src.database.shut_out import erase_kept
+
+                # Row 1678: a library replaced less than a minute ago has no name left for the erase to find it by. After the keys, so
+                # nothing here holds those up, and before the erase takes its own locks.
+                erase_kept()
             if own:
                 # R818 (b): the pool was closed before the erase (close_own_pool); its count says whether it really was.
                 finish_plaintext_rewrite(report, generation, report.get("own_connections_open", 0))
@@ -4736,7 +4742,16 @@ def quick_crypto_erase(
         _PARTIALS.reset(partials_token)
         if own:
             rescrub_held(close=True, generation=generation, settle=False)
+            _let_go_deleted()
             retry_names_left(generation, last=True)  # row 590 (Windows): its pool and its descriptors are closed now
+
+
+def _let_go_deleted() -> None:
+    """Row 1678: after a closing pass, the lock module's descriptors on the files the erase removed. Never raises."""
+    with contextlib.suppress(Exception):
+        from src.database.shut_out import let_go_deleted
+
+        let_go_deleted()
 
 
 def _fold_held_shorts(report: dict, generation: int) -> None:

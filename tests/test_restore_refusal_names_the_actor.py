@@ -192,7 +192,12 @@ def test_both_swap_barriers_raise_the_refusal_not_the_operators_stop():
         n for n in ast.walk(fn)
         if isinstance(n, ast.Raise) and n.exc is not None and start < n.lineno < end
     ]
-    # rows 1046/1048: a third, the safety copy's "activated" record, which must be on the disk before the corpus is replaced
+    # rows 1046/1048: a third, the safety copy's "activated" record, which must be on the disk before the corpus is replaced; since row
+    # 1678 it is raised by the swap's own ``check``
+    activate = next(n for n in ast.walk(fn) if isinstance(n, ast.FunctionDef) and n.name == "_activate")
+    check = next(k for n in ast.walk(fn) if isinstance(n, ast.Call) and ast.unparse(n.func) == "_carry_and_swap" for k in n.keywords if k.arg == "check")
+    assert ast.unparse(check.value) == "_activate"
+    barrier_raises += [n for n in ast.walk(activate) if isinstance(n, ast.Raise) and n.exc is not None]
     assert len(barrier_raises) == 3, (
         "the swap stage has three barriers -- the quiescence wait, the WAL checkpoint and the safety copy's activated record; "
         f"found {len(barrier_raises)} raises between the wait and the commit point"

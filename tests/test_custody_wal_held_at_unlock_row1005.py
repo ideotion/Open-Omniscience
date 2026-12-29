@@ -236,7 +236,7 @@ def test_the_swap_retries_only_beside_a_store_other_than_the_library():
     import inspect
 
     src = inspect.getsource(encrypt_tool._export_and_swap)
-    assert "_unlink_side_file(stale, retry=not library)" in src and "os.unlink(stale)" not in src
+    assert "_unlink_side_file(stale, retry=not library, look=None if library else log_unchanged)" in src and "os.unlink(stale)" not in src
 
 
 def test_a_side_file_that_vanishes_after_a_held_refusal_counts_as_gone_and_asks_for_a_recount(tmp_path, monkeypatch):
@@ -553,14 +553,20 @@ def test_a_rollback_journal_store_written_after_the_export_is_left_pending(tmp_p
     assert _rows(p) == ["edited"] and not is_encrypted_file(p)
 
 
-def test_an_untouched_store_with_a_holder_still_open_is_encrypted_on_posix(tmp_path):
-    """No false refusal from the app's own connections: a holder that only stays open does not stop the swap where the OS
-    lets the drained -wal go (on Windows the removal is refused while the -wal is held: the tests above cover that)."""
+def test_an_untouched_store_with_a_holder_still_open_stays_as_it_is_until_the_holder_is_gone(tmp_path, monkeypatch):
+    """Row 1678: another PROCESS that only stays open refuses the swap too, on POSIX as on Windows: its next save would land in a file
+    nobody reads. The store is as it was, and the next try encrypts it."""
+    from src.database import shut_out
+
+    monkeypatch.setattr(shut_out, "WAIT_S", 0.3)
     if os.name == "nt":
         pytest.skip("Windows refuses the removal of a -wal another process holds")
     p = tmp_path / "custody_log.db"
     with _holder_process(p):
-        swapped, _retired = encrypt_tool._export_and_swap(p, _KEY, "t1005", False, [])
+        with pytest.raises(encrypt_tool.EncryptToolError, match="is in use by another connection; .* tried again at the next unlock"):
+            encrypt_tool._export_and_swap(p, _KEY, "t1005", False, [])
+        assert not is_encrypted_file(p)
+    swapped, _retired = encrypt_tool._export_and_swap(p, _KEY, "t1005", False, [])
     assert swapped and is_encrypted_file(p)
 
 

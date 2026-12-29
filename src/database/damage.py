@@ -1772,6 +1772,7 @@ class DamageRegistry:
                     "schema-unreadable": FRAME_REPAIR_NO_SCHEMA,
                     "no-hard-links": FRAME_REPAIR_NO_LINKS,
                     "writer-busy": FRAME_REPAIR_BUSY,
+                    "open-elsewhere": FRAME_REPAIR_OPEN_ELSEWHERE,
                     "unfinished-starts": FRAME_REPAIR_UNFINISHED,
                     "write-gate-off": FRAME_REPAIR_NO_GATE,
                     "copy-stale": FRAME_REPAIR_WRITTEN,
@@ -2302,6 +2303,10 @@ FRAME_REPAIR_BUSY = (
     "The app did not repair your damaged library file: another job was still writing to your library when the repaired "
     "file was ready, so nothing was switched. Your data files were not changed. The repair is tried again at the next "
     "start."
+)
+FRAME_REPAIR_OPEN_ELSEWHERE = (
+    "The app did not repair your damaged library file: another program has it open (for example a second Open Omniscience on the same data "
+    "folder), so nothing was switched. Your data files were not changed. Close that program and restart the app; the repair is then tried again."
 )
 FRAME_REPAIR_FAILED = (
     "The app could not finish repairing your damaged library file, and it changed nothing. The reason is in the file "
