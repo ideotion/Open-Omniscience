@@ -111,7 +111,7 @@ class OneFolder:
         self.fd: int | None = os.open(_real(path), _WAY) if _FD_RELATIVE else None
         if self.fd is not None:
             weakref.finalize(self, os.close, self.fd)
-        self.ident = _ident(os.stat(path) if self.fd is None else os.fstat(self.fd))
+        self.ident = _ident(os.stat(_real(path)) if self.fd is None else os.fstat(self.fd))
 
     def still(self) -> None:
         """``OSError`` when the folder is gone or another one is in its place (a drive that dropped out): the backup stops there and can

@@ -12,6 +12,7 @@ from src.backup import export_summary as es
 from src.backup import folder_backup as fb
 from src.backup import stream_backup as sb
 from src.backup.volumes import MANIFEST_NAME
+from tests.os_scope import scope_os
 from tests.test_artifact_file_members import _corpus
 from tests.test_hf_models_backup import _REV, _hf_cache
 
@@ -236,6 +237,24 @@ def test_an_empty_folder_in_place_of_the_cache_stops_the_backup(tmp_path, monkey
     (root / "hub").mkdir()
     with pytest.raises(OSError, match="changed while the backup ran"):
         fb.write_folder_backup(tmp_path / "bk", items)
+
+
+@links
+def test_a_linked_cache_is_known_again_where_a_link_tells_another_number(tmp_path, monkeypatch):
+    """Without handles for folders (Windows), some drives give a folder another number by its link than by its own name."""
+    root, _other = _cache(tmp_path)
+    (tmp_path / "home").mkdir()
+    (tmp_path / "home" / "hub").symlink_to(root / "hub", target_is_directory=True)
+    real = os.stat
+
+    def by_link(p, **kw):
+        st = real(p, **kw)
+        return os.stat_result((st[0], st[1] + 1, *st[2:10])) if not isinstance(p, int) and os.path.islink(p) else st
+
+    monkeypatch.setattr(fb, "_FD_RELATIVE", False)
+    scope_os(monkeypatch, fb, stat=by_link)
+    items = fb.collect_hf_model_items(tmp_path / "home")
+    assert len(items) == 3 and fb.write_folder_backup(tmp_path / "bk", items)["copied"] == 3
 
 
 @pytest.mark.skipif(not fb._FD_RELATIVE, reason="folders have no handles here")
