@@ -9,7 +9,7 @@ WHAT IT KEEPS. ``live_stats_days.json`` in the data folder: per calendar day of 
 :mod:`src.monitoring.live_stats` and :mod:`src.monitoring.live_ai`, two whole numbers: how much that day, and the highest 60
 seconds of it (0: not measured, as for the rows of an import). No name, no title, no address, no model.
 
-  * BOUNDED: the last :data:`KEEP_DAYS` days of the calendar, whether or not the app ran in them; each about thirty pairs of numbers, a hundred
+  * BOUNDED: the last :data:`KEEP_DAYS` days of the calendar, whether or not the app ran in them (see :func:`_kept`); each about thirty pairs of numbers, a hundred
     kilobytes at most.
   * TWO OF THE APP ON ONE FOLDER both count: each adds what it counted to what the file then holds, under the file's lock.
     The table shows the other's counts from this one's next write.
@@ -32,7 +32,7 @@ import time
 from typing import Any
 
 from src.monitoring import live_stats as ls
-from src.paths import data_dir, refuse_if_erased
+from src.paths import DataFolderErased, data_dir, refuse_if_erased
 
 _LOG = logging.getLogger("monitoring.live_history")
 
@@ -67,7 +67,6 @@ _NEW: dict[str, dict[str, list[int]]] = {}  # counted here and not in the file y
 _TODAY: str | None = None
 _NEW_DAY = float("-inf")  # when midnight was noticed
 _LAST_FLUSH = float("-inf")
-_STALE = False  # the file still holds a day it should not
 _MOST_BYTES = 4 * 1024 * 1024  # forty times the fullest file: a larger one is none of the app's
 
 
@@ -82,7 +81,6 @@ def _today() -> str:
 def _read() -> dict[str, dict[str, list[int]]]:
     """The days of the file, without what is not a day, a counter or a pair of whole numbers. No file, or one that is no JSON of
     this build, is no history. A file that is there and cannot be read now raises ``OSError``: it is not written over."""
-    global _STALE
     path = _path()
     try:
         st = path.stat()
@@ -97,16 +95,22 @@ def _read() -> dict[str, dict[str, list[int]]]:
     for day, cells in days.items() if isinstance(days, dict) else ():
         if _is_day(day) and isinstance(cells, dict):
             out[day] = {k: v for k, v in cells.items() if k in known and isinstance(v, list) and len(v) == 2 and all(map(_whole, v))}
-    kept = _kept(out)
-    _STALE = len(kept) < len(out)
-    return kept
+    return out
+
+
+def _span() -> tuple[str, str]:
+    """The first and the last day of the table: ninety days to today, and tomorrow (a computer that travels west)."""
+    today = datetime.date.fromisoformat(_today())
+    return (today - datetime.timedelta(days=KEEP_DAYS - 1)).isoformat(), (today + datetime.timedelta(days=1)).isoformat()
 
 
 def _kept(days: dict[str, dict[str, list[int]]]) -> dict[str, dict[str, list[int]]]:
-    """The last :data:`KEEP_DAYS` days, and none a wrong clock dated ahead (but tomorrow: a computer that travels west)."""
-    today = datetime.date.fromisoformat(_today())
-    first, last = ((today + datetime.timedelta(days=n)).isoformat() for n in (1 - KEEP_DAYS, 1))
-    return {day: days[day] for day in sorted(days) if first <= day <= last}
+    """The days the file goes on with. A clock that is wrong once must not empty it: older days go only in a write that has a
+    count of today in it, and days dated ahead of the clock stay (the ninety nearest), out of the table until their time."""
+    first, last = _span()
+    old = [] if _today() in days else [day for day in days if day < first]
+    ahead = sorted(day for day in days if day > last)[:KEEP_DAYS]
+    return {day: days[day] for day in sorted([*old, *(d for d in days if first <= d <= last), *ahead])}
 
 
 def _is_day(text: str) -> bool:
@@ -122,7 +126,7 @@ def _whole(n: Any) -> bool:
 
 def _collect(day: str) -> None:
     """Move what was counted since the last call into ``day``. Holds ``_LOCK``."""
-    global _DAYS, _STALE
+    global _DAYS
     if _DAYS is None:
         _DAYS = _read()
     for key, (n, peak) in ls.take().items():
@@ -131,8 +135,6 @@ def _collect(day: str) -> None:
             _add(here, n, peak)
             new = _NEW.setdefault(day, {}).setdefault(key, [0, 0])
             new[0], new[1] = new[0] + n, max(new[1], min(here[0], peak))
-    held, _DAYS = len(_DAYS), _kept(_DAYS)
-    _STALE = _STALE or len(_DAYS) < held
 
 
 def _add(cell: list[int], n: int, peak: int) -> None:
@@ -158,14 +160,14 @@ def tick() -> None:
 
 def flush() -> None:
     """Write the days now, if anything was counted since the last time. Best-effort: a full drive costs the history, not the app."""
-    global _DAYS, _LAST_FLUSH, _STALE
+    global _DAYS, _LAST_FLUSH
     from src.safety.file_lock import atomic_replace, file_lock
 
     with _LOCK:
         _LAST_FLUSH = time.monotonic()
         try:
             _collect(_TODAY or _today())
-            if not _NEW and not _STALE:
+            if not _NEW:
                 return
             path = _path()
             with file_lock(path):
@@ -176,7 +178,7 @@ def flush() -> None:
                 held = _kept(held)
                 atomic_replace(path, json.dumps({"schema": _SCHEMA, "days": held}, separators=(",", ":")), fsync=False,
                                sweep_every_s=300.0)
-            _DAYS, _STALE = held, False
+            _DAYS = held
             _NEW.clear()
         except Exception as exc:  # noqa: BLE001 - see above
             _LOG.debug("live statistics: the daily file was not written (%s)", type(exc).__name__, exc_info=False)
@@ -189,17 +191,19 @@ def days() -> dict[str, Any]:
     with _LOCK:
         try:
             refuse_if_erased(_path())
-        except OSError:
+        except DataFolderErased:
             _DAYS = None
             _NEW.clear()
             raise
         _collect(_TODAY or _today())
-        rows = [{"day": d, "cells": [(_DAYS or {})[d].get(key) for key, _label, _unit in COLUMNS]} for d in sorted(_DAYS or {}, reverse=True)]
+        first, last = _span()
+        rows = [{"day": d, "cells": [cells.get(key) for key, _label, _unit in COLUMNS]}
+                for d, cells in sorted((_DAYS or {}).items(), reverse=True) if first <= d <= last]
     return {"keep_days": KEEP_DAYS, "columns": [{"key": k, "label": label, "unit": u} for k, label, u in COLUMNS], "days": rows}
 
 
 def _reset_for_tests() -> None:
-    global _DAYS, _TODAY, _NEW_DAY, _LAST_FLUSH, _STALE
+    global _DAYS, _TODAY, _NEW_DAY, _LAST_FLUSH
     with _LOCK:
-        _DAYS, _TODAY, _NEW_DAY, _LAST_FLUSH, _STALE = None, None, float("-inf"), float("-inf"), False
+        _DAYS, _TODAY, _NEW_DAY, _LAST_FLUSH = None, None, float("-inf"), float("-inf")
         _NEW.clear()

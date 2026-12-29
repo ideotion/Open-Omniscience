@@ -610,14 +610,32 @@ def test_a_file_that_cannot_be_read_now_is_not_written_over(clock, tmp_path, mon
     assert [_cell(d, "sources_new") for d in live_history.days()["days"]] == [[1, 1], [3, 2]]
 
 
-def test_a_day_past_its_time_or_ahead_of_today_leaves_the_file_without_a_new_count(clock, tmp_path):
+@pytest.mark.parametrize("wrong", ["1970-01-01", "2022-01-01", "2027-06-01"])
+@pytest.mark.parametrize("counted", [False, True])
+def test_a_start_with_a_wrong_clock_does_not_empty_the_history(clock, tmp_path, monkeypatch, wrong, counted):
     path = tmp_path / "live_stats_days.json"
-    path.write_text(json.dumps({"schema": 1, "days": {d: {"sources_new": [3, 2]} for d in ("2020-01-01", "2026-01-02", "2999-01-01")}}), encoding="utf-8")
+    good = [(datetime.date(2026, 1, 3) - datetime.timedelta(days=n)).isoformat() for n in range(1, 90)]
+    path.write_text(json.dumps({"schema": 1, "days": {d: {"sources_new": [3, 2]} for d in good}}), encoding="utf-8")
+    monkeypatch.setattr(live_history, "_today", lambda: wrong)
+    if counted and wrong < "2026":  # a clock behind: what is counted meanwhile goes to the wrong day, and costs no other
+        ls.bump("sources_new")
+    live_history.tick()
+    assert [d["day"] for d in live_history.days()["days"]] == ([wrong] if counted and wrong < "2026" else [])
+    monkeypatch.setattr(live_history, "_today", lambda: "2026-01-03")
+    live_history.tick()
+    ls.bump("sources_new")
     live_history.flush()
-    assert list(json.loads(path.read_text(encoding="utf-8"))["days"]) == ["2026-01-02"]
-    before = path.stat().st_mtime_ns
+    assert set(good) <= {d["day"] for d in live_history.days()["days"]}
+    assert set(json.loads(path.read_text(encoding="utf-8"))["days"]) == {*good, "2026-01-03"}
+
+
+def test_days_dated_ahead_are_not_in_the_table_and_are_bounded(clock, tmp_path):
+    path = tmp_path / "live_stats_days.json"
+    path.write_text(json.dumps({"schema": 1, "days": {f"{y}-01-01": {"sources_new": [3, 2]} for y in range(2027, 2227)}}), encoding="utf-8")
+    ls.bump("sources_new")
     live_history.flush()
-    assert path.stat().st_mtime_ns == before
+    assert [d["day"] for d in live_history.days()["days"]] == ["2026-01-03"]
+    assert len(json.loads(path.read_text(encoding="utf-8"))["days"]) == 1 + live_history.KEEP_DAYS
 
 
 def test_what_is_not_a_file_of_the_app_is_not_opened(clock, tmp_path):
@@ -659,6 +677,11 @@ def test_nothing_is_written_when_nothing_was_counted_or_the_folder_was_erased(cl
     ls.bump("sources_new")
     live_history.flush()
     assert not list(tmp_path.iterdir())
+    monkeypatch.setattr(live_history, "_path", lambda: (_ for _ in ()).throw(OSError("the drive is away")))
+    with pytest.raises(OSError):
+        live_history.days()
+    assert live_history._NEW  # not an erase: what was counted waits for the drive
+    monkeypatch.setattr(live_history, "_path", lambda: tmp_path / "live_stats_days.json")
     monkeypatch.setattr(live_history, "refuse_if_erased", erased)
     with pytest.raises(OSError):
         live_history.days()

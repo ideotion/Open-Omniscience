@@ -408,10 +408,11 @@ def _why_unread() -> tuple[str, str]:
         seen, looked, now = dict(_SEEN), dict(_NEXT), ls._clock()
         fresh = {what for what, (at, _got) in seen.items() if now - at <= ls.FRESH_S}
         looking = _WATCHING
-    model = ls.WHY_NO_READING if looking and "model" not in fresh else WHY_NOT_LOADED
+    first_look = "model" in seen or not looked["model"]  # the last look is too old, or there was none
+    model = ls.WHY_NO_READING if looking and "model" not in fresh and first_look else WHY_NOT_LOADED
     if "card" in fresh and seen["card"][1].get("cards", 1) > 1:
         return model, WHY_SEVERAL_CARDS
-    return model, WHY_NO_CARD if looked["card"] and "card" not in seen and not looking else ls.WHY_NO_READING
+    return model, WHY_NO_CARD if looked["card"] and "card" not in seen else ls.WHY_NO_READING
 
 
 # --------------------------------------------------------------------------- #
