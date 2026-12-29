@@ -200,7 +200,7 @@ def test_a_file_that_cannot_be_read_is_an_error_with_the_class(journal, legacy, 
     def unreadable(self):
         raise PermissionError(f"{MARKER} {self}")
 
-    monkeypatch.setattr(Path, "read_bytes", unreadable)
+    monkeypatch.setattr(backup_v2, "_whole_file", unreadable)
     with pytest.raises(HTTPException):
         backup_v2.restore_legacy_path(str(legacy), PASS)
     event = _only("run_import")

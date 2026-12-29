@@ -142,17 +142,21 @@ def _regular(path: Path) -> os.stat_result | None:
 def _has_header(path: Path, size: int) -> bool:
     """Whether ``path`` holds a log merge header: read in chunks with an overlap, so a header across two chunks is found. Of a file
     larger than :data:`_TAIL_READ_MAX`, only its last that many bytes are read."""
+    # Through ``store_reader``: this runs over every small file of the data folder, the library in use with its log and log index included, and on
+    # Linux and macOS a plain open and close of those would drop the locks this program holds on them (R789).
+    from src.database.connect import read_at, store_reader
+
     tail = b""
-    with open(path, "rb") as fh:
-        if size > _TAIL_READ_MAX:
-            fh.seek(size - _TAIL_READ_MAX)
+    at = max(0, size - _TAIL_READ_MAX)
+    with store_reader(path) as fd:
         while True:
-            chunk = fh.read(_CHUNK)
+            chunk = read_at(fd, _CHUNK, at)
             if not chunk:
                 return False
             if _HEADER.search(tail + chunk):
                 return True
             tail = chunk[-_HEADER_MAX:]
+            at += len(chunk)
 
 
 def _row_present(key: str) -> bool | None:

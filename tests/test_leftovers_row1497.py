@@ -8,6 +8,7 @@ import os
 import re
 import shutil
 import sqlite3
+import subprocess
 import sys
 import time
 from datetime import UTC, datetime, timedelta
@@ -719,3 +720,46 @@ def test_the_page_draws_the_list_and_every_sentence_is_in_every_language():
     for loc in sorted((root / "src" / "static" / "locales").glob("*.json")):
         words = json.loads(loc.read_text(encoding="utf-8"))
         assert [s for s in said if not words.get(s)] == [], loc.name
+
+
+_TAKE = (
+    "import os, sys\nfrom src.database import connect\n"
+    "c = connect.connect(sys.argv[1], key=os.environ['T_KEY'], timeout=0)\nc.isolation_level = None\nc.execute('BEGIN IMMEDIATE')\n"
+)
+
+
+def test_a_second_name_of_the_library_in_use_never_costs_it_its_locks(home):
+    """Row 1721: an app stopped between giving the library a second name and the swap leaves a "damaged" or "replaced" copy that IS the
+    library in use. On Linux and macOS, closing any descriptor on it would let another program save in the middle of a save."""
+    main = home / "open_omniscience.db"
+    second = home / f"open_omniscience.damaged-{STAMP}.db"
+    os.link(main, second)
+    root = str(Path(__file__).resolve().parents[1])
+    env = {**os.environ, "T_KEY": KEY, "PYTHONPATH": root}
+
+    def refused() -> bool:
+        r = subprocess.run([sys.executable, "-c", _TAKE, str(main)], env=env, cwd=root, capture_output=True, text=True, timeout=120)
+        assert r.returncode == 0 or "locked" in r.stderr, r.stderr
+        return r.returncode != 0
+
+    con = connect.connect(main, key=KEY, check_same_thread=False)
+    try:
+        con.isolation_level = None
+        con.execute("BEGIN IMMEDIATE")
+        con.execute("insert into articles values('two')")
+        assert refused()
+        _listed(home)
+        assert refused(), "the list gave the library's locks away"
+        folder = own_net.Folder(home)
+        want = (main.stat().st_dev, main.stat().st_ino)
+        try:
+            assert leftovers._erase_file(folder, second.name, want, set()) == leftovers.NOT_THE_FILE
+            Path(f"{second}-wal").write_bytes(b"x")  # a log beside it takes the other way in
+            assert leftovers._erase_with_its_log(folder, second.name, want, set()) == leftovers.NOT_THE_FILE
+            assert own_net.overwrite_before_delete(folder, second.name, main.stat()) == own_net.NOT_OVERWRITTEN
+        finally:
+            folder.close()
+        assert refused(), "an erase that was refused gave the library's locks away"
+        con.execute("COMMIT")
+    finally:
+        con.close()

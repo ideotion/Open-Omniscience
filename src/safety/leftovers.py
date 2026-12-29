@@ -338,16 +338,11 @@ def _db_state(folder: own_net.Folder, name: str, key: str | None) -> str:
     from src.database import at_rest_state
 
     try:
-        fd = folder.open_ro(name)
+        with folder.reader(name) as fd:
+            st = os.fstat(fd)
+            plain = own_net.header_kind(fd) if stat.S_ISREG(st.st_mode) else None
     except OSError:
         return UNKNOWN
-    try:
-        st = os.fstat(fd)
-        plain = own_net.header_kind(fd) if stat.S_ISREG(st.st_mode) else None
-    except OSError:
-        return UNKNOWN
-    finally:
-        os.close(fd)
     mark = own_net.overwritten_before(name, st)
     if mark is not None:  # this app began to overwrite it: its first bytes are random now and say nothing
         return PLAINTEXT if mark.get("plain") else UNKNOWN
@@ -393,13 +388,10 @@ def _folder_facts(root: own_net.Folder, st: os.stat_result) -> tuple[int, float,
         size += sub.st_size
         if not plain and sub.st_size >= 16:
             try:
-                fd = folder.open_ro(name)
+                with folder.reader(name) as fd:
+                    plain = stat.S_ISREG(os.fstat(fd).st_mode) and own_net.header_kind(fd) is True
             except OSError:
                 continue
-            try:
-                plain = stat.S_ISREG(os.fstat(fd).st_mode) and own_net.header_kind(fd) is True
-            finally:
-                os.close(fd)
     return size, newest, PLAINTEXT if plain else UNKNOWN
 
 
@@ -639,8 +631,10 @@ def _in_use_idents() -> set[tuple[int, int]] | None:
 def _erase_file(folder: own_net.Folder, name: str, want: tuple[int, int], used: set[tuple[int, int]], *, record: bool = True) -> str:
     """Overwrite and remove ONE ordinary file, held by a descriptor, never one of ``used``. ``whole``, ``partial``, or the sentence that
     says what is left."""
+    if want in used:
+        return NOT_THE_FILE  # before it is opened: closing it again would drop this process's locks on it (row 1721)
     try:
-        fd = folder.open_ro(name)
+        fd = folder.open_to_erase(name)
     except OSError:
         return NOT_THE_FILE
     fd_open = True
@@ -807,6 +801,8 @@ def _erase_with_its_log(folder: own_net.Folder, name: str, want: tuple[int, int]
     if not any(_there(folder, name + side) for side in _SIDES):
         return _erase_file(folder, name, want, used)
     try:
+        if want in used or folder.lstat(name).st_nlink != 1:  # before it is opened, as in _erase_file
+            return NOT_THE_FILE
         fd = folder.open_rw(name)
     except OSError:
         return NOT_OVERWRITTEN

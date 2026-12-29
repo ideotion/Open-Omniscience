@@ -26,6 +26,7 @@ from pathlib import Path
 import pytest
 
 from src.database import connect as connect_mod
+from tests.os_scope import scope_os
 
 pytestmark = pytest.mark.skipif(
     os.name == "nt", reason="fcntl locks are POSIX; Windows keeps its own read path"
@@ -993,3 +994,58 @@ def test_a_header_read_that_keeps_landing_on_another_file_never_answers_from_its
     assert connect_mod.is_encrypted_file(path) is None
     assert len(reads) == 3
 
+
+
+def test_two_reads_that_open_a_file_at_once_leave_nothing_open(tmp_path, monkeypatch):
+    """Row 1721: each records a descriptor of its own; a later read used to forget one of them, which then
+    counted as something else's, so neither was ever closed."""
+    f = tmp_path / "small.txt"
+    f.write_bytes(b"x" * 100)
+    key, real, inner = _key(f), os.open, []
+
+    def open_twice(path, *a, **k):
+        if not inner and str(path) == str(f):
+            inner.append(None)
+            inner[0] = connect_mod._acquire(f)  # the other read opens and records first
+        return real(path, *a, **k)
+
+    with monkeypatch.context() as mp:
+        scope_os(mp, connect_mod, open=open_twice)
+        first = connect_mod._acquire(f)
+    assert first[1] != inner[0][1] and len(connect_mod._hdr_fds[key]) == 2
+    with connect_mod.store_reader(f):  # the read that used to forget one
+        assert len(connect_mod._hdr_fds[key]) == 2
+    connect_mod._release(key)
+    connect_mod._release(key)
+    assert key not in connect_mod._hdr_fds
+    for _k, fd in (first, inner[0]):
+        with pytest.raises(OSError):
+            os.fstat(fd)
+
+
+def test_a_restore_pointed_at_the_library_in_use_keeps_its_locks(tmp_path, monkeypatch):
+    """Row 1721: the single-file restore reads the file the request names; that can be the library itself."""
+    from fastapi import HTTPException
+
+    from src.api import backup_v2
+
+    path = _store(tmp_path, "plain")
+    monkeypatch.setattr(backup_v2, "refuse_half_migrated_store", lambda: (_ for _ in ()).throw(HTTPException(418, "read")))
+    holder = connect_mod.connect(path, check_same_thread=False)
+    try:
+        holder.isolation_level = None
+        holder.execute("PRAGMA journal_mode=DELETE").fetchone()  # its locks then lie on the library's own file
+        holder.execute("BEGIN IMMEDIATE")
+        take = "import sqlite3, sys; sqlite3.connect(sys.argv[1], timeout=0).execute('BEGIN IMMEDIATE')"
+
+        def refused() -> bool:
+            return "locked" in subprocess.run([sys.executable, "-c", take, str(path)], capture_output=True, text=True, timeout=60).stderr
+
+        assert refused()
+        with pytest.raises(HTTPException) as got:
+            backup_v2.restore_legacy_path(str(path), None)
+        assert got.value.status_code == 418  # the whole file was read
+        assert refused(), "reading the named file gave the library's locks away"
+        holder.execute("ROLLBACK")
+    finally:
+        holder.close()

@@ -369,15 +369,17 @@ def _all_diag_tmp_journal_path():
     return Path(name)
 
 
-def test_manifest_run_header_carries_corpus_version_schema_hardware_and_coverage():
+def test_manifest_run_header_carries_corpus_version_schema_hardware_and_coverage(monkeypatch):
     """Points 3+4: the manifest gains a `run` header -- corpus counters, app version,
     schema head, timestamps/total wall, a slowest-members summary, a hardware profile, and
     the runtime-recomputed coverage block -- alongside the untouched member list."""
     import io as _io
     import zipfile as _zipfile
 
+    clock = [100.0]  # the build's own clock, moved by hand: a computer that stands still makes no member the slowest
+    monkeypatch.setattr(_diag_bundle, "_mono", lambda: clock[0])
     members = [
-        ("slow.json", lambda: __import__("time").sleep(0.01) or {"x": 1}),
+        ("slow.json", lambda: clock.__setitem__(0, clock[0] + 5.0) or {"x": 1}),
         ("fast.json", lambda: {"y": 2}),
     ]
     buf = _io.BytesIO()

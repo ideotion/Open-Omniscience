@@ -604,8 +604,8 @@ def _acquire(p: Path) -> tuple[tuple[int, int], int]:
     with _hdr_lock:
         fd = next((n for n in _hdr_fds.get(key, ()) if _still_ours_locked(n, key)), -1)
         for stale in list(_hdr_fds.get(key, ())):
-            if stale == fd:
-                continue
+            if stale == fd or _still_ours_locked(stale, key):
+                continue  # row 1721: two reads that opened the file at once recorded one each; both stay ours, so a sweep closes both
             _forget_fd_locked(key, stale)  # row 335: a stale number is never handed to a read, and never closed
         if fd >= 0:
             _hdr_names[key] = name

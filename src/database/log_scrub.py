@@ -180,9 +180,10 @@ def _scrub(conn: Any, wal: Path, store: str, opened: tuple[int, int]) -> int | N
                 if now is None or now[0] != before[0] or _first_salt(now[1]) != (_first_salt(before[1]) + 1) & 0xFFFFFFFF:
                     return None  # a reader came in, so SQLite appended to the log and did not start it over; or it is not this store's log
                 done = _overwrite_first_pages(fd, now[0])
-                if done:
-                    os.fsync(fd)
-                    drive_flush(fd)
+                # Also with nothing left to overwrite: in a small log the fill itself went over every first page, and it is not on the disk yet. The
+                # caller's checkpoint gives the blocks back at once, and what was not written by then never is.
+                os.fsync(fd)
+                drive_flush(fd)
                 return done
             finally:
                 conn.execute("ROLLBACK")

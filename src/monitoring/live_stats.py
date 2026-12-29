@@ -332,9 +332,11 @@ def register(session_factory: Any) -> None:
     """Attach :func:`stage`'s commit and rollback listeners to the app's session factory (a scratch store's never count)."""
     from sqlalchemy import event
 
-    if not event.contains(session_factory, "after_commit", _on_commit):
+    # The mark is on the factory's own class: ``event.contains`` knows a factory by its address, which a new one can get from one that is gone.
+    if "_oo_live_stats" not in vars(session_factory.class_):
         event.listen(session_factory, "after_commit", _on_commit)
         event.listen(session_factory, "after_transaction_end", _on_transaction_end)
+        session_factory.class_._oo_live_stats = True
 
 
 # --------------------------------------------------------------------------- #

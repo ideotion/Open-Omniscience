@@ -296,6 +296,25 @@ def test_the_fetcher_counts_a_host_that_does_not_resolve(clock, monkeypatch):
     assert ls._RATES["fetches_failed"].read()["total"] == 1
 
 
+def test_a_new_session_factory_is_never_taken_for_one_that_is_gone(clock):
+    import gc
+
+    was = gc.isenabled()
+    gc.disable()  # a factory's class goes later than the factory, whose address the next one then gets
+    try:
+        for _ in range(50):
+            factory = sessionmaker()
+            ls.register(factory)
+            ls.register(factory)
+            with factory() as s:
+                assert list(s.dispatch.after_commit).count(ls._on_commit) == 1
+                assert list(s.dispatch.after_transaction_end).count(ls._on_transaction_end) == 1
+            del factory, s
+    finally:
+        if was:
+            gc.enable()
+
+
 def test_the_names_found_include_places(clock):
     from src.analytics.extract import BaselineExtractor
     from src.analytics.store import index_article
