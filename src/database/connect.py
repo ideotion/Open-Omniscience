@@ -767,7 +767,8 @@ def _sweep() -> None:
             now_foreign, unplaced = _validate_ours_locked()
             if unplaced:
                 return
-            _close_free_locked(groups, foreign | now_foreign, set(locked.values()))
+            # Asked again: a swap begun since the first list holds a file that list does not name; one ended since is still named.
+            _close_free_locked(groups, foreign | now_foreign, {*locked.values(), *held_files().values()})
     finally:
         _sweep_lock.release()
 

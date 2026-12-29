@@ -744,7 +744,7 @@ def sample():
 def on_stage(name):
     if name == "swap":
         threading.Thread(target=sample, daemon=True).start()
-        if not mode.startswith("late"):
+        if not mode.startswith("late") and mode != "own-writer":
             open_elsewhere()
             threading.Thread(target=later, daemon=True).start()
 
@@ -763,6 +763,21 @@ if mode == "late-unseen":  # refused for a holder no look sees, then a program i
             raise shut_out.LibraryOpenElsewhere
         return real(*a, **k)
     M.swap_in_corpus = swap
+elif mode == "own-writer":  # refused every time for a holder no look sees, and our own writer is waited for in every round
+    M._bounded_patience_s = lambda: 3.0
+    shut_out.used_by_another_process = lambda _p: False
+    real_carry, rounds = M._carry_and_swap, []
+    def carry(*a, on_busy=None, **k):
+        rounds.append(1)
+        if len(rounds) > 6:  # 2 s apart: well past the patience
+            return real_carry(*a, on_busy=on_busy, **k)
+        real_gate, M._gate_held_by_another = M._gate_held_by_another, lambda: "a save"
+        try:
+            on_busy()
+        finally:
+            M._gate_held_by_another = real_gate
+        raise shut_out.LibraryOpenElsewhere
+    M._carry_and_swap = carry
 elif mode.startswith("late"):  # it opens the library only when the swap itself begins
     real = M.swap_in_corpus
     def swap(*a, **k):
@@ -812,6 +827,12 @@ def test_a_program_that_was_waited_out_starts_the_patience_for_an_unseen_one_aga
     """Else the old time still counts, and the next refusal ends the import at once with its merged work lost."""
     out = _import(tmp_path, "late-unseen")
     assert out["refused"] is None and out["committed"] is True and out["imported"] == 1, out
+
+
+def test_waiting_for_our_own_writer_does_not_start_that_patience_again(tmp_path):
+    """Else a save every few hours keeps an import waiting for ever for a program nobody can name."""
+    out = _import(tmp_path, "own-writer")
+    assert out["refused"] == "RestoreRefused: " + merge.OPEN_ELSEWHERE_REFUSAL and out["imported"] == 0, out
 
 
 @_POSIX
@@ -1089,6 +1110,26 @@ def test_the_header_reader_of_the_new_file_goes_while_the_old_one_is_still_locke
         assert "locked" in early("sql SELECT count(*) FROM notes")
     finally:
         mine.close()
+
+
+@_POSIX
+def test_a_swap_that_falls_between_the_sweeps_looks_keeps_its_lock(tmp_path, monkeypatch, other):
+    """The sweep lists this module's descriptors, then everybody's: a swap begun after both is in neither, and only the last question,
+    right before the close, names the file it holds."""
+    from src.database import connect as connect_module
+
+    live, new = _store(tmp_path / "live.db", 30, _KEY), _store(tmp_path / "new.db", 5, _KEY)
+    early = other(live, _KEY)
+    early("raw")
+    old = shut_out._key(live)
+    with connect_module.store_reader(live):
+        merge.swap_in_corpus(new, live)
+    real, asked = shut_out.held_files, []
+    monkeypatch.setattr(shut_out, "held_files", lambda: (asked.append(1), real() if len(asked) > 1 else {})[1])
+    monkeypatch.setattr(connect_module, "_foreign_fd_keys", lambda _ours: set())
+    connect_module._sweep()
+    assert len(asked) == 2 and old in connect_module._hdr_fds
+    assert "locked" in early("sql SELECT count(*) FROM notes")
 
 
 @_POSIX

@@ -14432,6 +14432,7 @@ def run_restore(
                     swap_ends = max(swap_ends, last_named[0] + _bounded_patience_s())
                 if _another_program_waited_out():  # it may also be what keeps the log from being folded below
                     first_round = False
+                    unseen_since = None  # a program was seen and is gone: the patience for one no look can see starts again
                     continue
                 # Empty the live WAL BEFORE letting go of the engine. Two reasons, and
                 # the second is the data-safety one:
@@ -14459,6 +14460,7 @@ def run_restore(
                     _abort_point("swap")
                     if _another_program_waited_out():
                         first_round = False
+                        unseen_since = None
                         continue
                     raise RestoreRefused(_swap_refusal(why[0] if why else _CKPT_BLOCKED, _swap_clock() - swap_began))
                 if active_leases():
@@ -14488,8 +14490,8 @@ def run_restore(
                     continue
                 if unseen_since is None:
                     unseen_since = _swap_clock()
-                quiet_since = max(unseen_since, last_named[0] or unseen_since)  # its patience starts again after a holder that was waited out
-                if not long_swap or _swap_clock() >= min(named_ends, quiet_since + _bounded_patience_s()):
+                # Never started again for a wait on this app's own writer, which can come back for ever.
+                if not long_swap or _swap_clock() >= min(named_ends, unseen_since + _bounded_patience_s()):
                     raise RestoreRefused(OPEN_ELSEWHERE_REFUSAL)
                 swap_wait.beat(swap_began_wall, swap_wait.OTHER_PROGRAM)
                 _swap_sleep(2.0)  # saves and new connections get their turn between two tries
