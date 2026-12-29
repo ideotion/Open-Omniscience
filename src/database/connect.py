@@ -764,6 +764,37 @@ def _sweep() -> None:
         _sweep_lock.release()
 
 
+_IDLE_READERS_MAX = 64  # row 1721: a loop over many files waits at this many descriptors kept with no reader
+_ROOM_WAIT_S = _AUDIT_STALE_S + 5  # and gives up after this long: by then an open that raised has stopped counting
+_full_since: float | None = None  # when the loops first found no room; one clock for all of them, so many files wait once
+
+
+def _idle_readers() -> int:
+    with _hdr_lock:
+        return sum(len(fds) for k, fds in _hdr_fds.items() if not _hdr_uses.get(k))
+
+
+def room_for_a_reader() -> None:
+    """Row 1721: called before each file by a loop that looks at MANY files through :func:`store_reader`. While a SQLite open may be in
+    flight nothing is closed (one that raised counts for ``_AUDIT_STALE_S``), and a few hundred files looked at meanwhile would use up the
+    descriptors of the process. It waits for a sweep that closes them; one that never comes ends in ``OSError``, as for a file that cannot
+    be opened. Returns at once with nothing kept, and on Windows, where nothing ever is."""
+    global _full_since
+    while _idle_readers() >= _IDLE_READERS_MAX:
+        _sweep()
+        if _idle_readers() < _IDLE_READERS_MAX:
+            break
+        with _hdr_lock:
+            if _full_since is None:
+                _full_since = time.monotonic()
+            waited = time.monotonic() - _full_since
+        if waited >= _ROOM_WAIT_S:
+            raise OSError(errno.EMFILE, "too many files kept open")
+        time.sleep(0.05)
+    with _hdr_lock:
+        _full_since = None
+
+
 def let_go_of_idle_readers() -> None:
     """Row 1627: the sweep on its own, for a store that was deleted with no read of ours left to come: until a descriptor kept on it is
     closed, none of its blocks is free. Closes only what :func:`_sweep` may close."""
@@ -823,6 +854,9 @@ def store_reader(path: Path | str):
         _release(key)
 
 
+_READ_MAX = 0x7FFFF000  # the most one read returns on Linux
+
+
 class _HeldFile:
     """A read-only file object over a :func:`store_reader` descriptor with a position of its OWN (``read``, ``seek``,
     ``tell``, ``fileno``), so code written for ``open(path, "rb")`` reads the store without closing a descriptor SQLite's
@@ -840,8 +874,10 @@ class _HeldFile:
     def read(self, n: int = -1) -> bytes:
         if n is None or n < 0:
             parts = []
-            while True:  # one pread returns at most about 2 GiB on Linux: read to the end as a file object does
-                data = read_at(self._fd, 1 << 30, self._pos)
+            while True:  # one pread returns at most _READ_MAX on Linux: read to the end as a file object does
+                # What is left and one byte (row 1721): never more memory than the file, and one part, so the join copies nothing
+                left = max(0, os.fstat(self._fd).st_size - self._pos)
+                data = read_at(self._fd, min(left + 1, _READ_MAX), self._pos)
                 if not data:
                     break
                 parts.append(data)
