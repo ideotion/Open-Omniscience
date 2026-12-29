@@ -18,6 +18,7 @@ import contextlib
 import functools
 import os
 import stat
+from pathlib import Path
 from typing import Any, NamedTuple
 
 #: A folder somebody filled with links must not start a thread for each: past this many, the threads share the rest.
@@ -115,6 +116,7 @@ def linked_into(app: str, venv: str | None, folders: list[str], *, apart: list[s
     followed; the caller then keeps ``app`` and ``venv`` whole. Left out: ``library`` with its logs, which has rules of its own, and what
     lies in one of ``apart``, the folders this uninstall keeps, or wipes, with everything in them."""
     from src.safety.crypto_erase import _all_in_time
+    from src.safety.data_scope import data_folder_stems, kept_copies
     from src.safety.uninstall import _inside
     from src.safety.uninstall_library import SIDES, _named_under
 
@@ -124,6 +126,11 @@ def linked_into(app: str, venv: str | None, folders: list[str], *, apart: list[s
     apart = [f for f in apart if not _inside(app, f)]
     own = {library + side for side in ("", *SIDES)} if library else set()
     links = list(dict.fromkeys(link for got in listed for link in got))
+    for folder in folders:   # two folders down: a copy migrate-countries kept that is itself a link (row 1623 names it by where it leads)
+        copies, unseen = kept_copies(Path(folder), data_folder_stems())
+        if any(not _is_link(place) for place in unseen):
+            return None
+        links += [link for c in copies if _is_link(link := os.path.join(folder, *c.name.split("/"))) and link not in links]
     found: dict[str, Found] = {}
     for _level in range(2):   # the links of the data folder, then those in the folders they lead to
         answers = _followed(links, functools.partial(_look, app=app, venv=venv, apart=apart, own=own), _all_in_time)

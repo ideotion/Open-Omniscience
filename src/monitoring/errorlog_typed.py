@@ -21,7 +21,8 @@ changed one never changes again.
 A folder or a file outside the app's own (an import's, a backup's) loses its name in every record, new ones too, whoever wrote the
 sentence (:func:`without_paths`); the app's folder and the data folder are written ``<app>`` and ``<data>``.
 
-Stated limits: a name written without its folder stays (a backup's label); a source's domain stays, it is what the log is for; a copy of the file made elsewhere is out of reach.
+Stated limits: a name written without its folder stays (a backup's label); a path written directly after ``[``, ``<`` or ``:``, as only other
+programs' sentences do, stays; a source's domain stays, it is what the log is for; a copy of the file made elsewhere is out of reach.
 """
 
 from __future__ import annotations

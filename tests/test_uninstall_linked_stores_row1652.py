@@ -73,6 +73,23 @@ def test_what_a_link_leads_to_in_the_app_folder_stays_and_is_named(place, where,
 
 
 @posix_only
+@pytest.mark.parametrize("wipe", [False, True], ids=["kept", "wiped"])
+def test_a_kept_migration_copy_that_is_a_link_leads_to_a_file_that_stays(place, wipe):  # noqa: F811
+    """Two folders down (row 1623's copy): the log said "still at" for a file that went with the app folder."""
+    top, app, data = place
+    real = app / "own" / "copy.db"
+    real.parent.mkdir()
+    real.write_bytes(WORDS)
+    stamp = "20260101T000000Z"
+    link = data / "backups" / f"pre-country-form-{stamp}" / f"open_omniscience.pre-country-form-{stamp}-0123abcd.db"
+    link.parent.mkdir(parents=True)
+    link.symlink_to(real)
+    res, log = _uninstall(top, app, None, folder=True, wipe=wipe)
+    assert real.read_bytes() == WORDS and not (app / "install.sh").exists(), log
+    assert {"what": "linked", "path": str(real), "wiped": False} in res["kept_inside"], res
+
+
+@posix_only
 def test_without_the_app_folder_the_venv_stays_for_it(place):  # noqa: F811
     top, app, data = place
     _venv(app)

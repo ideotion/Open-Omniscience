@@ -103,7 +103,7 @@ function harness(byId) {
     "const _atRestDoc = {};", refusedMap(APP), libraryMap(APP), 'let _uninstallLibPath = "";',
     ...["_DATA_BUT_LIBRARY", "_VENV_DATA", "_uninstallVenvData", "_uninstallLibraryLeft", "_uninstallPlanUrl"].map((n) => oneLine(APP, n)), ...names.map((n) => extractFrom(APP, n)),
     "const onUninstallMode = () => {};", "const shown = (p) => { _uninstallLibPath = p; };",
-    "return { shown, ooLiveRepaint, panicWipe, secureErase, uninstallApp, encryptCorpus, appShutdown, _clearWipedPages };"].join("\n");
+    "return { shown, ooLiveRepaint, panicWipe, secureErase, uninstallApp, encryptCorpus, appShutdown, _clearWipedPages, _uninstallSel };"].join("\n");
   const api = async (url) => { asked.requests.push(url); const a = answers[url.split("?")[0]]; if (a instanceof Error) throw a; return a; };
   const fns = new Function("window", "document", "console", "OOI18N", "$", "api", "ooServerText", "esc", "MutationObserver", "confirm",
     "prompt", "toast", "localStorage", "fmtNum", "humanBytes", "_fmtBytes", "_failMsg", "_terminalOverlay", "openUnifiedExport",
@@ -206,10 +206,12 @@ async function main() {
   // gone, and a refusal is said in the page's language. The power button's refusal is said too, and never as "shutting down".
   {
     const box = new El("DIV");
-    const h = harness({ "uninstall-result": box, "uninstall-mode": { value: "secure" } });
+    const h = harness({ "uninstall-result": box, "uninstall-mode": { value: "secure" }, "uninstall-passes-select": { value: "3" } });
+    assert.strictEqual(h.fns._uninstallSel().passes, 3);
     const busy = "The free disk space is still being overwritten. Shut down the app when that has finished.";
     const refused = Object.assign(new Error(busy), { status: 409 });
     h.window._ooWiped = true;
+    assert.strictEqual(h.fns._uninstallSel().passes, null, "the overwrite after a wipe is the wipe's own: the uninstall would leave it out without a word");
     h.answer("/api/safety/uninstall/plan", Object.assign(new Error("locked"), { status: 503 }));
     h.answer("/api/safety/uninstall", refused);
     h.answer("/api/system/shutdown", refused);

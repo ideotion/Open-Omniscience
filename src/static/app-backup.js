@@ -6276,7 +6276,7 @@
         ? !!(($("uninstall-data") || {}).checked)
         : (mode === "secure");
       const passesRaw = (($("uninstall-passes-select") || {}).value) || "";
-      const passes = (wipe_data && passesRaw) ? parseInt(passesRaw, 10) : null;
+      const passes = (wipe_data && passesRaw && !window._ooWiped) ? parseInt(passesRaw, 10) : null;
       // R1208: the box for a library outside the data folder counts only while it is shown, for the path the page named with it.
       const wipe_library = wipe_data && _uninstallLibPath && ($("uninstall-library") || {}).checked ? _uninstallLibPath : "";
       return {mode, remove_folder, wipe_data, wipe_library, passes};
@@ -6296,7 +6296,7 @@
     async function onUninstallMode() {
       const sel = _uninstallSel();
       const cust = $("uninstall-custom"); if (cust) cust.style.display = sel.mode === "custom" ? "" : "none";
-      const pdiv = $("uninstall-passes"); if (pdiv) pdiv.style.display = sel.wipe_data ? "" : "none";
+      const pdiv = $("uninstall-passes"); if (pdiv) pdiv.style.display = sel.wipe_data && !window._ooWiped ? "" : "none";  // after a wipe the overwrite is offered with the wipe's result: the uninstall has no data folder left to fill beside
       const box = $("uninstall-preview"); if (!box) return;
       try {
         const p = await api(_uninstallPlanUrl(sel));

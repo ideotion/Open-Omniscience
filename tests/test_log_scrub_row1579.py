@@ -505,6 +505,8 @@ def test_the_apps_pool_knows_which_file_each_connection_was_opened_on(tmp_path):
                 opened.append(id(c.connection.driver_connection))
                 assert c.exec_driver_sql("SELECT count(*) FROM t").scalar() == 0
         assert len(set(opened)) == 1, "replaced once, then kept"
+        from src.database import pool_watch
+        assert pool_watch.invalidations()["total"] == 0, "the replacement is no failure of a connection"
     """
     env = {**{k: v for k, v in os.environ.items() if k != "DATABASE_URL"}, "OO_DATA_DIR": str(tmp_path), "OO_DB_PLAINTEXT": "1"}
     done = subprocess.run([sys.executable, "-c", textwrap.dedent(code)], cwd=str(Path(__file__).resolve().parents[1]), env=env,

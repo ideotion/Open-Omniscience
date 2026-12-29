@@ -422,6 +422,9 @@ def test_the_power_button_works_after_a_wipe_and_not_on_a_locked_app(api, monkey
         assert client.post("/api/system/shutdown", json={"confirm": True}).status_code == 409 and asked == [], "an overwrite is running"
         gone = client.post("/api/safety/uninstall", headers=_wipe_headers(client), json={"confirm": True})
         assert gone.status_code == 409 and "still being overwritten" in gone.json()["detail"], "the uninstall stops the app too"
+        monkeypatch.setattr("src.api.legal.perform_decline_uninstall", lambda: pytest.fail("the decline ran beside an overwrite"))
+        gone = client.post("/api/legal/decline", headers=_wipe_headers(client), json={"confirm": True, "word": "UNINSTALL"})
+        assert gone.status_code == 409 and "still being overwritten" in gone.json()["detail"], "declining the legal documents stops it too"
     safety._PANIC_DONE.clear()
     safety._PANIC_RUNNING.set()
     try:
