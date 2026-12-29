@@ -216,10 +216,10 @@ def test_arabic_names_parity_and_the_corpus_one_way_on_the_export_surface():
     for k in parity_keys:
         assert "تكافؤ" in ar[k] and "تماثل" not in ar[k], f"ar {k!r}: {ar[k]!r}"
     intro = ar[
-        "One place to back up everything, at any database size. Pick a destination folder or "
+        "One place to back up your library, at any size. Pick a destination folder or "
         "drive, choose what to include, and it streams into that folder — the encrypted corpus "
         "as volumes + parity, the large public blobs (models / maps / dumps) copied as-is. No "
-        "size limit. (The older single-file backup below is being replaced by this.)"
+        "size limit."
     ]
     assert "المجموعة المشفّرة كوحدات + تكافؤ" in intro and "المتن" not in intro, intro
     assert ar["Corpus"] == "المجموعة"

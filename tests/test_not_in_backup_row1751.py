@@ -17,7 +17,7 @@ from pathlib import Path
 import pytest
 
 from src.backup.export_summary import NOT_IN_BACKUP, render_summary_markdown
-from tests.js_source_helper import function_source, read_static
+from tests.js_source_helper import array_literal, function_source, read_static
 from tests.node_program import node_file
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -26,9 +26,7 @@ MANUALS = [ROOT / "docs" / "USER_MANUAL.md", *sorted((ROOT / "docs" / "i18n").gl
 
 
 def _js_list(name: str) -> str:
-    js = read_static(name)
-    i = js.index("const _NOT_IN_BACKUP = [")
-    return js[i:js.index("];", i) + 2]
+    return "const _NOT_IN_BACKUP = " + array_literal(read_static(name), "_NOT_IN_BACKUP") + ";"
 
 
 def _pairs(source: str) -> list[tuple[str, str]]:
