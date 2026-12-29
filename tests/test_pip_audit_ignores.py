@@ -101,6 +101,10 @@ def _other_uses_of_bleach(source: str) -> list[str]:
             found += [f"line {node.lineno}: import {a.name}" for a in node.names if a.name.split(".")[0] == "bleach" and (a.name != "bleach" or a.asname)]
         elif isinstance(node, ast.ImportFrom) and not node.level and (node.module or "").split(".")[0] == "bleach":
             found.append(f"line {node.lineno}: from {node.module} import")
+        elif isinstance(node, ast.ImportFrom) and any(a.name == "bleach" for a in node.names):
+            found.append(f"line {node.lineno}: bleach taken from another module")
+        elif isinstance(node, ast.Attribute) and node.attr == "bleach":
+            found.append(f"line {node.lineno}: bleach reached through another module")
         elif isinstance(node, ast.Name) and node.id == "bleach" and id(node) not in cleaned:
             found.append(f"line {node.lineno}: bleach used other than as bleach.clean")
         elif isinstance(node, ast.Constant) and isinstance(node.value, str) and node.value.split(".")[0] == "bleach":
@@ -126,6 +130,8 @@ def test_the_app_uses_nothing_of_bleach_but_clean():
         "from bleach import linkify",
         "from bleach.linkifier import Linker",
         "import bleach.linkifier",
+        "from src.utils.security import bleach as b\nb.linkify(t)",
+        "from src.utils import security\nsecurity.bleach.linkify(t)",
         "import bleach as b\nb.linkify(t)",
         "import bleach\nb = bleach\nb.linkify(t)",
         "import bleach\ngetattr(bleach, 'linkify')(t)",
