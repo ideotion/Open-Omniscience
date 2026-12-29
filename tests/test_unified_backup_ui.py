@@ -47,6 +47,8 @@ def test_export_dialog_covers_the_streaming_backup_capabilities():
     assert "offerable && (d.count || 0) > 0" in _APP, (
         "the tick no longer depends on BOTH content and exportability"
     )
+    # Row 1742: Hugging Face models the backup would only name can be ticked too, or it would not name them.
+    assert "(offerable && (d.hf_left_out || 0) > 0)" in _APP
     # ...and the reason a disabled member gives, so the row is never silently dead.
     assert "not_exportable_reason" in _APP
 

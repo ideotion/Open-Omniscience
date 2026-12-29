@@ -140,7 +140,7 @@
         // J-1: a folder missing a member the export was asked for is not a completed
         // backup, whatever the job that last wrote into it reported.
         const miss = (facts && facts.missing) || {};
-        if ((miss.corpus || (miss.categories || []).length) && !(live && s.state === "failed")) {
+        if ((miss.corpus || (miss.categories || []).length || ((facts && facts.left_out) || {}).count) && !(live && s.state === "failed")) {
           ooLiveHtml(prog, () => `<b>${esc(t("Backup incomplete →"))}</b> <span dir="ltr" style="overflow-wrap:anywhere">${esc(dest)}</span>`);
         }
       } catch (e) { /* best-effort: the completion line stands on its own */ }
@@ -305,6 +305,11 @@
           if (!members.some((m) => (m.categories || []).includes(c))) lost.push(c);
         }
       }
+      const gone = facts.left_out || {};
+      if (gone.count) {
+        lost.push(tf("{prefix}: {text}", { prefix: t("LLM models"), text: gone.names.join(" · ") }));
+        if (gone.count > gone.names.length) lost.push(tf("+ {n} more (not shown)", { n: gone.count - gone.names.length }));
+      }
       const reqPhase = (facts.requested || {}).phase;
       const resumable = reqPhase === "volumes" || reqPhase === "folder";
       const incomplete = !lost.length ? ""
@@ -442,7 +447,7 @@
             ? parts.map(([k, x]) => ooLabelText(k, `${files(x.count || 0)} · ${humanBytes(x.bytes || 0)}`)).join(" · ")
             : "";
           const title = why || [d.note ? t(d.note) : "", split].filter(Boolean).join(" · ");
-          const can = offerable && (d.count || 0) > 0;
+          const can = (offerable && (d.count || 0) > 0) || (offerable && (d.hf_left_out || 0) > 0);  // row 1742: a backup names the models it leaves out
           const state = can ? "checked" : "disabled";
           const needs = d.needs_corpus ? ` data-needs-corpus="1" data-can="${can ? "1" : ""}"` : "";
           // R746: a store the backup does not carry yet is said in plain, VISIBLE words under
@@ -1026,7 +1031,7 @@
         _uxRenderExportPanel({ ...(written.facts || {}), summary_path: written.summary_path }, t);
         // The folder, not this page, has the last word on whether it is complete (J-1).
         const miss = (written.facts && written.facts.missing) || {};
-        if (miss.corpus || (miss.categories || []).length) {
+        if (miss.corpus || (miss.categories || []).length || ((written.facts && written.facts.left_out) || {}).count) {
           ooLiveHtml(prog, () => `<b>${esc(t("Backup incomplete →"))}</b> <span dir="ltr" style="overflow-wrap:anywhere">${esc(dest)}</span>`);
         }
       } catch (e) {

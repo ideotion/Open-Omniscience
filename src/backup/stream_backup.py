@@ -69,6 +69,7 @@ restore (the restore side is unchanged).
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import logging
@@ -86,7 +87,7 @@ from contextlib import ExitStack, contextmanager, suppress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, BinaryIO
 
 from src.monitoring import sentence, storage_events
 from src.monitoring.secret_scrub import log_failure
@@ -94,6 +95,7 @@ from src.shared_text import said
 
 if TYPE_CHECKING:  # runtime import stays lazy (artifact <-> stream_backup seam)
     from src.backup.artifact import StagedArtifact
+    from src.backup.folder_backup import OneFolder
 
 from src.backup.hf_layout import HF_LAYOUT
 from src.backup.manifest_file import read_manifest_json
@@ -1500,6 +1502,8 @@ class MemberFile:
     name: str  # artifact member name (zip-member-style relative path)
     role: str
     path: Path  # stable source file on disk
+    within: OneFolder | None = None  # the folder the file must lie in when it is opened (``folder_backup._open_within``)
+    size: int | None = None  # as listed, for a file with ``within``: it is not looked at by its name again
 
 
 #: Member-name prefix for the optional large public blobs. A namespace of its own so a
@@ -1508,7 +1512,7 @@ class MemberFile:
 _BLOB_PREFIX = "blobs"
 
 
-def collect_blob_members(categories: Iterable[str]) -> list[tuple[MemberFile, dict[str, Any]]]:
+def collect_blob_members(categories: Iterable[str], *, left_out: list[dict[str, Any]] | None = None) -> list[tuple[MemberFile, dict[str, Any]]]:
     """The wiki dumps / OSM extracts / model weights, as artifact members.
 
     S6.2, the top parked item of the 2026-07-12 closeout: one portable artifact should be
@@ -1539,7 +1543,8 @@ def collect_blob_members(categories: Iterable[str]) -> list[tuple[MemberFile, di
     content-addressed), so the stability :func:`_emit_member` requires holds. A file
     DELETED mid-backup (an operator removing a model) fails the run loudly rather than
     writing an artifact whose index names bytes it does not carry, which is the direction
-    to fail in: the run is repeatable, a quietly incomplete artifact is not.
+    to fail in: the run is repeatable, a quietly incomplete artifact is not. A Hugging Face
+    file that is not taken goes to ``left_out``, and so into the manifest and the summary.
     """
     from src.backup.folder_backup import _CATEGORIES, collect_items
 
@@ -1551,13 +1556,14 @@ def collect_blob_members(categories: Iterable[str]) -> list[tuple[MemberFile, di
         include_osm="osm_regions" in cats,
         include_models="models" in cats,
         include_hf="hf_models" in cats,
+        left_out=left_out,
     )
     out: list[tuple[MemberFile, dict[str, Any]]] = []
     for it in items:
         name = f"{_BLOB_PREFIX}/{it.category}/{it.rel}"
         out.append(
             (
-                MemberFile(name, "blob", it.src),
+                MemberFile(name, "blob", it.src, within=it.within, size=it.size if it.within else None),
                 {"name": name, "category": it.category, "rel": it.rel},
             )
         )
@@ -1914,7 +1920,31 @@ def _emit_member(st: _EmitState, mf: MemberFile) -> dict[str, Any]:
     pool (checksum, never size/mtime), else encrypt + emit. The source file must
     be stable for the duration (side members are staged copies; the corpus is
     frozen by the writer gate)."""
-    size = mf.path.stat().st_size
+    if mf.within is None:
+        return _emit_open(st, mf, mf.path.stat().st_size, None)
+    from src.backup.folder_backup import _open_within
+
+    with os.fdopen(_open_within(mf.within, mf.path), "rb") as own:
+        return _emit_open(st, mf, os.fstat(own.fileno()).st_size, own)
+
+
+def _emit_blob(st: _EmitState, mf: MemberFile, rel: str, left_out: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """:func:`_emit_member`, of a large public file; ``None`` when it is not in its folder any more, which ``left_out`` then says
+    (nothing of it was written)."""
+    from src.backup.folder_backup import SourceChanged, not_taken_now
+
+    if mf.within is None:
+        return _emit_member(st, mf)
+    try:
+        return _emit_member(st, mf)
+    except SourceChanged:
+        if (entry := not_taken_now(mf.within, rel, mf.path)) not in left_out[-1:]:
+            left_out.append(entry)
+        return None
+
+
+def _emit_open(st: _EmitState, mf: MemberFile, size: int, own: BinaryIO | None) -> dict[str, Any]:
+    """:func:`_emit_member`, of a file whose size is known; ``own``: the file, when it is open already."""
     n_slices = max(1, math.ceil(size / st.volume_size)) if size else 1
     whole = hashlib.sha256()
     vol_names: list[str] = []
@@ -1922,7 +1952,7 @@ def _emit_member(st: _EmitState, mf: MemberFile) -> dict[str, Any]:
     # own on it would drop every lock this process holds on it, letting another process write under the running app.
     from src.database import connect as _connect
 
-    with _connect.store_file(mf.path) as fh:
+    with _connect.store_file(mf.path) if own is None else contextlib.nullcontext(own) as fh:
         for i in range(n_slices):
             if st.should_stop is not None and st.should_stop():
                 if st.volumes:  # never replace the previous run's resume log with an empty one
@@ -2345,7 +2375,8 @@ def write_stream_backup(
             # parity-covered, checksum-verified on reassembly -- so nothing about the
             # artifact's guarantees is special-cased for them. They are collected apart
             # only so the manifest can carry the placement index the restore needs.
-            blob_pairs = collect_blob_members(include_blobs or ())
+            files_left_out: list[dict[str, Any]] = []
+            blob_pairs = collect_blob_members(include_blobs or (), left_out=files_left_out)
             blobs = [mf for mf, _ in blob_pairs]
             # Lanes ride as ordinary side members (sliced, encrypted, parity-covered) and are
             # snapshotted HERE, before the sizing and the disk preflight that must count them.
@@ -2353,7 +2384,7 @@ def write_stream_backup(
             if lane_pairs:
                 side = [*side, *(mf for mf, _ in lane_pairs)]
             side_sizes = [m.path.stat().st_size for m in side]
-            blob_sizes = [m.path.stat().st_size for m in blobs]
+            blob_sizes = [m.path.stat().st_size if m.size is None else m.size for m in blobs]
             # Blob bytes enter BOTH the adaptive volume sizing and the disk preflight.
             # They are the largest members by orders of magnitude, so omitting them from
             # the sizing would blow the GF(2^8) N+M ceiling that sizing exists to respect,
@@ -2490,23 +2521,25 @@ def write_stream_backup(
                 _ms("stage_begin", "export:blob_members", n=len(blob_pairs))
                 st.phase = "large files"
                 for mf, where in blob_pairs:
-                    e = _emit_member(st, mf)
-                    members_out.append(e)
+                    if (made := _emit_blob(st, mf, where["rel"], files_left_out)) is None:
+                        continue
+                    members_out.append(made)
                     file_members.append(
                         {
                             **where,
-                            "bytes": e["plaintext_bytes"],
-                            "sha256": e["plaintext_sha256"],
+                            "bytes": made["plaintext_bytes"],
+                            "sha256": made["plaintext_sha256"],
                         }
                     )
                 _ms("stage_end", "export:blob_members")
-                notes.append(
-                    f"{len(blob_pairs)} large public files ("
-                    + ", ".join(sorted({fm["category"] for fm in file_members}))
-                    + ") ride inside this artifact; they are encrypted and parity-covered "
-                    "like every other member, which is what makes it one portable thing "
-                    "and what it costs over copying them as-is"
-                )
+                if file_members:
+                    notes.append(
+                        f"{len(file_members)} large public files ("
+                        + ", ".join(sorted({fm["category"] for fm in file_members}))
+                        + ") ride inside this artifact; they are encrypted and parity-covered "
+                        "like every other member, which is what makes it one portable thing "
+                        "and what it costs over copying them as-is"
+                    )
             st.phase = "corpus (writes paused)"
             st.progress()
             # THE GATE WINDOW, split three ways. It is one `with src.freeze()`
@@ -2589,6 +2622,7 @@ def write_stream_backup(
                 # R784: a model-cache member's leading ``hub/`` is the Hugging Face hub cache folder
                 # itself (src.backup.hf_layout.HF_LAYOUT). Absent when the artifact carries none.
                 **({"hf_layout": HF_LAYOUT} if any(fm.get("category") == "hf_models" for fm in file_members) else {}),
+                **({"files_left_out": files_left_out} if files_left_out else {}),
                 "volumes": st.volumes,
                 "parity": None,
                 "notes": notes,

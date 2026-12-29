@@ -46,6 +46,7 @@ import secrets
 import shutil
 import stat
 import unicodedata
+import weakref
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -99,6 +100,32 @@ _SHA256_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 # --------------------------------------------------------------------------- #
 # Items
 # --------------------------------------------------------------------------- #
+class OneFolder:
+    """A folder as it was when it was listed. Its handle stays open for as long as something of the listing is kept, so that its number
+    stays the same (some drives make up a new one for a folder that nothing holds) and another folder in its place is not taken for it."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self.fd: int | None = os.open(_real(path), _WAY) if _FD_RELATIVE else None
+        if self.fd is not None:
+            weakref.finalize(self, os.close, self.fd)
+        self.ident = _ident(os.stat(path) if self.fd is None else os.fstat(self.fd))
+
+    def still(self) -> None:
+        """``OSError`` when the folder is gone or another one is in its place (a drive that dropped out): the backup stops there and can
+        be started again, it does not go on without the files."""
+        if _ident(os.stat(_real(self.path))) != self.ident:
+            raise OSError(errno.ESTALE, "the folder of the models changed while the backup ran")
+
+
+#: How a folder on the way to a file is opened: through no link, and where the system can, without the right to list it.
+_WAY = getattr(os, "O_PATH", os.O_RDONLY) | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
+
+
+def _ident(st: os.stat_result) -> tuple[int, int]:
+    return st.st_dev, st.st_ino
+
+
 @dataclass
 class BackupItem:
     """One file to copy: a category root + a relative path under it + the source file."""
@@ -107,6 +134,7 @@ class BackupItem:
     rel: str  # POSIX path under <dest>/<category>/
     src: Path
     size: int
+    within: OneFolder | None = None  # the folder its file must lie in when it is opened (:func:`_open_within`)
 
     def to_dict(self, *, sha256: str | None = None) -> dict:
         """The manifest entry. ``sha256`` is OMITTED when unknown rather than written as
@@ -206,12 +234,13 @@ def collect_items(
     include_osm: bool = True,
     include_models: bool = True,
     include_hf: bool = True,
+    left_out: list[dict] | None = None,
 ) -> list[BackupItem]:
     """The completed wiki dumps + OSM extracts + local model weights eligible for a
     folder backup. Wiki/OSM come from their download managers' DONE state (partials
     skipped). Model weights come from BOTH stores — Ollama's and the Hugging Face cache
     vLLM serves from — because "my models" means the ones this machine can run, not the
-    ones one backend happens to keep."""
+    ones one backend happens to keep. ``left_out`` receives what is there and is not taken."""
     from src.paths import data_dir
 
     items: list[BackupItem] = []
@@ -230,7 +259,7 @@ def collect_items(
     if include_models:
         items += collect_model_items()
     if include_hf:
-        items += collect_hf_model_items()
+        items += collect_hf_model_items(left_out=left_out)
     return items
 
 
@@ -312,7 +341,149 @@ class _ModelNames:
 _HF_SKIP_SUFFIXES = (".incomplete", ".lock", _PART_SUFFIX)
 
 
-def collect_hf_model_items(home: Path | None = None) -> list[BackupItem]:
+def _real(path: Path) -> Path:
+    """``path`` with every link followed; ``OSError`` when it cannot be followed to its end."""
+    try:
+        return Path(os.path.realpath(path, strict=True))
+    except OSError:
+        if os.name != "nt" or not os.path.exists(path):
+            raise
+        return Path(os.path.realpath(path))  # a drive whose final paths Windows cannot give (some RAM disks)
+
+
+def _where_within(root: Path, path: Path) -> PurePosixPath | None:
+    """Where ``path`` lies in the folder ``root`` once every link is followed, or ``None`` when it leads out of it. ``OSError`` when
+    it cannot be followed to its end."""
+    top, real = _real(root), _real(path)
+    return PurePosixPath(real.relative_to(top).as_posix()) if real.is_relative_to(top) else None
+
+
+def _way_in(base: int, parts: tuple[str, ...]) -> int:
+    """A handle of the folder ``parts`` below ``base``, opened one name at a time and through no link. ``SourceChanged`` when a name on
+    the way is not such a folder; any other ``OSError`` only when this process has no handle left."""
+    fd = os.dup(base)
+    try:
+        for part in parts:
+            try:
+                below = os.open(part, _WAY, dir_fd=fd)
+            except OSError:
+                if not _process_can_open():
+                    raise
+                raise SourceChanged("a folder on the way changed after it was looked at") from None
+            os.close(fd)
+            fd = below
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
+
+
+def _open_within(root: OneFolder, path: Path) -> int:
+    """Open the file ``path`` leads to, only if it lies in the folder ``root``: found first, then opened from that folder's handle one
+    name at a time and through no link, so what is read lies in the folder that was listed. LIMIT: without handles for folders (Windows)
+    the file is opened by its path, then judged again."""
+    root.still()
+    try:
+        rel = _where_within(root.path, path)
+    except (OSError, RuntimeError):
+        rel = None
+    if rel is None or not rel.name:
+        raise SourceChanged("the file is not in its folder")
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+    folder = None if root.fd is None else _way_in(root.fd, rel.parent.parts)
+    try:
+        fd = os.open(_real(root.path) / rel, flags) if folder is None else os.open(rel.name, flags, dir_fd=folder)
+    except OSError:
+        if not _process_can_open():
+            raise
+        raise SourceChanged("the file cannot be opened, or became a link after it was looked at") from None
+    finally:
+        if folder is not None:
+            os.close(folder)
+    try:
+        if folder is None:
+            root.still()
+            if _where_within(root.path, path) != rel or not _same_file(os.fstat(fd), os.stat(_real(root.path) / rel)):
+                raise SourceChanged("the file changed after it was looked at")
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise SourceChanged("the file changed after it was looked at")
+        if hasattr(os, "set_blocking"):
+            os.set_blocking(fd, True)
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
+
+
+def _leads_out(root: Path, path: Path) -> str | None:
+    """Why a backup does not take ``path``, or ``None``: what it leads to is ``"outside"`` the folder ``root``, or ``"missing"``."""
+    try:
+        return None if _where_within(root, path) is not None else "outside"
+    except (OSError, RuntimeError, ValueError):
+        return "missing"
+
+
+def _there(root: OneFolder, rel: str) -> str:
+    """``rel`` (``hub/...``) as far as it is really in the folder ``root``, looked at by handle: a name listed while a folder on the way
+    was exchanged may come from another folder, and is not written anywhere."""
+    root.still()
+    parts = PurePosixPath(rel).parts[1:]
+    for n in range(len(parts), 0, -1):
+        if root.fd is None:
+            if n == 1 or not _leads_out(root.path, root.path.joinpath(*parts[: n - 1])):
+                return "/".join(("hub", *parts[:n]))
+            continue
+        try:
+            folder = _way_in(root.fd, parts[: n - 1])
+        except SourceChanged:
+            continue
+        try:
+            os.lstat(parts[n - 1], dir_fd=folder)
+            return "/".join(("hub", *parts[:n]))
+        except OSError:
+            continue
+        finally:
+            os.close(folder)
+    return "hub"
+
+
+def _listed(root: OneFolder, rel: str, path: Path) -> str:
+    """:func:`_there`; ``rel`` whole also where a folder link leads to another folder of ``root`` and the name is there."""
+    if (there := _there(root, rel)) == rel:
+        return rel
+    try:
+        at = _where_within(root.path, path.parent)
+    except (OSError, RuntimeError):
+        return there
+    if at is None:
+        return there
+    real = PurePosixPath("hub", at, path.name).as_posix()
+    return rel if _there(root, real) == real else there
+
+
+def not_taken_now(root: OneFolder, rel: str, path: Path) -> dict:
+    """What a backup says of a listed file that is not in its folder any more when it is to be copied."""
+    return _hf_left_out(_listed(root, rel, path), _leads_out(root.path, path))
+
+
+def _hf_left_out(rel: str, why: str | None) -> dict:
+    """What a backup says of a file or folder of the Hugging Face cache it did not take. ``rel``: its place in the backup; ``why``:
+    :func:`_leads_out`, or ``None`` for a file that is there and could not be opened."""
+    shown = "".join(c if c.isprintable() else "\ufffd" for c in rel)
+    repo, _, rest = shown.removeprefix("hub/").partition("/")
+    return {"category": "hf_models", "name": f"{repo.removeprefix('models--').replace('--', '/', 1)}{': ' if rest else ''}{rest.rpartition('/')[2]}",
+            "why": why or "read-failed", "rel": shown}
+
+
+def _files_below(root: Path, closed: Callable[[Path], None]) -> list[Path]:
+    """Every name below ``root``, through no link, in order. A folder that cannot be listed goes to ``closed``."""
+    found: list[Path] = []
+    for at, dirs, files in os.walk(root, onerror=lambda refused: closed(Path(refused.filename))):
+        found += [Path(at, n) for n in (*dirs, *files)]
+    return sorted(found)
+
+
+def collect_hf_model_items(home: Path | None = None, *, left_out: list[dict] | None = None) -> list[BackupItem]:
     """Items for the Hugging Face weights cache — the models vLLM serves.
 
     THE GAP THIS CLOSES (field report 2026-08-11: "vLLM models were not saved, only
@@ -341,6 +512,9 @@ def collect_hf_model_items(home: Path | None = None) -> list[BackupItem]:
     HONEST LIMIT: two revisions of one repo that share a blob are stored once per
     revision. A cache normally holds one revision per model, and the alternative costs
     the symlink guard, so the duplication is accepted rather than hidden.
+
+    ONLY WHAT LIES IN THE CACHE FOLDER IS TAKEN: a file or folder whose link leads out of it, or to nothing, goes to ``left_out``,
+    and so does one that cannot be opened.
     """
     from src.llm.model_store import hf_hub_cache
 
@@ -353,27 +527,62 @@ def collect_hf_model_items(home: Path | None = None) -> list[BackupItem]:
     if not hub.is_dir():
         return []
     items: list[BackupItem] = []
+    said = left_out if left_out is not None else []
+
+    def name(p: Path, why: str | None) -> None:
+        entry = _hf_left_out(_listed(cache, f"hub/{p.relative_to(hub).as_posix()}", p), why)
+        if entry not in said[-1:]:
+            said.append(entry)
+
+    def taken(p: Path) -> bool:
+        """Whether ``p`` lies in the cache; if not, it is named."""
+        if (why := _leads_out(hub, p)) is not None:
+            name(p, why)
+        return why is None
+
+    def usable(folder: Path) -> bool:
+        """Whether ``folder`` is there and in the cache; one that is not in it, or cannot be looked at, is named."""
+        try:
+            return (not is_link(folder) or taken(folder)) and folder.is_dir()
+        except OSError:
+            name(folder, None)
+            return False
+
     try:
-        repos = sorted(d for d in hub.iterdir() if d.is_dir() and d.name.startswith("models--"))
+        cache = OneFolder(hub)
+        repos = sorted(d for d in hub.iterdir() if d.name.startswith("models--"))
     except OSError:
+        if not _process_can_open():
+            raise
         return []
     for repo in repos:
+        if not usable(repo):
+            continue
         # refs/ names which revision is current -- tiny, real files, and without them a
         # restored cache has weights that nothing resolves to.
         for sub in ("refs", "snapshots"):
             root = repo / sub
-            if not root.is_dir():
+            if not usable(root):
                 continue
-            for p in sorted(root.rglob("*")):
+            for p in _files_below(root, lambda closed: name(closed, None)):
                 if p.name.endswith(_HF_SKIP_SUFFIXES):
                     continue
                 try:
-                    if not p.is_file():  # follows the link: a dangling one is not a file
+                    if (is_link(p) or p.is_file()) and not taken(p):
+                        continue
+                    if not p.is_file():
+                        if not p.is_dir():
+                            name(p, "missing")  # gone since it was listed, or no file (a pipe)
                         continue
                     size = p.stat().st_size  # the TARGET's size, which is what gets copied
                 except OSError:
+                    name(p, None)
                     continue
-                items.append(BackupItem("hf_models", f"hub/{p.relative_to(hub).as_posix()}", p, size))
+                rel = f"hub/{p.relative_to(hub).as_posix()}"
+                if _listed(cache, rel, p) != rel:
+                    name(p, "missing")
+                    continue
+                items.append(BackupItem("hf_models", rel, p, size, within=cache))
     return items
 
 
@@ -745,6 +954,7 @@ def write_folder_backup(
     *,
     progress_cb: Callable[[dict], None] | None = None,
     should_stop: Callable[[], bool] | None = None,
+    left_out: Iterable[dict] = (),
 ) -> dict:
     """Copy ``items`` into ``dest_root/<category>/<rel>`` with dedup + a manifest.
 
@@ -752,7 +962,10 @@ def write_folder_backup(
     content-addressed so same-name ⇒ identical; dumps/maps are immutable). Atomic
     per-file. ``progress_cb`` gets a live tally after each file; ``should_stop``
     pauses cleanly between (and within) files — a paused run leaves a partial backup
-    that the NEXT run resumes (already-copied files are skipped). Returns a summary."""
+    that the NEXT run resumes (already-copied files are skipped). Returns a summary.
+
+    ``left_out``: what the collection did not take. It is written into the list of the backup, with each file whose name leads
+    somewhere else by the time it is copied."""
     root = Path(dest_root)
     root.mkdir(parents=True, exist_ok=True)
     total_bytes = sum(it.size for it in items)
@@ -769,6 +982,8 @@ def write_folder_backup(
     prior = _recorded_digests(root)
     digests: dict[tuple[str, str], str] = {}
     root_real = os.path.realpath(root)
+    not_taken = list(left_out)
+    gone: set[tuple[str, str]] = set()  # the files that led somewhere else when they were to be copied
     # Row 313: the backup folder is a place someone else may have prepared. A category or sub folder
     # there that is a link would carry the copy (and its folder creation) to wherever the link points,
     # so EVERY item's way is checked before the first byte is copied, and a link stops the backup with
@@ -786,6 +1001,20 @@ def write_folder_backup(
                     value_b=found[1],
                 )
             )
+
+    def tell() -> None:
+        if progress_cb is not None:
+            progress_cb(
+                {
+                    "files_total": len(items) - len(gone),
+                    "files_done": copied + skipped,
+                    "bytes_total": total_bytes,
+                    "bytes_copied": copied_bytes,
+                    "copied": copied,
+                    "skipped": skipped,
+                }
+            )
+
     for it in items:
         dst = root / it.category / it.rel
         if (found := _linked_way(root, root_real, it)) is not None:
@@ -804,23 +1033,27 @@ def write_folder_backup(
                 digests[(it.category, it.rel)] = carried
         else:
             h = hashlib.sha256()
-            if not _atomic_copy(it.src, dst, should_stop=should_stop, digest=h):
+            try:
+                whole = _atomic_copy(it.src, dst, should_stop=should_stop, digest=h,
+                                     opener=functools.partial(_open_within, it.within, it.src) if it.within is not None else None)
+            except SourceChanged:
+                if it.within is None:
+                    raise
+                if (entry := not_taken_now(it.within, it.rel, it.src)) not in not_taken[-1:]:
+                    not_taken.append(entry)
+                gone.add((it.category, it.rel))
+                total_bytes -= it.size
+                tell()
+                continue
+            if not whole:
                 stopped = True
                 break
             digests[(it.category, it.rel)] = h.hexdigest()
             copied += 1
             copied_bytes += it.size
-        if progress_cb is not None:
-            progress_cb(
-                {
-                    "files_total": len(items),
-                    "files_done": copied + skipped,
-                    "bytes_total": total_bytes,
-                    "bytes_copied": copied_bytes,
-                    "copied": copied,
-                    "skipped": skipped,
-                }
-            )
+        tell()
+    if gone:
+        items = [it for it in items if (it.category, it.rel) not in gone]
     by_cat: dict[str, list[dict]] = {c: [] for c in _CATEGORIES}
     for it in items:
         by_cat.setdefault(it.category, []).append(
@@ -844,6 +1077,7 @@ def write_folder_backup(
         # the hub cache folder of the computer it runs on. A manifest without it was written when the
         # backup read ``<parent of HF_HUB_CACHE>/hub``, which missed a cache folder named otherwise.
         "hf_layout": HF_LAYOUT,
+        **({"left_out": not_taken} if not_taken else {}),
         "note": (
             "Public, re-downloadable blobs copied as-is (NOT encrypted) — the private "
             "corpus stays in the encrypted oo-backup-2 backup. Restore is additive. "
@@ -869,6 +1103,7 @@ def write_folder_backup(
         "bytes_copied": copied_bytes,
         "stopped": stopped,
         "complete": not stopped,
+        "left_out": len(not_taken),
     }
 
 
@@ -3527,6 +3762,7 @@ class FolderBackupManager:
         self._mode = "backup"  # backup|restore|verify
         self._dest: str | None = None
         self._categories: list[str] = []
+        self._left_out: list[dict] = []  # what the collection of the running backup did not take
         self._progress: dict = {}
         self._error: str | None = None
         self._cancelled = False
@@ -3598,6 +3834,7 @@ class FolderBackupManager:
                 [c for c in _CATEGORIES if c != "hf_models"] if mode == "restore" else list(_CATEGORIES)
             )
             items: list[BackupItem] = []
+            left_out: list[dict] = []
             if mode == "backup":
                 try:
                     destp = validate_dest(dest)
@@ -3612,8 +3849,10 @@ class FolderBackupManager:
                         include_osm="osm_regions" in cats,
                         include_models="models" in cats,
                         include_hf="hf_models" in cats,
+                        left_out=left_out,
                     )
                 )
+                self._left_out = left_out
                 need = needed_bytes(destp, items)
                 free = free_bytes(destp)
                 if need > free:
@@ -3688,7 +3927,8 @@ class FolderBackupManager:
                 storage_events.run_free_space(note, "dest_free_bytes", probe)
             try:
                 res = write_folder_backup(
-                    destp, items, progress_cb=self._on_prog, should_stop=self._stop.is_set
+                    destp, items, progress_cb=self._on_prog, should_stop=self._stop.is_set,
+                    **({"left_out": self._left_out} if self._left_out else {}),
                 )
                 if not res["stopped"]:
                     # BACKUP_SUMMARY.md again, now carrying the copied files too, and
