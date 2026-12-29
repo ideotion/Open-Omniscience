@@ -9,16 +9,26 @@ keeps the view in the launcher's window steady and lets it act on a job, keeps t
 versions missed, makes backups of Ollama models whole again with recent versions of Ollama, and says what a panic
 erase can leave on the disk and what a backup does not hold.
 
-**How to get it.** From 0.7.1, the update inside the app installs this version (Settings, Advanced, Updates), if the
-app's folder is on `main` and holds no changes of your own. It needs the internet, and does not run in airplane mode
-or protected mode. From 0.6.0 and 0.7.0 it does not work, because a dependency range changed in 0.7.1 (row 1588): if
-you press Update there, the app stops, installs nothing and starts your version again. 0.5.0 and older have no update
-inside the app. In all these cases do this instead; it also works from 0.7.1. Close the app. In the app's folder, run
-`git fetch origin tag v0.7.2`, then `git merge --ff-only v0.7.2`, then `./install.sh` (on Windows `powershell
--ExecutionPolicy Bypass -File install.ps1`, from that same folder). The first command can download about 200 MB, from
-the oldest versions about 300 MB. Do not use `git pull`, even where the app's own message names it: it can give you
-unfinished work for the next version. Both ways connect to github.com, which then sees your address, and the commands
-do not follow the app's airplane mode or protected mode; the installer also fetches packages from the internet.
+**How to get it.** From 0.7.1, the update inside the app installs this version (Settings, Advanced, Updates), if you
+installed the app the usual way and changed nothing in its folder (for git: on `main`, no local changes). It needs the
+internet, and does not run in airplane mode or protected mode. From 0.6.0 and 0.7.0 it does not work, because a
+dependency range changed in 0.7.1 (row 1588): if you press Update there, the app stops, installs nothing and starts
+your version again. 0.5.0 and older have no update inside the app. In all these cases do this instead; it also works
+from 0.7.1. Close the app, open a terminal in the app's folder and run these lines one by one:
+
+```
+git fetch origin tag v0.7.2
+git merge --ff-only v0.7.2
+./install.sh
+```
+
+On Windows the last line is `powershell -ExecutionPolicy Bypass -File install.ps1`.
+
+If the second line says that it cannot go on, it has changed nothing: stop there and do not run the installer. The
+first line can download about 200 MB, from the oldest versions about 300 MB. Do not use `git pull`, even where the
+app's own message names it: it can give you unfinished work for the next version. Both ways connect to GitHub, which
+then sees your address, and these commands do not follow the app's airplane mode or protected mode; the installer also
+fetches packages from the internet.
 
 **What this release does not claim.** Rows A to C of [the 0.7 gate](product/RELEASE_0.7_GATE.md) are still open on the
 same operator steps as in 0.7.0. The translated text is written by AI and says so.
@@ -73,8 +83,9 @@ particular, the setting `OO_NO_SCHEDULER=1` still starts the app online (row 157
   folder or the Hugging Face folder, links that lead to nothing, and model files that cannot be opened. It is then
   shown as incomplete, with their names and what to do. To back such models up now, keep the real files together in
   one models folder instead of linking single models. If that folder is not in the usual place, name it in
-  `OLLAMA_MODELS` or `HF_HUB_CACHE`, or make the whole usual folder a link to it; close the app and Ollama first. To
-  be changed in 0.8.
+  `OLLAMA_MODELS` or `HF_HUB_CACHE`, for the app and for Ollama alike, or make the whole usual folder a link to it:
+  `models/ollama` and `models/huggingface/hub` in the app's data folder, or `~/.ollama/models` when the app's own
+  folder holds no Ollama model. Close the app and Ollama first. To be changed in 0.8.
 - **Backups of Ollama models made by 0.2.0 to 0.7.1** (PR #2824): If a recent Ollama downloaded or updated your models
   (seen with Ollama 0.40.26), such a backup can be without them, and nothing said so. Make the backup of your models
   again with this version. In a backup copied as plain files, each model it holds has an entry under
@@ -129,7 +140,7 @@ particular, the setting `OO_NO_SCHEDULER=1` still starts the app online (row 157
   answered requests are kept in memory and shown on a key press. After an update made from Settings on Linux and macOS
   the window comes back with the new version, but only from the next update on: this one is still made by the older
   version, and the app comes back without its window. Open it from its icon to get a view that only watches (closing
-  it leaves the app running), or close the app and start it again (PR #2819).
+  it leaves the app running), or press "Shut down the app" at the top of the page and start it again (PR #2819).
 - It can act on a job you choose: pause, resume, cancel, stop, move a waiting download, and switch the collection
   speed. Cancel, Stop and Stop app are confirmed by typing y. Holding down the s key can no longer stop the app, and
   the window is put back as it was when the view ends (both faults: 0.6.0 to 0.7.1) (PR #2825).
@@ -157,9 +168,11 @@ particular, the setting `OO_NO_SCHEDULER=1` still starts the app online (row 157
   without the passphrase nothing in it can be read, but someone who has both the disk and the passphrase may still
   read it from freed disk space. The app now overwrites the key data in the library's log before that space is given
   back; in our test (Linux, ext4, a small made-up library, no import) no copy of it was left. An install that still
-  has the older encryption component (sqlcipher3 0.6.2 or 0.6.3) does not do this step; on Linux and macOS, running
-  `./install.sh` online replaces it. The old library file that each import replaces is not covered, and what earlier
-  versions left on the disk stays there until it is overwritten (rows 1579, 1627).
+  has the older encryption component (sqlcipher3 0.6.2 or 0.6.3) does not do this step, and running the installer
+  again usually keeps it. To replace it, close the app and, in the app's folder and online, run `.venv/bin/python -m
+  pip install --upgrade sqlcipher3==0.6.5` (on Windows, `.venv\Scripts\python.exe` in place of `.venv/bin/python`).
+  The old library file that each import replaces is not covered, and what earlier versions left on the disk stays
+  there until it is overwritten (rows 1579, 1627).
 - The overwrite of the free disk space works after the erase of an encrypted library, from the settings page and the
   lock screen (its buttons did nothing useful there in 0.2.0 to 0.7.1), and the result says whether it ran. Three
   passes are recommended; in our tests they often left nothing readable, but not always. It can take hours on a large
