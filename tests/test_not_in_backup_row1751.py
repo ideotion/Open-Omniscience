@@ -166,3 +166,13 @@ def test_every_manual_names_the_files_and_the_readme_promises_no_everything():
             assert f"`{f}`" in text, (str(p), f)
     assert "one place to back up everything" not in MANUALS[0].read_text(encoding="utf-8")
     assert "**streams** everything" not in (ROOT / "README.md").read_text(encoding="utf-8")
+
+
+def test_no_older_sentence_says_the_opposite():
+    """What the first reads found: three sentences elsewhere that still said a backup holds them, or that nothing else matters."""
+    en = json.loads((ROOT / "src" / "static" / "locales" / "en.json").read_text(encoding="utf-8"))
+    html = (ROOT / "src" / "static" / "index.html").read_text(encoding="utf-8")
+    api = (ROOT / "src" / "api" / "bulletin.py").read_text(encoding="utf-8")
+    for old in ("rings restored from a backup", "the rest is re-downloadable"):
+        assert old not in " ".join(html.split()) and not [k for k in en if old in k], old
+    assert "ride the encrypted backup" not in api
