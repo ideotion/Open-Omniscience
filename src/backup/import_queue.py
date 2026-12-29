@@ -621,6 +621,7 @@ class ImportQueueManager:
         self._state = "idle"  # idle|running|done|error|stopped|interrupted
         self._items: list[dict[str, Any]] = []
         self._cursor = -1  # index of the item currently running
+        self._thrown_away: list[str] = []  # row 1822: the backups that went with a group's copy, to come again by themselves
         self._started_at: float | None = None
         self._ended_at: float | None = None
         self._passphrase: str = ""  # memory only, never persisted
@@ -1298,19 +1299,52 @@ class ImportQueueManager:
         except Exception as exc:  # noqa: BLE001
             log_failure(_LOG, "could not start the post-import re-index drain", exc, *self._secrets(), level=logging.WARNING)
 
+    def _in_order(self, ended: Callable[[], bool]) -> Iterator[tuple[int, dict, bool]]:
+        """The run's items in their order, as ``(index, item, alone)``. Row 1822 (R1279): one bad backup never costs the others. When a
+        group's shared copy was thrown away, its other backups come again at once, ``alone``: each brings itself into the library, so
+        nothing can cost them twice. So does a backup whose checkpoint was refused with others in the copy: the check reads the whole
+        copy, so the fault may be theirs. A copy (twin) comes again after the backup it copies, and is skipped if that one made it. After a
+        Stop, or once the run is ending, nothing comes again."""
+        for idx, item in enumerate(self._items):
+            if item.get("kind") != "corpus" and self._group is not None and not ended():
+                # The hold decision leaves no group open here, but for a later backup that reads otherwise now than it did then. This
+                # item changes the library itself, or needs it open for saves, and a later backup would put the group's older copy
+                # over what it wrote.
+                self._discard_group("another kind of import came before this group of backups reached a checkpoint", why="run-ended-before-checkpoint")
+                yield from self._once_more(ended)
+            yield idx, item, False
+            yield from self._once_more(ended)
+        if self._group is not None and not ended():
+            self._discard_group("the run ended before this group of backups reached a checkpoint", why="run-ended-before-checkpoint")
+            yield from self._once_more(ended)
+
+    def _once_more(self, ended: Callable[[], bool]) -> Iterator[tuple[int, dict, bool]]:
+        with self._lock:
+            ids, self._thrown_away = self._thrown_away, []
+        for idx, item in enumerate(self._items):
+            if ended():
+                return
+            if item.get("id") in ids and item.get("state") in ("discarded", "error"):
+                yield idx, item, True
+
     def _drive(self) -> tuple[str, int | None] | None:
         """Walk the queue. Separated from :meth:`_run` so the exclusive window is a
         plain ``with`` block -- the courtesy pause must never be able to skip the
         import it was only meant to make faster."""
         with self._lock:
             self._checkpoint_k = import_checkpoint_k()
+            self._thrown_away = []
         # Row 498 (R861 d): an item whose own job was paused or stopped from OUTSIDE the queue (the task manager's folder-backup
         # or newsletter row) finished only part of its work. The run stops at it, as a Stop would, and never reads "done".
         halted = False
         refused_halt = False  # row 1110: the run ended on a refusal (a job parked for its window), not a Stop: it reads "error"
+
+        def ending() -> bool:
+            return self._stop.is_set() or halted or self._stopped_all_since_run()
+
         try:
-            for idx, item in enumerate(self._items):
-                if self._stop.is_set() or halted:
+            for idx, item, alone in self._in_order(ending):
+                if self._stop.is_set() or halted or (alone and ending()):
                     break
                 # OUTSIDE the per-item try, so a fault here would abort the whole
                 # run with the item still "queued". Today nothing in _decide_hold
@@ -1320,7 +1354,7 @@ class ImportQueueManager:
                 # rather than assumed: the decision is a THROUGHPUT choice and must
                 # never be able to cost an import, and False is today's behaviour.
                 try:
-                    hold = self._decide_hold(idx, item)
+                    hold = not alone and self._decide_hold(idx, item)
                 except Exception as exc:  # noqa: BLE001
                     # The queue holds the run's passphrase, so every record it writes about a failure is written
                     # with it taken out, where the text is made (``log_failure``, ``scrubbed``).
@@ -1342,6 +1376,10 @@ class ImportQueueManager:
                 with self._lock:
                     self._cursor = idx
                     item["state"] = "running"
+                    if alone:  # row 1822: nothing of the first time is said of this one
+                        for said_before in ("discarded_reason", "discarded_cause"):
+                            item.pop(said_before, None)
+                        item["ended_at"] = item["error"] = item["summary"] = None
                     item["started_at"] = time.time()
                     # Row 836: whether this item's own restore ends in a swap of the live corpus (False: a HELD item, whose
                     # merge stays in the working copy, ``merge.run_restore`` returns before its commit path). Saved with
@@ -1349,6 +1387,7 @@ class ImportQueueManager:
                     # Row 1110: False while it waits for other work (nothing is merged or swapped then); set after the wait.
                     item["commits_itself"] = False
                     self._save()
+                lost: tuple[Any, bool, str] | None = None
                 try:
                     self._wait_for_writers(item)  # row 1110: wait, never fail, for work the operator started
                     if not hold:
@@ -1447,6 +1486,17 @@ class ImportQueueManager:
                     # Row 850: the backup's name is a value, said as one; the failure's words are judged by the mask as
                     # before, and keep their own values when the failure was raised with them.
                     named = item.get("label") or item.get("id")
+                    lost = (named, stopped_here, said)
+                finally:
+                    with self._lock:
+                        item["ended_at"] = time.time()
+                        self._save()
+                # Outside the ``except``: what is logged while a failure is being handled carries that failure's own text with it.
+                if lost is not None:
+                    named, stopped_here, said = lost
+                    if self._group_landed():  # it failed after the switch: "NOT written to your corpus" would be false
+                        self._commit_group(committed_by=item)
+                        continue
                     self._discard_group(
                         sentence.said(
                             "the import of {named} was stopped, so the shared working copy was thrown away and the "
@@ -1464,10 +1514,6 @@ class ImportQueueManager:
                         ),
                         why="group-item-stopped" if stopped_here else "group-item-failed",
                     )
-                finally:
-                    with self._lock:
-                        item["ended_at"] = time.time()
-                        self._save()
         finally:
             # A staging taken ahead for an item that did not run (a Stop, or an error that ended the run) goes first. It
             # never raises past here: the group discard and the owed check below must run whatever it does.
@@ -1767,6 +1813,14 @@ class ImportQueueManager:
 
         with self._lock:
             in_group = set(self._group.digests) if self._group is not None else set()
+        # A later copy of THIS item is skipped too, once this one has merged: counted as "will merge", it left the last real backup held
+        # with nothing after it to commit the group, and the whole group was thrown away at the end (the same backup listed twice).
+        try:
+            own = artifact_source_digest(self._items[idx].get("path") or "")
+        except Exception:  # noqa: BLE001 - unreadable matches nothing, as below
+            own = None
+        if own:
+            in_group.add(own)
         for later in self._items[idx + 1 :]:
             if later.get("kind") != "corpus":
                 # A non-corpus item ENDS the group, so nothing beyond it can commit
@@ -1883,9 +1937,30 @@ class ImportQueueManager:
                     it["discarded_reason"] = reason
                     it["discarded_cause"] = why
                     marked.append(dict(it))
+            self._thrown_away = [str(it.get("id")) for it in marked]
             self._save()
         # AFTER the states are saved, never before: the journal is a record of what the queue decided.
         _mark_journals_discarded(marked)
+
+    def _group_landed(self) -> bool:
+        """Is the open group's working copy the live library already (an item that failed after its switch)? Said only when the copy has
+        left its place AND the live library names every backup of the group as merged; a doubt, a wipe or a library file that is
+        gone (asking would make a new one) reads as no. Never raises."""
+        with self._lock:
+            group = self._group
+            digests = sorted(group.digests) if group is not None else []
+        if group is None or not group.item_ids or not digests or self._stopped_all_since_run():
+            return False
+        try:
+            from src.backup.merge import find_completed_import
+            from src.backup.sqlite_backup import live_db_path
+
+            if os.path.lexists(group.working) or not os.path.lexists(live_db_path()):
+                return False
+            return all(find_completed_import(d) is not None for d in digests)
+        except Exception as exc:  # noqa: BLE001
+            log_failure(_LOG, "could not tell whether the group's copy is the library now", exc, *self._secrets(), level=logging.WARNING)
+            return False
 
     def _commit_group(self, committed_by: dict | None = None) -> None:
         """The checkpoint landed: the swap MOVED the working copy onto the live
@@ -1900,6 +1975,8 @@ class ImportQueueManager:
                     if it.get("id") in group.item_ids and it.get("state") == "staged":
                         it["state"] = "done"
                         landed.append(it)
+                    elif it.get("id") in group.twin_ids and isinstance(it.get("summary"), dict):
+                        it["summary"]["in_open_checkpoint_group"] = False  # its twin is saved now
                 self._save()
         # The corpus of every held item is live AND recorded as done now, so their living
         # sources merge now: after the save, so a kill during a long lane merge never leaves
@@ -2089,6 +2166,7 @@ class ImportQueueManager:
         elif report.get("refused"):
             # The merge landed and the verification refused it, so the copy carries
             # rows nothing has vouched for. Same answer as a raised failure.
+            shared = self._group is not None and bool(self._group.item_ids)
             self._discard_group(
                 sentence.said(
                     "post-merge verification refused {named}, so the shared working copy could not be trusted",
@@ -2096,6 +2174,9 @@ class ImportQueueManager:
                 ),
                 why="verification-refused",
             )
+            if shared:  # row 1822: whose fault it was is not known; by itself it is
+                with self._lock:
+                    self._thrown_away.append(str(item.get("id")))
 
     def _stopped_all_since_run(self) -> bool:
         """Row 1110: did a shutdown or a wipe (``stop_all_jobs``) begin since this run started? Unreadable reads as yes."""
