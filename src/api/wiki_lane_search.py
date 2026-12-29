@@ -102,7 +102,7 @@ def search_lane(
     except DatabaseLockedError:
         return _absent(_LOCKED, q)
     except SQLAlchemyError as exc:
-        log_failure(_LOG, "lane search: the Wikipedia lane could not be read", exc, level=logging.WARNING)
+        log_failure(_LOG, "lane search: the Wikipedia lane could not be read", exc, level=logging.WARNING, quotes_input=True)
         return _absent(_UNREADABLE, q)
 
 

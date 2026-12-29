@@ -67,7 +67,7 @@ def _erase(base: Path) -> dict:
 
 def _never_clean(report: dict, base: Path) -> None:
     assert report["mounts_left"] == [str(base / "corpus")]
-    assert report["removed"] is False and SAID in report["limit"] and "permanently unrecoverable" not in report["limit"]
+    assert report["removed"] is False and SAID in report["limit"] and "nothing in the erased library can be read" not in report["limit"]
 
 
 def test_a_part_the_record_names_is_erased_where_it_is(base, tmp_path):

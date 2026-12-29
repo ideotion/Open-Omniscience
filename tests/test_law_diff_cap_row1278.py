@@ -27,7 +27,7 @@ from tests.js_source_helper import function_source
 from tests.node_program import node_file
 
 ROOT = Path(__file__).resolve().parents[1]
-QUICK = 1.5  # seconds of CPU; the slowest shape found within the bound took about 0.45 s
+QUICK = 5  # seconds of CPU (row 1693). Within the bound the slowest shape took about 0.45 s on Linux, and a slow macOS machine needs over four times that; past it these took 23 s and more
 
 
 def _cyclic(n: int, step: int) -> str:
@@ -173,8 +173,10 @@ def test_a_law_of_many_one_line_changes_is_counted_quickly():
         old += [f"{i:x}", "a"]
         new += [f"{i:x}", "b"]
     spent, diff = _timed("\n".join(old), "\n".join(new))
-    assert spent < QUICK
+    # Row 1693: the note says the parts were never aligned, whatever the machine; the clock only catches counting that is itself no longer
+    # linear (0.5 s of CPU on Linux, 2.2 s once on a slow macOS machine).
     assert diff.splitlines()[0] == track.COUNTED_DIFF_NOTE
+    assert spent < QUICK
 
 
 def test_a_block_removed_far_from_a_block_added_still_shows_both_first():

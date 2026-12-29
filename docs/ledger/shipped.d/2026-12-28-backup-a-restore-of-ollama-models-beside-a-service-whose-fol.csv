@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-28,backup,A restore of Ollama models beside a service whose folder cannot be written goes to the app's own folder,shipped,PR #2826,src/backup/folder_backup.py;src/backup/ollama_models.py;src/backup/import_queue.py;src/static/app-backup.js,"The folder a backup is read from was also the folder a restore wrote to; a restore now picks one it can write (never in place of OLLAMA_MODELS), says where the models went, and a failure among the models no longer stops the other kinds of data."

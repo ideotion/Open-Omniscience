@@ -130,6 +130,7 @@ NO_ROOM = "There is not enough free space on that drive to encrypt this file. No
 BUSY_TO_ENCRYPT = "Nothing can be encrypted while an import, restore, backup, encryption, repair, rebuild or erase is running."
 LIMIT = "On an SSD or a copy-on-write file system (APFS, btrfs, ZFS), the drive may still keep old copies of its blocks."
 
+_OLD_LIBRARY = "open_omniscience.db"
 _ID_KEY = secrets.token_bytes(32)  # process-local: an identity is an HMAC under it, never a device or file number
 _LOCK = threading.Lock()
 
@@ -267,6 +268,10 @@ def _all(missed: list[str] | None = None) -> Iterator[_Found]:
         here = os.path.realpath(folder)
         beside = [(sid, at) for sid, at in stores if os.path.realpath(at.parent) == here]
         live = {at.name for _sid, at in beside}
+        if place == "data" and _OLD_LIBRARY not in live:
+            # Row 1642: copies of a library that was here before DATABASE_URL moved it. Listed with no store of their own, so never
+            # offered for erasing: nothing tells whether another good copy exists. The library file itself: at_rest_state.old_library.
+            beside.append(("", folder / _OLD_LIBRARY))
         names = _data_names(folder, missed)
         for name in names:
             if name in live:
@@ -524,7 +529,7 @@ def _row(f: _Found, rows: dict[str, dict[str, Any]], key: str | None, safety: di
         got = safety.get(f.name)
         why = NOT_RECORDED if got is None else (str(got.get("reason")) if not got.get("deletable") else None)
     elif f.kind == EXPORT:
-        why = None if f.name in exports else NOT_RECORDED
+        why = None if f.store and f.name in exports else NOT_RECORDED  # with no store (row 1642) the name may be another file's
     if why is None and not f.is_folder and st.st_nlink > 1:
         why = OTHER_NAME
     return {
@@ -757,6 +762,8 @@ def _erase_held(f: _Found, folder: own_net.Folder, ident: str, busy: Callable[[]
         return {"message": BUSY}
     if f.kind == PRE_RESTORE:
         return remove_copy(f.name, busy=busy)
+    if f.kind == EXPORT and not f.store:
+        return {"message": NOT_RECORDED}
     if f.kind == EXPORT:
         return enc_leftover.remove_leftover(f.name, busy=busy)
     why = OTHER_NAME if not f.is_folder and st.st_nlink > 1 else _why_kept(f, _store_rows(), _newest(f, folder, st))

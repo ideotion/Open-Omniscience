@@ -88,7 +88,7 @@ def split_external_id(external_id: str) -> tuple[str, str]:
     """
     wiki, _, title = external_id.partition(":")
     if not wiki or not title:
-        raise ValueError(f"not a wiki lane external id: {external_id!r}")
+        raise ValueError(f"not a wiki lane external id (length {len(external_id)})")
     return (wiki, title)
 
 

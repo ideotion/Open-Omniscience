@@ -39,7 +39,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any
 
-from sqlalchemy import create_engine, event
+from sqlalchemy import create_engine, event, exc
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session as SASession
 from sqlalchemy.orm import sessionmaker
@@ -65,8 +65,10 @@ from src.database import drive_pin as _drive_pin  # noqa: F401 - R812: tracks ev
 # functions, which its sync triggers call (Q506/Q507, src/database/fts_norm.py).
 from src.database import fts_norm as _fts_norm  # noqa: F401
 from src.database import library_generation as _library_generation
+from src.database.file_identity import identity
 from src.database.init_steps import recorded as _record_init_steps
 from src.database.init_steps import step as _init_step
+from src.database.log_scrub import STORE_FILE, switch_to_wal
 from src.database.pool_reserve import ReservingQueuePool
 from src.database.statement_kind import is_plain_read as _is_plain_read
 from src.database.writer import _SESSION_FLAG as _WRITE_GATE_SESSION_FLAG
@@ -93,6 +95,10 @@ if DB_FILE:
     from src.database.store_pins import pin_store as _pin_store
 
     _pin_store(DB_FILE)
+
+
+#: Which file was at the library's path right before this thread's newest pooled connection was opened (row 1579), until the listener below files it.
+_OPENED = threading.local()
 
 
 def _pool_timeout_s() -> float:
@@ -135,6 +141,7 @@ def _build_engine() -> Engine:
             from src.database.at_rest_state import note_main_open
             from src.database.connect import connect
 
+            _OPENED.file = identity(db_path)
             conn = connect(db_path, check_same_thread=False, timeout=30)
             note_main_open(db_path)  # R820 (4): the record's identity of the corpus, once per process; never fails the open
             return conn
@@ -227,7 +234,7 @@ def _sqlite_pragmas(dbapi_connection, _connection_record) -> None:
         return
     cursor = dbapi_connection.cursor()
     try:
-        cursor.execute("PRAGMA journal_mode=WAL")
+        switch_to_wal(cursor)
         cursor.execute("PRAGMA foreign_keys=ON")
         cursor.execute("PRAGMA busy_timeout=30000")  # ms; wait instead of erroring
         cursor.execute("PRAGMA synchronous=NORMAL")  # safe with WAL, much faster
@@ -342,6 +349,22 @@ _damage.attach(engine, _damage.FILE_CORPUS)
 # A connection made before a repair (or a restore) switched the library to a new file must not be used after it: its statements and
 # its COMMIT would land in the file that is now kept under a second name (``database/library_generation.py``).
 _library_generation.attach(engine)
+
+
+if DB_FILE:
+
+    @event.listens_for(engine, "connect")
+    def _note_store_file(_dbapi_connection, connection_record) -> None:
+        connection_record.info[STORE_FILE] = getattr(_OPENED, "file", None)
+
+    @event.listens_for(engine, "checkout")
+    def _replace_the_connection_that_made_the_file(_dbapi_connection, connection_record, _proxy) -> None:
+        """A connection that made a new library itself does not know its file (there was none before it), and the log would never be overwritten
+        through it: it is used once, and the pool opens another in its place the next time."""
+        info = connection_record.info
+        if info.get(STORE_FILE) is None and info.setdefault("oo_used", 0) and identity(str(DB_FILE)) is not None:
+            raise exc.DisconnectionError("this connection made the library's file; another one is opened on it")
+        info["oo_used"] = 1
 
 
 @event.listens_for(engine, "reset")
@@ -1180,6 +1203,13 @@ def _close_idle_in_replaced_pools() -> None:
             pool.dispose()
         except Exception as exc:  # noqa: BLE001 - a courtesy to the next file step, never a reason for a disposal to fail
             log_failure(_LOG, "closing the idle connections of a replaced pool failed", exc, level=logging.DEBUG)
+
+
+def close_returned_connections() -> None:
+    """Row 1627: after a disposal, close the connections that threads have given back since: they went back to the replaced pool, which
+    keeps them open and idle, and with them the file (and, once it is deleted, every one of its blocks). Never raises."""
+    _drive_pin.pin_if_gone()  # row 390, as in dispose_engine: before any close
+    _close_idle_in_replaced_pools()
 
 
 def _forget_keyed_reads() -> None:

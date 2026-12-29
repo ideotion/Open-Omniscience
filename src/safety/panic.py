@@ -6,13 +6,13 @@ Copyright (C) 2026 Ideotion. GPL-3.0-or-later.
 
 For a journalist who must remove the corpus, keys and caches *now* (e.g. an imminent
 seizure). It delegates to the two-phase secure wipe in ``crypto_erase`` (audit OO-02):
-the quick pass destroys the SQLCipher salt page, so the encrypted corpus is
-permanently unrecoverable at ANY size (the old implementation overwrote only the first
+the quick pass destroys the SQLCipher salt page, so without the passphrase the encrypted
+corpus cannot be read, at ANY size (the old implementation overwrote only the first
 4 MiB of each file, leaving most of a multi-GB corpus intact). It stays **honest about
-the limit**: a byte-overwrite does not guarantee old blocks are gone on SSD/flash/CoW
-media — the guarantee is the destroyed key. An optional full free-space scrub
-(``crypto_erase.full_secure_erase``) is the defence-in-depth layer on top. Refuses to
-run without an explicit confirmation.
+the limit**: someone with the disk AND the passphrase may find an earlier copy of that
+page in freed blocks (row 1579). The free-space scrub (``crypto_erase.full_secure_erase``)
+is the step against that, and a byte-overwrite does not guarantee old blocks are gone on
+SSD/flash/CoW media. Refuses to run without an explicit confirmation.
 """
 
 from __future__ import annotations
@@ -284,6 +284,32 @@ def _dispose_own_pool() -> int | None:
         return None
 
 
+def _erased_drive_is_there() -> bool:
+    """Whether the data folder's place, or what is left above it, is on the drive the erase latched. False when it cannot be told; True
+    when the data folder was not erased."""
+    from src.paths import data_dir_path, erased_device, erased_folder_of
+
+    try:
+        base = data_dir_path()
+        if not erased_folder_of(base):
+            return True
+        there = next((p for p in (base, *base.parents) if p.exists()), None)
+        dev = erased_device(base)
+        return there is not None and dev is not None and os.stat(there).st_dev == dev
+    except Exception:  # noqa: BLE001 - a close not made keeps blocks, and the overwrite says so
+        return False
+
+
+def close_returned() -> None:
+    """Close this process's connections given back since the pool was closed (row 1627). Never raises. Not while another drive may be at
+    the erased folder's place (R812): closing the last connection deletes ``<db>-wal`` and ``-shm`` BY PATH. A drive swapped between
+    this look and the close is the window left."""
+    session = sys.modules.get("src.database.session")  # never imported here: no pool of this process holds a store (row 388)
+    if session is not None and _erased_drive_is_there():
+        with contextlib.suppress(Exception):
+            session.close_returned_connections()
+
+
 def _dispose_after_erase(generation: int | None = None, *, arm_late: bool = True) -> int | None:
     """Close the pool once the key is gone, then rewrite through the kept descriptors what a transaction already under way
     put back into the unlinked files (its commit writes page 1, salt included): once now, and once more after
@@ -325,9 +351,15 @@ def _arm_late_rescrub(generation: int | None, *, retry_now: bool = True) -> None
 
 
 def _late_pass(generation: int | None) -> None:
-    """The late pass itself: rewrite once more and let the descriptors go, then (row 590, Windows) remove the names they kept."""
+    """The late pass itself: rewrite once more and let the descriptors go, then (row 590, Windows) remove the names they kept.
+
+    Row 1627: a connection a request gave back after the pool was closed is closed between two rewrites: what its close may still write
+    into the deleted files is written over, and a close that hangs leaves them rewritten once."""
     from src.safety.crypto_erase import rescrub_held, retry_names_left
 
+    with contextlib.suppress(Exception):
+        rescrub_held(close=False, generation=generation)
+    close_returned()
     with contextlib.suppress(Exception):
         rescrub_held(close=True, generation=generation)
     retry_names_left(generation, last=True)

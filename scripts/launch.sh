@@ -110,14 +110,26 @@ oo_panel_input() {
 # a foreground command ends. `<&9` is needed for another reason too: without an input of its own bash gives a background command /dev/null.
 # env -u: the panel never needs the passphrases, and a browser it opens must not inherit them (secret_scrub.HELD_ENV_VARS).
 oo_panel_show() {
+    local mode="" ended=0
+    mode="$(stty -g <&9 2>/dev/null || true)"
     [ -t 2 ] || set -- "$@" --no-messages  # the server's messages go to a file or a pipe: they are not held back, and there is nothing to show
     env -u OO_DB_PASSPHRASE -u OO_KEY_PASSPHRASE "$PANEL_PY" -m src.tui.panel --port "$PORT" --url "$URL" "$@" <&9 9<&- &
     PANEL=$!
-    exec 9<&-
-    while kill -0 "$PANEL" 2>/dev/null; do
-        wait "$PANEL" 2>/dev/null || true
+    wait "$PANEL" 2>/dev/null || ended=$?
+    while kill -0 "$PANEL" 2>/dev/null; do  # a trapped signal ends `wait` while the panel is still stopping
+        ended=0
+        wait "$PANEL" 2>/dev/null || ended=$?
     done
     PANEL=""
+    # The panel puts the terminal back itself. One that was killed outright (a status above 128) could not: the keys, the ordinary screen, the
+    # mouse and the cursor. The settings alone do not tell: macOS adds a flag of its own when line input returns.
+    if [ "$ended" -gt 128 ] && [ -n "$mode" ] && [ "$(stty -g <&9 2>/dev/null || true)" != "$mode" ]; then
+        (trap '' TTOU; stty "$mode" <&9 2>/dev/null) || true
+        # || true: in a window that was closed there is nothing to repair, and a failed write must not end this shell before it has
+        # recorded how the server ended.
+        printf '\033[?1000l\033[?1006l\033[?1049l\033[?25h\033[0m\n' 2>/dev/null || true
+    fi
+    exec 9<&-
 }
 
 # If a server is already healthy, just open the browser and exit -- never
@@ -127,7 +139,10 @@ if curl -fsS "${BASE}/api/health" >/dev/null 2>&1; then
     echo "Open Omniscience is already running -- opening it in your browser."
     open_browser "$URL"
     if ! pgrep -u "$(id -u)" -f -- "-m src\.tui\.panel --port $PORT( |\$)" >/dev/null 2>&1 && oo_panel_input; then
-        oo_panel_show
+        # This shell must outlive the panel: ended first by the same Ctrl-C, it gave the terminal back while the panel was still restoring it,
+        # which then failed (V-3, 28 Dec). The panel is told too: it ignores a Ctrl-C until it has started. (One line, because the S0.2 guards
+        # read the first line that starts with a trap: that is the server's own, below.)
+        { trap '[ -z "$PANEL" ] || kill "$PANEL" 2>/dev/null || true' INT TERM HUP; oo_panel_show; }
     fi
     exit 0
 fi
@@ -813,11 +828,12 @@ UPDATE_WINDOW="${OO_UPDATE_WINDOW:-}"; unset OO_UPDATE_WINDOW  # for this launch
 STOP_REQUESTED=0
 STOP_SIGNAL=""
 SERVER=""
+SERVER_ENDED=0  # 1: it has ended. Its pid may be another program's by now (the window can stay open at "Press Enter" for days), so it gets no signal.
 oo_stop() {
     STOP_REQUESTED=1
     if [ -n "$SERVER" ]; then
         record_stop "$1"
-        kill "$SERVER" 2>/dev/null || true
+        [ "$SERVER_ENDED" = 1 ] || kill "$SERVER" 2>/dev/null || true
     else
         STOP_SIGNAL="$1"
     fi
@@ -873,7 +889,7 @@ SERVER_STARTED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 # forwarded, so the launcher waits and the server keeps running; stop it with TERM or HUP (forwarded) or close the window. Recorded in docs/ledger/OPEN_QUEUE.md.
 # (HUP and TERM are trapped above, before the server starts: R674.)
 trap 'STOP_REQUESTED=1; record_stop INT' INT
-trap 'kill "$SERVER" 2>/dev/null || true; [ -z "$PANEL" ] || kill "$PANEL" 2>/dev/null || true' EXIT
+trap '[ "$SERVER_ENDED" = 1 ] || kill "$SERVER" 2>/dev/null || true; [ -z "$PANEL" ] || kill "$PANEL" 2>/dev/null || true' EXIT
 
 # Wait up to ~80 s for the health endpoint: a start right after a stop first waits for the old server, for up to 50 s (row 1336). It ends early when the
 # server has ended (it said "already running", or it failed).
@@ -910,6 +926,7 @@ while kill -0 "$SERVER" 2>/dev/null; do
     status=0
     wait "$SERVER" || status=$?
 done
+SERVER_ENDED=1
 # A requested stop that ENDED IN A CRASH (a SIGABRT or SIGSEGV during the teardown: 134, 139) is an exit row too: with only the stop row the next boot read
 # it as "a stop was asked ... Not a crash". The statuses a stop ends in when it works (0, 129, 130, 143) stay stop-row only.
 crashed_in_stop=0
@@ -966,16 +983,19 @@ oo_update_works() {
     local app="" helper=""
     { read -r app helper < "$_dd/update.lock"; } 2>/dev/null || true
     [ "$app" = "$1" ] || return 1
-    case "$helper" in ''|*[!0-9]*) return 1 ;; esac
+    case "$helper" in ''|0*|1|*[!0-9]*) return 1 ;; esac
     kill -0 "$helper" 2>/dev/null
 }
-# The pid of the server the update of server $1 brought, once its launcher has written it and while it lives (empty otherwise).
+# The pid of the server the update of server $1 brought, once its launcher has written it and while it lives (empty otherwise). The file outlives a
+# restart of the computer, and pids are used again: a pid that is not a running app's is not taken, and the file goes once its server was.
 oo_update_server() {
     local old="" pid=""
     { read -r old pid < "$_dd/update-server.pid"; } 2>/dev/null || true
     [ "$old" = "$1" ] || return 0
-    case "$pid" in ''|*[!0-9]*) return 0 ;; esac
-    if kill -0 "$pid" 2>/dev/null; then printf '%s' "$pid"; fi
+    case "$pid" in ''|0*|1|*[!0-9]*) return 0 ;; esac
+    kill -0 "$pid" 2>/dev/null || return 0
+    # -ww: the name is at the end of the command, and ps cuts a line at the window's width (macOS). The program, not a folder of that name.
+    case "$(ps -ww -o command= -p "$pid" 2>/dev/null || true) " in */bin/open-omniscience\ *) printf '%s' "$pid" ;; esac
 }
 # Whether an update of server $1 is under way, or already over with its server running (the helper can be done before this window has looked).
 oo_update_of() {
@@ -992,6 +1012,8 @@ oo_update_window() {
             # start (it would put the old one back): a stop asked here waits until it has seen it.
             while oo_update_works "$1" && [ "$n" -lt 10 ]; do sleep 1; n=$((n + 1)); done
             SERVER="$pid"
+            SERVER_ENDED=0
+            rm -f "$_dd/update-server.pid"
             return 0
         fi
         [ -n "$pid" ] || oo_update_works "$1" || left=$((left - 1))
@@ -1042,6 +1064,7 @@ while [ "$STOP_REQUESTED" = 0 ] && oo_update_of "$SERVER" && oo_panel_input; do
     fi
     # Not a child of this shell: `wait` does not know it. Its teardown is bounded (30 s, then its last writes).
     while kill -0 "$SERVER" 2>/dev/null; do sleep 0.2; done
+    SERVER_ENDED=1
     [ "$STOP_REQUESTED" = 1 ] || oo_update_of "$SERVER" || oo_update_ended "$SERVER"
 done
 exit "$status"

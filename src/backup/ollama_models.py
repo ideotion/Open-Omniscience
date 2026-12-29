@@ -98,7 +98,7 @@ def candidate_stores() -> list[Path]:
     return uniq
 
 
-def _has_manifests(store: Path) -> bool:
+def has_models(store: Path) -> bool:
     """True if the store holds at least one manifest we can SEE (readable). A
     PermissionError (the protected service store) reads as 'not here for us'."""
     for tree in TREES:
@@ -111,7 +111,8 @@ def _has_manifests(store: Path) -> bool:
 
 
 def default_store() -> Path:
-    """The Ollama model store path (may not exist yet — used as a restore target too).
+    """The Ollama model store path (may not exist yet). A restore writes there too, unless this app cannot
+    (``folder_backup.models_target``).
 
     ``$OLLAMA_MODELS`` always wins (explicit operator intent). Otherwise we pick the
     first candidate that actually holds READABLE models — so a service install whose
@@ -130,7 +131,7 @@ def default_store() -> Path:
     if env:
         return Path(env)
     for p in candidate_stores():
-        if _has_manifests(p):
+        if has_models(p):
             return p
     try:
         from src.llm.model_store import ollama_store
@@ -354,6 +355,11 @@ def other_places(names: dict[tuple[str, ...], set[str]], path_rel: str) -> set[s
     return set().union(*(names.get(name[:n], set()) for n in range(_NAME_PARTS + 1))) - {path_rel}
 
 
+def model_name(path_rel: str) -> tuple[str, ...]:
+    """The name Ollama looks up (:func:`_one_name`) for a manifest's POSIX path under its store."""
+    return _one_name(tuple(path_rel.split("/")[1:]))
+
+
 def names_a_model(path_rel: str) -> bool:
     """Whether a path of :func:`other_places` is a model's own place, not a folder that could not be looked into."""
     return path_rel.count("/") == _NAME_PARTS
@@ -409,6 +415,25 @@ def _digests(data: dict, broot: Path) -> tuple[list, int, list] | None:
         out += got[0]
         unmapped += got[1]
     return (out, unmapped, named) if usable else None
+
+
+def lacks_files(manifest: Path, store: Path) -> bool:
+    """Whether a file that ``manifest`` names is not in ``store``, or cannot be told (it is no manifest this module reads)."""
+    read = _read_manifest(manifest)
+    got = _digests(read[1], store / _BLOBS) if read is not None else None
+    if got is None or got[1]:
+        return True
+    return any(not (isinstance(d, str) and (fn := _digest_to_blob(d)) and _is_file(store / _BLOBS / fn)) for d in got[0])
+
+
+def differs(ours: Path, theirs: Path) -> bool:
+    """Whether the manifest ``theirs`` names another model than ``ours``: anything but the spacing is not the same. False when
+    ``theirs`` cannot be read or is no manifest Ollama would run: it names no model then, as far as this app can tell. An ``ours``
+    that cannot be read differs."""
+    a, b = _read_manifest(ours), _read_manifest(theirs)
+    if b is None or (a is not None and a[1] == b[1]):
+        return False
+    return b[1].get("mediaType") == _MANIFEST_LIST or _own_digests(b[1]) is not None
 
 
 def _own_digests(data: dict) -> tuple[list, int] | None:

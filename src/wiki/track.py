@@ -130,7 +130,7 @@ def update_page(
             except TransportStopped:
                 raise  # R772(a): a transport change ends the page (rolled back by the caller), never a missing enrichment
             except Exception as exc:  # noqa: BLE001
-                log_failure(_LOG, f"category fetch failed for {page.title}", exc, level=logging.WARNING)
+                log_failure(_LOG, f"category fetch failed for tracked page {page.id}", exc, level=logging.WARNING, quotes_input=True)
         _refuse_if_stopped(session, epoch)  # R617: a baseline a Stop cut short is not stored
         page.last_checked_at = now
         session.commit()
@@ -154,7 +154,7 @@ def update_page(
         except TransportStopped:
             raise  # R772(a): a transport change ends the page (rolled back by the caller), never a missing enrichment
         except Exception as exc:  # noqa: BLE001 - text enrichment must not drop revisions
-            log_failure(_LOG, f"revision-text fetch failed for {page.title}", exc, level=logging.WARNING)
+            log_failure(_LOG, f"revision-text fetch failed for tracked page {page.id}", exc, level=logging.WARNING, quotes_input=True)
 
     stored = flagged = 0
     for r in new:
@@ -176,7 +176,7 @@ def update_page(
             except TransportStopped:
                 raise  # R772(a): a transport change ends the page (rolled back by the caller), never a missing enrichment
             except Exception as exc:  # noqa: BLE001 - a missing diff must not drop the revision
-                log_failure(_LOG, f"compare failed for {page.title} rev {r['revid']}", exc, level=logging.WARNING)
+                log_failure(_LOG, f"compare failed for tracked page {page.id} rev {r['revid']}", exc, level=logging.WARNING, quotes_input=True)
 
         ores_d = ores_g = ores_prov = None
         if ores_client:
@@ -185,7 +185,7 @@ def update_page(
             except TransportStopped:
                 raise  # R772(a): a transport change ends the page (rolled back by the caller), never a missing enrichment
             except Exception as exc:  # noqa: BLE001 - ORES is optional and MUST fail-open (it's often down/deprecated)
-                log_failure(_LOG, f"ORES scoring failed for {page.title} rev {r['revid']}", exc, level=logging.WARNING)
+                log_failure(_LOG, f"ORES scoring failed for tracked page {page.id} rev {r['revid']}", exc, level=logging.WARNING, quotes_input=True)
                 sc = None
             if sc:
                 ores_d, ores_g, ores_prov = (
@@ -247,7 +247,7 @@ def update_page(
             except TransportStopped:
                 raise  # R772(a): a transport change ends the page (rolled back by the caller), never a missing enrichment
             except Exception as exc:  # noqa: BLE001 - latest-text refresh must not drop the revisions
-                log_failure(_LOG, f"latest-text refresh failed for {page.title}", exc, level=logging.WARNING)
+                log_failure(_LOG, f"latest-text refresh failed for tracked page {page.id}", exc, level=logging.WARNING, quotes_input=True)
 
     _refuse_if_stopped(session, epoch)  # R617: revisions a Stop left without text, diff or score are not stored
     page.last_checked_at = now
@@ -302,7 +302,7 @@ def _track_pages(session: Session, client, pages, *, ores_client, max_new: int) 
                     sync_page_to_corpus(session, page)
                 except Exception as exc:  # noqa: BLE001
                     session.rollback()
-                    log_failure(_LOG, f"corpus sync failed for {page.title}", exc, level=logging.WARNING)
+                    log_failure(_LOG, f"corpus sync failed for tracked page {page.id}", exc, level=logging.WARNING, quotes_input=True)
         except TransportStopped as exc:
             # R772(a): the transport changed during the batch. It stops here, by name: the rest of the pages are not asked over the
             # new transport, and nothing is retried. The page is clicked again to go on over the transport then in force.
@@ -314,7 +314,7 @@ def _track_pages(session: Session, client, pages, *, ores_client, max_new: int) 
             if isinstance(exc, NetworkBlocked):
                 skipped_offline += 1
                 continue
-            log_failure(_LOG, f"wiki tracking failed for {page.wiki}:{page.title}", exc, level=logging.WARNING)
+            log_failure(_LOG, f"wiki tracking failed for tracked page {page.id}", exc, level=logging.WARNING, quotes_input=True)
     out: dict[str, int | str] = {"pages": pages_done, "new_revisions": total_new, "flagged": total_flagged}
     if skipped_offline:
         out["skipped_offline"] = skipped_offline

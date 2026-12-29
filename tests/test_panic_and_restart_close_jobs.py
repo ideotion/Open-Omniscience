@@ -201,7 +201,7 @@ def test_the_wipe_rewrites_the_kept_files_after_the_dispose_and_once_more_later(
     monkeypatch.setattr(panic, "_LATE_RESCRUB_S", 0.01)
     panic_wipe(confirm=True)
     assert done.wait(10)
-    assert panic_steps[-3:] == [("dispose",), ("rescrub", False), ("rescrub", True)]
+    assert panic_steps[-4:] == [("dispose",), ("rescrub", False), ("rescrub", False), ("rescrub", True)]  # the late pass: before and after its close
 
 
 def test_the_late_pass_runs_even_when_the_first_rewrote_nothing(panic_steps, monkeypatch):

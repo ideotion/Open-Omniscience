@@ -80,7 +80,7 @@ import multiprocessing as _mp
 import os
 import threading
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
 from multiprocessing.connection import wait as _wait_ready
@@ -402,9 +402,15 @@ def _end_workers(pool: ProcessPoolExecutor) -> int:
 
     THE RESULT PIPE. A worker ended while it writes a result leaves half of one in the pipe, and the manager thread, already reading
     it, waits for the rest: this process holds a write end too, so no end-of-file comes, and ``concurrent.futures`` joins that thread
-    at the interpreter's exit. So once the workers are gone our own write end, which nothing here writes to, is closed."""
+    at the interpreter's exit. So once the workers are gone our own write end, which nothing here writes to, is closed.
+
+    ON WINDOWS THAT IS NOT ALWAYS ENOUGH (row 1651). There a worker is given the pipe as a copy of the handle made in THIS process, which it takes
+    over when it starts; one ended before that leaves its copy here, open and unknown to anyone, so still no end-of-file comes. And a result goes with
+    the worker that was writing it, so the manager thread, told that there is one, can start to read an empty pipe. That read is cancelled
+    (:func:`_until_it_ends`)."""
     processes = getattr(pool, "_processes", None) or {}
     results = getattr(pool, "_result_queue", None)
+    manager = getattr(pool, "_executor_manager_thread", None)
     first = list(processes.values())
     ended = _stop_processes(first)
     try:
@@ -416,7 +422,34 @@ def _end_workers(pool: ProcessPoolExecutor) -> int:
         # Under a lock: two threads ending one pool (a Stop and the power button) must not close one descriptor number twice.
         with contextlib.suppress(Exception), _LIVE_POOLS_LOCK:
             results._writer.close()
+        if os.name == "nt" and manager is not None:
+            try:
+                if not _until_it_ends(manager, _cancel_reads(results._reader)):
+                    _LOG.warning("a given-up worker pool's thread still waits: the app's process may not end when the app is closed")
+            except Exception as exc:  # noqa: BLE001 - teardown must never mask the original failure
+                log_failure(_LOG, "a given-up worker pool's read could not be cancelled", exc, level=logging.WARNING)
     return ended
+
+
+def _until_it_ends(manager: threading.Thread, cancel: Callable[[], object]) -> bool:
+    """Call ``cancel`` until ``manager`` ends, :data:`_END_WORKERS_S` at most: a cancel that comes just before the read is started cancels nothing. Returns
+    whether it ended."""
+    deadline = time.monotonic() + _END_WORKERS_S
+    while manager.is_alive() and time.monotonic() < deadline:
+        cancel()
+        manager.join(0.02)
+    return not manager.is_alive()
+
+
+def _cancel_reads(reader: Any) -> Callable[[], object]:
+    """Windows only: what cancels every read of this process that waits on ``reader``, from any thread. The reading side gets an error, and the pool's
+    manager thread takes that for a broken pool and ends."""
+    import ctypes
+    from ctypes import wintypes
+
+    cancel = ctypes.WinDLL("kernel32", use_last_error=True).CancelIoEx  # type: ignore[attr-defined]  # Windows only
+    cancel.argtypes, cancel.restype = [wintypes.HANDLE, wintypes.LPVOID], wintypes.BOOL
+    return lambda: cancel(reader.fileno(), None)
 
 
 def terminate_live_pools() -> int:

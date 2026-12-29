@@ -14,8 +14,8 @@ MODES (maintainer-ruled 2026-06-17 — "data dies only in Secure"):
   * custom   — pick exactly what to remove (app folder / data), each off by default.
 The virtualenv + launchers are removed in every mode; only the app folder and the
 data are optional. HONEST about the limit (same as panic_wipe): an overwrite does NOT
-guarantee erasure on SSD/flash/copy-on-write disks — the real protection is that the
-corpus was *encrypted at rest* and the key is destroyed. Never a fabricated guarantee.
+guarantee erasure on SSD/flash/copy-on-write disks. The real protection is that the
+corpus was *encrypted at rest*: without the passphrase nothing opens. Never a fabricated guarantee.
 
 Doing this safely from the running server is the tricky part: the server runs *from* the
 venv (and inside the folder) we may delete. So we don't delete in-process. Instead we hand
@@ -44,9 +44,13 @@ import textwrap
 import threading
 import time
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from src import pid_probe
 from src.safety import python_envs
+
+if TYPE_CHECKING:
+    from src.safety.uninstall_links import Found
 
 _LOG = logging.getLogger(__name__)
 
@@ -61,7 +65,7 @@ AUDIT_LOG = Path.home() / ".open-omniscience-uninstall.log"
 # absolute paths + flags — the detached process computes NO paths itself (so it can only
 # ever remove exactly what plan_uninstall decided in-process).
 _WATCHER_SRC = r"""
-import os, re, sys, json, time, shutil, datetime, stat, struct, tempfile, errno, hmac, hashlib
+import os, re, sys, json, time, shutil, datetime, stat, struct, tempfile, errno, hmac, hashlib, itertools
 # Row 587: started from a file in its own private folder (never ``-c``: Windows caps a command line at 32,767 characters); the
 # interpreter has read and compiled the whole file, so the file and its folder go first, before anything else is done
 if os.path.basename(sys.argv[0]) == "oo_uninstall_watcher.py" and os.path.basename(os.path.dirname(sys.argv[0])).startswith(".oo-uninstall-"):
@@ -82,19 +86,21 @@ try: os.chdir(os.path.expanduser("~"))     # never sit inside a folder we may de
 except OSError: sys.exit(0)                # no folder to leave for (a home folder that is not there): nothing is done
 log = []
 def rec(m): log.append(datetime.datetime.now().isoformat(timespec="seconds") + "  " + m)
-log_written = []
-def write_log():   # once: at the end, or when an error stops the watcher, so what it did is never lost
-    if log_written: return
-    log_written.append(True)
+def write_log():   # what is not written yet: after each step, and when an error stops the watcher (row 1646: a shutdown loses no step that ended)
     lp = plan.get("audit_log")
-    if lp:
+    if lp and log:
         try:
             with open(lp, "a", encoding="utf-8", errors="backslashreplace") as fh:
-                fh.write("\n".join(log) + "\n")
-        except OSError: pass
+                fh.write("\n".join(log) + "\n"); fh.flush()
+                try: os.fsync(fh.fileno())
+                except OSError: pass
+        except OSError: return   # kept for the next try
+        del log[:]
+scrub_state = {"left": False}   # row 1646: the free-space overwrite was asked for and has not finished
 def stopped_hook(t, v, tb):   # an error nothing else caught (a tree too deep for this Python, say): said, then the log written
     rec("the uninstall watcher stopped on an error (%s) before it finished: the steps after it did not run; THE ERASE MAY BE "
         "INCOMPLETE" % getattr(t, "__name__", "error"))
+    if scrub_state["left"]: rec("free disk space was not overwritten, or only in part: the watcher stopped before that step ended")
     write_log()
 sys.excepthook = stopped_hook
 def on_its_own():   # row 595: will this process outlive the server that started it? (what is checked; the rest is a stated limit)
@@ -1094,6 +1100,20 @@ def not_apps(kd):   # how many entries of keys the app did not write (a count on
             except OSError: return None
         elif nm not in ks.get("names", ()) or lkind(os.path.join(kd, nm)) != "file": n += 1
     return n
+# Row 1623 (R1236): the whole copy of the library that migrate-countries keeps in backups/pre-country-form-<time>/ of the data folder:
+# the files the app found there when it made the plan (``kept_copies``, src/safety/data_scope.py). In a folder the app does not own only
+# those go, then the folders they leave empty; elsewhere they go with the data folder. Yielded, so nothing in ``backups`` is
+# looked at before everything else, the keys first, is done.
+kc = [os.path.join(wd, *n.split("/")) for n in plan.get("kept_copies") or ()] if wd else []
+def kept_files():
+    if not only: return
+    for q in kc:
+        if any(lkind(d) != "dir" for d in (os.path.dirname(os.path.dirname(q)), os.path.dirname(q))) or lkind(q) not in ("file", "unlisted"): continue
+        if q.endswith(".partial"):   # a stop between its two names leaves one file under both: this second one goes
+            try: twin = os.path.samestat(os.lstat(q), os.lstat(q[:-8]))
+            except OSError: twin = False
+            if twin and rm(q): continue
+        yield q
 def roots():
     if not only and keys_foreign:
         try: tops = [os.path.join(wd, nm) for nm in sorted(os.listdir(wd)) if nm != "keys" and not shaped_dir(nm)]
@@ -1105,6 +1125,30 @@ def roots():
     except FileNotFoundError: tops = []
     except OSError as e: unlisted(e); tops = []
     return app_keys(os.path.join(wd, "keys")) + hf_tokens() + tops + shaped_roots()   # R807 (3): in shared scope too, exact names only, never a suffix
+# Row 1646: the free-space overwrite is the LAST step, once every file has gone, so it also covers the space of what was erased after
+# the data folder (a library or a columnar store kept elsewhere on the same drive). The data folder is usually gone by then, so
+# the folders that can hold the overwrite's file are named here, before anything is erased, each with its identity: the data
+# folder, then each folder above it on the same drive, the nearest first (R805 (c), as the panic erase's scrub).
+passes = plan.get("passes") if plan.get("passes") in (1, 3, 8) and wd else None
+scrub_state["left"] = bool(passes)
+scrub_at = []; erased_on = []   # (device, what was erased on it after the data folder)
+def dev_of(p):
+    try: return os.stat(p).st_dev
+    except OSError: return None
+if passes:
+    try:
+        up_ = os.path.realpath(wd); top_ = os.stat(up_).st_dev
+        while True:
+            s_ = os.lstat(up_)
+            if s_.st_dev != top_ or not stat.S_ISDIR(s_.st_mode): break
+            scrub_at.append((up_, (s_.st_dev, s_.st_ino)))
+            if os.path.dirname(up_) == up_: break
+            up_ = os.path.dirname(up_)
+    except OSError: pass
+if wd or plan.get("wipe_store_dir") or LIB.get("erase"):
+    rec("the erase starts: a line is written here as each step ends; if no later line says that the watcher is done, "
+        "it was interrupted, and what no line names as erased may still be there")
+    write_log()
 wd_was_there = os.path.isdir(wd or "")
 store_was_there = os.path.isdir(plan.get("wipe_store_dir") or "")   # row 1391: before a data folder it may be in goes whole
 if wd and not os.path.isdir(wd) and there(wd):
@@ -1119,7 +1163,7 @@ elif wd and os.path.isdir(wd):
     seen = wiped = not_overwritten = 0
     all_roots = roots()
     touched = set()
-    for top in all_roots:
+    for top in itertools.chain(all_roots, kept_files()):
         rel = os.path.relpath(top, wd).replace("\\", "/").split("/") if top != wd else []
         if len(rel) >= 2 and rel[0] in sh and lkind(os.path.join(wd, rel[0])) != "dir": continue   # its folder is no longer a folder (a link on the way): left
         if len(rel) == 3 and rel[0] in sh and lkind(os.path.join(wd, rel[0], rel[1])) != "dir": continue
@@ -1194,56 +1238,6 @@ elif wd and os.path.isdir(wd):
             for fd, _k, _c in kept:
                 try: os.close(fd)
                 except OSError: pass
-    scrubbed = 0                              # optional defence-in-depth free-space scrub
-    passes = plan.get("passes")
-    if passes in (1, 3, 8):
-        # R805 (c), as in the panic's scrub: on the data folder's own drive (it is the data folder), in a private 0700 folder made
-        # there (never the data folder made again, never through a link), with RESERVE bytes left unwritten, removed on every way out.
-        sd = None; why_not = "the data folder was not there to hold the overwrite's files"
-        try:
-            if not stat.S_ISDIR(os.lstat(wd).st_mode): pass
-            elif not BY_HANDLE: sd = tempfile.mkdtemp(prefix=".oo_scrub_", dir=wd)
-            else:   # row 521: made through the data folder's handle, never in another folder put under its name
-                _ab, bfd_ = base_of(os.path.join(os.path.abspath(wd), "_"))
-                if bfd_ is None or held_back(wd): why_not = "the data folder could not be held, so nothing was made in it"
-                else:
-                    nm_ = ".oo_scrub_" + os.urandom(6).hex()
-                    os.mkdir(nm_, 0o700, dir_fd=bfd_)
-                    sd = os.path.join(os.path.abspath(wd), nm_)
-                    s_ = os.stat(nm_, dir_fd=bfd_, follow_symlinks=False); dir_pins[sd] = (s_.st_dev, s_.st_ino)
-        except OSError: sd = None
-        if sd is None:
-            rec("free disk space was not overwritten: " + why_not)
-        else:
-            try:
-                for i in range(passes):
-                    fp = os.path.join(sd, "scrub_%d.bin" % i)
-                    try:
-                        # row 596: binary like every descriptor here (fdopen 'wb' is binary anyway; a raw os.write would turn LF into CR LF)
-                        fd = open_at(fp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
-                                     | getattr(os, "O_BINARY", 0))
-                        with os.fdopen(fd, "wb", buffering=0) as f:
-                            while True:
-                                try: n = min(CHUNK, shutil.disk_usage(sd).free - RESERVE)
-                                except OSError: break
-                                if n <= 0: break
-                                try: f.write(os.urandom(n))
-                                except OSError: break
-                                scrubbed += n
-                            try: f.flush(); os.fsync(f.fileno())
-                            except OSError: pass
-                    except OSError: pass
-                    except ParentLink: break   # the scrub folder became a link: nothing written through it
-                    try: s_ = lstat_at(fp); opened[os.path.abspath(fp)] = (s_.st_dev, s_.st_ino)
-                    except (OSError, ParentLink): pass
-                    rm(fp)
-            finally:
-                rmtree_at(sd)
-            if not scrubbed:
-                rec("free disk space was not overwritten: nothing could be written on the drive (it may already be full)")
-            else:
-                rec("free disk space overwritten: %d bytes; %d bytes were left unwritten so the disk would not fill, and anything "
-                    "in that part was not overwritten" % (scrubbed, RESERVE))
     # Row 378: each shaped folder emptied of the app's entries goes (only an empty one), each one still there is measured again
     shaped_kept = {}
     for f in sh:
@@ -1297,6 +1291,8 @@ elif wd and os.path.isdir(wd):
     if only:
         for d in (os.path.join(kd, ks.get("pending", ".pending")), kd):
             if lkind(d) == "dir": rmdir_at(d)   # only when empty: what is left in it is not the app's
+        for d in dict.fromkeys(os.path.dirname(q) for q in kc): rmdir_at(d)   # row 1623: each only when empty, then the one they were in
+        if kc: rmdir_at(os.path.dirname(os.path.dirname(kc[0])))
         try: left = len([nm for nm in os.listdir(wd) if nm not in keep_names])
         except OSError: left = -1
         rec("wiped the app's own files in %s, a folder it does not own (%s), and left the folder and %d other entries"
@@ -1345,6 +1341,13 @@ elif wd and os.path.isdir(wd):
         # so they are what the log says, "not overwritten or removed" (security reads of rows 520 and 521)
         remove_base(wd)
     removed_now = not only and not there(wd)   # R802: measured right after the wipe's own removal
+    kc_left = [tok(wd) + "/" + os.path.relpath(q, wd).replace("\\", "/") for q in kc if lkind(q) != "absent"]
+    # behind a link: by its real place, as this log writes one (its own folder and name); asked again only when that is in the data folder
+    # and on its drive
+    kc_left += [tok(os.path.dirname(q)) + "/" + os.path.basename(q) for q, away in plan.get("kept_linked") or () if away or not (os.path.join(q, "").startswith(os.path.join(os.path.realpath(wd), "")) and lkind(q) == "absent")]
+    for q in kc_left[:20]:   # row 1623: named with its place
+        rec("not erased, still at %s: a copy of the library that migrate-countries made; THE ERASE IS NOT COMPLETE" % q)
+    unlisted_dirs.extend(plan.get("kept_unchecked") or ())
     gone = list(dict.fromkeys(unlisted_dirs))
     if gone:
         rec("could not check %d folder(s) it could not list: %s" % (len(gone), ", ".join(tok(d) for d in gone)))
@@ -1417,9 +1420,9 @@ elif wd and os.path.isdir(wd):
     if nonreg["other"]:   # inside a folder the erase removes, its removal takes the name too: removed, never overwritten (R865 b)
         rec("removed with the folder, not overwritten: %d item(s) in %s that are not regular files (never opened or written); "
             "THE ERASE MAY BE INCOMPLETE" % (nonreg["other"], tok(wd)))
-    if gone or not_overwritten or partials or held_short or back or kept or keys_link or keys_left or pending_link or shaped_kept or hf_left or lk["left"] or lk["refused"] or lk["key"] or nonreg["link"] or nonreg["other"] or nonreg["left"] or parent_links["n"] or rm_failed["n"] or replaced["n"] or tree_left["n"] or left_db or base_changed or any(c[0] == "data" for c in crossed) or not server_gone:
-        rec("wiped data %s (%d/%d files, %d not overwritten; THE ERASE MAY BE INCOMPLETE; %d scrub bytes)"
-            % (tok(wd), wiped, seen, not_overwritten, scrubbed))
+    if gone or kc_left or not_overwritten or partials or held_short or back or kept or keys_link or keys_left or pending_link or shaped_kept or hf_left or lk["left"] or lk["refused"] or lk["key"] or nonreg["link"] or nonreg["other"] or nonreg["left"] or parent_links["n"] or rm_failed["n"] or replaced["n"] or tree_left["n"] or left_db or base_changed or any(c[0] == "data" for c in crossed) or not server_gone:
+        rec("wiped data %s (%d/%d files, %d not overwritten; THE ERASE MAY BE INCOMPLETE)"
+            % (tok(wd), wiped, seen, not_overwritten))
     else:
         # Row 515 (R865 a): "salt pages destroyed" only under R820's evidence: the record the app read names this very file (its
         # device and inode, plan "db_evidence") AND the handle that overwrote it read a header that is not SQLite's. SQLite's
@@ -1434,7 +1437,8 @@ elif wd and os.path.isdir(wd):
             what = "overwritten; encryption could not be determined"
         n_side = len(side_plain & linked["written"])
         if n_side: what += "; %d other database(s) were not shown to be encrypted: overwritten in full, not crypto-erased" % n_side   # row 1610
-        rec("wiped data %s (%d/%d files, %s; %d scrub bytes)" % (tok(wd), wiped, seen, what, scrubbed))
+        rec("wiped data %s (%d/%d files, %s)" % (tok(wd), wiped, seen, what))
+write_log()
 # DuckDB analytics cache can live outside the data dir (OO_COLUMNAR_DIR). Only present in
 # the plan when it actually differs from wd -- head-wipe the two known files there (never
 # rmtree an externally-configured directory we don't otherwise own).
@@ -1444,6 +1448,7 @@ if sd and not store_was_there:   # row 1391
 elif sd and os.path.isdir(sd) and planned_elsewhere(sd):
     say_changed(sd)
 elif sd and os.path.isdir(sd):
+    erased_on.append((dev_of(sd), "columnar store"))
     sd_wiped = sd_failed = sd_linked = sd_elsewhere = sd_keyed = sd_parent = sd_gone = 0; sd_nonreg = {"link": 0, "other": 0}
     def sd_ident(p):
         try: s_ = lstat_at(p); return (s_.st_dev, s_.st_ino)
@@ -1493,6 +1498,7 @@ elif sd and os.path.isdir(sd):
         ("; %d not overwritten%s" % (sd_bad, " (%d held by another name, which still holds its data), THE ERASE IS NOT COMPLETE"
                                        % sd_linked if sd_linked else ", THE ERASE MAY BE INCOMPLETE"))
         if sd_bad else ""))
+write_log()
 # Row 1499: the library outside the data folder, only while it is still the very file the app had open: its first page (or the
 # whole of an unencrypted one), then its logs. R1208: a file whose overwrite failed is kept, and when that is the library itself its
 # logs are too; the log says for each file "erased" or "not erased", where, and why. The rest of its folder is never touched.
@@ -1517,6 +1523,7 @@ if LIB_P and LIB.get("erase"):
     elif [lib_st.st_dev, lib_st.st_ino] != LIB.get("ident") or not stat.S_ISREG(lib_st.st_mode):
         lib_left("the file under that name now is not the one the app had open")
     else:
+        erased_on.append((lib_st.st_dev, "library file"))
         lib_id = (lib_st.st_dev, lib_st.st_ino); lib_n = lib_ok = lib_gone = 0; lib_why = None; lib_said = []
         cut, short, moved_, unrm = len(partials), len(held_short), replaced["n"], rm_failed["n"] + parent_links["n"]
         held_stat.update(missed=0, seen=0, ever=False, unknown=False); kept = []   # keep()'s list: the name was used for a flag above
@@ -1535,7 +1542,11 @@ if LIB_P and LIB.get("erase"):
             if kind == "head" and r is not True: lib_why = why
             lib_said.append((fp, why))
         try: check_other_holders()
-        except Exception: held_stat["unknown"] = True; rec("The erase could not check whether another program had the library open.")
+        except Exception:
+            held_stat["unknown"] = True; rec("The erase could not check whether another program had the library open.")
+            for fd, _k, _c in kept:   # an open descriptor would keep the erased file's space from the overwrite below
+                try: os.close(fd)
+                except OSError: pass
         for fp, why in lib_said: lib_file(fp, why)
         if any(why == LIB_WHY["left"] for _fp, why in lib_said):
             rec("the library file %s, or a log of it, also has another name elsewhere on the disk, so it was neither overwritten nor "
@@ -1560,6 +1571,8 @@ elif LIB.get("why") and plan.get("wipe_asked"):
     rec(("the library is on a database server, not in a file on this computer: this uninstall did not erase it"
          if LIB.get("why") == "not_local" else "the app could not find out where its library file is, so if it is outside the data "
          "folder it was not erased") + "; THE ERASE IS NOT COMPLETE")
+for d in LIB.get("unchecked") or () if plan.get("wipe_asked") else ():   # row 1623
+    rec("could not look into %s for a copy of the library that migrate-countries may have made; THE ERASE MAY BE INCOMPLETE" % tok(d))
 if LIB.get("copies"):
     rec("copies of the library that the app made beside it were %s (count: %d): %s%s%s"
         % ("not erased" if plan.get("wipe_asked") else "kept", len(LIB["copies"]),
@@ -1567,6 +1580,7 @@ if LIB.get("copies"):
            "; THE ERASE IS NOT COMPLETE" if plan.get("wipe_asked") else ""))
     if plan.get("wipe_asked"):
         for c in LIB["copies"][:20]: lib_file(c[0], "it is a copy of the library, which the uninstall never erases")
+write_log()
 af = plan.get("app_folder")
 # Row 524 (R867): a data folder or columnar store inside the app folder (a source checkout keeps its data in <repo>/data) is
 # never removed with it. The plan names each with the identity it had then. Whether it is inside is decided by identity (each
@@ -1575,7 +1589,7 @@ af = plan.get("app_folder")
 # is never entered wherever it is found, and the folders holding it stay. When it cannot be established whether a kept folder
 # is inside (it cannot be looked at, or it is not the folder planned), or this system has no folder handles, the app folder is
 # not removed at all, and the log says so.
-KEPT_WHAT = {"data": "data folder", "store": "columnar store", "library": "library file", "venv": "virtualenv, which holds some of your data,"}
+KEPT_WHAT = {"data": "data folder", "store": "columnar store", "library": "library file", "linked": "file or folder of your data that a link leads to,", "venv": "virtualenv, which holds some of your data,"}
 def ident_of(st_): return (st_.st_dev, st_.st_ino)
 def under(real, af_id):   # True when the folder real is the app folder or below it, by the identity of each folder above it
     cur = real
@@ -1643,7 +1657,7 @@ def handles():
             and os.rmdir in os.supports_dir_fd and os.listdir in os.supports_fd)
 DIRF_ = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
 def remove_around(af_real, af_id, keep_ids, cnt):   # empties the app folder by handle around the kept folders
-    copy_ids = [[os.path.basename(c[0]), c[1], c[2]] for c in LIB.get("copies") or ()]
+    copy_ids = [[os.path.basename(c[0]), c[1], c[2]] for c in LIB.get("copies") or ()] + list(plan.get("linked_names") or ())   # row 1652
     def walk(dfd, here):   # True when the folder held by dfd was emptied
         clean = True
         try: names = os.listdir(dfd); here_id = ident_of(os.fstat(dfd)); dev = here_id[0]; lib_here = LIB_P and list(here_id) == LIB.get("folder_ident")
@@ -1677,6 +1691,7 @@ def remove_around(af_real, af_id, keep_ids, cnt):   # empties the app folder by 
     finally: os.close(fd)
     if clean: os.rmdir(af_real); cnt["gone"] += 1
     return clean
+write_log()
 # Row 1288: a second check here, as the plan's own (app_folder_refusal): a Python packages folder, a folder holding installed
 # packages' .dist-info, a root, a folder holding the home folder, one without the app's install.sh, src/safety/uninstall.py and
 # pyproject.toml naming open-omniscience, or a folder that is not the one planned (by identity) is never removed, whatever the
@@ -1766,6 +1781,7 @@ if af and os.path.isdir(af):
     else:
         rec("app folder KEPT %s: your data folder, columnar store or library is inside it and this system cannot remove the rest of it by "
             "folder handle, so the app folder was not removed" % tok(af))
+write_log()
 # Row 1289 (R1135): what was kept because removing it would have crossed a device boundary, named (as every path here, by its role)
 CROSS_WHY = {"other_device": "it is on another disk or file system", "mount_point": "it is a mount point",
              "reparse_point": "it is a junction or another reparse point", "unreadable": "its device could not be read"}
@@ -1781,6 +1797,105 @@ for where_, p_, why_ in crossed[:50]:
         CROSS_WHY.get(why_, why_), "; it was not overwritten or removed: THE ERASE MAY BE INCOMPLETE" if where_ in ("data", "store") else ""))
 if len(crossed) > 50:
     rec("kept untouched %d more item(s) for the same reason" % (len(crossed) - 50))
+# R805 (c), as in the panic's scrub: only on the data folder's own drive, in a private 0700 folder made there through a held handle
+# (never the data folder made again, never through a link), with RESERVE bytes left unwritten. The file's name goes as soon as it
+# is open (on Windows the system deletes it when it closes), so the space comes back however this process ends (row 1646).
+def scrub_folder():   # ((path, its handle or None, the new folder's name, its handle or None), None) or (None, why not)
+    if os.path.abspath(wd) in base_changed: return None, "the data folder is not the one the uninstall was planned for"
+    if not wd_was_there or not scrub_at: return None, "the data folder was not there, or could not be looked at, when the erase ran"
+    if BY_HANDLE and base_of(os.path.join(os.path.abspath(wd), "_"))[1] is None: return None, "the data folder could not be held"
+    for at_, id_ in scrub_at:
+        hfd = nfd = None; nm_ = ".oo_scrub_" + os.urandom(6).hex(); made = False
+        try:
+            if BY_HANDLE:
+                try: hfd = os.open(at_, DIRF)
+                except OSError as e:
+                    if e.errno in (errno.ENOENT, errno.ENOTDIR, errno.ELOOP): continue   # gone with what was erased: the folder above it
+                    raise
+                if ident_of(os.fstat(hfd)) != id_: os.close(hfd); hfd = None; continue   # another folder under that name now: never written in
+                os.mkdir(nm_, 0o700, dir_fd=hfd); made = True
+                nfd = os.open(nm_, DIRF, dir_fd=hfd)
+                return (at_, hfd, nm_, nfd), None
+            try:
+                if ident_of(os.lstat(at_)) != id_: continue
+            except FileNotFoundError: continue
+            os.mkdir(os.path.join(at_, nm_), 0o700)
+            return (at_, None, nm_, None), None
+        except OSError as e:
+            if made:
+                try: os.rmdir(nm_, dir_fd=hfd)
+                except OSError: pass
+            if hfd is not None: os.close(hfd)
+            return None, "no folder for its file could be made on that drive (%s)" % type(e).__name__
+    return None, "no folder that was above the data folder on its drive is left to hold its file"
+if passes:
+    rec("every other step has ended; the overwrite of free disk space starts now, on the drive the data folder was on (passes: %d). If "
+        "no line below says how it ended, it was interrupted: old copies of erased files may remain in the free space, and an "
+        "empty folder named .oo_scrub_... may be left where the data folder was or in a folder above it" % passes)
+    write_log()
+    place, why_not = scrub_folder()
+    scrubbed = done_ = 0; early = None
+    if place:
+        at_, hfd, nm_, nfd = place
+        try:
+            for i in range(passes):
+                wrote = 0; synced = True; part = 0; fds = []; names = []; more = True
+                try:
+                    while more:   # another file only where one cannot grow further (FAT32: 4 GiB); all stay open until the pass ends
+                        more = False; f_nm = "scrub_%d_%d.bin" % (i, part); part += 1
+                        f_at = f_nm if nfd is not None else os.path.join(at_, nm_, f_nm)
+                        try:   # row 596: binary like every descriptor here
+                            fd = os.open(f_at, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+                                         | getattr(os, "O_BINARY", 0) | getattr(os, "O_TEMPORARY", 0), 0o600, dir_fd=nfd)
+                        except OSError as e: early = e; break
+                        fds.append(fd); names.append(f_at); here_ = 0
+                        if not hasattr(os, "O_TEMPORARY"):
+                            try: os.unlink(f_at, dir_fd=nfd)
+                            except OSError: pass
+                        while True:
+                            try:   # the free space of the folder held, never of another one put under its name
+                                n = min(CHUNK, shutil.disk_usage(hfd if hfd is not None else at_).free - RESERVE)
+                                if n <= 0: break
+                                d_ = os.write(fd, os.urandom(n))
+                                if d_ <= 0: raise OSError("nothing written")
+                            except OSError as e:
+                                if e.errno == errno.ENOSPC:   # full, or a limit of this one file (Windows says so of FAT32's 4 GiB)
+                                    try: full = shutil.disk_usage(hfd if hfd is not None else at_).free <= RESERVE
+                                    except OSError: full = False
+                                else: full = False
+                                if not full and here_ and e.errno in (errno.EFBIG, errno.ENOSPC): more = True
+                                elif not full: early = e
+                                break
+                            wrote += d_; here_ += d_
+                        try: os.fsync(fd)
+                        except OSError as e: synced = False; early = early or e
+                finally:
+                    for fd in fds: os.close(fd)
+                    for f_at in names:   # only where the name could not go before
+                        try: os.unlink(f_at, dir_fd=nfd)
+                        except OSError: pass
+                scrubbed += wrote; done_ += early is None and synced and wrote > 0
+                if early is not None: break   # the next pass would stop there too
+        finally:
+            try: os.rmdir(nm_, dir_fd=hfd) if hfd is not None else os.rmdir(os.path.join(at_, nm_))
+            except OSError: rec("the overwrite's own empty folder could not be removed: %s" % tok(os.path.join(at_, nm_)))
+            for h_ in (nfd, hfd):
+                if h_ is not None: os.close(h_)
+        if not scrubbed:
+            why_not = ("writing its file failed (%s)" % type(early).__name__ if early is not None
+                       else "nothing could be written on the drive (it may already be full)")
+    if not scrubbed: rec("free disk space was not overwritten: " + why_not)
+    else:
+        if early is not None or done_ < passes:
+            rec("free disk space overwritten only in part: %d bytes, then writing stopped%s; %d of %d passes ended. Old copies of erased "
+                "files may remain in the rest" % (scrubbed, " on an error (%s)" % type(early).__name__ if early is not None else "", done_, passes))
+        else:
+            rec("free disk space overwritten: %d bytes; %d bytes were left unwritten so the disk would not fill, and anything "
+                "in that part was not overwritten" % (scrubbed, RESERVE))
+        for d_, what_ in erased_on:
+            if d_ != scrub_at[0][1][0]:
+                rec("the %s was on another drive or file system than the data folder: the free space there was not overwritten" % what_)
+    scrub_state["left"] = False
 rec("uninstall watcher done")
 write_log()
 """
@@ -1944,6 +2059,17 @@ def plan_uninstall(src_dir: Path | None = None, *, remove_folder: bool = False,
     also_wiped = [o for o in _other_data_folders(data) if wipe_data_dir and not (data_scope and data_scope.get("broad"))
                   and _inside(o, wipe_data_dir)]
 
+    # Row 1652: what a link in one of these folders leads to inside the app folder is kept in every mode: no wipe follows such a link
+    lib_folder = _open_database_folder()
+    # what lies in a folder this plan keeps or wipes whole shares its fate; the library's own folder is neither when the data is wiped
+    whole = [data if data_exists else None, *_other_data_folders(data), store, None if wipe_data else lib_folder]
+    linked = _linked_into(str(root), str(venv) if venv_ok else None, [f for f in (*whole, lib_folder) if f and os.path.isdir(f)],
+                          apart=[f for f in whole if f and os.path.isdir(f)], library=library["path"] if library else None)
+    if wipe_data_dir and not (data_scope or {}).get("broad") and _inside(str(root), wipe_data_dir):
+        linked = []   # the app folder goes with the data folder it is in
+    if linked is None and app_folder:
+        app_folder, app_folder_ident, app_folder_refused = None, None, "links_unread"
+
     def kept_in(folder: str) -> list[dict]:
         """What stays inside ``folder`` when it is removed: this install's folders that no wipe takes."""
         kept: list[dict] = []
@@ -1960,6 +2086,8 @@ def plan_uninstall(src_dir: Path | None = None, *, remove_folder: bool = False,
                 # kept, but the library in it is erased by its own path (row 1499): said so, never "your data is kept"
                 erased_in = library is not None and library_goes and _inside(library["path"], other)
                 kept.append({"what": "data", "path": other, "wiped": False, **({"library_erased": True} if erased_in else {})})
+        kept += [{"what": "linked", "path": f.path, "wiped": False,
+                  **({"library_erased": True} if library is not None and library_goes and _inside(library["path"], f.path) else {})} for f in linked or () if f.in_venv or folder != str(venv)]
         return kept
 
     # Row 1506: the .venv is removed whole, in every mode, after the wipes. With anything of this install's in it that is not erased
@@ -2002,6 +2130,8 @@ def plan_uninstall(src_dir: Path | None = None, *, remove_folder: bool = False,
         scan, skip=[k["path"] for k in kept_inside] + [p for p in (wipe_data_dir, str(venv) if venv_data else None) if p], held=[wipe_data_dir or "", wipe_store_dir or ""],
         tops=[str(venv)] if venv_ok else [], files=store_files)
     # a venv itself on another disk or a mount point stays whole: it is named there, and never said to be removed
+    if venv_ok and linked is None and not any(b["path"] == str(venv) for b in boundary_kept):
+        boundary_kept.insert(0, {"path": str(venv), "why": "links_unread"})   # row 1652
     venv_boundary = venv_ok and any(b["path"] == str(venv) for b in boundary_kept)
     if venv_boundary:
         venv_ok = False
@@ -2042,11 +2172,12 @@ def plan_uninstall(src_dir: Path | None = None, *, remove_folder: bool = False,
         "data_erased_earlier": bool(erased_earlier and not data_exists),
         "wipe_store_dir": wipe_store_dir,       # OO_COLUMNAR_DIR override, wiped in secure
         # row 1506: the app folder holds data that stays: "delete the app folder manually" is never said of it
-        "folder_holds_data": bool(data and data_exists and _inside(data, str(root)) or venv_data or library and (
+        "folder_holds_data": bool(data and data_exists and _inside(data, str(root)) or venv_data or linked is None or linked or library and (
             library["in_app"] or any(_inside(os.path.dirname(c), str(root)) for c in library["copies"]))),
         "library": library,                     # row 1499: the library when it is outside the data folder: what happens to it, and why
         "data_scope": data_scope,               # R711: a broad folder keeps everything but the app's own files
         "store_dir": store,                     # the columnar store when it is outside the data folder (wiped or not)
+        "linked_names": [n for f in linked or () for n in f.names] if app_folder else [],   # row 1652: what the watcher knows them by
         "kept_inside": kept_inside,             # row 524: data folder / store inside the app folder: kept
         "app_folder_kept": app_folder_kept,     # row 524: kept whole, as no folder handle can remove the rest around it
         # row 1289: [{path, why}] kept untouched: on another disk, a mount point, a junction or reparse point (at most 20 named)
@@ -2204,7 +2335,7 @@ def _named_once(found: list[dict]) -> list[dict]:
 
 
 #: Row 1288: why an app folder asked for in Full or Secure mode is kept. Each is said x12 (``NOTE_APP_FOLDER_REFUSED``).
-APP_FOLDER_REFUSALS = ("python_packages", "installed_packages", "interpreter_folder", "home", "root", "not_identified")
+APP_FOLDER_REFUSALS = ("links_unread", "python_packages", "installed_packages", "interpreter_folder", "home", "root", "not_identified")
 _PACKAGES_NAMES = ("site-packages", "dist-packages")
 #: The folders the app's own installers put a Python in, inside the app folder (install-offline.sh, the older install.ps1).
 _INSTALLER_RUNTIMES = (".python-runtime", ".python-x64")
@@ -2437,6 +2568,17 @@ def _library_plan(data: str | None, *, wiping: bool, broad: bool, venv: str | No
                 "files": [], "can_erase": False} if wiping else None
 
 
+def _linked_into(app: str, venv: str | None, folders: list[str], *, apart: list[str], library: str | None) -> list[Found] | None:
+    """Row 1652: :func:`src.safety.uninstall_links.linked_into`; None, and the app folder and its .venv stay whole, when it cannot be told."""
+    from src.safety.uninstall_links import linked_into
+
+    try:
+        return linked_into(app, venv, folders, apart=apart, library=library)
+    except Exception as exc:  # noqa: BLE001 - an uninstall is never stopped by it, and nothing is deleted on a guess
+        _LOG.warning("uninstall: the links in the data folder could not be looked at (%s)", type(exc).__name__)
+        return None
+
+
 def _library_parts(plan: dict) -> list[dict]:
     """Row 1499: the sentences on a library outside the data folder (one kept inside the app folder is in ``kept_inside``)."""
     from src.safety.uninstall_library import (
@@ -2578,6 +2720,17 @@ def _app_only(scope: dict | None) -> dict | None:
 
     # R807 (3): no key paths or suffixes here any more: the watcher reaches the app's key files by the exact names in keys_spec.
     return {**owned_spec(shared=True), "reason": scope.get("reason")}
+
+
+def _kept_copies(wipe_dir: str | None) -> dict:
+    """Row 1623 (R1236): the copies ``migrate-countries`` kept in the data folder, for the watcher: those it takes, those behind a link
+    or on another drive, which it never enters and names, and the folders that could not be looked at in time."""
+    if not wipe_dir:
+        return {}
+    from src.safety.data_scope import data_folder_stems, kept_copies
+
+    found, unseen = kept_copies(Path(wipe_dir), data_folder_stems())
+    return {"kept_copies": [c.name for c in found if c.direct], "kept_linked": [[c.real, c.other_drive] for c in found if not c.direct], "kept_unchecked": unseen}
 
 
 def _shaped_spec(scope: dict | None) -> dict:
@@ -2756,15 +2909,17 @@ def _default_spawn(plan: dict, server_pid: int) -> None:
         "app_env_skip": plan.get("app_env_skip") or [],  # row 1302: the app's own environments, by identity
         "app_folder_ident": plan.get("app_folder_ident"),  # row 1288: the watcher removes the folder only if it is still this one
         "keep_dirs": _keep_dirs(plan) if plan.get("app_folder") or plan.get("venv") else [],  # rows 524, 1506: never removed with either
+        "linked_names": plan.get("linked_names") or [],  # row 1652: with the logs of each, also one made while the app stops
         "wipe_data_dir": plan.get("wipe_data_dir"),
         "wipe_store_dir": plan.get("wipe_store_dir"),  # OO_COLUMNAR_DIR override, if set
         "library": watcher_library(plan.get("library")),  # row 1499: the library outside the data folder
         "wipe_asked": bool(plan.get("wipe_data")),
-        "passes": plan.get("passes"),  # optional defence-in-depth free-space scrub (1/3/8)
+        "passes": plan.get("passes"),  # optional free-space scrub (1/3/8)
         "enc_names": _lane_names(),  # row 30: the lane databases, header-only like the corpus
         "app_only": _app_only(plan.get("data_scope")),  # R711: a broad data folder is wiped by the app's own names only
         "keys_spec": _keys_spec(),  # R806 (2): keys is the app's by its content, read by the watcher when it wipes
         "shaped_spec": _shaped_spec(plan.get("data_scope")),  # row 378 (R836): the shaped folders, judged entry by entry
+        **_kept_copies(plan.get("wipe_data_dir")),  # row 1623: the migration's copy of the library in the data folder
         "hf_token_files": list(_hf_token_files()),  # row 378: wiped first, with the key material
         "audit_log": plan.get("audit_log"),
     }
@@ -2885,6 +3040,7 @@ NOTE_LOG_PATH = "An uninstall log is written to {path}."
 #: Row 524 (R867): a data folder or columnar store inside the app folder is kept, said before the user confirms and again here.
 NOTE_KEPT_INSIDE = {
     "data": "Your data at {path} is inside the app folder and is kept: the rest of the app folder is deleted around it.",
+    "linked": "Your data at {path} is inside the app folder and is kept: the rest of the app folder is deleted around it.",   # row 1652
     "store": "Your columnar store at {path} is inside the app folder and is kept: the rest of the app folder is deleted around it.",
     "library": "Your library file {path} is inside the app folder and is kept: the rest of the app folder is deleted around it.",
 }
@@ -2892,6 +3048,9 @@ NOTE_KEPT_AFTER_WIPE = ("The folder {path} inside the app folder is kept after t
                         "write: the rest of the app folder is deleted around it.")
 NOTE_KEPT_BUT_LIBRARY = ("The folder {path} is inside the app folder and is kept, except your library file, which is erased: the rest of the "
                          "app folder is deleted around it.")
+#: Row 1652: the app folder, or its .venv, kept because what a link in the data folder leads to could not be told.
+NOTE_LINKS_UNREAD = ("{path} is kept: the links in your data folder could not all be checked, so some of your data may be inside it. "
+                     "You can try again later.")
 #: Row 1288: the app folder asked for is kept, and why.
 NOTE_APP_FOLDER_REFUSED = {
     "python_packages": ("The app folder {path} is kept: it is, or holds, a Python packages folder that other programs use too "
@@ -2900,6 +3059,7 @@ NOTE_APP_FOLDER_REFUSED = {
                            ".dist-info folders), so other programs may use what is in it."),
     "interpreter_folder": ("The app folder {path} is kept: it sits inside a Python installation's folder, or holds a Python "
                            "environment other than its own .venv, so it is not deleted."),
+    "links_unread": NOTE_LINKS_UNREAD,
     "home": "The app folder {path} is kept: it is, or holds, your home folder.",
     "root": "The app folder {path} is kept: it is the root of a drive or of the file system.",
     "not_identified": ("The app folder {path} is kept: it could not be identified as this app's own install folder, so it is "
@@ -2916,6 +3076,7 @@ NOTE_BOUNDARY_KEPT = {
     "reparse_point": ("{path} is a junction or another reparse point: it is kept, untouched (the uninstall never crosses into "
                       "another disk)."),
     "unreadable": "{path} could not be looked at: it is kept, untouched.",
+    "links_unread": NOTE_LINKS_UNREAD,
     "holds_wiped": ("{path} is on another disk or is a mount point, and holds your data folder or columnar store: those are wiped "
                     "as planned, and everything else in it is kept, untouched."),
 }
@@ -3037,7 +3198,7 @@ def request_uninstall(*, confirm: bool, remove_folder: bool = False, wipe_data: 
 
     Requires ``confirm=True``. ``remove_folder``/``wipe_data`` select the mode
     (minimal/full/secure/custom — see the module docstring). ``passes`` (1/3/8, only
-    meaningful when data is wiped) adds an optional defence-in-depth free-space scrub in
+    meaningful when data is wiped) adds an optional free-space scrub in
     the watcher on top of the crypto-erase. The actual deletion happens in a detached
     watcher *after* this process exits. ``_spawn``/``_arm_shutdown`` are injected in tests
     so nothing is ever deleted there.

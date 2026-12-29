@@ -203,7 +203,7 @@ def test_the_step_that_cannot_be_taken_back_asks_first(name: str) -> None:
 
 
 _PROMPTS = (
-    "Overwrite all free disk space on this machine? This cannot be undone and can take several minutes on a large disk.",
+    "Overwrite all free disk space on this machine? This cannot be undone and can take several hours on a large disk.",
     "Encrypt the corpus with this passphrase? It will be required at every start and there is no recovery.",
     "Send every fetch through this proxy? You must run and trust the proxy yourself; protected mode cannot guarantee anonymity.",
     "Send your topic-discovery queries to DuckDuckGo and visit each site it returns? Your query leaves this machine, and each of those sites sees your visit.",

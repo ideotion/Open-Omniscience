@@ -99,7 +99,7 @@ def test_a_plaintext_header_is_overwritten_whole_never_destroyed(tmp_path):
     # the record cannot vouch for a plaintext file: even a matching identity never makes it "destroyed"
     text = _watch(tmp_path, {"wipe_data_dir": str(data), "main_db_name": db.name, "db_evidence": _ev(db)})
     assert "salt pages destroyed" not in text, text
-    assert "files, overwritten; " in text and "could not be determined" not in text, text
+    assert "files, overwritten)" in text and "could not be determined" not in text, text
     assert not db.exists()
 
 
@@ -117,7 +117,7 @@ def test_a_plaintext_store_is_rewritten_past_its_first_page(tmp_path):
     finally:
         os.close(fd)
     assert b"secret-article-text" not in after, "every page rewritten, not only the first"
-    assert "files, overwritten; " in text, text
+    assert "files, overwritten)" in text, text
 
 
 def test_no_main_database_is_undetermined(tmp_path):

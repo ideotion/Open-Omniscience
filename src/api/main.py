@@ -1868,6 +1868,13 @@ app.mount(
 )
 
 
+def _wiped_here() -> bool:
+    """Row 1627: this process ran a panic wipe (or runs one: the route then says so), so its page asks to restart the app: the power button must work, though the app counts as locked."""
+    from src.api import safety
+
+    return safety._PANIC_DONE.is_set() or safety._PANIC_RUNNING.is_set()
+
+
 # The passphrase gate (PR-E): while the store is locked/fresh, only the unlock
 # flow is reachable; every other API answers 503 {"locked": true} and the
 # Console redirects itself to /unlock. A plaintext store never hits this.
@@ -1882,7 +1889,7 @@ async def _lock_gate(request: Request, call_next):
         path = request.url.path
         if path == "/" or path == "/index.html":
             return RedirectResponse(url="/unlock", status_code=307, headers=_NO_STORE)  # outside the headers middleware (row 1025)
-        if not allowed_while_locked(path, state):
+        if not (allowed_while_locked(path, state) or (path == "/api/system/shutdown" and _wiped_here())):
             return JSONResponse(
                 status_code=503,
                 content={"detail": "the database is locked: unlock it first", "locked": True},
@@ -5803,6 +5810,8 @@ def _panic_cli(*, force: bool, one_of_both: bool = False) -> None:
         print("THE ERASE MAY BE INCOMPLETE: the data folder existed again when the erase ended, although the erase had removed it: "
               "something recreated it afterwards. Restart the app, then run the wipe again.")
     print(report["limit"])
+    if report.get("migration_copy_left") and report.get("drive_lost"):  # row 1623: else it is in the limit above
+        print(crypto_erase.migration_copy_sentence(report))
     if report.get("drive_lost"):
         sys.exit(1)  # R809: the data drive went away during the erase (its sentence leads report["limit"] above)
     if not one_of_both:
@@ -5815,7 +5824,7 @@ def _panic_cli(*, force: bool, one_of_both: bool = False) -> None:
     if short:
         print("THE ERASE MAY BE INCOMPLETE: a database kept apart from the library, named above, was not overwritten in full and deleted.")
     doubt = short or holder == "held" or any(report.get(k) for k in (
-        "partially_overwritten", "not_overwritten", "unlisted_folders", "mounts_left", "folder_back"))
+        "partially_overwritten", "not_overwritten", "unlisted_folders", "mounts_left", "migration_copy_left", "folder_back"))
     if report.get("scope") == "data-folder" and not nothing and not kept_db and stores_in(target) != []:
         doubt = True
         print(f"THE ERASE IS NOT COMPLETE: files of the app are still in {target}.")

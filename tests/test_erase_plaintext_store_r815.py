@@ -25,7 +25,7 @@ from src.database.connect import read_at
 from src.safety import crypto_erase, data_volume
 
 WITNESS = b"R815-WITNESS-ROW-" * 64
-GUARANTEE = "permanently unrecoverable"
+GUARANTEE = "nothing in the erased library can be read"
 
 
 def _plain_db(path: Path) -> None:
@@ -87,7 +87,7 @@ def test_cli_rewrites_the_plaintext_store_through_every_name(tmp_path):
     assert _NAMES.format(n=1) in out, out
     assert GUARANTEE not in out and crypto_erase._PLAINTEXT_SENTENCE in out, out
     assert "Wiped 0/0 files" in out, "the plaintext store is never counted as a wiped file"
-    assert "The corpus key is destroyed" not in out and "salt" not in out, out
+    assert "key data" not in out and "salt" not in out, out
 
 
 # ---------------------------------------------------------------- the CLI, drive not there (src/api/_panic_precheck.py)
@@ -341,8 +341,8 @@ def test_the_scrub_claims_the_guarantee_only_after_an_encrypted_erase(tmp_path, 
         out = crypto_erase.full_secure_erase(1, base_dir=tmp_path, _cap_bytes=4096)
         if out["scrub_not_done"]:
             continue
-        assert (out["limit"] == crypto_erase._LIMIT_NOTE) is guaranteed, (found, out["limit"])
-        assert (GUARANTEE in out["limit"]) is guaranteed
+        assert (out["limit"] == crypto_erase._SCRUB_NOTE) is guaranteed, (found, out["limit"])
+        assert GUARANTEE not in out["limit"]  # row 1627: said by the erase, not by the overwrite after it
 
 
 def test_the_clean_note_fails_closed_and_tells_plaintext_from_unknown():

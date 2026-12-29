@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "digest": "81bf20ef86ae40f0d65107da860d4c7ff11fd5085601906d6563ccbb6a593a89",
+  "digest": "f75e6b7524161304ff02de1c2a89b1b84ad845d96cccc91acf3bdf9be403e187",
   "log": [
     {
       "version": 1,
@@ -133,6 +133,12 @@
       "digest": "81bf20ef86ae40f0d65107da860d4c7ff11fd5085601906d6563ccbb6a593a89",
       "kind": "same",
       "note": "the 0.7.0 changes to these files joined: the phrases, positions and snippets are identical (golden output digest unchanged)"
+    },
+    {
+      "version": 1,
+      "digest": "f75e6b7524161304ff02de1c2a89b1b84ad845d96cccc91acf3bdf9be403e187",
+      "kind": "same",
+      "note": "row 1651: on Windows a pool that is given up on has its manager thread's read cancelled (reindex_parallel); what a worker computes for an article is untouched"
     }
   ]
 }

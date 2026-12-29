@@ -79,11 +79,13 @@ def _named_under(real: str, folder: str | None) -> bool:
     return bool(top and os.path.normcase(real).startswith(top))
 
 
-def _copies(real: str) -> list[str]:
+def _copies(real: str, unchecked: list[str] | None = None) -> list[str]:
     """The files beside the library that the app gives its copies of it, by the panic wipe's own patterns, and a replaced store a
-    crash left there. ``real`` may be the link the library is reached by (the app names a copy after the path it was given)."""
+    crash left there. ``real`` may be the link the library is reached by (the app names a copy after the path it was given).
+    ``unchecked`` takes a folder that could not be looked at in time (row 1623)."""
     from src.database.at_rest_state import _RETIRED
     from src.safety.crypto_erase import _copy_patterns
+    from src.safety.data_scope import kept_copies
 
     lib = Path(os.path.realpath(os.path.dirname(real)), os.path.basename(real))
     pats = _copy_patterns(lib.parent, Path(), [lib])
@@ -91,8 +93,13 @@ def _copies(real: str) -> list[str]:
         beside = sorted(os.listdir(lib.parent))
     except OSError:
         return []
+    # row 1623: and the whole copy migrate-countries keeps in a folder of its own beside it, by its real place (it may be behind a link)
+    found, unseen = kept_copies(lib.parent, {lib.stem})
+    if unchecked is not None:
+        unchecked += [u for u in unseen if u not in unchecked]
+    kept = [c.real for c in found]
     return [str(lib.parent / n) for n in beside
-            if any(p.fullmatch(n) for p in pats) or ((m := _RETIRED.match(n)) and m.group("store") == lib.name)]
+            if any(p.fullmatch(n) for p in pats) or ((m := _RETIRED.match(n)) and m.group("store") == lib.name)] + kept
 
 
 def plan_library(data: str | None, *, wiping: bool, broad: bool, venv: str | None = None, app: str | None = None,
@@ -119,7 +126,7 @@ def _plan(data: str | None, *, wiping: bool, broad: bool, venv: str | None, app:
     from src.safety.uninstall import _inside
 
     none: dict[str, Any] = {"why": None, "path": None, "form": None, "ident": None, "copies": [], "in_app": False, "files": [],
-                            "can_erase": False}
+                            "can_erase": False, "unchecked": []}
     main = main_db_path()
     if main is None:
         return {**none, "what": "not_erased", "why": "not_local"} if wiping else None
@@ -132,9 +139,11 @@ def _plan(data: str | None, *, wiping: bool, broad: bool, venv: str | None, app:
     named = os.path.abspath(from_start(Path(main)))
     link = os.path.join(os.path.realpath(os.path.dirname(named)), os.path.basename(named))
     goes = link == real or _covered(link, data, wiping=wiping, broad=broad, by_name=True)
-    by_link = [] if goes else _copies(link)   # beside a link to the library; those in the data folder share its fate
-    copies = [*_copies(real), *by_link]
-    only = {**none, "path": link, "copies": by_link, "what": "copies"} if by_link else None
+    unseen: list[str] = none["unchecked"]   # filled below, before any answer is given
+    by_link = [] if goes else _copies(link, unseen)   # beside a link to the library; those in the data folder share its fate
+    besides_link = bool(unseen)
+    copies = [*_copies(real, unseen), *by_link]
+    only = {**none, "path": link, "copies": by_link, "what": "copies"} if by_link or besides_link else None
     try:
         st = os.lstat(real)
     except FileNotFoundError:
@@ -208,7 +217,7 @@ def watcher_library(lib: dict | None) -> dict | None:
         return None
     copies = [[c, *_ident(os.path.dirname(c))] for c in lib["copies"]]   # each with its folder's identity: never known by spelling
     if not lib["path"] or lib["what"] == "copies":
-        return {"path": None, "why": lib["why"], "copies": copies}
+        return {"path": None, "why": lib["why"], "copies": copies, "unchecked": lib.get("unchecked") or []}
     folder = os.path.dirname(lib["path"])
     try:
         st = os.stat(folder)
@@ -217,4 +226,4 @@ def watcher_library(lib: dict | None) -> dict | None:
         fid = None
     return {"path": lib["path"], "folder": folder, "folder_ident": fid, "ident": lib["ident"], "form": lib["form"],
             "now": _ident(lib["path"]),   # a library that is kept is known by this under any other name it has
-            "erase": lib["what"] == "erase", "why": lib["why"], "copies": copies}
+            "erase": lib["what"] == "erase", "why": lib["why"], "copies": copies, "unchecked": lib.get("unchecked") or []}

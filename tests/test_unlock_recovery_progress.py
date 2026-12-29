@@ -454,6 +454,10 @@ def test_the_verify_connection_is_checkpointed_through_execute_before_it_closes(
     monkeypatch.setattr(connect_mod, "connect", lambda *a, **k: Spy(real(*a, **k)))
     assert wal.stat().st_size >= 2 * _MIB
     unlock(PassphraseBody(passphrase=_KEY))
+    # row 1579: the steps that clean the log before it is emptied have their own tests (test_log_scrub_row1579.py)
+    last = order.index(("execute", "PRAGMA wal_checkpoint(TRUNCATE)"))
+    assert all(o[0] == "execute" for o in order[:last])
+    order[4:last] = []
     kinds = [o[0] for o in order]
     assert kinds == ["execute"] * 5 + ["close"], order
     # the page reading (src/monitoring/page_reading.py) is taken off this connection BEFORE the checkpoint folds the log into the file,
@@ -488,10 +492,10 @@ def test_a_reader_holding_the_log_does_not_make_the_unlock_wait(crashed_store, m
 
         timeouts: list[int] = []
         real_close = unlock_mod._close_after_checkpoint
-        monkeypatch.setattr(unlock_mod, "_close_after_checkpoint", lambda conn, passphrase: real_close(CheckpointTimeoutWatch(conn, timeouts), passphrase))
+        monkeypatch.setattr(unlock_mod, "_close_after_checkpoint", lambda conn, passphrase, **_k: real_close(CheckpointTimeoutWatch(conn, timeouts), passphrase, **_k))
         came_back, _ = call_on_thread(unlock, PassphraseBody(passphrase=_KEY))
         assert came_back, "the unlock waited for a reader (busy_timeout is 30 s)"
-        assert timeouts == [0], f"the write-back checkpoint ran with the busy timeout at {timeouts} ms: it must be 0, or it waits for the reader"
+        assert timeouts and not any(timeouts), f"the write-back checkpoint ran with the busy timeout at {timeouts} ms: it must be 0, or it waits for the reader"
         # the reader's snapshot and the data are untouched
         assert reader.execute("SELECT count(*) FROM t").fetchone()[0] == before
     finally:
@@ -645,7 +649,7 @@ def test_an_attempt_on_an_app_that_is_already_open_only_asks_the_file_read_only(
     connect_mod.set_passphrase(_KEY)
     monkeypatch.setattr(unlock_mod, "app_lock_state", lambda: "unlocked-encrypted")
     monkeypatch.setattr(connect_mod, "connect", read)
-    monkeypatch.setattr(unlock_mod, "_close_after_checkpoint", lambda conn, passphrase: calls.append("checkpoint"))
+    monkeypatch.setattr(unlock_mod, "_close_after_checkpoint", lambda conn, passphrase, **_k: calls.append("checkpoint"))
     monkeypatch.setattr(unlock_mod, "_finish_unlock", lambda **kw: calls.append("finish"))
     assert unlock(PassphraseBody(passphrase=_KEY)) == {"unlocked": True, "state": "unlocked-encrypted"}
     assert calls == [("connect", _KEY, True), "close"], calls
@@ -746,7 +750,7 @@ def test_the_right_passphrase_repairs_an_open_app_that_holds_a_wrong_key(held_ke
     connect_mod.set_passphrase("a-wrong-key-from-the-environment")
     monkeypatch.setattr(unlock_mod, "app_lock_state", lambda: "unlocked-encrypted")
     monkeypatch.setattr(connect_mod, "connect", lambda *a, **k: calls.append(("connect", k.get("key"))))
-    monkeypatch.setattr(unlock_mod, "_close_after_checkpoint", lambda conn, passphrase=None: calls.append("close"))
+    monkeypatch.setattr(unlock_mod, "_close_after_checkpoint", lambda conn, passphrase=None, **_k: calls.append("close"))
     monkeypatch.setattr(unlock_mod, "_finish_unlock", lambda **kw: calls.append("finish"))
     assert unlock(PassphraseBody(passphrase=_KEY))["unlocked"] is True
     assert calls == [("connect", _KEY), "close", "finish"], calls

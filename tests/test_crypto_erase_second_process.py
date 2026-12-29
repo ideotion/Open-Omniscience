@@ -434,7 +434,7 @@ def test_a_store_file_that_could_not_be_kept_makes_the_result_could_not_check(tm
     report = ce.quick_crypto_erase(confirm=True, data_dir=data)
     assert report["other_holder"] == ce.HOLDER_UNKNOWN
     assert report["files_not_kept"] == 1
-    assert report["limit"] == ce._LIMIT_NOTE_NOT_CLEAN and "unrecoverable regardless" not in report["limit"]
+    assert report["limit"] == ce._LIMIT_NOTE_NOT_CLEAN and "nothing in the erased library can be read" not in report["limit"]
 
 
 def test_a_kept_file_grown_by_its_holder_is_rewritten_only_up_to_its_cap_and_a_pass_stops_at_its_bound(tmp_path, monkeypatch):

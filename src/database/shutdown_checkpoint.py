@@ -127,6 +127,8 @@ def checkpoint_before_dispose(path: Path | str | None = None) -> dict[str, Any]:
     try:
         from src.database import library_generation
         from src.database.connect import connect, locked_state
+        from src.database.file_identity import identity
+        from src.database.log_scrub import scrub_before_emptying
         from src.monitoring import storage_events
 
         db: Path | None
@@ -147,10 +149,12 @@ def checkpoint_before_dispose(path: Path | str | None = None) -> dict[str, Any]:
         else:
             out["wal_bytes_before"] = _wal_bytes(db)
             with library_generation.connecting():
+                opened = identity(db)
                 conn = connect(db, check_same_thread=False)
                 try:
                     conn.execute("PRAGMA busy_timeout = 0")
                     step = time.monotonic()
+                    scrub_before_emptying(conn, opened)  # row 1579: before the log's blocks are given back, here or at the last close
                     row = conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
                     out["seconds"] = round(time.monotonic() - step, 3)
                 finally:

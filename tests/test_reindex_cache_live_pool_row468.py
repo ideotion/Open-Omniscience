@@ -32,6 +32,12 @@ pytestmark = pytest.mark.usefixtures("no_cgroup_limit")
 _MB = 512
 
 
+@pytest.fixture(autouse=True)
+def _own_records_only(monkeypatch):
+    """The record of grown connections belongs to the process: another test's session left open would be counted here."""
+    monkeypatch.setattr(rc._HOOKS, "saved", {})
+
+
 def _engine(tmp_path, name: str):
     return app_sqlite_engine(f"{tmp_path}/{name}.db", poolclass=QueuePool, pool_size=2, connect_args={"check_same_thread": False})
 

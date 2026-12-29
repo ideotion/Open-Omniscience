@@ -26,7 +26,7 @@ from src.safety import crypto_erase, data_scope
 
 _PW = "row-396-test-passphrase"
 WITNESS = b"R819-WITNESS-ROW-" * 64
-GUARANTEE = "permanently unrecoverable"
+GUARANTEE = "nothing in the erased library can be read"
 posix_only = pytest.mark.skipif(not crypto_erase.plaintext_body_rewrite_supported(), reason="the R817 path is POSIX only")
 sqlcipher_only = pytest.mark.skipif(not have_driver(), reason="sqlcipher3 not installed")
 

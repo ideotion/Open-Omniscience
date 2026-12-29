@@ -171,7 +171,7 @@ def record_incident(event: str, **fields: Any) -> None:
         os.replace(tmp, path)
     except OSError as exc:
         log_failure(_LOG, f"could not record the data-drive incident {event}", exc, level=logging.WARNING)
-    _LOG.warning("data drive: %s %s", event, fields)
+    _LOG.warning("data drive: %s %s", event, {k: v for k, v in fields.items() if k != "path"})  # row 1647: the folder is the person's choice
 
 
 def read_incidents(limit: int = 50) -> list[dict[str, Any]]:
@@ -615,7 +615,7 @@ def wait_for_volume(state: dict[str, Any]) -> None:
         server = _waiting_server(host, port, _Handler)
     except OSError:
         server = None   # the port is taken; keep waiting without a page
-        _LOG.warning("the data drive at %s is not connected; waiting for it", configured_folder())
+        _LOG.warning("the data drive is not connected; waiting for it")
     if server is not None:
         threading.Thread(target=server.serve_forever, name="oo-drive-page", daemon=True).start()
         _LOG.warning("the data drive is not connected; see http://%s/", _url_netloc(host, port))

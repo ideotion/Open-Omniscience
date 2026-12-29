@@ -25,9 +25,13 @@ The name list is kept complete by ``tests/test_data_scope.py``, which reads ever
 
 from __future__ import annotations
 
+import contextlib
+import functools
 import os
 import re
+import stat
 from pathlib import Path
+from typing import NamedTuple
 
 #: Top-level FILES the app writes into its data folder.
 APP_FILES: frozenset[str] = frozenset({
@@ -507,6 +511,78 @@ def owned_names(folder: Path) -> list[str] | None:
         return None
 
 
+#: Row 1623 (R1236): where ``open-omniscience migrate-countries`` keeps its whole copy of the library, beside the library:
+#: ``backups/pre-country-form-<time>/<library's stem>.pre-country-form-<the same time>-<8 hex>.db`` (src/backup/country_migration.py).
+#: Judged by the folder's name AND the file's, never by ``backups`` alone, which a person can have too: only these files go.
+KEPT_COPY_PARENT = "backups"
+KEPT_COPY_FOLDER = r"pre-country-form-([0-9]{8}T[0-9]{6}Z)"
+_KEPT_COPY_FILE = r"\.pre-country-form-([0-9]{8}T[0-9]{6}Z)-[0-9a-f]{8}\.db(?:\.partial)?(?:-wal|-shm|-journal)?"
+
+
+class KeptCopy(NamedTuple):
+    """One file of such a copy: ``<parent>/<time folder>/<file>``, where it really is, whether it is on the way that name says (no link
+    and no other drive between), so that an erase may take it there, and whether it is on another drive than the folder: no erase
+    enters one, so a copy there that is not to be seen later has not gone, its drive has."""
+
+    name: str
+    real: str
+    direct: bool
+    other_drive: bool
+
+
+def data_folder_stems() -> set[str]:
+    """The name, without its ending, that the library has in the data folder: the app's own, and the configured one."""
+    return {Path(n).stem for n in (_DB_NAMES[0], *_configured_db_name())}
+
+
+def kept_copies(folder: Path, stems: set[str]) -> tuple[list[KeptCopy], list[str]]:
+    """The files the migration left below ``folder``, for the libraries named ``stems``, and the folders there that could not be looked at,
+    or did not answer in time. A person's ``backups``, or one time folder in it, may be on a drive that is away: every look is on a
+    thread of its own (row 1603), each time folder's too, so no erase waits for one and one never hides the others."""
+    from src.safety.crypto_erase import _all_in_time
+
+    top = folder / KEPT_COPY_PARENT
+    if not stems:
+        return [], []
+    (subs,) = _all_in_time([lambda: [top / n for n in _names_in(top) if re.fullmatch(KEPT_COPY_FOLDER, n, flags=re.ASCII)]])
+    if subs is None:
+        return [], [str(top)]
+    file = "(?:" + "|".join(re.escape(s) for s in sorted(stems)) + ")" + _KEPT_COPY_FILE
+    looks = _all_in_time([functools.partial(_kept_copies_in, folder, sub, file) for sub in subs])
+    return [c for found in looks for c in found or ()], [str(sub) for sub, found in zip(subs, looks, strict=True) if found is None]
+
+
+def _kept_copies_in(folder: Path, sub: Path, file: str) -> list[KeptCopy]:
+    at = re.fullmatch(KEPT_COPY_FOLDER, sub.name, flags=re.ASCII)
+    names = [n for n in _names_in(sub) if (m := re.fullmatch(file, n, flags=re.ASCII)) and at and m.group(1) == at.group(1)]
+    if not names:
+        return []
+    here = os.stat(folder).st_dev
+    direct = not any(_leads_elsewhere(p) for p in (sub.parent, sub)) and os.stat(sub).st_dev == here
+    out = []
+    for n in names:
+        with contextlib.suppress(FileNotFoundError):   # gone since it was listed
+            mode = os.lstat(sub / n).st_mode   # a link in its place: the copy was moved, and is where the link leads
+            if stat.S_ISREG(mode) or stat.S_ISLNK(mode):
+                real = os.path.realpath(sub / n)
+                try:
+                    far = os.stat(real).st_dev != here
+                except (OSError, ValueError):   # a link to a place that is not there: its drive may be away
+                    far = True
+                out.append(KeptCopy(f"{KEPT_COPY_PARENT}/{sub.name}/{n}", real, direct and stat.S_ISREG(mode), far))
+    return out
+
+
+def _names_in(folder: Path) -> list[str]:
+    """What is in it; none when it is not there. A link whose target is not there raises: its drive may be unplugged."""
+    try:
+        return sorted(os.listdir(folder))
+    except (FileNotFoundError, NotADirectoryError):
+        if os.path.islink(folder) or os.path.isjunction(folder):
+            raise
+        return []
+
+
 def stores_in(folder: Path) -> list[str] | None:
     """The app's databases, keys and kept copies in ``folder``, by name; empty when there is none or no such folder, None when it
     cannot be looked into. What an erase that did not reach this folder has left."""
@@ -524,7 +600,8 @@ def stores_in(folder: Path) -> list[str] | None:
             pass
         except OSError:
             return None
-    return found
+    copies, unseen = kept_copies(folder, data_folder_stems())   # row 1623
+    return [*found, *(c.name for c in copies)] or (None if unseen else [])
 
 
 def named_places() -> list[tuple[str, Path | None, bool]]:

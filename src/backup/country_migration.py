@@ -752,6 +752,10 @@ def migrate(
         return report
 
     _check_key_read_only(db_path)
+    from src.database.file_identity import identity
+    from src.database.log_scrub import scrub_before_emptying
+
+    opened = identity(db_path)
     con = connect(db_path, check_same_thread=False, timeout=5)
     con.isolation_level = None  # explicit BEGIN/COMMIT: a window is a transaction we name
     try:
@@ -950,6 +954,7 @@ def migrate(
             from src.config.kv_store import kv_invalidate
 
             kv_invalidate()
+        scrub_before_emptying(con, opened)  # row 1579
         try:
             con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
         except Exception as exc:  # noqa: BLE001 - a checkpoint that cannot run is not a failed migration
@@ -1053,6 +1058,9 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Taking the verified safety copy in {event['dir']} ...")
         elif ph == "backup-verified":
             print(f"Safety copy verified: {event['backup']['path']} ({_human(event['backup']['bytes'])})")
+            if args.backup_dir is not None:
+                print("A panic erase or the Secure uninstall does not reach a folder you chose with --backup-dir: once the library "
+                      "opens and works, delete this copy yourself.")
         elif ph == "sweep":
             pct = 100 * event["done"] / event["total"] if event["total"] else 100
             print(f"  {event['column']}: rowid {event['cursor']:,} of {event['of']:,}   {event['done']:,}/{event['total']:,} rows ({pct:.1f}%)", flush=True)

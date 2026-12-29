@@ -49,7 +49,7 @@ FINISH_QUIESCE_S = 60.0
 
 #: The plaintext copy ``encrypt_database`` keeps beside each store ON PURPOSE (the operator's escape hatch, deleted by them once
 #: they have unlocked). Named here so the status can say it is still on the disk.
-_SNAPSHOT = re.compile(r"^pre-encrypt-\d{8}T\d{6}Z-.+$")
+_SNAPSHOT = re.compile(r"^pre-encrypt-[0-9]{8}T[0-9]{6}Z-(?P<store>.+)\Z")
 #: The second name a replaced plaintext store keeps when a crash came between the swap and its overwrite (``encrypt_tool``). Not
 #: wanted by anyone: it is overwritten and removed at the next unlock once its store reads as encrypted.
 _RETIRED = re.compile(r"^(?P<store>.+)\.replaced-\d{8}T\d{6}Z$")
@@ -57,9 +57,11 @@ _RETIRED = re.compile(r"^(?P<store>.+)\.replaced-\d{8}T\d{6}Z$")
 
 def stores(main: Path | None = None) -> list[tuple[str, Path]]:
     """The at-rest stores, in the order ``encrypt_all`` encrypts them: the corpus FIRST. The same resolvers ``encrypt_all`` uses
-    (the custody log and its anchor book from ``data_dir()``, the lanes beside the corpus), so the two can never disagree about a file."""
+    (the custody log and its anchor book from ``data_dir()``), so the two can never disagree about a file. Row 1619: a lane is where the
+    app opens it (``store.lane_path``: the data folder), which is not the library's folder when ``DATABASE_URL`` puts that elsewhere."""
     from src.paths import data_dir
     from src.versioned.lanes import all_lanes
+    from src.versioned.store import lane_path
 
     if main is None:
         from src.api.unlock import main_db_path
@@ -68,12 +70,117 @@ def stores(main: Path | None = None) -> list[tuple[str, Path]]:
     if main is None:
         return []
     out = [("corpus", main), ("custody", data_dir() / "custody_log.db"), ("anchors", data_dir() / "anchors.db")]
-    out += [(f"lane:{spec.kind}", main.parent / spec.filename) for spec in all_lanes()]
+    out += [(f"lane:{spec.kind}", lane_path(spec.kind)) for spec in all_lanes()]
     return out
+
+
+#: How many unused files are named: a folder somebody filled with such names must not fill the page.
+MAX_BESIDE = 50
+
+
+def beside_library(rows: list[tuple[str, Path]] | None = None) -> list[str]:
+    """Row 1619: the names of :func:`_unused_beside`, for the person. The app does not use these files, so it neither encrypts nor
+    counts them; they are named because they may be an older copy of the app's own data, or another program's. Copies
+    come after stores, library parts last; past ``MAX_BESIDE`` names the list ends in "…"."""
+    names = sorted({n for _folder, n in _unused_beside(stores() if rows is None else rows)}, key=lambda n: ("/" in n, n.startswith("pre-encrypt-"), n))
+    return names if len(names) <= MAX_BESIDE else [*names[:MAX_BESIDE], "…"]
+
+
+def _unused_beside(rows: list[tuple[str, Path]]) -> set[tuple[Path, str]]:
+    """The unencrypted files beside a library kept outside the data folder that have the name of another store or of a library part, or
+    of a copy an encryption makes of a store, and are not the app's own: ``(library folder, name)``, a part as ``corpus/<name>``. Which
+    file or folder is the app's own is told by identity, never by its path alone (a folder can be reached by two paths). Headers only.
+    Never raises."""
+    if not rows:
+        return set()
+    stores_named = {os.path.normcase(p.name) for _name, p in rows[1:]}
+    live = [at for _name, p in rows for at in places(p)]
+    out = set()
+    for folder, n in _names_beside(rows[:1]):
+        copy = _SNAPSHOT.match(n) or _RETIRED.match(n)
+        of = os.path.normcase(copy.group("store") if copy else n)
+        if of not in stores_named:
+            continue
+        ours = (
+            any(os.path.normcase(at.name) == of and _one_file(at.parent, folder) for at in live)  # a copy beside its own store
+            if copy
+            else any(_one_file(at, folder / n) for at in live)
+        )
+        if not ours and _read_header(folder / n)[0] == "plaintext":
+            out.add((folder, n))
+    for folder in {at.parent for at in places(rows[0][1])}:
+        out |= {(folder, f"{SEGMENT_DIR}/{n}") for n in _unused_parts(folder / SEGMENT_DIR)}
+    return out
+
+
+def old_library(rows: list[tuple[str, Path]] | None = None) -> dict[str, Any] | None:
+    """Row 1642: an unencrypted ``open_omniscience.db`` in the data folder that is not the library the app opens (``DATABASE_URL``
+    names another file): ``path``, ``bytes`` (with its ``-wal``) and ``changed_at``. It may hold a whole library, and the app cannot
+    know whether the person still needs it, so it is named and nothing here offers to delete it. Header only. Never raises."""
+    from src.paths import data_dir
+
+    rows = stores() if rows is None else rows
+    try:
+        at = data_dir() / "open_omniscience.db"
+        if not rows or not at.is_file() or _one_file(at, rows[0][1]) or _read_header(at)[0] != "plaintext":
+            return None
+        st = at.stat()
+        wal = at.with_name(at.name + "-wal")
+        size = st.st_size + (wal.stat().st_size if wal.is_file() else 0)
+    except OSError:  # the data folder, or the file, is not there any more
+        return None
+    return {"path": str(at), "bytes": size,
+            "changed_at": datetime.fromtimestamp(st.st_mtime, UTC).isoformat(timespec="seconds")}
+
+
+def _unused_parts(folder: Path) -> list[str]:
+    """The unencrypted library parts in ``folder`` that are not the ones the app opens. Never raises."""
+    from src.database.segment_open import RETIRED_RE, SEGMENT_NAME_RE, corpus_folder
+
+    try:
+        parts = corpus_folder()
+        if _one_file(folder, parts):
+            return []
+        found = os.listdir(folder)
+    except OSError:  # no such folder, or the data folder is not there
+        return []
+    return [
+        n
+        for n in found
+        if (SEGMENT_NAME_RE.match(n) or RETIRED_RE.match(n))
+        and os.path.isfile(folder / n)
+        and not os.path.islink(folder / n)
+        and not _one_file(folder / n, parts / n)
+        and _read_header(folder / n)[0] == "plaintext"
+    ]
+
+
+def _one_file(a: Path, b: Path) -> bool:
+    """Whether two paths lead to one file or folder. Where the file system gives no identity (inode 0) the answer is yes: a file that
+    may be the app's own is never called unused. False when either is not there."""
+    if os.path.realpath(a) == os.path.realpath(b):
+        return True
+    try:
+        x, y = os.stat(a), os.stat(b)
+    except OSError:
+        return False
+    return x.st_dev == y.st_dev and (x.st_ino == y.st_ino or 0 in (x.st_ino, y.st_ino))
 
 
 def _record_path(main: Path) -> Path:
     return main.parent / RECORD_NAME
+
+
+def _record_of(name: str, store: Path) -> Path:
+    """The record that holds ``store``'s entry: the library's own (row 1619: the store may lie in another folder), when ``store`` is
+    the file the app opens under that name; else the one beside ``store``."""
+    if name == "corpus":
+        return _record_path(store)
+    try:
+        rows = stores()
+    except OSError:  # the data folder was erased, or its drive is not there
+        rows = []
+    return _record_path(rows[0][1] if any(n == name and _one_file(p, store) for n, p in rows) else store)
 
 
 def read_record(main: Path | None = None) -> dict[str, Any]:
@@ -312,7 +419,7 @@ def forget(name: str, store: Path) -> None:
     records the new file again (:func:`note_main_open`, :func:`record_encrypted`); until then the store only LOOKS encrypted, which
     fails closed. Never creates the record or its folder (an erased folder stays erased: R802/R806); never opens a store file
     (R789); never raises."""
-    path = _record_path(store)
+    path = _record_of(name, store)
     if _record_bytes(path) is None:
         return  # no record (or not the app's): nothing to remove, and nothing is made
     _write_identity(name, path, None)
@@ -1116,7 +1223,10 @@ def _plaintext_snapshots(rows: list[tuple[str, Path]]) -> list[str]:
     under its second name (removed at the next unlock)."""
     store_names = {at.name for _name, p in rows for at in places(p)}
     seen = set()
-    for _folder, n in _names_beside(rows):
+    not_ours = _unused_beside(rows)  # row 1619: named apart, never beside "shown as encrypted"
+    for folder, n in _names_beside(rows):
+        if (folder, n) in not_ours:
+            continue
         m = _RETIRED.match(n)
         if _SNAPSHOT.match(n) or (m and m.group("store") in store_names):
             seen.add(n)
@@ -1394,7 +1504,7 @@ def status(main: Path | None = None) -> dict[str, Any]:
     right now (never pending: what they hold is not known yet); ``not_this_key`` names those the passphrase does not open, which
     nothing here encrypts or touches; ``unchecked`` names the encrypted stores the passphrase was not tried on to its end (no key
     held, a swap in progress, busy or a read error after the header); ``complete`` is true only when the corpus is encrypted, nothing
-    is pending, busy or ``not_this_key``, and, when a key is held, nothing is ``unchecked``; ``plaintext_snapshots`` names the
+    is pending, busy or ``not_this_key``, no ``old_library`` lies in the data folder, and, when a key is held, nothing is ``unchecked``; ``plaintext_snapshots`` names the
     pre-encrypt copies still on the disk (plaintext until the operator deletes them), so "complete" is never read as "no plaintext
     anywhere". The key tried is always the passphrase the app holds (the probe cache is keyed by its generation, so no other key
     may be passed)."""
@@ -1421,13 +1531,17 @@ def status(main: Path | None = None) -> dict[str, Any]:
     not_this_key = [r["store"] for r in out_rows if r["state"] == "not_this_key"]
     unchecked = [r["store"] for r in out_rows if r.get("key_checked") is False]
     looks = [r["store"] for r in out_rows if r["state"] == "looks_encrypted"]
+    old = old_library(rows)
+    # With a key held, never said over a store it was not tried on (a swap in progress): "encrypted" by its header is not "encrypted
+    # with yours". With no key held (locked) there is nothing to try: R821, a store is "encrypted" there only by this installation's
+    # record, and one that only LOOKS encrypted (its header) keeps this false.
+    all_stores = corpus_encrypted and not pending and not busy and not not_this_key and not looks and not (key is not None and unchecked)
     return {
         "corpus_encrypted": corpus_encrypted,
-        # With a key held, never said over a store it was not tried on (a swap in progress): "encrypted" by its header is not
-        # "encrypted with yours". With no key held (locked) there is nothing to try: R821, a store is "encrypted" there only by this
-        # installation's record, and one that only LOOKS encrypted (its header) keeps "complete" false.
-        "complete": corpus_encrypted and not pending and not busy and not not_this_key and not looks
-        and not (key is not None and unchecked),
+        # Row 1642: every store of the app is encrypted, but never "complete" while an unencrypted library it does not use lies in the
+        # data folder.
+        "complete": all_stores and not old,
+        "stores_encrypted": all_stores,
         "looks_encrypted": looks,
         "key_held": key is not None,
         "pending": pending,
@@ -1438,6 +1552,8 @@ def status(main: Path | None = None) -> dict[str, Any]:
         "plaintext_snapshots": _plaintext_snapshots(rows),
         "export_leftovers": _export_leftovers(),
         "other_names": other_names(rows),
+        "beside_library": beside_library(rows),  # row 1619: names only
+        "old_library": old,  # row 1642: with its path, for the person at this computer
     }
 
 
