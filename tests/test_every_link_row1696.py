@@ -25,6 +25,7 @@ from src.database.models import Article, ArticleLink, Base, Source
 from src.services.link_analyzer import LinkExtractor
 from tests._app_engine import app_sqlite_engine
 from tests.js_source_helper import app_js, function_source
+from tests.node_program import node_file
 
 BASE = "https://paper.example/2026/story.html"
 
@@ -569,7 +570,7 @@ def test_the_line_in_the_app():
     )
     import json
 
-    out = json.loads(subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True).stdout)  # noqa: S607
+    out = json.loads(subprocess.run(["node", node_file(script)], capture_output=True, text=True, check=True).stdout)  # noqa: S607
     assert out[:3] == ["", "", ""]
     assert out[3] == "Stored before the app read every link of a page: 4 of these 9 articles. With no link recorded: 2. " + MISSED
     assert "Stored before the app read every link of a page: 4 of the 9 counted. " + MISSED in out[4]

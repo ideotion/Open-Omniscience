@@ -97,6 +97,7 @@ def find_source_laundering(
     from src.database.models import Article, ArticleLink, Source
     from src.database.outlet import OutletMap, outlet_expr, outlets_unhealed
     from src.database.stand_in import not_a_stand_in_article_id
+    from src.shared_text import said
 
     # The links a salvage copy kept for a lost article stay in the table: a stand-in is no article, and its placeholder source is no independent
     # outlet, so the kept links are left out of the counts AND of the member list (the condition is on the child row: no article row is read).
@@ -183,11 +184,13 @@ def find_source_laundering(
         "count": len(clusters),
         "min_sources": min_sources,
         "min_articles": min_articles,
-        "method": (
-            f"Outbound origins cited by >= {min_sources} distinct sources (and >= {min_articles} articles); "
+        **said(
+            "method",
+            "Outbound origins cited by >= {v1} distinct sources (and >= {v2} articles); "
             "social/storefront/infrastructure origins excluded (CDNs, cookie/privacy-policy "
             "pages, share widgets, license footers); at most one card per registrable origin "
-            "domain. Independence = distinct OUTLETS (one site's several feeds count once), not article count."
+            "domain. Independence = distinct OUTLETS (one site's several feeds count once), not article count.",
+            v1=min_sources, v2=min_articles,
         ),
         "caveat": LAUNDERING_CAVEAT,
     }
