@@ -13,6 +13,7 @@ from __future__ import annotations
 import random
 import subprocess
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -155,6 +156,14 @@ def test_a_page_of_many_links_takes_time_by_its_length():
     took(200)
     small, large = min(took(2000) for _ in range(3)), min(took(8000) for _ in range(3))
     assert large < small * 10, (small, large)
+
+
+def test_a_link_after_many_equal_tags_is_still_the_old_ways():
+    a = '<a href="https://e.example/">'
+    page = _page(f"{a}&lt</a>" * 250 + f"{a}w</a>")
+    [old] = _old_way(page)
+    [now] = [x for x in LinkExtractor().outbound_links(page, BASE) if x["classification"] == READ_BY_BOTH]
+    assert (now["position"], now["link_text"]) == (old["position"], old["link_text"])
 
 
 def test_one_tag_repeated_is_no_slower_than_the_plain_search():
@@ -414,6 +423,9 @@ def test_a_footer_found_only_now_is_furniture_after_ten_articles(maker, newly, c
         assert (FOOTER in got["furniture"]) is furniture
         [origin] = [c for c in find_source_laundering(s)["clusters"] if c["origin"] == FOOTER]
         assert origin["n_articles"] == len(others) + (0 if furniture else carrying)
+        for i in range(20):  # and with these, none of the ten is left among the newest hundred
+            _article(s, sid, 400 + i, {"https://f.example/x": "other"})
+        assert furniture_pairs(s, [(sid, FOOTER)]) == {}
 
 
 # -- an older copy and a newer one ------------------------------------------- #
@@ -481,3 +493,10 @@ def test_the_line_in_the_app():
 ])
 def test_every_place_that_shows_such_a_figure_draws_the_line(name):
     assert "ooLinkReading" in function_source(app_js(), name)
+
+
+def test_the_reader_says_nothing_beside_a_count_without_old_articles():
+    from src.api.link_analysis import __file__ as here
+
+    reader = (Path(here).parent.parent / "static" / "reader.js").read_text("utf-8")
+    assert """querySelectorAll(".shared[data-old]:not([data-old='0'])")""" in function_source(reader, "paintLinkReading")

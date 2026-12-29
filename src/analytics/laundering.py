@@ -46,7 +46,7 @@ def _noise_origin(url: str | None) -> bool:
     return is_social(dom) or is_commerce_domain(dom) or is_infrastructure_domain(dom)
 
 
-def _without_furniture(session, members: list, url: str, known: dict[int, list[int]]) -> list:
+def _without_furniture(session, members: list, url: str, known: dict[int, set[str]]) -> list:
     """``members`` (article id, source id, ...) less the articles of every source whose share of articles carrying this
     origin makes it that source's page furniture (:func:`src.analytics.link_furniture.is_furniture`). ``members`` are
     every kept article citing the one origin, so a source's count among them is its ``carried`` figure."""
@@ -69,8 +69,11 @@ def _without_furniture(session, members: list, url: str, known: dict[int, list[i
     # The share among a source's newest articles is only asked where enough of them can carry the link to reach it.
     for sid, c in carried.items():
         enough = c >= FURNITURE_SHARE * LATELY_MIN and totals.get(sid, 0) >= FURNITURE_MIN_ARTICLES
-        if sid not in furniture and enough and lately_furniture(session, sid, [url], known=known):
-            furniture.add(sid)
+        if sid not in furniture and enough:
+            if sid not in known:
+                known[sid] = set(lately_furniture(session, sid))
+            if url in known[sid]:
+                furniture.add(sid)
     return [m for m in members if m[1] not in furniture] if furniture else members
 
 
@@ -124,7 +127,7 @@ def find_source_laundering(
     outlets = OutletMap(session)
     clusters = []
     seen_domains: set[str] = set()
-    known: dict[int, list[int]] = {}  # each source's newest articles, asked once
+    known: dict[int, set[str]] = {}  # the furniture of each source's newest articles, asked once
     for url, n_arts, n_srcs in rows:
         if _noise_origin(url):
             continue

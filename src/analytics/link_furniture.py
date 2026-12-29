@@ -77,18 +77,12 @@ def _lately_read(session: Session, source_id: int) -> list[int]:
     return [i for i, (_has, now) in words_of(session, newest).items() if now]
 
 
-def lately_furniture(
-    session: Session, source_id: int, urls: Iterable[str] | None = None, *, known: dict[int, list[int]] | None = None
-) -> dict[str, tuple[int, int]]:
+def lately_furniture(session: Session, source_id: int, urls: Iterable[str] | None = None) -> dict[str, tuple[int, int]]:
     """``{url: (carried, articles looked at)}``: the links (of ``urls``, or any) that are furniture among the source's newest
-    articles read the present way. The caller has checked that the source has :data:`FURNITURE_MIN_ARTICLES` articles.
-    ``known``: the articles found for a source, kept by a caller that asks about many addresses in one go."""
+    articles read the present way. The caller has checked that the source has :data:`FURNITURE_MIN_ARTICLES` articles."""
     from src.database.models import ArticleLink
 
-    known = {} if known is None else known
-    if source_id not in known:
-        known[source_id] = _lately_read(session, source_id)
-    ids = known[source_id]
+    ids = _lately_read(session, source_id)
     if len(ids) < LATELY_MIN:
         return {}
     n = func.count(func.distinct(ArticleLink.article_id))
