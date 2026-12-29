@@ -891,9 +891,10 @@ def _switch_lane_name(kind: str, target: Path, finished: Path, kept: Path, again
     from src.database import repair
     from src.database.connect import invalidate_header_cache
     from src.database.file_identity import note_replaced
-    from src.database.shut_out import replace_unless_held
+    from src.database.shut_out import replace_unless_held, seen_as, still_as
     from src.versioned import store as lane_store
 
+    store_was = seen_as(target)
     if any(Path(str(target) + side).exists() for side in ("-wal", "-shm")):  # opened between the look above and the lock
         raise Declined("store-in-use", _OPEN_ELSEWHERE_WORDS)
     try:
@@ -911,7 +912,8 @@ def _switch_lane_name(kind: str, target: Path, finished: Path, kept: Path, again
 
     def look_again() -> None:
         again()
-        if Path(str(target) + "-wal").exists():  # Windows, where the lock step does nothing: another program opened it since
+        # Windows, where the lock step does nothing: another program opened it since, or wrote to it and is gone again
+        if Path(str(target) + "-wal").exists() or not still_as(target, store_was):
             raise Declined("store-in-use", _OPEN_ELSEWHERE_WORDS)
 
     look_again()

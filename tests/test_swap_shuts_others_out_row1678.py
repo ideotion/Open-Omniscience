@@ -18,6 +18,7 @@ import subprocess
 import sys
 import threading
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
@@ -953,6 +954,54 @@ def test_a_replace_that_stays_denied_or_fails_otherwise_is_raised_as_it_came(tmp
         with pytest.raises(OSError) as raised:
             shut_out.replace_unless_held(replace, tmp_path / "live.db", lambda: looks.append(1))
         assert raised.value is exc and not merge._file_is_locked(exc) and bool(looks) is again
+
+
+@pytest.mark.parametrize("leaves_its_log", [False, True], ids=["saved-and-closed", "died"])
+@pytest.mark.parametrize("which", ["library", "store", "import"])
+def test_what_a_program_saved_between_two_tries_is_never_lost(tmp_path, monkeypatch, which, leaves_its_log):
+    """Windows, made here on every OS: no lock step, the first try denied. The program that was there saved and is gone, so the next try would
+    go through: with its log beside the new file, or, when it closed, over a file that holds what it saved. Refused, and the file is whole."""
+
+    @contextmanager
+    def nobody_shut_out(_path, *, wait_s=None):
+        yield shut_out.Held(None)
+
+    monkeypatch.setattr(shut_out, "others_shut_out", nobody_shut_out)
+    monkeypatch.setattr(shut_out, "_open_somewhere", lambda _p: False)
+    live, new = _store(tmp_path / "live.db", 30), _store(tmp_path / "new.db", 90)
+    saves = "from src.database.connect import connect; import os, sys; c = connect(sys.argv[1]); c.execute(\"INSERT INTO notes VALUES ('x')\"); c.commit(); "
+    tries = []
+
+    def replace(a, b, _real=os.replace):
+        if Path(b) != live:
+            return _real(a, b)
+        tries.append(1)
+        if len(tries) == 1:
+            subprocess.run([sys.executable, "-c", saves + ("os._exit(0)" if leaves_its_log else "c.close()"), str(live)], check=True, cwd=_REPO)
+            raise _denied()
+        return _real(a, b)
+
+    scope_os(monkeypatch, merge if which == "import" else encrypt_tool, replace=replace)
+    with pytest.raises((shut_out.LibraryOpenElsewhere, encrypt_tool.EncryptToolError)):
+        if which == "import":
+            merge.swap_in_corpus(new, live, handle_wait_s=5.0)
+        else:
+            encrypt_tool.encrypt_database(live, _KEY, library=which == "library")
+    assert len(tries) == 1
+    _whole(live, 31)
+    assert not list(tmp_path.glob("*.replaced-*")), "no second name of the unencrypted file is left"
+
+
+def test_a_file_that_cannot_be_looked_at_is_not_taken_for_unchanged(tmp_path, monkeypatch):
+    live = _store(tmp_path / "live.db", 3)
+    was = shut_out.seen_as(live)
+    assert shut_out.still_as(live, was) and shut_out.still_as(tmp_path / "none", None)
+
+    def refused(*_a, **_k):
+        raise PermissionError(13, "no")
+
+    scope_os(monkeypatch, shut_out, stat=refused)
+    assert not shut_out.still_as(live, was) and not shut_out.still_as(live, shut_out.seen_as(live))
 
 
 def test_the_three_replaces_of_a_live_store_ask_who_holds_it():

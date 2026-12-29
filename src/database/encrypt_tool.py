@@ -798,6 +798,8 @@ def _export_and_swap(
                 LibraryOpenElsewhere,
                 others_shut_out,
                 replace_unless_held,
+                seen_as,
+                still_as,
             )
 
             try:
@@ -805,6 +807,7 @@ def _export_and_swap(
                 # held around the swap only, never the export, so a status read waits a moment at most.
                 # Row 1678: no other PROCESS either, from before anything goes until a minute after the replace.
                 with probes_held(), _library_window(enc_tmp) if library else nullcontext(), others_shut_out(p) as others:
+                    store_was = seen_as(p)
                     if seen is not None and _store_seen(p) != seen:  # row 1005: another connection wrote since the drain
                         raise EncryptToolError(sentence.said(_CHANGED_WHILE_ENCRYPTING, name=p.name))
                     if direct_seen is not None and _store_seen(p) != direct_seen:  # written since the export began
@@ -845,8 +848,11 @@ def _export_and_swap(
 
                     def look_again() -> None:
                         others.again()
-                        if library and _holds_bytes(wal, unreadable=True):  # Windows, where the lock step does nothing: opened and written since
-                            raise LibraryOpenElsewhere
+                        # Windows, where the lock step does nothing: opened and written since, by a program still there or gone again
+                        if _holds_bytes(wal, unreadable=True) or not still_as(p, store_was):
+                            if library:
+                                raise LibraryOpenElsewhere
+                            raise EncryptToolError(sentence.said(_CHANGED_WHILE_ENCRYPTING, name=p.name))
 
                     try:
                         look_again()
@@ -861,7 +867,7 @@ def _export_and_swap(
 
                             main = pinned.given  # the record lies beside the name the app uses
                             at_rest_state.drop_pending_delete(main, at_rest_state.pending_delete_nonces(main))
-                    except (OSError, LibraryOpenElsewhere):
+                    except (OSError, LibraryOpenElsewhere, EncryptToolError):
                         _drop_name(retired)  # only the second NAME goes: the plaintext file is still the library under its own name
                         raise
             except LibraryOpenElsewhere:

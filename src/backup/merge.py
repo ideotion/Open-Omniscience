@@ -762,7 +762,7 @@ def _lock_holder_note(exc: BaseException) -> str:
     the other holder would need privileges we do not ask for, so the honest
     answer there is "not us", never a name.
     """
-    name = getattr(exc, "filename", None)
+    name = getattr(exc, "filename2", None) or getattr(exc, "filename", None)  # a replace is refused for its destination
     if not name:
         return ""
     try:
@@ -789,7 +789,7 @@ def _lock_holder_note(exc: BaseException) -> str:
     )
 
 
-def _clear_stale_side_files(target: Path, *, wait_s: float | None = None) -> None:
+def _clear_stale_side_files(target: Path, *, wait_s: float | None = None, before_try: Callable[[], None] | None = None) -> None:
     """Remove the live -wal/-shm so the incoming database is never opened beside them.
 
     Leaving them is not an option: SQLite would apply the OLD write-ahead log to the
@@ -806,10 +806,14 @@ def _clear_stale_side_files(target: Path, *, wait_s: float | None = None) -> Non
     # allotted -- and the caller then computes the REPLACE's budget from what is
     # left, so over-spending here silently leaves the step that matters with none.
     deadline = time.monotonic() + budget
+    def remove(stale: Path) -> None:
+        if before_try is not None:
+            before_try()
+        stale.unlink(missing_ok=True)
+
     for suffix in ("-wal", "-shm"):
-        stale = target.with_name(target.name + suffix)
         _retry_while_locked(
-            lambda p=stale: p.unlink(missing_ok=True),  # type: ignore[misc]
+            functools.partial(remove, target.with_name(target.name + suffix)),
             deadline=deadline,
             on_retry=dispose_engine,
             after_grace=_refuse_if_this_process_holds,
@@ -854,7 +858,7 @@ def swap_in_corpus(
     the file kept its name and everything in it."""
     from src.database import library_generation
     from src.database.session import dispose_engine
-    from src.database.shut_out import LibraryOpenElsewhere, others_shut_out
+    from src.database.shut_out import LibraryOpenElsewhere, others_shut_out, seen_as, still_as
 
     with library_generation.swap_window(working):
         dispose_engine()  # before the lock: closing a connection of ours drops it
@@ -862,17 +866,24 @@ def swap_in_corpus(
             if check is not None:
                 check()
             others.again()  # ``check`` closes a connection of its own
+            log = target.with_name(target.name + "-wal")
+            library_was, log_was = seen_as(target), seen_as(log)
+
+            def before_removal() -> None:
+                """Nobody saved since: neither into the file nor into the log that is about to go."""
+                if not still_as(target, library_was) or (_foreign_log(target) and not still_as(log, log_was)):
+                    raise LibraryOpenElsewhere
 
             def before_try() -> None:
                 others.again()
-                if _foreign_log(target):
+                if _foreign_log(target) or not still_as(target, library_was):
                     raise LibraryOpenElsewhere
 
             # ONE budget for the whole swap, not one per file: -wal, -shm and the replace all face the same holder, so a per-step budget would
             # stall a doomed swap for three times as long while telling the operator it had waited once. Each step gets whatever is left.
             swap_deadline = time.monotonic() + (_SWAP_HANDLE_WAIT_S if handle_wait_s is None else handle_wait_s)
             library_generation.disk_changing()  # from here a failed replace does not give the earlier connections their validity back
-            _clear_stale_side_files(target, wait_s=max(0.0, swap_deadline - time.monotonic()))
+            _clear_stale_side_files(target, wait_s=max(0.0, swap_deadline - time.monotonic()), before_try=before_removal)
             from src.database.at_rest_state import probes_held
 
             try:

@@ -28,7 +28,7 @@ here on a file our own connections may be using is never closed while the file i
 
 WINDOWS needs no lock for way 2: a file another program has open cannot be replaced there (:func:`replace_unless_held` recognises that
 refusal, which comes as "access denied"). Way 1 is left to the swap, which looks for a
-log again right before every try. Who has the file open is asked of the system (the Restart Manager), for the dialogs only.
+log, and for a change of the file itself, right before every try. Who has the file open is asked of the system (the Restart Manager), for the dialogs only.
 
 LIMITS. A program that opened the old file before the replace and first reads later than :data:`KEEP_S` after it, or after this process
 has died. One of our own old connections closing in the very moment another program opens the file (until the lock is taken again). A
@@ -461,6 +461,24 @@ def _open_somewhere(path: Path) -> bool:
     from src.monitoring.windows_locks import _exclusive_open_probe
 
     return _exclusive_open_probe(path).get("winerror") in (_HELD, 33)
+
+
+def seen_as(path: Path) -> tuple[int, ...] | None:
+    """What a file looks like from outside: which one it is, its size, and when it was last written. None: there is none. Empty: it cannot
+    be told, which :func:`still_as` never takes for unchanged."""
+    try:
+        now = os.stat(path)
+    except FileNotFoundError:
+        return None
+    except OSError:
+        return ()
+    return (now.st_dev, now.st_ino, now.st_size, now.st_mtime_ns)
+
+
+def still_as(path: Path, before: tuple[int, ...] | None) -> bool:
+    """Whether nobody wrote to the file since ``before``. Asked before every try of a replace: where the lock step does nothing (Windows), a
+    program may save and close between two tries, and what it saved is then in the old file only, with no log left to show it."""
+    return before != () and seen_as(path) == before
 
 
 def replace_unless_held(replace: Callable[[], object], target: Path, look_again: Callable[[], None]) -> None:
