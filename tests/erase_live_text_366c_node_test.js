@@ -112,7 +112,7 @@ function harness(byId) {
     (m) => { asked.confirm.push(m); return true; }, (m) => { asked.prompt.push(m); return typed; }, (m) => { asked.toast.push(m); },
     { removeItem() {} }, (n) => String(n), (n) => n + " B", (n) => n + " B", (k, e) => (e && e.message ? k + "|" + e.message : k), (m) => { asked.overlay.push(m); }, () => { asked.exports += 1; }, () => {});
   return {
-    fns, asked, pages, window, fr: locale("fr"),
+    fns, asked, pages, window, byId, fr: locale("fr"),
     answer: (url, v) => { answers[url] = v; },
     type: (w) => { typed = w; },
     panel: (e) => { byId["uninstall-panel"] = e; },
@@ -206,7 +206,7 @@ async function main() {
   // gone, and a refusal is said in the page's language. The power button's refusal is said too, and never as "shutting down".
   {
     const box = new El("DIV");
-    const h = harness({ "uninstall-result": box, "uninstall-mode": { value: "secure" }, "uninstall-passes-select": { value: "3" } });
+    const h = harness({ "uninstall-result": box, "uninstall-mode": { value: "secure" }, "uninstall-passes-select": { value: "3" }, "uninstall-passes": { style: { display: "" } } });
     assert.strictEqual(h.fns._uninstallSel().passes, 3);
     const busy = "The free disk space is still being overwritten. Shut down the app when that has finished.";
     const refused = Object.assign(new Error(busy), { status: 409 });
@@ -230,6 +230,7 @@ async function main() {
     page.contains = (x) => x === panel; other.contains = () => false;
     h.panel(panel); h.pages.push(page, other);
     h.fns._clearWipedPages();
+    assert.strictEqual(h.byId["uninstall-passes"].style.display, "none", "a choice made before the wipe is not left standing");
     assert.ok(page.kids.includes(panel) && page.kids.length === 2 && other.kids.length === 1);
   }
 
