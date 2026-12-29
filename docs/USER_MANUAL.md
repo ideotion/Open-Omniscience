@@ -2932,9 +2932,9 @@ sweep"). None is a bug; each shapes how to read a result.
   *adds*, never replaces.
 - **An import stopped before reading a backup.** The import first copies the backup's library to a private staging
   file and works on that copy. If the copy cannot be used, that backup is not imported and nothing from it reaches
-  your library. In an import of several backups the next ones go on, but backups merged just before it and not yet
-  saved are dropped too: the list says which, and importing them again is safe. The message gives the reason; three
-  of the possible ones are:
+  your library. In an import of several backups the next ones go on, and backups merged just before it and not yet
+  saved are imported again by themselves in the same import. After a Stop they are not: the list says which, and
+  importing them again is safe. The message gives the reason; three of the possible ones are:
   - "The staged copy of the backup was open elsewhere in this app, so nothing was read from it.": another part of
     the app still had the copy open. It may let go in a moment, or only when the app restarts. The app does not
     retry by itself.

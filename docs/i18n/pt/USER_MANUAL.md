@@ -2921,11 +2921,11 @@ divulgação" da audit-07). Nenhum deles é um bug; cada um molda a forma de ler
   backup genuíno do Open Omniscience, e **Aplicar** fica desativado se a verificação
   preparada falhar. O seu corpus atual não é tocado em nenhum dos casos; a restauração só
   *acrescenta*, nunca substitui.
-- **Uma importação parou antes de ler um backup.** A importação primeiro copia a biblioteca do backup para um arquivo
-  de preparação privado e trabalha nessa cópia. Se a cópia não puder ser usada, esse backup não é importado e nada dele
-  chega à sua biblioteca. Em uma importação de vários backups, os seguintes continuam, mas os backups mesclados logo
-  antes dele e ainda não salvos também são descartados: a lista diz quais, e importá-los de novo é seguro. A mensagem dá
-  o motivo; três dos possíveis são:
+- **Uma importação parou antes de ler um backup.** A importação primeiro copia a biblioteca do backup para um arquivo de
+  preparação privado e trabalha nessa cópia. Se a cópia não puder ser usada, esse backup não é importado e nada dele
+  chega à sua biblioteca. Em uma importação de vários backups, os seguintes continuam, e os backups mesclados logo antes
+  dele e ainda não salvos são importados de novo automaticamente na mesma importação. Se você a parar, não são: a lista
+  diz quais, e importá-los de novo é seguro. A mensagem dá o motivo; três dos possíveis são:
   - "A cópia preparada do backup estava aberta em outro lugar deste aplicativo, por isso nada foi lido dela.": outra
     parte do aplicativo ainda estava com a cópia aberta. Ela pode soltá-la em instantes, ou só quando o aplicativo for
     reiniciado. O aplicativo não tenta de novo sozinho.

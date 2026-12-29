@@ -2962,9 +2962,10 @@ was es kann. Dies sind die dauerhaften Grenzen der Methoden (audit-07, „Offenl
   *ergänzt* immer nur, sie ersetzt nie.
 - **Ein Import hat angehalten, bevor er eine Sicherung gelesen hat.** Der Import kopiert zuerst die Bibliothek der Sicherung in eine
   private bereitgestellte Datei und arbeitet mit dieser Kopie. Ist die Kopie nicht verwendbar, wird diese Sicherung nicht importiert,
-  und nichts daraus gelangt in Ihre Bibliothek. Bei einem Import mehrerer Sicherungen laufen die nächsten weiter, aber Sicherungen, die
-  unmittelbar davor zusammengeführt und noch nicht gespeichert wurden, werden ebenfalls verworfen: Die Liste sagt, welche, und sie
-  erneut zu importieren ist unbedenklich. Die Meldung nennt den Grund; drei der möglichen sind:
+  und nichts daraus gelangt in Ihre Bibliothek. Bei einem Import mehrerer Sicherungen laufen die nächsten weiter, und Sicherungen, die
+  unmittelbar davor zusammengeführt und noch nicht gespeichert wurden, werden im selben Import von selbst noch einmal importiert. Nach
+  einem Stopp geschieht das nicht: Die Liste sagt, welche es sind, und sie erneut zu importieren ist unbedenklich. Die Meldung nennt
+  den Grund; drei der möglichen sind:
   - „Die bereitgestellte Kopie der Sicherung war an anderer Stelle in dieser App geöffnet, daher wurde nichts daraus gelesen.“: Ein
     anderer Teil der App hatte die Kopie noch geöffnet. Er gibt sie vielleicht gleich wieder frei, vielleicht aber erst, wenn die App
     neu startet. Die App versucht es nicht von selbst erneut.

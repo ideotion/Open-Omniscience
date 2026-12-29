@@ -2974,9 +2974,9 @@ de la auditoría 07). Ninguno es un fallo; cada uno condiciona cómo leer un res
   caso; la restauración solo *añade*, nunca reemplaza.
 - **Una importación se detuvo antes de leer una copia de seguridad.** La importación copia primero la biblioteca de la copia de
   seguridad a un archivo privado preparado y trabaja sobre esa copia. Si la copia no se puede usar, esa copia de seguridad no se importa
-  y nada de ella llega a su biblioteca. En una importación de varias copias de seguridad las siguientes continúan, pero también se
-  descartan las que se fusionaron justo antes y aún no se habían guardado: la lista dice cuáles, y volver a importarlas es
-  seguro. El mensaje da el motivo; tres de los posibles son:
+  y nada de ella llega a su biblioteca. En una importación de varias copias de seguridad las siguientes continúan, y las que se
+  fusionaron justo antes y aún no se habían guardado se importan de nuevo por sí solas en la misma importación. Si usted la detiene, no:
+  la lista dice cuáles son, y volver a importarlas es seguro. El mensaje da el motivo; tres de los posibles son:
   - «La copia preparada de la copia de seguridad estaba abierta en otra parte de esta aplicación, así que no se leyó nada de ella.»: otra
     parte de la aplicación aún tenía la copia abierta. Puede que la suelte en un momento, o solo cuando se reinicie la aplicación. La
     aplicación no lo reintenta por sí sola.
