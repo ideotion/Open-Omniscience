@@ -845,7 +845,7 @@ La detección de enlaces en los artículos tiene **andamiaje, pero no está cone
   del HTML, normaliza las URL, registra el texto del ancla y su posición, clasifica el *tipo* de enlace
   (interno/externo/imagen/…) y produce estadísticas de enlaces. ~500 líneas, con forma de unidad comprobable.
 - ✅ **Esquema de base de datos** — `ArticleLink` (url, normalized_url, link_text, position,
-  link_type, **classification** = source/reference/ad/social/navigation,
+  link_type, **classification** = cómo se encontró el enlace (`src/analytics/link_reading.py`),
   `external_source_id`, `source_article_id`, is_working, http_status…),
   `ExternalSource` y `LinkClassificationRule`. Las relaciones están en su sitio
   (`Article.links`, `ExternalSource.links`).

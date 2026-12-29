@@ -715,6 +715,7 @@
         html += `<div class="muted" style="margin-top:2px">${ooLabelHtml(esc(t("First cited by")),
           `<a href="/api/articles/${ct.article_id}/view" target="_blank" rel="noopener">${esc(ct.article_title || ("#" + ct.article_id))}</a>`
           + citerLink)}</div>`;
+        if (prov.older_may_cite) html += `<div class="muted">${esc(t("An article stored before the app read every link of a page may have cited it earlier without being shown here."))}</div>`;
       }
       // Four DRILLABLE classes (qualified/disqualified/pending/never-registered) --
       // each chip's number is exactly the length of the list it expands to (never a

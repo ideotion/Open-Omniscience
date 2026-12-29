@@ -846,7 +846,7 @@ SaaS-продукт 2025 года».
   из HTML, нормализует URL, отслеживает текст якоря + позицию, классифицирует *тип* ссылки
   (внутренняя/внешняя/изображение/…) и формирует статистику ссылок. ~500 строк, в форме, пригодной для модульных тестов.
 - ✅ **Схема БД** — `ArticleLink` (url, normalized_url, link_text, position,
-  link_type, **classification** = source/reference/ad/social/navigation,
+  link_type, **classification** = каким способом найдена ссылка (`src/analytics/link_reading.py`),
   `external_source_id`, `source_article_id`, is_working, http_status…),
   `ExternalSource` и `LinkClassificationRule`. Связи на месте
   (`Article.links`, `ExternalSource.links`).

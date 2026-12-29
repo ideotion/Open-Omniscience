@@ -846,7 +846,7 @@ Deteksi tautan artikel **sudah berkerangka tetapi belum disambungkan**:
   dari HTML, menormalkan URL, melacak teks jangkar + posisi, mengklasifikasikan *jenis* tautan
   (internal/eksternal/gambar/…), dan menghasilkan statistik tautan. ~500 baris, berbentuk unit.
 - ✅ **Skema DB** — `ArticleLink` (url, normalized_url, link_text, position,
-  link_type, **classification** = source/reference/ad/social/navigation,
+  link_type, **classification** = cara tautan ditemukan (`src/analytics/link_reading.py`),
   `external_source_id`, `source_article_id`, is_working, http_status…),
   `ExternalSource`, dan `LinkClassificationRule`. Relasinya sudah ada
   (`Article.links`, `ExternalSource.links`).

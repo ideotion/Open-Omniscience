@@ -226,6 +226,11 @@ def test_producer_emits_valid_card_with_trigger_and_no_score(session):
     assert cards, "expected one convergence card"
     card = cards[0]
     assert isinstance(card, Card)
+    # Row 1696: a link of articles read before every link was kept makes the card say how many there are.
+    assert "Stored before the app read every link of a page" not in card.summary
+    s.add(ArticleLink(article_id=1, url="https://o.test/", normalized_url="https://o.test/"))
+    s.commit()
+    assert "Stored before the app read every link of a page: 1 of these 3 articles" in space_time_convergence(s)[0].summary
     assert card.type == "space_time_convergence"
     assert card.bucket == "investigate"
     # No composite score, ever (the §6 honesty guard).

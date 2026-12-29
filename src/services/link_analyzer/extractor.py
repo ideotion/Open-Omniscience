@@ -74,6 +74,9 @@ _OPENING_TAG = re.compile(r"<[A-Za-z][^<>]*>")
 #: The most outbound links kept for one article (a page that is only a list of links).
 MAX_LINKS = 300
 
+#: As much of a link's text as is stored.
+LINK_TEXT_MAX = 500
+
 
 class _Places:
     """Where a text beginning with an opening tag stands in a page: the answers of ``html.find(text, start)``, from an index of
@@ -309,7 +312,8 @@ class LinkExtractor:
         """Add ``link`` to ``kept`` under its address, if it is an outbound link not there yet and there is room."""
         address = link.get("normalized_url") or link.get("url")
         if link.get("link_type") == "external" and address and address not in kept and (limit is None or len(kept) < limit):
-            kept[address] = {**link, "classification": word}
+            # Cut to what is stored: the text of a link left open is the rest of the page, up to 300 times over.
+            kept[address] = {**link, "link_text": link["link_text"][:LINK_TEXT_MAX], "classification": word}
 
     def _extract_link_from_element(
         self, element, base_url: str | None, article_id: int | None, position: int

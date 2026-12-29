@@ -15,7 +15,9 @@ articles stored from this article's source carry the same normalized URL, and th
 ROW 1696 (R1265): the app used to miss most links of a page, so a footer link it now finds is carried by none of the older
 articles and would stay under half for as long as they outnumber the new ones. So the same share is ALSO taken over the
 source's newest articles that were read the present way (:mod:`src.analytics.link_reading`): at least :data:`LATELY_MIN` of
-its :data:`LATELY` newest (the last stored here). STATED LIMITS: until a source has that many, such a link counts as a
+its :data:`LATELY` newest (the last stored here). An article without a link says nothing of how it was read; one stored after
+the first that says so is counted among them, so that an outlet that rarely links out does not have a page it cites a few
+times read as its furniture. STATED LIMITS: until a source has that many, such a link counts as a
 citation; and the articles a backup brings are the last stored, so a few of them can decide for the source.
 
 Nothing is deleted or rewritten: the reader lists such links apart, with the counts that put them there.
@@ -42,8 +44,8 @@ LATELY_MIN = 10
 
 METHOD = (
     f"a link is listed as the outlet's own page furniture (footer, app or subscription link) when at least "
-    f"{FURNITURE_SHARE:.0%} of the articles stored from this source carry the same address, or of its newest ones whose "
-    f"every link was read (at least {LATELY_MIN} of the {LATELY} newest), and the source has at least {FURNITURE_MIN_ARTICLES} stored articles; measured on your corpus, per source"
+    f"{FURNITURE_SHARE:.0%} of the articles stored from this source carry the same address, or of its newest ones, from "
+    f"the first whose every link was read (at least {LATELY_MIN} of the {LATELY} newest), and the source has at least {FURNITURE_MIN_ARTICLES} stored articles; measured on your corpus, per source"
 )
 
 # Bind parameters per IN list: well under SQLite's limit, so a large corpus never fails the query.
@@ -56,12 +58,13 @@ def is_furniture(carried: int, source_articles: int) -> bool:
 
 
 def is_furniture_lately(carried: int, read_now: int) -> bool:
-    """The same share, over a source's newest articles that were read the present way."""
+    """The same share, over a source's newest articles, as :func:`_lately_read` finds them."""
     return read_now >= LATELY_MIN and carried >= FURNITURE_SHARE * read_now
 
 
 def _lately_read(session: Session, source_id: int) -> list[int]:
-    """The articles read the present way among the source's :data:`LATELY` newest (the last stored, by id)."""
+    """Of the source's :data:`LATELY` newest articles (the last stored, by id): those read the present way, and those without a
+    link stored after the first of them."""
     from src.analytics.link_reading import words_of
     from src.analytics.quarantine_scope import not_counted
     from src.database.models import Article
@@ -74,7 +77,9 @@ def _lately_read(session: Session, source_id: int) -> list[int]:
         .order_by(Article.id.desc())
         .limit(LATELY)
     ]
-    return [i for i, (_has, now) in words_of(session, newest).items() if now]
+    words = words_of(session, newest)
+    first = min((i for i, (_has, now) in words.items() if now), default=None)
+    return [] if first is None else [i for i, (has, now) in words.items() if now or (not has and i > first)]
 
 
 def lately_furniture(session: Session, source_id: int, urls: Iterable[str] | None = None) -> dict[str, tuple[int, int]]:

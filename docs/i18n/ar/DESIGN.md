@@ -845,7 +845,7 @@ SaaS من عام 2025".
   من HTML، ويطبّع عناوين URL، ويتتبع نص الرابط + موضعه، ويصنّف *نوع* الرابط
   (داخلي/خارجي/صورة/…)، ويُنتج إحصاءات الروابط. ~500 سطر، بشكل قابل لاختبار الوحدات.
 - ✅ **مخطط قاعدة البيانات** — `ArticleLink` (url، normalized_url، link_text، position،
-  link_type، **classification** = source/reference/ad/social/navigation،
+  link_type، **classification** = كيف عُثر على الرابط (`src/analytics/link_reading.py`)،
   `external_source_id`، `source_article_id`، is_working، http_status…)،
   و`ExternalSource`، و`LinkClassificationRule`. العلاقات قائمة
   (`Article.links`، `ExternalSource.links`).

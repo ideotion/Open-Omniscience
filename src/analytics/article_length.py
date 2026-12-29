@@ -184,7 +184,8 @@ def article_length_report(session: Session) -> dict:
         "unsegmented_languages": sorted(UNSEGMENTED),
         "method": (
             "word_count = len(text.split()) at ingest; cited sources = outbound "
-            "external ArticleLink rows per article (articles with none counted as 0). "
+            "external ArticleLink rows per article (articles with none counted as 0), and only those the app's earlier way "
+            "of reading a page finds too, so that articles stored before and after it reads every link are measured alike. "
             "Distributions over the whole corpus EXCEPT quarantined articles, which "
             "are held out and counted separately in 'excluded_quarantined' (they are "
             "the junk these thresholds exist to exclude, so measuring them would set "

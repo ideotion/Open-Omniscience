@@ -846,7 +846,7 @@ A detecção de links em artigos está **com o esqueleto pronto, mas não conect
   do HTML, normaliza URLs, registra o texto âncora + a posição, classifica o *tipo* de link
   (interno/externo/imagem/…) e produz estatísticas de links. ~500 linhas, em formato de unidade.
 - ✅ **Esquema do banco** — `ArticleLink` (url, normalized_url, link_text, position,
-  link_type, **classification** = source/reference/ad/social/navigation,
+  link_type, **classification** = como o link foi encontrado (`src/analytics/link_reading.py`),
   `external_source_id`, `source_article_id`, is_working, http_status…),
   `ExternalSource` e `LinkClassificationRule`. Os relacionamentos estão no lugar
   (`Article.links`, `ExternalSource.links`).

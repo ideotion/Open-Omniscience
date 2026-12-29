@@ -88,16 +88,17 @@ def words_of(conn: Any, ids: Iterable[int]) -> dict[int, tuple[bool, bool]]:
     return out
 
 
-def _holds_older(session: Any) -> bool:
-    """Is any link of the library from an article read the old way? One index seek per case."""
-    from sqlalchemy import or_, select
+def holds_older(session: Any) -> bool:
+    """Is any link of the library from an article read the old way? One index seek per case, each asked alone: asked together,
+    SQLite may read the whole index once it has statistics (0.1 s on two million links)."""
+    from sqlalchemy import select
 
     from src.database.models import ArticleLink
 
     word = ArticleLink.classification
     # Every word but the present two, as ranges, so that the index on the column answers.
-    older = or_(word.is_(None), word < READ_BY_BOTH, word > READ_ONLY_NOW)
-    return session.execute(select(ArticleLink.id).where(older).limit(1)).first() is not None
+    cases = (word.is_(None), word < READ_BY_BOTH, word > READ_ONLY_NOW)
+    return any(session.execute(select(ArticleLink.id).where(older).limit(1)).first() is not None for older in cases)
 
 
 def of_articles(session: Any, ids: Iterable[int], *, files: Any = None) -> dict[str, Any]:
@@ -122,7 +123,7 @@ def of_articles(session: Any, ids: Iterable[int], *, files: Any = None) -> dict[
         words = words_of(session, ids)
     before = sum(1 for has, now in words.values() if has and not now)
     none = sum(1 for has, _now in words.values() if not has)
-    say = before > 0 or (none > 0 and (parts or _holds_older(session)))
+    say = before > 0 or (none > 0 and (parts or holds_older(session)))
     return {"articles": len(words), "read_before": before, "no_link": none, "say": say}
 
 

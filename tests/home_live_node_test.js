@@ -101,7 +101,7 @@ class El {
 let REGISTRY = null;
 
 const CORE = ["_ooLiveWatch", "_ooLiveMark", "_ooLiveForeign", "_ooLiveDrop", "_ooLiveDraw", "_ooLiveTake", "ooLive", "ooLiveHtml",
-  "ooLiveRepaint", "_tfn", "ooLabelHtml"];
+  "ooLiveRepaint", "_tfn", "ooLabelHtml", "ooLinkReadingText", "ooLinkReadingHtml"];
 
 function harness(answers) {
   const map = Object.assign({}, locale("en"));

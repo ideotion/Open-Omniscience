@@ -727,7 +727,9 @@
           // language is unsegmented, where word_count is meaningless) + cited sources.
           const wc = (a.word_count != null && !a.unsegmented)
             ? `${esc(fmtNum(a.word_count))} ${esc(t("words"))}` : "";
-          const cs = `${esc(fmtNum(a.cited_sources || 0))} ${esc(t("cited sources"))}`;
+          const csNote = a.links_read_before
+            ? ` title="${esc(t("For articles stored before the app read every link of a page, often more than half of the links are missing, more on some sites than on others. Do not compare sites by these counts."))}"` : "";
+          const cs = `<span${csNote}>${esc(fmtNum(a.cited_sources || 0))} ${esc(t("cited sources"))}</span>`;
           const chan = src.source_type ? `<span class="pill">${esc(homeChannelLabel(src.source_type))}</span>` : "";
           const facts = [wc, cs].filter(Boolean).join(" · ");
           // Spread honesty (anti-false-triangulation): count DISTINCT OTHER outlets that

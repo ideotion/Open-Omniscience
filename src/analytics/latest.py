@@ -50,7 +50,7 @@ from typing import Any
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from src.analytics.link_reading import as_before
+from src.analytics.link_reading import READ_NOW, as_before
 from src.analytics.managed import UNSEGMENTED
 from src.database.models import Article, ArticleLink, Source
 from src.database.source_names import shown_source_name
@@ -189,17 +189,19 @@ def latest_articles(
     meta["scan_capped"] = len(rows) >= scan_cap
 
     # Cited-source (outbound external link) count per scanned article — cheap, no decrypt.
-    # Only the links the old way of reading finds (R1265): one gate must ask the same of an old and a new article.
+    # The gate asks only for the links the old way of reading finds (R1265), so it asks the same of an old and a new article;
+    # the number shown is every link the article has, and an older article says that some may be missing.
     ids = [r[0] for r in rows]
-    link_count: dict[int, int] = {}
+    link_count: dict[int, tuple[int, int, bool]] = {}
     for i in range(0, len(ids), _SQL_IN_CHUNK):
         chunk = ids[i : i + _SQL_IN_CHUNK]
-        for aid, n_links in (
-            session.query(ArticleLink.article_id, func.count(ArticleLink.id))
-            .filter(ArticleLink.link_type == "external", as_before(), ArticleLink.article_id.in_(chunk))
+        for aid, n_links, n_before, n_now in (
+            session.query(ArticleLink.article_id, func.count(ArticleLink.id), func.count(ArticleLink.id).filter(as_before()),
+                          func.count(ArticleLink.id).filter(ArticleLink.classification.in_(READ_NOW)))
+            .filter(ArticleLink.link_type == "external", ArticleLink.article_id.in_(chunk))
             .group_by(ArticleLink.article_id)
         ):
-            link_count[aid] = int(n_links)
+            link_count[aid] = (int(n_links), int(n_before), not n_now)
 
     # Apply the two transparent gates, preserving recency order.
     candidates: list[dict] = []
@@ -208,8 +210,8 @@ def latest_articles(
         body_prefix = row[9] if want_prefix else None  # the folded near-dup prefix, or None
         base = (lang or "").split("-", 1)[0].strip().lower()
         unseg = base in UNSEGMENTED
-        cited = link_count.get(aid, 0)
-        if cited < min_sources:
+        cited, gate_count, read_before = link_count.get(aid, (0, 0, False))
+        if gate_count < min_sources:
             continue
         # Word gate is SCRIPT-AWARE: unsegmented languages and unknown word_count
         # bypass it (flagged), so a segmentation artifact never reads as click-bait.
@@ -228,6 +230,7 @@ def latest_articles(
                 "unsegmented": unseg,
                 "word_count": wc,
                 "cited_sources": cited,
+                "links_read_before": read_before,  # stored before every link of a page was read: some may be missing
                 # Queue item 61: where the page was fetched from, and whether that is another site than the source's.
                 **fetched_host_fields(fetched, info.get("domain")),
                 "source": {
@@ -337,7 +340,9 @@ def _method_caveat(scan_cap: int, near_dup_cap: int) -> dict:
         "method": (
             "Newest first by created_at (collection time, un-spoofable — never the "
             "publisher's claimed published_at) within the window. Each shown story "
-            "passes your gates (word_count AND cited-source count); near-identical wire "
+            "passes your gates (word_count AND cited-source count: for an article read since the app finds every "
+            "link of a page, the gate counts only those the earlier way finds too, so that old and new articles are asked "
+            "the same, while the number shown is all of them); near-identical wire "
             "reprints are collapsed into the freshest copy. The scan is bounded to the "
             f"{scan_cap} newest candidates; near-dup collapse compares at most {near_dup_cap} "
             f"of them on the first {_neardup_prefix_chars()} characters of each body (the "

@@ -130,6 +130,14 @@ def test_past_the_limit_the_old_ways_links_come_first():
     assert len(now) == 300
     assert sum(x["classification"] == READ_BY_BOTH for x in now) == 200
     assert [x["url"] for x in now[:2]] == ["https://c.example/new0", "https://c.example/new1"]
+    many = LinkExtractor().outbound_links(_page("".join(f'<a href="https://c.example/{i}">o</a>' for i in range(400))), BASE)
+    assert [x["url"][18:] for x in many] == [str(i) for i in range(300)]
+
+
+def test_a_link_left_open_does_not_keep_the_rest_of_the_page():
+    page = _page('<a href="https://c.example/1">word ' + "x" * 5000)
+    [link] = LinkExtractor().outbound_links(page, BASE)
+    assert link["link_text"] == ("word " + "x" * 5000)[:500]
 
 
 def test_a_page_the_parser_cannot_read_gives_what_the_old_way_gives(monkeypatch):
@@ -263,7 +271,8 @@ def test_a_limit_counts_what_the_old_way_finds(maker):
         recs = iter_sample_records(s, {a: ["x"], b: ["x"], c: ["x"]}, set(), include_newsletter_text=True)
         assert [r["external_link_count"] for r in recs] == [2, 2, 0]
         shown = latest_articles(s, min_words=0, min_sources=2)["articles"]
-        assert {x["id"]: x["cited_sources"] for x in shown} == {a: 2, b: 2}, "one gate, one answer"
+        assert {x["id"]: x["cited_sources"] for x in shown} == {a: 2, b: 2 + len(more)}, "one gate, and every link shown"
+        assert {x["id"]: x["links_read_before"] for x in shown} == {a: True, b: False}
         assert article_length_report(s)["cited_sources"]["max"] == 2
 
 
@@ -330,7 +339,7 @@ def client(maker):
 REPORT = "https://agency.example/report"
 
 
-def _four_outlets(maker, words: tuple[str, ...] = ("other", "other", READ_BY_BOTH, READ_ONLY_NOW)) -> list[int]:
+def _four_outlets(maker, words: tuple[str, ...] = ("other", "other", None, READ_ONLY_NOW)) -> list[int]:
     with maker() as s:
         ids = [_article(s, _source(s, f"outlet{i}"), i, {REPORT: w}) for i, w in enumerate(words)]
         s.commit()
@@ -339,36 +348,36 @@ def _four_outlets(maker, words: tuple[str, ...] = ("other", "other", READ_BY_BOT
 
 def test_every_figure_over_links_says_so(maker, client):
     ids = _four_outlets(maker)
-    half = {"articles": 4, "read_before": 2, "no_link": 0, "say": True}
+    three = {"articles": 4, "read_before": 3, "no_link": 0, "say": True}
     got = client.get("/api/links/corpus", params={"article_ids": ",".join(map(str, ids))}).json()
-    assert got["items"][0]["citations"] == 4 and got["link_reading"] == half
+    assert got["items"][0]["citations"] == 4 and got["link_reading"] == three
     for by in ("url", "domain"):
         [row] = client.get("/api/links/top-cited", params={"by": by}).json()["items"]
-        assert (row["citations"], row["read_before"]) == (4, 2)
+        assert (row["citations"], row["read_before"]) == (4, 3)
     got = client.get("/api/links/preview", params={"url": REPORT}).json()
-    assert got["cited_by_articles"] == 4 and got["link_reading"] == half
+    assert got["cited_by_articles"] == 4 and got["link_reading"] == three
     [origin] = client.get("/api/insights/source-laundering").json()["clusters"]
-    assert origin["link_reading"] == half
+    assert origin["link_reading"] == three
     stats = client.get("/api/links/stats").json()
-    assert (stats["articles_with_links"], stats["articles_read_in_full"]) == (4, 2)
+    assert (stats["articles_with_links"], stats["articles_read_in_full"]) == (4, 1)
     graph = client.get("/api/links/export.json").json()
-    assert MISSED in str(graph) and "'read_before': 2" in str(graph)
-    assert "2 of these 4 articles" in client.get("/api/links/export.graphml").text
+    assert MISSED in str(graph) and "'read_before': 3" in str(graph)
+    assert "3 of these 4 articles" in client.get("/api/links/export.graphml").text
     with maker() as s:  # an article that is not in the file is not in its count
         _article(s, 1, 50, {"https://elsewhere.example/": "other"})
         s.commit()
-    assert "'read_before': 2" in str(client.get("/api/links/export.json", params={"min_citations": 2}).json())
+    assert "'read_before': 3" in str(client.get("/api/links/export.json", params={"min_citations": 2}).json())
     page = client.get(f"/api/articles/{ids[0]}/view").text
-    assert "<span class='shared' data-old='2' data-n='4'>also cited by 3" in page and MISSED in page
+    assert "<span class='shared' data-old='3' data-n='4'>also cited by 3" in page and MISSED in page
     got = client.get("/api/medical/corpus-papers", params={"article_ids": ",".join(map(str, ids))}).json()
-    assert got["link_reading"] == half
-    assert client.post("/api/sources/promote-cited?dry_run=true").json()["link_reading"] == half
+    assert got["link_reading"] == three
+    assert client.post("/api/sources/promote-cited?dry_run=true").json()["link_reading"] == three
     assert client.get("/api/sources/2/citation-tally").json()["link_reading"]["read_before"] == 1
     from src.discovery.channels import citation_candidates
 
     with maker() as s:
         [found] = [d for d in citation_candidates(s, cap=9)["decisions"] if d["domain"] == "agency.example"]
-        assert found["evidence"]["link_reading"] == half
+        assert found["evidence"]["link_reading"] == three
 
 
 def test_a_corpus_read_in_full_has_no_such_line(maker, client):
@@ -376,6 +385,30 @@ def test_a_corpus_read_in_full_has_no_such_line(maker, client):
     assert MISSED not in client.get(f"/api/articles/{ids[0]}/view").text
     assert client.get("/api/links/corpus", params={"article_ids": ",".join(map(str, ids))}).json()["link_reading"]["say"] is False
     assert "of these 4 articles" not in client.get("/api/links/export.graphml").text
+
+
+def test_a_footer_is_in_none_of_the_previews_counts(maker, client):
+    _four_outlets(maker)
+    with maker() as s:
+        sid = _source(s, "footers")
+        for i in range(20):
+            _article(s, sid, i, {REPORT: "other"})
+        s.commit()
+    got = client.get("/api/links/preview", params={"url": REPORT}).json()
+    assert (got["furniture_articles"], got["cited_by_articles"], got["link_reading"]["read_before"]) == (20, 4, 3)
+
+
+def test_the_first_article_that_cited_a_source_may_be_one_among_older_ones(maker):
+    from src.discovery.source_trail import source_provenance
+
+    with maker() as s:
+        cited = _source(s, "agency")
+        _article(s, _source(s, "one"), 1, {REPORT: READ_BY_BOTH})
+        s.commit()
+        assert source_provenance(s, cited)["citing_trail"] and source_provenance(s, cited)["older_may_cite"] is False
+        _article(s, _source(s, "two"), 1, {"https://k.example/": "other"})
+        s.commit()
+        assert source_provenance(s, cited)["older_may_cite"] is True
 
 
 def test_the_cards_and_the_claim_trail_say_so(maker, tmp_path):
@@ -388,12 +421,23 @@ def test_the_cards_and_the_claim_trail_say_so(maker, tmp_path):
         [card] = source_laundering(s)
         unknown = {"articles": 5, "read_before": 0, "no_link": 5, "say": True}
         assert [f["t"] for f in _links_read_before(unknown)][1:] == [MISSED] and _links_read_before({**unknown, "say": False}) == []
-    assert "Stored before the app read every link of a page: 2 of the 4 counted." in card.summary and MISSED in card.summary
+    assert "Stored before the app read every link of a page: 3 of the 4 counted." in card.summary and MISSED in card.summary
     TS, _ids = make_corpus(tmp_path)
     with TS() as s:
         ws = build_workspace(s, "The melt of glaciers in the Alps has doubled")
     got = ws["independence"]["link_reading"]
     assert got["read_before"] == 2 and got["articles"] == ws["independence"]["n_articles"]
+
+
+def test_a_cards_own_check_says_so(maker):
+    from types import SimpleNamespace
+
+    from src.briefing.card_audit import _independence
+
+    ids = _four_outlets(maker)
+    with maker() as s:
+        got = _independence(s, SimpleNamespace(evidence=[]), ids, max_articles=9)["shared_origins"]
+    assert (got["shared_origin_urls"], got["link_reading"]["read_before"]) == (1, 3)
 
 
 # -- a footer link that is only found now ------------------------------------ #
@@ -426,6 +470,23 @@ def test_a_footer_found_only_now_is_furniture_after_ten_articles(maker, newly, c
         for i in range(20):  # and with these, none of the ten is left among the newest hundred
             _article(s, sid, 400 + i, {"https://f.example/x": "other"})
         assert furniture_pairs(s, [(sid, FOOTER)]) == {}
+
+
+def test_a_report_cited_by_an_outlet_that_rarely_links_is_no_footer(maker):
+    from src.analytics.laundering import find_source_laundering
+    from src.analytics.link_furniture import furniture_pairs
+
+    with maker() as s:
+        sid = _source(s, "quiet")
+        for i in range(100):  # one in ten has a link, and half of those the report
+            links = {REPORT if i % 20 == 0 else f"https://o.example/{i}": READ_ONLY_NOW} if i % 10 == 0 else {}
+            _article(s, sid, i, links)
+        for i in range(2):
+            _article(s, _source(s, f"other{i}"), 1, {REPORT: READ_BY_BOTH})
+        s.commit()
+        assert furniture_pairs(s, [(sid, REPORT)]) == {}
+        [origin] = find_source_laundering(s)["clusters"]
+        assert (origin["origin"], origin["n_articles"]) == (REPORT, 7)
 
 
 # -- an older copy and a newer one ------------------------------------------- #
