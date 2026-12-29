@@ -16,7 +16,6 @@ import contextlib
 import json
 import logging
 import traceback
-from pathlib import Path
 
 import pytest
 from fastapi import HTTPException
@@ -359,7 +358,7 @@ def test_a_legacy_restore_that_cannot_read_its_file_says_so_without_the_key(lega
     def broken(self):
         raise OSError(f"cannot read {TYPED}")
 
-    monkeypatch.setattr(Path, "read_bytes", broken)
+    monkeypatch.setattr(v2, "_whole_file", broken)
     with pytest.raises(HTTPException) as err:
         v2.restore_legacy_path(str(legacy), TYPED)
     assert err.value.status_code == 400 and TYPED not in err.value.detail and ss.REDACTED in err.value.detail

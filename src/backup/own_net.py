@@ -46,6 +46,7 @@ it made it; :func:`remove_copy` deletes one, and only one the record names:
 
 from __future__ import annotations
 
+import contextlib
 import errno
 import hashlib
 import hmac
@@ -58,7 +59,7 @@ import shutil
 import stat
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from contextlib import suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -606,12 +607,9 @@ def sweep_copy(name: str, *, overwrite: bool = True) -> str:
                 return "later"
             folder = _open_folder()
             try:
-                fd = folder.open_ro(name)
-                try:
+                with folder.reader(name) as fd:
                     held = os.fstat(fd)
                     plain = header_kind(fd)
-                finally:
-                    os.close(fd)
                 if not stat.S_ISREG(held.st_mode):
                     return "kept"
                 done = "whole"
@@ -696,18 +694,13 @@ def _plaintext(folder: Folder, name: str, ident: tuple[int, int]) -> bool | None
     from src.database.connect import read_at
 
     try:
-        fd = folder.open_ro(name)
+        with folder.reader(name) as fd:
+            st = os.fstat(fd)
+            if (st.st_dev, st.st_ino) != ident or not stat.S_ISREG(st.st_mode):
+                return None
+            head = read_at(fd, 16, 0)  # row 591: Windows has no os.pread
     except OSError:
         return None
-    try:
-        st = os.fstat(fd)
-        if (st.st_dev, st.st_ino) != ident or not stat.S_ISREG(st.st_mode):
-            return None
-        head = read_at(fd, 16, 0)  # row 591: Windows has no os.pread
-    except OSError:
-        return None
-    finally:
-        os.close(fd)
     if len(head) < 16:
         return None
     return head == b"SQLite format 3\x00"
@@ -784,6 +777,42 @@ class Folder:
             return os.stat(name, dir_fd=self.dfd, follow_symlinks=False)
         return os.stat(self.path / name, follow_symlinks=False)
 
+    @contextlib.contextmanager
+    def reader(self, name: str) -> Iterator[int]:
+        """A read-only descriptor for LOOKING at the ordinary file ``name``, never through a link: read it with
+        :func:`~src.database.connect.read_at` only. A copy's name can be a second name of the library in use (a repair or an
+        encryption gives the file one just before its swap), and on Linux and macOS closing any descriptor on a file drops this
+        process's locks on it (row 1721), so there it is read through the store's shared descriptor (R789), checked to be on the
+        very file the name led to in the held folder. Raises OSError like :meth:`open_ro`."""
+        if os.name == "nt":
+            own = self.open_ro(name)
+            try:
+                yield own
+            finally:
+                os.close(own)
+            return
+        from src.database.connect import store_reader
+
+        at = self.lstat(name)
+        if not stat.S_ISREG(at.st_mode):
+            raise OSError(errno.EINVAL, "not an ordinary file", name)
+        with store_reader(self.path / name) as fd:
+            got = os.fstat(fd)
+            if (got.st_dev, got.st_ino) != (at.st_dev, at.st_ino):
+                raise OSError(errno.ESTALE, "not the file that was looked at", name)
+            yield fd
+
+    def refuse_a_second_name(self, name: str) -> None:
+        """Raises OSError when ``name`` is not the file's only name: it may be the library in use under a second one, and opening and
+        closing it would drop this process's locks (row 1721). Its callers erase, and refuse such a file anyway."""
+        if self.lstat(name).st_nlink != 1:
+            raise OSError(errno.EMLINK, "the file has another name", name)
+
+    def open_to_erase(self, name: str) -> int:
+        """:meth:`open_ro` for a file about to be erased: one with a second name is refused before it is opened."""
+        self.refuse_a_second_name(name)
+        return self.open_ro(name)
+
     def open_ro(self, name: str) -> int:
         """A read-only descriptor on the file ``name``, never through a link. By path, a name that is a link (or another reparse
         point) is refused before the open, and the caller compares the descriptor's identity with the record's anyway."""
@@ -798,7 +827,8 @@ class Folder:
 
     def open_rw(self, name: str) -> int:
         """A read-write descriptor on the file ``name``, never through a link (rows 1046/1048: the rewrite before a delete);
-        the caller compares its identity with the file it judged."""
+        the caller compares its identity with the file it judged. One with a second name is refused before it is opened."""
+        self.refuse_a_second_name(name)
         flags = os.O_RDWR | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
         if self.dfd is not None:
             return os.open(name, flags, dir_fd=self.dfd)
@@ -933,7 +963,7 @@ def remove_copy(name: str, busy: list[str] | Callable[[], list[str]] | None = No
         try:
             try:
                 # The kept handle: the very file the name leads to, never through a link, checked against the record.
-                fd = folder.open_ro(name)
+                fd = folder.open_to_erase(name)
             except OSError:
                 return {**out, "message": NOT_IDENTIFIED}
             fd_open = True

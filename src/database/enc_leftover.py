@@ -212,18 +212,13 @@ def _kind(folder: Folder, name: str, ident: tuple[int, int]) -> str | None:
     from src.backup.own_net import header_kind
 
     try:
-        fd = folder.open_ro(name)
+        with folder.reader(name) as fd:
+            st = os.fstat(fd)
+            if (st.st_dev, st.st_ino) != ident or not stat.S_ISREG(st.st_mode):
+                return None
+            got = header_kind(fd)
     except OSError:
         return None
-    try:
-        st = os.fstat(fd)
-        if (st.st_dev, st.st_ino) != ident or not stat.S_ISREG(st.st_mode):
-            return None
-        got = header_kind(fd)
-    except OSError:
-        return None
-    finally:
-        os.close(fd)
     return None if got is None else (PLAINTEXT if got else ENCRYPTED)
 
 
@@ -332,7 +327,7 @@ def remove_leftover(name: str, busy: list[str] | Callable[[], list[str]] | None 
         kind: bool | None = None
         try:
             try:
-                fd = folder.open_ro(name)
+                fd = folder.open_to_erase(name)
             except OSError:
                 return {**out, "message": NOT_IDENTIFIED}
             fd_open = True
