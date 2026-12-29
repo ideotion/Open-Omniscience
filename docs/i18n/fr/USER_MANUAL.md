@@ -2052,12 +2052,12 @@ Les **chiffres** officiels ne sont pas du tout ici — ce sont des données, ils
     `briefing_dismiss_reasons.json`), le registre d'ancrage local du journal de custodie (`anchors.db`) et les
     entrées de custodie pas encore écrites dans le journal (`custody_pending.jsonl`,
     `custody_pending.unreadable`). Une désinstallation qui efface vos données les supprime. Pour les conserver,
-    fermez l'application et copiez-les vous-même ; sauf le registre d'ancrage d'une bibliothèque chiffrée, les
-    copies ne sont pas chiffrées. Dans une nouvelle installation qui n'en a encore aucun, placez-les aux mêmes
-    endroits de son dossier de données, application fermée, sauf les entrées de custodie en attente : elles
-    appartiennent à la bibliothèque pour laquelle elles ont été créées. Un registre d'ancrage chiffré ne s'ouvre
-    que là où la phrase secrète est la même. Une copie de tout le dossier de données, faite application fermée,
-    les contient tous.
+    fermez l'application et copiez-les vous-même ; les copies ne sont pas chiffrées (seul le registre d'ancrage
+    peut l'être). Dans une nouvelle installation qui n'en a encore aucun, placez-les aux mêmes endroits de son
+    dossier de données, application fermée, sauf les entrées de custodie en attente : elles appartiennent à la
+    bibliothèque pour laquelle elles ont été créées. Un registre d'ancrage chiffré ne s'ouvre que là où la
+    phrase secrète est la même. Une copie de tout le dossier de données, faite application fermée, les contient
+    tous.
   - **Chaque export crée son propre dossier daté.** La destination que vous choisissez est le dossier PARENT :
     à l'intérieur, chaque export crée `YYYYMMDDHHMM_OpenOmniscience_Backup` — la date et l'heure
     locales du début de l'export, pour que les dossiers se trient dans l'ordre où vous les avez créés. Un second

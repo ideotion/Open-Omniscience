@@ -582,7 +582,7 @@
       ["Local anchor book of the custody log", "anchors.db"],
       ["Custody entries still waiting to be written to the log", "custody_pending.jsonl, custody_pending.unreadable"],
     ];
-    const _WIPE_NOT_IN_BACKUP = "A backup does not hold these eight things, and this wipe erases them. To keep them, close the app first and copy them from the data folder. Apart from the anchor book of an encrypted library, the copies are not encrypted:";
+    const _WIPE_NOT_IN_BACKUP = "A backup does not hold these eight things, and this wipe erases them. To keep them, close the app first and copy them from the data folder. The copies are not encrypted (only the anchor book may be):";
     async function lockUninstall(btn) {
       const mode = ($("lw-mode") || {}).value || "minimal";
       const removeFolder = mode === "full" || mode === "secure";

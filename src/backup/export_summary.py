@@ -557,7 +557,7 @@ def render_summary_markdown(facts: dict[str, Any]) -> str:
     if facts.get("corpus_included"):  # row 1751 (R1271)
         out += ["", "## What this backup does not hold", "",
                 "These stay in the app's data folder on the computer that made this backup. To keep them, close the app and copy them "
-                "from there. Apart from the anchor book of an encrypted library, the copies are not encrypted.", ""]
+                "from there. The copies are not encrypted (only the anchor book may be).", ""]
         out += [f"- {what}: `{files}`" for what, files in NOT_IN_BACKUP]
     left = facts.get("leftover_build_folders") or []
     if left:

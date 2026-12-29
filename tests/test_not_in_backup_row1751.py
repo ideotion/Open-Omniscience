@@ -152,7 +152,7 @@ def test_the_preview_shows_them_only_where_the_data_goes():
 def test_every_sentence_is_translated():
     keys = [w for w, _f in NOT_IN_BACKUP] + [
         "A backup does not hold these eight things. They stay in the app’s data folder:",
-        "To keep them, close the app and copy them from there yourself. Apart from the anchor book of an encrypted library, the copies are not encrypted.",
+        "To keep them, close the app and copy them from there yourself. The copies are not encrypted (only the anchor book may be).",
         "An import does not bring these eight things, because a backup does not hold them. They are in the data folder of the app that made the backup:",
         re.search(r'"(.*)"', _wipe_line("app-backup.js")).group(1)]
     for p in sorted((ROOT / "src" / "static" / "locales").glob("*.json")):

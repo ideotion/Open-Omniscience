@@ -1936,11 +1936,11 @@ Official **figures** are not here at all — they are data, so they live under
     (`briefing_draft.json`), dismissed cards with the reasons given (`briefing_dismissed.json`,
     `briefing_dismiss_reasons.json`), the local anchor book of the custody log (`anchors.db`), and custody
     entries still waiting to be written to the log (`custody_pending.jsonl`, `custody_pending.unreadable`). An
-    uninstall that wipes your data erases them. To keep them, close the app and copy them yourself; apart from
-    the anchor book of an encrypted library, the copies are not encrypted. On a new install that has none of its
-    own yet, put them at the same places in its data folder while the app is closed, except the waiting custody
-    entries: they belong to the library they were made for. An encrypted anchor book opens only where the
-    passphrase is the same. A copy of the whole data folder, made with the app closed, holds them all.
+    uninstall that wipes your data erases them. To keep them, close the app and copy them yourself; the copies
+    are not encrypted (only the anchor book may be). On a new install that has none of its own yet, put them at
+    the same places in its data folder while the app is closed, except the waiting custody entries: they belong
+    to the library they were made for. An encrypted anchor book opens only where the passphrase is the same. A
+    copy of the whole data folder, made with the app closed, holds them all.
   - **Each export makes its own dated folder.** The destination you pick is the PARENT:
     inside it, every export creates `YYYYMMDDHHMM_OpenOmniscience_Backup` — the local date
     and time the export started, so the folders sort in the order you made them. A second

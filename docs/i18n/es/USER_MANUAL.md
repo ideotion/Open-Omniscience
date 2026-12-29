@@ -1970,12 +1970,12 @@ Las **cifras** oficiales no están aquí en absoluto: son datos, así que viven 
     (`briefing_dismissed.json`, `briefing_dismiss_reasons.json`), el libro de anclajes local del registro de
     custodia (`anchors.db`) y las entradas de custodia que aún no se han escrito en el registro
     (`custody_pending.jsonl`, `custody_pending.unreadable`). Una desinstalación que borra sus datos las elimina.
-    Para conservarlas, cierre la aplicación y cópielas a mano; salvo el libro de anclajes de una biblioteca
-    cifrada, las copias que haga no estarán cifradas. En una instalación nueva que aún no tenga ninguna,
-    póngalas en los mismos lugares de su carpeta de datos con la aplicación cerrada, salvo las entradas de
-    custodia en espera: pertenecen a la biblioteca para la que se crearon. Un libro de anclajes cifrado solo se
-    abre donde la frase de contraseña es la misma. Una copia de toda la carpeta de datos, hecha con la
-    aplicación cerrada, las contiene todas.
+    Para conservarlas, cierre la aplicación y cópielas a mano; las copias que haga no estarán cifradas (solo el
+    libro de anclajes puede estarlo). En una instalación nueva que aún no tenga ninguna, póngalas en los mismos
+    lugares de su carpeta de datos con la aplicación cerrada, salvo las entradas de custodia en espera:
+    pertenecen a la biblioteca para la que se crearon. Un libro de anclajes cifrado solo se abre donde la frase
+    de contraseña es la misma. Una copia de toda la carpeta de datos, hecha con la aplicación cerrada, las
+    contiene todas.
   - **Cada exportación crea su propia carpeta fechada.** El destino que elige es la carpeta PADRE:
     dentro de ella, cada exportación crea `YYYYMMDDHHMM_OpenOmniscience_Backup`, con la fecha y la hora locales
     en que empezó la exportación, para que las carpetas se ordenen en el orden en que las hizo. Una segunda

@@ -1952,12 +1952,12 @@ Amtliche **Zahlen** stehen hier überhaupt nicht — sie sind Daten und liegen d
     angegebenen Gründen (`briefing_dismissed.json`, `briefing_dismiss_reasons.json`), das lokale Ankerbuch des
     Custody-Logs (`anchors.db`) und Custody-Einträge, die noch nicht ins Log geschrieben sind
     (`custody_pending.jsonl`, `custody_pending.unreadable`). Eine Deinstallation, die Ihre Daten löscht, löscht
-    auch sie. Um sie zu behalten, schließen Sie die App und kopieren Sie sie selbst; bis auf das Ankerbuch einer
-    verschlüsselten Bibliothek sind die Kopien nicht verschlüsselt. In einer neuen Installation, die noch nichts
-    davon hat, legen Sie sie bei geschlossener App an denselben Stellen in deren Datenordner ab, außer den
-    wartenden Custody-Einträgen: Sie gehören zu der Bibliothek, für die sie angelegt wurden. Ein verschlüsseltes
-    Ankerbuch lässt sich nur dort öffnen, wo die Passphrase dieselbe ist. Eine Kopie des ganzen Datenordners,
-    bei geschlossener App erstellt, enthält sie alle.
+    auch sie. Um sie zu behalten, schließen Sie die App und kopieren Sie sie selbst; die Kopien sind nicht
+    verschlüsselt (nur das Ankerbuch kann es sein). In einer neuen Installation, die noch nichts davon hat,
+    legen Sie sie bei geschlossener App an denselben Stellen in deren Datenordner ab, außer den wartenden
+    Custody-Einträgen: Sie gehören zu der Bibliothek, für die sie angelegt wurden. Ein verschlüsseltes Ankerbuch
+    lässt sich nur dort öffnen, wo die Passphrase dieselbe ist. Eine Kopie des ganzen Datenordners, bei
+    geschlossener App erstellt, enthält sie alle.
   - **Jeder Export legt einen eigenen datierten Ordner an.** Das gewählte Ziel ist der ÜBERGEORDNETE Ordner:
     Darin erstellt jeder Export `YYYYMMDDHHMM_OpenOmniscience_Backup` — das lokale Datum
     und die Uhrzeit des Exportstarts, sodass die Ordner in der Reihenfolge sortiert sind, in der Sie sie angelegt haben. Ein zweiter

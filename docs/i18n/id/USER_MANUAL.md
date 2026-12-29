@@ -1938,8 +1938,8 @@ dijelaskan di atas ([3.2](#32-kumpulkan-di-pengaturan--lanjutan--pengumpulan),
     diberikan (`briefing_dismissed.json`, `briefing_dismiss_reasons.json`), buku jangkar lokal log kustodi
     (`anchors.db`), serta entri kustodi yang masih menunggu untuk ditulis ke log (`custody_pending.jsonl`,
     `custody_pending.unreadable`). Pencopotan yang menghapus data Anda juga menghapusnya. Untuk menyimpannya,
-    tutup aplikasi dan salin sendiri; selain buku jangkar dari pustaka yang terenkripsi, salinannya tidak
-    terenkripsi. Pada instalasi baru yang belum memiliki satu pun, letakkan di tempat yang sama di folder
+    tutup aplikasi dan salin sendiri; salinannya tidak terenkripsi (hanya buku jangkar yang mungkin
+    terenkripsi). Pada instalasi baru yang belum memiliki satu pun, letakkan di tempat yang sama di folder
     datanya selagi aplikasi tertutup, kecuali entri kustodi yang menunggu: entri itu milik pustaka tempat ia
     dibuat. Buku jangkar yang terenkripsi hanya dapat dibuka jika frasa sandinya sama. Salinan seluruh folder
     data, yang dibuat selagi aplikasi tertutup, memuat semuanya.

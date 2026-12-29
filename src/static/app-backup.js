@@ -6375,7 +6375,7 @@
       ["Local anchor book of the custody log", "anchors.db"],
       ["Custody entries still waiting to be written to the log", "custody_pending.jsonl, custody_pending.unreadable"],
     ];
-    const _WIPE_NOT_IN_BACKUP = "A backup does not hold these eight things, and this wipe erases them. To keep them, close the app first and copy them from the data folder. Apart from the anchor book of an encrypted library, the copies are not encrypted:";
+    const _WIPE_NOT_IN_BACKUP = "A backup does not hold these eight things, and this wipe erases them. To keep them, close the app first and copy them from the data folder. The copies are not encrypted (only the anchor book may be):";
     function _notInBackupHtml(lead, t) {
       return `<div class="card-caveat" style="margin-top:6px">${esc(t(lead))}<ul style="margin:4px 0;padding-inline-start:18px">`
         + _NOT_IN_BACKUP.map(([what, file]) => `<li>${esc(t(what))} — <code dir="ltr" translate="no">${esc(file)}</code></li>`).join("") + "</ul></div>";
