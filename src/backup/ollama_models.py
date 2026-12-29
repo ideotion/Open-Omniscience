@@ -370,7 +370,9 @@ def _read_manifest(path: Path) -> tuple[bytes, dict] | None:
     from src.database.connect import open_held
 
     try:
-        with open_held(path) as f:  # not a plain open: closing one drops this process's locks on a second name of the library (R789)
+        # To close a file opened plainly drops this process's locks on it, and this one may be the library, by a second name or a link (R789).
+        plain = os.stat(path).st_nlink == 1 and (not os.path.islink(path) or os.path.basename(os.path.realpath(path)).startswith("sha256-"))
+        with open(path, "rb") if plain else open_held(path) as f:
             raw = f.read(_MANIFEST_MAX_BYTES + 1)
         data = json.loads(raw.decode("utf-8")) if len(raw) <= _MANIFEST_MAX_BYTES else None
     except Exception:  # noqa: BLE001 - unreadable, partial or not JSON

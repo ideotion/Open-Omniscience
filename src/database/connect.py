@@ -942,10 +942,30 @@ def open_held(path: Path | str, mode: str = "rb", buffering: int = 0):
 def held_from(fd: int, path: Path | str):
     """:func:`open_held` for a regular file that the caller found by the handle of its folder and has just opened as ``fd``, which leads
     there from ``path``: a file somewhere else may be a second name of one SQLite has open here. ``fd`` is read-only, opened with
-    ``O_NONBLOCK`` and, where the system reports it, without ``O_NOFOLLOW`` (:func:`_still_ours_locked`). It belongs to the file returned."""
+    ``O_NONBLOCK`` and, where the system reports it, without ``O_NOFOLLOW`` (:func:`_still_ours_locked`). It belongs to the file returned.
+    One with a single name is no second name of anything, and is closed as any file is: the caller has found it in a folder that is none
+    of a store's. LIMIT: a drive that gives every file one name, or a folder mounted at two places."""
     if os.name == "nt":
         return os.fdopen(fd, "rb")
-    key = _record(fd, os.fstat(fd), os.path.abspath(path))  # should fstat raise, it stays open, as in _acquire
+    got = os.fstat(fd)  # should this raise, it stays open, as in _acquire
+    if got.st_nlink == 1:
+        os.set_blocking(fd, True)  # an empty read must mean the end of the file
+        return os.fdopen(fd, "rb")
+    key = _record(fd, got, os.path.abspath(path))
+    return _HeldFile(fd, on_close=lambda: _release(key))
+
+
+def held_again(got: os.stat_result) -> Any:
+    """:func:`held_from` for a file the caller has looked at and not opened: through a descriptor kept on it, when it has several names and
+    one is kept. Each one more would stay open for as long as SQLite has the file."""
+    if os.name == "nt" or got.st_nlink == 1:
+        return None
+    key = (got.st_dev, got.st_ino)
+    with _hdr_lock:
+        fd = next((n for n in _hdr_fds.get(key, ()) if _still_ours_locked(n, key)), -1)
+        if fd < 0:
+            return None
+        _hdr_uses[key] = _hdr_uses.get(key, 0) + 1
     return _HeldFile(fd, on_close=lambda: _release(key))
 
 

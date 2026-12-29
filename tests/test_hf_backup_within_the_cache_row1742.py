@@ -57,7 +57,7 @@ def _out(tmp_path: Path, where: str) -> tuple[Path, dict]:
     repo = root / "hub" / REPO
     snap = repo / "snapshots" / _REV
     other.mkdir()
-    (other / "a.json").write_text("{}")
+    (other / "a.json").write_text("{}", encoding="utf-8")
     rel, why = f"{SNAP}/a.json", "outside"
     if where == "file":
         (snap / "a.json").symlink_to(other / "a.json")
@@ -74,7 +74,7 @@ def _out(tmp_path: Path, where: str) -> tuple[Path, dict]:
         at = {"model": root / "hub" / "models--org--b", "snapshots": root / "hub" / "models--org--b" / "snapshots"}[where]
         at.parent.mkdir(exist_ok=True)
         (other / "snapshots").mkdir()
-        (other / "snapshots" / "b.json").write_text("{}")
+        (other / "snapshots" / "b.json").write_text("{}", encoding="utf-8")
         at.symlink_to(other if where == "model" else other / "snapshots")
         rel = "hub/" + at.relative_to(root / "hub").as_posix()
     return root, {"rel": rel, "why": why}
@@ -85,7 +85,7 @@ def _encrypted(tmp_path: Path) -> dict:
     sb.write_stream_backup(
         tmp_path / "bk", "pw", corpus_source=sb.CorpusSource(_corpus(tmp_path / "c.db"), "corpus.db", False, sb._no_freeze),
         side_members=[], include_blobs=["hf_models"], volume_size=65536)
-    return json.loads((tmp_path / "bk" / MANIFEST_NAME).read_text())
+    return json.loads((tmp_path / "bk" / MANIFEST_NAME).read_text(encoding="utf-8"))
 
 
 @links
@@ -97,7 +97,7 @@ def test_what_leads_out_of_the_cache_is_named_and_not_taken(tmp_path, where):
     assert {i.rel for i in items} == {f"{SNAP}/model.safetensors", f"{SNAP}/config.json", f"hub/{REPO}/refs/main"}
     assert [{k: e[k] for k in ("rel", "why")} for e in left] == [said]
     fb.write_folder_backup(tmp_path / "bk", items, left_out=left)
-    listed = json.loads((tmp_path / "bk" / fb.MANIFEST_NAME).read_text())
+    listed = json.loads((tmp_path / "bk" / fb.MANIFEST_NAME).read_text(encoding="utf-8"))
     assert listed["left_out"] == left and listed["files"] == 3
     facts = es.export_facts(tmp_path / "bk")
     assert facts["left_out"] == {"count": 1, "names": [left[0]["name"]]}
@@ -114,18 +114,18 @@ def test_a_cache_folder_that_is_a_link_itself_is_taken_whole(tmp_path):
     assert len(items) == 3 and left == []
     res = fb.write_folder_backup(tmp_path / "bk", items)
     assert (res["copied"], res["left_out"]) == (3, 0)
-    assert "left_out" not in json.loads((tmp_path / "bk" / fb.MANIFEST_NAME).read_text())
+    assert "left_out" not in json.loads((tmp_path / "bk" / fb.MANIFEST_NAME).read_text(encoding="utf-8"))
 
 
 def test_plain_files_as_on_a_system_without_links_are_taken(tmp_path):
     snap = tmp_path / "hf" / SNAP
     snap.mkdir(parents=True)
-    (snap / "config.json").write_text("{}")
+    (snap / "config.json").write_text("{}", encoding="utf-8")
     left: list[dict] = []
     items = fb.collect_hf_model_items(tmp_path / "hf", left_out=left)
     assert [i.rel for i in items] == [f"{SNAP}/config.json"] and left == []
     fb.write_folder_backup(tmp_path / "bk", items)
-    assert (tmp_path / "bk" / "hf_models" / SNAP / "config.json").read_text() == "{}"
+    assert (tmp_path / "bk" / "hf_models" / SNAP / "config.json").read_text(encoding="utf-8") == "{}"
 
 
 def test_the_encrypted_backup_collects_by_the_same_rule(tmp_path, monkeypatch):

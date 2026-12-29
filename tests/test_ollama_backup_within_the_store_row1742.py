@@ -29,7 +29,7 @@ def _model(store: Path, name: str) -> Path:
         layers.append({"digest": f"sha256:{digest}", "size": len(data)})
     at = store / NAMES / name / "latest"
     at.parent.mkdir(parents=True)
-    at.write_text(json.dumps({"config": layers[0], "layers": layers[1:]}))
+    at.write_text(json.dumps({"config": layers[0], "layers": layers[1:]}), encoding="utf-8")
     return store / "blobs" / f"sha256-{digest}"
 
 
@@ -96,7 +96,7 @@ def test_a_file_that_becomes_a_link_while_the_backup_runs_is_named_by_its_model(
     items = fb.collect_model_items(store)
     _away(weights, tmp_path / "weights")
     result = fb.write_folder_backup(tmp_path / "bk", items)
-    listed = json.loads((tmp_path / "bk" / fb.MANIFEST_NAME).read_text())
+    listed = json.loads((tmp_path / "bk" / fb.MANIFEST_NAME).read_text(encoding="utf-8"))
     assert result["left_out"] == 1 and "moved" in listed["left_out"][0]["name"]
     assert not (tmp_path / "bk" / "models" / "blobs" / weights.name).exists()
 
@@ -156,7 +156,7 @@ def test_a_file_that_two_models_share_names_both(tmp_path):
     items = fb.collect_model_items(store)
     _away(weights, tmp_path / "weights")
     fb.write_folder_backup(tmp_path / "bk", items)
-    listed = json.loads((tmp_path / "bk" / fb.MANIFEST_NAME).read_text())
+    listed = json.loads((tmp_path / "bk" / fb.MANIFEST_NAME).read_text(encoding="utf-8"))
     assert sorted(e["name"].rpartition("/")[2] for e in listed["left_out"]) == ["moved:latest", "twin:latest"]
 
 

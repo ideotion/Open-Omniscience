@@ -426,24 +426,33 @@ def _way_in(base: int, parts: tuple[str, ...]) -> int:
     return fd
 
 
-def _open_from(folder: int | None, at: Path) -> int:
-    """The regular file ``at``, by its name in ``folder`` where folders have handles, open for reading and never through a link. Where the
-    system can (``O_PATH``), it is looked at before it is opened: to open and close a file drops this process's locks on it."""
+def _open_from(folder: int | None, at: Path) -> BinaryIO:
+    """The regular file ``at``, by its name in ``folder`` where folders have handles, open for reading and never through a link. It is
+    looked at before it is opened, where the system can (``O_PATH``) by a handle that leads to that very file: closing a file that was
+    opened drops this process's locks on it, and it may be a second name of the library (R789, ``connect.held_from``)."""
+    from src.database.connect import held_again, held_from, room_for_a_reader
+
     flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
     no_link = getattr(os, "O_NOFOLLOW", 0)
-    if folder is not None and hasattr(os, "O_PATH"):
-        seen = os.open(at.name, os.O_PATH | no_link, dir_fd=folder)
-        try:
-            if not stat.S_ISREG(os.fstat(seen).st_mode):
-                raise SourceChanged("the file changed after it was looked at")
-            return os.open(f"/proc/self/fd/{seen}", flags)  # the very file, and without O_NOFOLLOW (``connect.held_from``)
-        finally:
+    name = at if folder is None else at.name
+    seen = os.open(name, os.O_PATH | no_link, dir_fd=folder) if folder is not None and hasattr(os, "O_PATH") else None
+    try:
+        st = os.stat(name, dir_fd=folder, follow_symlinks=False) if seen is None else os.fstat(seen)
+        if not stat.S_ISREG(st.st_mode):
+            raise SourceChanged("the file changed after it was looked at")
+        if (own := held_again(st)) is not None:
+            return own
+        if st.st_nlink != 1:
+            room_for_a_reader()
+        # Through /proc it is the very file, and without O_NOFOLLOW, which the descriptors that are kept do not have.
+        fd = os.open(name, flags | no_link, dir_fd=folder) if seen is None else os.open(f"/proc/self/fd/{seen}", flags)
+    finally:
+        if seen is not None:
             os.close(seen)
-    fd = os.open(at, flags | no_link) if folder is None else os.open(at.name, flags | no_link, dir_fd=folder)
     if not stat.S_ISREG(os.fstat(fd).st_mode):
         os.close(fd)
         raise SourceChanged("the file changed after it was looked at")
-    return fd
+    return held_from(fd, at)
 
 
 def _open_within(root: OneFolder, path: Path) -> BinaryIO:
@@ -451,10 +460,7 @@ def _open_within(root: OneFolder, path: Path) -> BinaryIO:
     name at a time and through no link, so what is read lies in the folder that was listed. Closing what is returned never drops a lock
     this process holds on the file, which may be a second name of the library (R789). LIMIT: without handles for folders (Windows)
     the file is opened by its path, then judged again."""
-    from src.database.connect import held_from, room_for_a_reader
-
     root.still()
-    room_for_a_reader()
     try:
         rel = _where_within(root.path, path)
     except (OSError, RuntimeError):
@@ -463,7 +469,7 @@ def _open_within(root: OneFolder, path: Path) -> BinaryIO:
         raise SourceChanged("the file is not in its folder")
     folder = None if root.fd is None else _way_in(root.fd, rel.parent.parts)
     try:
-        fd = _open_from(folder, _real(root.path) / rel)
+        own = _open_from(folder, _real(root.path) / rel)
     except SourceChanged:
         raise
     except OSError:
@@ -473,11 +479,10 @@ def _open_within(root: OneFolder, path: Path) -> BinaryIO:
     finally:
         if folder is not None:
             os.close(folder)
-    own = held_from(fd, path)
     try:
         if folder is None:
             root.still()
-            if _where_within(root.path, path) != rel or not _same_file(os.fstat(fd), os.stat(_real(root.path) / rel)):
+            if _where_within(root.path, path) != rel or not _same_file(os.fstat(own.fileno()), os.stat(_real(root.path) / rel)):
                 raise SourceChanged("the file changed after it was looked at")
     except BaseException:
         own.close()

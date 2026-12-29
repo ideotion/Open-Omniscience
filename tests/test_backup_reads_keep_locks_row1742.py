@@ -71,7 +71,7 @@ def _in_the_store(tmp_path, held):
     os.link(held, store / "blobs" / f"sha256-{digest}")
     entry = store / "manifests" / "registry.ollama.ai" / "library" / "m" / "latest"
     entry.parent.mkdir(parents=True)
-    entry.write_text(json.dumps({"layers": [{"digest": f"sha256:{digest}", "size": held.stat().st_size}]}))
+    entry.write_text(json.dumps({"layers": [{"digest": f"sha256:{digest}", "size": held.stat().st_size}]}), encoding="utf-8")
     return store
 
 
@@ -104,7 +104,7 @@ def test_an_encrypted_backup_of_a_second_name(tmp_path, held, monkeypatch):
                                  corpus_source=sb.CorpusSource(_corpus(tmp_path / "c.db"), "corpus.db", False, sb._no_freeze), side_members=[],
                                  include_blobs=["hf_models"], volume_size=65536)
     assert not res.get("files_left_out")
-    listed = json.loads((tmp_path / "enc" / MANIFEST_NAME).read_text())
+    listed = json.loads((tmp_path / "enc" / MANIFEST_NAME).read_text(encoding="utf-8"))
     assert any(m["plaintext_bytes"] == held.stat().st_size for m in listed["members"])
 
 
@@ -116,8 +116,25 @@ def test_a_list_of_the_models_reads_a_second_name(tmp_path, held):
     assert [m.ref for m in om.list_models(store)] == ["registry.ollama.ai/library/m:latest"]
 
 
-def test_a_backup_of_many_files_keeps_none_open(tmp_path):
-    root = _hf_cache(tmp_path)
-    before = len(connect._hdr_fds)
-    fb.write_folder_backup(tmp_path / "bk", fb.collect_hf_model_items(root))
-    assert len(connect._hdr_fds) <= before
+def test_many_backups_of_a_second_name_keep_one_descriptor(tmp_path, held, monkeypatch):
+    monkeypatch.setattr(connect, "_IDLE_READERS_MAX", 3)
+    monkeypatch.setattr(connect, "_ROOM_WAIT_S", 0)
+    root, at = _in_the_cache(tmp_path, held)
+    for n in range(5):
+        os.link(held, at.with_name(f"{n}.safetensors"))
+    items = fb.collect_hf_model_items(root)
+    for n in range(5):
+        assert fb.write_folder_backup(tmp_path / f"bk{n}", items)["copied"] == len(items)
+    assert len(connect._hdr_fds[(held.stat().st_dev, held.stat().st_ino)]) == 1
+
+
+def test_an_ordinary_backup_waits_for_no_database(tmp_path, monkeypatch):
+    """An open of a database that failed keeps the descriptors of a while; those of files with one name are none of them."""
+    monkeypatch.setattr(connect, "_IDLE_READERS_MAX", 1)
+    monkeypatch.setattr(connect, "_ROOM_WAIT_S", 0)
+    with pytest.raises(sqlite3.OperationalError):
+        sqlite3.connect(tmp_path / "no" / "folder.db")
+    before = {k: list(v) for k, v in connect._hdr_fds.items()}
+    items = fb.collect_hf_model_items(_hf_cache(tmp_path))
+    assert len(items) > 2 and fb.write_folder_backup(tmp_path / "bk", items)["copied"] == len(items)
+    assert {k: list(v) for k, v in connect._hdr_fds.items()} == before
