@@ -22,11 +22,12 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import desc, func
+from sqlalchemy import case, desc, func
 from sqlalchemy.orm import Session
 
 from src.analytics.link_furniture import METHOD as FURNITURE_METHOD
 from src.analytics.link_furniture import furniture_pairs
+from src.analytics.link_reading import MISSED, READ_NOW, note, of_articles
 from src.api.search_filters import AdvancedSearch, advanced_search_params
 from src.catalog.normalize import registrable_domain
 from src.database.models import Article, ArticleLink, Source
@@ -59,6 +60,9 @@ def stats(db: Session = Depends(get_db)) -> dict:
         or 0,
         "articles_with_links": db.query(func.count(func.distinct(ArticleLink.article_id))).filter(counted).scalar()
         or 0,
+        # R1265: how many of them were read the present way; the others may lack more than half of their links.
+        "articles_read_in_full": db.query(func.count(func.distinct(ArticleLink.article_id)))
+        .filter(ArticleLink.classification.in_(READ_NOW), counted).scalar() or 0,
     })
 
 
@@ -74,6 +78,7 @@ def top_cited(
 
     "Citations" = number of *distinct articles* in the corpus that link to it — a
     citation-graph trend signal grounded in what reporters actually reference.
+    ``read_before`` on each row: how many of those articles were read the old way (R1265).
     """
     # S2.4 guard: the by=domain path reads the WHOLE ArticleLink table, in id-ordered
     # chunks (it materialised all of it into Python until 2026-09-26, an OOM risk at
@@ -92,6 +97,9 @@ def top_cited(
                 func.count(func.distinct(ArticleLink.article_id)).label("citations"),
                 func.max(ArticleLink.url).label("sample_url"),
                 func.max(ArticleLink.link_text).label("sample_text"),
+                func.count(
+                    func.distinct(case((ArticleLink.classification.in_(READ_NOW), ArticleLink.article_id)))
+                ).label("read_now"),
             ).filter(not_counted(ArticleLink.article_id))  # R831
             if cutoff is not None:
                 q = q.join(Article, ArticleLink.article_id == Article.id).filter(
@@ -110,6 +118,7 @@ def top_cited(
                     "link_text": r.sample_text,
                     "domain": registrable_domain(r.nu),
                     "citations": r.citations,
+                    "read_before": r.citations - r.read_now,
                 }
                 for r in q.all()
             ]
@@ -122,7 +131,9 @@ def top_cited(
         # article id that is already there.
         from src.database.query import keyset_scan
 
-        pairs = db.query(ArticleLink.id, ArticleLink.normalized_url, ArticleLink.article_id).filter(
+        pairs = db.query(
+            ArticleLink.id, ArticleLink.normalized_url, ArticleLink.article_id, ArticleLink.classification
+        ).filter(
             not_counted(ArticleLink.article_id)  # R831
         )
         if cutoff is not None:
@@ -130,12 +141,15 @@ def top_cited(
                 func.coalesce(Article.published_at, Article.created_at) >= cutoff
             )
         by_domain: dict[str, set[int]] = defaultdict(set)
-        for _link_id, nu, aid in keyset_scan(pairs, ArticleLink.id):
+        read_now: set[int] = set()
+        for _link_id, nu, aid, word in keyset_scan(pairs, ArticleLink.id):
+            if word in READ_NOW:
+                read_now.add(aid)
             dom = registrable_domain(nu)
             if dom:
                 by_domain[dom].add(aid)
         rows: list[dict[str, Any]] = [
-            {"domain": d, "citations": len(ids)}
+            {"domain": d, "citations": len(ids), "read_before": len(ids - read_now)}
             for d, ids in by_domain.items()
             if len(ids) >= min_citations
         ]
@@ -187,9 +201,11 @@ def corpus_links(
                                                files=files)
         if files is not None and files.missed:
             ids = files.readable(ids)  # an article whose source could not be read is in no count (``_shared_links``)
+    reading = of_articles(db, ids, files=files)  # R1265: how many of these articles were read the old way
     corpus_files_flags(_files, _capped)
     return {
         "n_articles": len(ids),
+        "link_reading": reading,
         # Row 404: the lists are cut at ``limit``; these say how many there are in all.
         "items_total": totals["items"],
         "furniture_total": totals["furniture"],
@@ -646,6 +662,8 @@ def _segment_article_rows(db: Session, seg_of: dict[int, int], missed: set[int])
 _GRAPH_CAVEAT = (
     "Who-cites-whom citation graph: edges are real link counts from stored articles "
     "to external registrable domains. Counts only; no inferred credibility, no scores."
+    # Row 1696 (R1265).
+    " " + MISSED
 )
 
 
@@ -696,7 +714,7 @@ def _citation_graph_compute(db, *, min_citations: int = 1, max_nodes: int = 2000
         for aid in sorted(domains[d])
         if aid in kept_articles
     ]
-    return {"caveat": _GRAPH_CAVEAT, "nodes": nodes, "edges": edges}
+    return {"caveat": _GRAPH_CAVEAT, "link_reading": of_articles(db, article_ids), "nodes": nodes, "edges": edges}
 
 
 @router.get("/export.json")
@@ -737,6 +755,9 @@ def export_graph_graphml(
     ET.register_namespace("", NS)
     root = ET.Element(f"{{{NS}}}graphml")
     root.append(ET.Comment(f" {_GRAPH_CAVEAT} "))
+    said = note(g["link_reading"])
+    if said:
+        root.append(ET.Comment(f" {said} "))
     for key_id, attr in (("label", "label"), ("kind", "kind")):
         k = ET.SubElement(root, f"{{{NS}}}key", id=key_id)
         k.set("for", "node")
@@ -846,6 +867,7 @@ def shared_links(
     return {
         "resolved": {"term": kw.term},
         "members": len(member_ids),
+        "link_reading": of_articles(db, member_ids),
         "shared": shared,
         "method": (
             "Outbound links cited by >1 member article (normalized URLs), with "

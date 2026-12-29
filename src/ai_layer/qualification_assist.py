@@ -33,6 +33,7 @@ HONESTY BY CONSTRUCTION (mirrors ``src/ai_layer/triage.py``'s doctrine):
 from __future__ import annotations
 
 from src.ai_layer.sampling import sweep_options
+from src.monitoring import live_stats
 from src.monitoring.secret_scrub import record_text
 
 QUALIFICATION_ASSIST_PROMPT_VERSION = "qualification-assist-v1"
@@ -131,6 +132,8 @@ def classify_article_for_qualification(
         v = parse_verdict(getattr(result, "text", None))
         if v is not None:
             verdicts.append(v)
+        else:
+            live_stats.bump("ai_bad_format")
     if not verdicts:
         return None
     return "article" if "article" in verdicts else "junk"

@@ -451,6 +451,28 @@ def test_bulk_skip_existing_tops_up_only_missing(tmp_path, monkeypatch):
         assert len(_stored(aid, "summary")) == 1
 
 
+def test_bulk_run_says_how_many_articles_the_model_still_has_to_do(tmp_path, monkeypatch):
+    """The live statistics' "Articles left" (R1256): the article in hand is one of them, the skipped ones are not."""
+    import src.config.app_settings as aps
+    from src.monitoring import live_ai
+
+    monkeypatch.setattr(aps, "_settings_path", lambda: tmp_path / "s.json")
+    left = []
+
+    class Watching(_FakeOllama):
+        def generate(self, *args, **kwargs):
+            left.append(live_ai._left("summary").get("left"))
+            return super().generate(*args, **kwargs)
+
+    _override(Watching())
+    ids = [_seed_article() for _ in range(5)]
+    with TestClient(app) as client:
+        client.post("/api/llm/bulk", json={"op": "summarize", "article_ids": ids[:2]})
+        client.post("/api/llm/bulk", json={"op": "summarize", "article_ids": ids, "skip_existing": True})
+    assert left == [2, 1, 3, 2, 1]
+    assert live_ai._left("summary") == {}
+
+
 def test_bulk_translate_records_target_language(tmp_path, monkeypatch):
     import src.config.app_settings as aps
 

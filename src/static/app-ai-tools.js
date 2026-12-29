@@ -28,7 +28,7 @@
         list.innerHTML = "<table><tr><th>Domain</th><th>Channel</th><th>Evidence</th><th>First seen</th><th><span class='sr-only'>Actions</span></th></tr>" +
           r.candidates.map(c => {
             const ev = c.channel === "citation"
-              ? `cited by ${esc(c.evidence.distinct_citing_articles)} of your articles`
+              ? `cited by ${esc(c.evidence.distinct_citing_articles)} of your articles` + ooLinkReadingHtml(c.evidence.link_reading, true)
               : `catalog entry for ${ooCountryCell(c.evidence.country)} (you have ${esc(c.evidence.your_sources_there)} there)`;
             return `<tr><td>${esc(c.domain)}</td><td>${esc(c.channel)}</td><td>${ev}</td>` +
               `<td>${esc((c.first_seen || "").slice(0, 10))}</td>` +

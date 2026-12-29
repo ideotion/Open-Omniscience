@@ -107,6 +107,11 @@ _AMBIENT_FILES = frozenset(
         "session_pressure_light.json",  # the same sampler's light record, beside its sibling (seen on Windows charged to /dates)
         "criteria_calibration_cursor.json",
         "vitals_history.json",  # the vitals sampler's history
+        # The live statistics by day (src/monitoring/live_history.py) and their lock file: the same sampler thread writes them at most every
+        # five minutes when something was counted, and the app's clean end does. No route writes them: seen on Linux charged to
+        # /api/diagnostics/merge, when a sampler an earlier test left running wrote in that request's time window.
+        "live_stats_days.json",
+        "live_stats_days.json.lock",
         "storage_events.json",
         "briefing_cache.json",  # derived: the briefing refresh thread writes it whenever a request started one
         "card_quality_selfcheck.jsonl",  # the same refresh's card self-check, one line beside that cache (newest 200)

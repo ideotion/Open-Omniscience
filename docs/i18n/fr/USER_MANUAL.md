@@ -524,6 +524,16 @@ depuis n'importe quel onglet.
     supérieure.)*
 - La fenêtre lit **en direct les systèmes qui effectuent le travail**, elle ne peut donc
   jamais être en désaccord avec ce qui se passe réellement — pas d'état fantôme.
+- **Statistiques en direct** est une ligne au-dessus des onglets, qui s'ouvre d'un clic. Pour la
+  collecte, l'analyse, les téléchargements, l'IA locale, l'import d'une sauvegarde et cet
+  ordinateur, elle montre les **60 dernières secondes**, la **moyenne**, le chiffre **le plus
+  élevé** et, pour ce qui est compté, le total depuis le démarrage de l'application. La moyenne
+  laisse de côté le temps où rien n'a été compté. Pour le processeur et la mémoire, c'est la
+  moyenne de tous les relevés. Un chiffre que l'application ne peut pas mesurer indique **non
+  mesuré**, avec la raison. Les **Totaux par jour**, repliés en dessous, gardent les 90 derniers
+  jours : des nombres seulement, sans titres, mots, adresses ni noms de sources. Ce fichier
+  n'est **pas chiffré**, ne figure dans aucune sauvegarde ni aucun export, et il est effacé avec
+  les données de l'application. Rien de tout cela ne quitte votre ordinateur.
 
 ### 3.0b Fil
 
@@ -2035,7 +2045,7 @@ Les **chiffres** officiels ne sont pas du tout ici — ce sont des données, ils
     contenu manque dans le texte stocké, et le résultat ne le dit pas.
   - **Les copies stockées par des versions antérieures ne sont pas revérifiées.** Avant la 0.7, un PDF comportant des pages illisibles
     pouvait être importé sans ces pages, sans que rien ne le signale. Ces copies restent telles quelles.
-- **Données & sauvegarde — l'Export / Import unifié :** un seul endroit pour tout sauvegarder, quelle que soit
+- **Données & sauvegarde — l'Export / Import unifié :** un seul endroit pour sauvegarder votre bibliothèque, quelle que soit
   la **taille de la base de données**. **Exporter / Sauvegarder…** ouvre une boîte de dialogue : choisissez un **dossier de destination
   ou un disque**, cochez ce qu'il faut inclure (corpus, infolettres importées, modèles de LLM locaux,
   cartes hors ligne, dumps Wikipedia), et donnez une **phrase secrète** — le corpus chiffré est écrit en flux
@@ -2044,6 +2054,20 @@ Les **chiffres** officiels ne sont pas du tout ici — ce sont des données, ils
   (modèles / cartes / dumps) sont copiés **tels quels**. Il n'y a **aucune limite de taille** et l'archive n'est
   jamais tenue entière en RAM. La phrase secrète n'a **aucune récupération possible** — une phrase secrète perdue signifie que la
   sauvegarde du corpus ne peut pas être ouverte.
+  - **Ce qu'une sauvegarde ne contient pas.** Huit éléments ne sont dans aucune sauvegarde et restent dans le
+    dossier de données de l'application : les éditions du bulletin (`bulletin/editions`), les rapports d'import
+    (`import_reports`), les anneaux de mots-clés chargés ou modifiés sur cet ordinateur
+    (`rings/keyword_rings_local.yml`), les mots-clés exclus (`keyword_filter.json`), le brouillon d'infolettre
+    (`briefing_draft.json`), les cartes écartées avec les motifs indiqués (`briefing_dismissed.json`,
+    `briefing_dismiss_reasons.json`), le registre d'ancrage local du journal de custodie (`anchors.db`) et les
+    entrées de custodie pas encore écrites dans le journal (`custody_pending.jsonl`,
+    `custody_pending.unreadable`). Une désinstallation qui efface vos données les supprime. Pour les conserver,
+    fermez l'application et copiez-les vous-même ; les copies ne sont pas chiffrées (seul le registre d'ancrage
+    peut l'être). Dans une nouvelle installation qui n'en a encore aucun, placez-les aux mêmes endroits de son
+    dossier de données, application fermée, sauf les entrées de custodie en attente : elles appartiennent à la
+    bibliothèque pour laquelle elles ont été créées. Un registre d'ancrage chiffré ne s'ouvre que là où la
+    phrase secrète est la même. Une copie de tout le dossier de données, faite application fermée, les contient
+    tous.
   - **Chaque export crée son propre dossier daté.** La destination que vous choisissez est le dossier PARENT :
     à l'intérieur, chaque export crée `YYYYMMDDHHMM_OpenOmniscience_Backup` — la date et l'heure
     locales du début de l'export, pour que les dossiers se trient dans l'ordre où vous les avez créés. Un second
@@ -2096,8 +2120,7 @@ Les **chiffres** officiels ne sont pas du tout ici — ce sont des données, ils
     s'agit en réalité de lignes réparties sur de nombreuses tables) — combien d'articles sont entrés, combien ont été
     écartés comme non-articles (voir **Filtrage des non-articles**, ci-dessous), et le
     « travail induit » qu'il laisse derrière lui (par ex. combien de sources nouvellement importées attendent encore
-    leur qualification, voir [§3.3](#33-sources-dans-paramètres--avancé--sources)). Le rapport
-    lui-même voyage dans votre **prochaine** sauvegarde chiffrée, il accompagne donc le corpus. Il est
+    leur qualification, voir [§3.3](#33-sources-dans-paramètres--avancé--sources)). Le rapport lui-même reste dans le dossier de données de cet ordinateur (`import_reports`) ; une sauvegarde ne le contient pas. Il est
     téléchargeable via `GET /api/backup/import-reports` (liste) et
     `GET /api/backup/import-reports/{filename}` (en JSON, ou `?format=md` pour un
     rendu Markdown lisible) — ou lisez-les dans **Paramètres → Données & sauvegarde → Historique des imports**, du plus récent au plus
@@ -2109,7 +2132,7 @@ Les **chiffres** officiels ne sont pas du tout ici — ce sont des données, ils
     gestionnaire de tâches montre combien ont été exclues (**Exclu** : N). Ensuite, elles restent nommées :
     **Paramètres → Données & sauvegarde → Historique des imports** les liste comme une entrée à part, avec la raison, ce qui a été
     exclu avec chacune et un lien **ouvrir le rapport** vers un court rapport ; la ligne **Dernière importation** de la fenêtre
-    **Importer** les compte. Ce rapport voyage dans vos sauvegardes comme tout autre rapport d'import. Les fichiers de Diagnostics et de
+    **Importer** les compte. Ce rapport, comme tout autre rapport d'import, reste dans le dossier de données ; une sauvegarde ne le contient pas. Les fichiers de Diagnostics et de
     Données de terrain comptent les sauvegardes exclues mais ne les nomment jamais. Pour en faire entrer une, importez-la de nouveau avec
     la bonne phrase secrète ; si sa liste de volumes n'a pas pu être vérifiée, la sauvegarde elle-même a peut-être changé, et la phrase
     secrète peut ne pas suffire. S'il ne reste aucune sauvegarde à importer, rien ne démarre et le message dit pourquoi.

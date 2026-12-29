@@ -843,7 +843,7 @@ Desk যা **রাখে** (কারণ এটি অ্যাপের ম�
   নিষ্কাশন করে, URL স্বাভাবিক করে, anchor text + অবস্থান অনুসরণ করে, লিংকের *ধরন*
   (internal/external/image/…) শ্রেণিবদ্ধ করে, এবং লিংক-পরিসংখ্যান তৈরি করে। ~500 লাইন, ইউনিট-আকৃতির।
 - ✅ **DB schema** — `ArticleLink` (url, normalized_url, link_text, position,
-  link_type, **classification** = source/reference/ad/social/navigation,
+  link_type, **classification** = লিংকটি কীভাবে পাওয়া গেছে (`src/analytics/link_reading.py`),
   `external_source_id`, `source_article_id`, is_working, http_status…),
   `ExternalSource`, এবং `LinkClassificationRule`। সম্পর্কগুলো যথাস্থানে আছে
   (`Article.links`, `ExternalSource.links`)।

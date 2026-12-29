@@ -65,7 +65,7 @@ src/api/heavy.py	1
 src/api/insights.py	10
 src/api/ipcc.py	1
 src/api/jobs.py	1
-src/api/link_analysis.py	3
+src/api/link_analysis.py	2
 src/api/link_preview.py	1
 src/api/living.py	2
 src/api/llm.py	5

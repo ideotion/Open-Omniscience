@@ -403,6 +403,22 @@ Open Omniscience targets a **single local user** on a **Qubes OS Debian AppVM**:
   and drafts, the Home briefing (article titles and links), word lists and calendars, some settings files, what Diagnostics
   saved, and logs, reports and working files, which can name sources and articles; downloads are not encrypted either. Only full-disk
   encryption protects these files. **Version 0.6.0 showed "Every store is encrypted" without saying this.**
+- **The task manager's totals by day (R1256).** `live_stats_days.json` in the data folder is one of these plain-text files: for each of the
+  last 90 days, how much was downloaded, analysed, imported and asked of the local AI (older days leave with the next count). It holds
+  numbers only, so it names no source and no article, but it shows on which days the app was used and how much. It is in no backup and no
+  diagnostics export. The emergency wipe and the secure uninstall both erase it, with its lock file, also in a folder the app shares with
+  other files. The app that did the erase writes nothing there again until it is started anew; another copy of the app that is still
+  running can (R792). Enforced by `tests/test_live_ai_and_days.py`.
+- **The app's locks and its own reads of the library's files (rows 1721 and 1742).** On Linux and macOS a program loses every lock it
+  holds on a file when it closes any handle of that file, so a check that opens and closes the library drops the app's own locks. In 0.6.0
+  to 0.7.1 the Import page, the diagnostics archive and, in rarer cases, the single-file restore and (0.7.1 only) the list of leftover
+  copies did this (in 0.2.0 to 0.5.0 ordinary use of the app did; most of that was fixed in 0.6.0). Up to 0.7.1, a backup could drop the
+  app's locks on its library when a model, dump or map was a hard link of it. Only a second program that used the same library at that
+  moment could do harm: it could act as if the app were not using the library, and what the app had just saved could be lost. These checks
+  and backups now read such files through handles that are kept, or closed only when nothing in the app has the file open. A model
+  file with a single name is closed like any other file: on a drive that does not count names, with a folder mounted at two places,
+  with models kept in the app's own data folder itself, or when the second name is removed at that very moment, this can still drop a
+  lock. Keep one program on a library at a time (row 1678).
 - **A library kept in another folder with `DATABASE_URL` (rows 1619 and 1642).** The app keeps its source stores (`wiki.db`, `law.db`, `osm.db`,
   `medical.db`) in its data folder wherever the library lies, and the encryption, the status, the finish at the next unlock and the
   backup's check look for them there. Encrypting one needs free room for three copies of it; a failure keeps the store as it was and is

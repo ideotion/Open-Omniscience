@@ -594,7 +594,7 @@
     return { diskRate: diskRate, netRate: netRate };
   }
   // ---- Live statistics (R1256): the server's own counts, read only while the section is open ---- //
-  // Every label and reason is a fixed English sentence of src/monitoring/live_stats.py and a key in every locale.
+  // Every label and reason is a fixed English sentence of src/monitoring/live_stats.py or live_ai.py and a key in every locale.
   // A figure that could not be measured arrives as null with its reason; it is written "not measured", never 0.
   var _live = null, _liveFailed = false;
   function liveFigure(unit, v) {
@@ -602,11 +602,16 @@
     if (unit === "bytes_per_second") return fmtRate(v);
     if (unit === "bytes") return fmtBytes(v);
     if (unit === "percent") return fmtNum(v, v > 0 && v < 10 ? 1 : 0) + "%";
+    if (unit === "text") return String(v);
+    if (unit === "seconds") return v >= 90 ? fmtDur(v) : tf("{n} s", { n: fmtNum(v, v < 10 ? 1 : 0) });
     return fmtNum(v, v > 0 && v < 10 ? 1 : 0);
   }
   function liveRow(r) {
     var cell = function (v) { return "<td>" + esc(liveFigure(r.unit, v)) + "</td>"; };
     var under = r.now == null && r.why && r.why !== "not measured" ? t(r.why)
+      : r.left != null ? (r.eta_seconds == null ? tf("Articles left: {n}. The time left is not measured yet.", { n: fmtNum(r.left, 0) })
+        : tf("Articles left: {n}. Time left: {time}.", { n: fmtNum(r.left, 0), time: fmtDur(r.eta_seconds) }))
+      : r.last_reason ? tf("Last reason: {why}", { why: t(r.last_reason) })
       : r.eta_seconds != null ? tf("{time} left for this file", { time: fmtDur(r.eta_seconds) }) : "";
     return '<tr><th scope="row">' + esc(t(r.label)) + (under ? '<div class="live-why">' + esc(under) + "</div>" : "") + "</th>" +
       (r.now == null ? "<td>" + esc(t("not measured")) + "</td>" : cell(r.now)) + cell(r.avg) + cell(r.max) +
@@ -618,7 +623,8 @@
     if (s.done == null) return '<div class="vnote">' + esc(tf("{step}: how far it is and the time left are not measured.", { step: t(s.label) })) + "</div>";
     var vars = { step: t(s.label), pct: fmtNum(Math.floor(100 * s.done / Math.max(1, s.total)), 0) };
     if (s.eta_seconds != null) vars.time = fmtDur(s.eta_seconds);
-    return '<div class="vnote">' + esc(tf(s.eta_seconds == null ? "{step}: {pct}% done. The time left is not measured yet."
+    return '<div class="vnote">' + esc(tf(s.late ? "{step}: {pct}% done. The current batch is taking longer than estimated, so the time left is not known."
+      : s.eta_seconds == null ? "{step}: {pct}% done. The time left is not measured yet."
       : "{step}: {pct}% done, {time} left in this step at the speed of its last batches.", vars)) + "</div>";
   }
   function renderLive() {
@@ -638,9 +644,12 @@
         return '<div class="vsect">' + esc(t(g.label)) + '</div><div class="live-step"></div>' +
           '<div class="live-scroll" tabindex="0" role="region" aria-label="' + esc(t(g.label)) + '"><table>' + head + "<tbody></tbody></table></div>";
       }).join("") +
-        '<div class="vnote">' + ["The app counts these as they happen; only the time left is an estimate, from the speed just measured. They are kept in memory only, so a restart begins them again.",
+        '<div class="vnote">' + ["The app counts these as they happen; only the time left is an estimate, from the speed just measured. A restart begins them again; only the totals by day, below, are kept.",
           "The average leaves out the time in which nothing was counted. For the processor and the memory it is the average of all readings.",
-          "Sources that a backup import brings are not counted. The processor, memory and disk figures of the app leave out the helper processes that analyse articles again."].map(function (s) { return esc(t(s)); }).join("<br>") + "</div>";
+          'For a backup import, "Last 60 seconds" is the speed of the batches that ended last; one batch can take longer than a minute.',
+          "Sources that a backup import brings are not counted. The processor, memory and disk figures of the app leave out the helper processes that analyse articles again.",
+          "A token is a word or a piece of a word. Answers in the wrong format are counted only for page checks, keyword sorting and source topics. For these figures, the graphics card and the loaded model are read only while this section is open.",
+          "If the AI engine still has part of a text in memory, its reading speed can look higher than it is."].map(function (s) { return esc(t(s)); }).join("<br>") + "</div>";
       el.setAttribute("data-shape", shape);
     }
     // Only the figures are drawn again on a reading, so a table keeps its scroll position and the keyboard's focus.
@@ -656,9 +665,39 @@
     try { _live = await api("/api/system/live-stats"); _liveFailed = false; } catch (e) { _liveFailed = true; } finally { _liveBusy = false; }
     if (d.open) renderLive(); else _live = null;
   }
+  // The totals by day, from the small file the server keeps (src/monitoring/live_history.py): read when opened, then once a minute.
+  // Each cell is that day's total over its highest minute; a dash is a day in which nothing of it was counted.
+  var _days = null, _daysAt = 0, _daysFailed = false, _daysBusy = false;
+  function renderLiveDays() {
+    var el = $("live-days-body"); if (!el) return;
+    if (!_days) { el.innerHTML = '<div class="muted">' + esc(t(_daysFailed ? "The totals by day could not be read." : "Loading…")) + "</div>"; return; }
+    if (!_days.days.length) { el.innerHTML = '<div class="muted">' + esc(t("Nothing has been counted yet.")) + "</div>"; return; }
+    var cols = _days.columns.map(function (c, k) { return { c: c, k: k }; }).filter(function (x) { return _days.days.some(function (d) { return d.cells[x.k]; }); });
+    var head = '<thead><tr><th scope="col">' + esc(t("Day")) + "</th>" + cols.map(function (x) { return '<th scope="col">' + esc(t(x.c.label)) + "</th>"; }).join("") + "</tr></thead>";
+    var rows = _days.days.map(function (d) {
+      return '<tr><th scope="row">' + esc(d.day) + "</th>" + cols.map(function (x) {
+        var v = d.cells[x.k];
+        return "<td>" + (v ? esc(liveFigure(x.c.unit, v[0])) + (v[1] ? '<div class="live-why">' + esc(liveFigure(x.c.unit, v[1])) + "</div>" : "") : "—") + "</td>";
+      }).join("") + "</tr>";
+    }).join("");
+    var body = el.querySelector(".live-scroll"), at = body ? body.scrollLeft : 0;
+    el.innerHTML = (_daysFailed ? '<div class="vnote">' + esc(t("The live statistics could not be read just now; these are the last ones.")) + "</div>" : "") +
+      '<div class="live-scroll" tabindex="0" role="region" aria-label="' + esc(t("Totals by day")) + '"><table>' + head + "<tbody>" + rows + "</tbody></table></div>" +
+      '<div class="vnote">' + esc(t("The large figure is the total of the day, the small one its highest 60 seconds.")) + "<br>" +
+      esc(tf("The app keeps the last {n} days of these numbers in a small file on this computer. The file holds numbers only, is not encrypted and is not in any backup or export. Erasing the app’s data erases it.", { n: fmtNum(_days.keep_days, 0) })) + "</div>";
+    if (at) el.querySelector(".live-scroll").scrollLeft = at;
+  }
+  async function refreshLiveDays() {
+    var o = $("tm-live"), d = $("live-days");
+    if (!o || !o.open || !d || !d.open || _daysBusy || Date.now() - _daysAt < 60000) return;
+    _daysBusy = true;
+    try { _days = await api("/api/system/live-stats/days"); _daysFailed = false; } catch (e) { _daysFailed = true; } finally { _daysBusy = false; _daysAt = Date.now(); }
+    renderLiveDays();
+  }
   (function () {
-    var d = $("tm-live");
-    if (d) d.addEventListener("toggle", function () { if (d.open) { renderLive(); refreshLive(); } else { _live = null; _liveFailed = false; } });
+    var d = $("tm-live"), days = $("live-days");
+    if (d) d.addEventListener("toggle", function () { if (d.open) { renderLive(); refreshLive(); refreshLiveDays(); } else { _live = null; _liveFailed = false; } });
+    if (days) days.addEventListener("toggle", function () { if (days.open) { _daysAt = 0; renderLiveDays(); refreshLiveDays(); } });
   })();
 
   // A count and its noun as ONE keyed frame chosen by the count (click-through B19, Q6).
@@ -972,7 +1011,7 @@
     renderSummary(v, act, rates);
     if (_panel === "history") renderHistory();
     if (_panel === "ledger") renderLedger();
-    refreshLive();
+    refreshLive(); refreshLiveDays();
     var c = $("tm-conn"); if (c && !/err/.test(c.className)) c.textContent = t("Live");
     _busy = false;
     return live;
@@ -1110,7 +1149,7 @@
     paintAir();
     try { if (window.OOI18N && OOI18N.apply) OOI18N.apply(document.head); } catch (e) { /* title only */ }
     var live = $("live-body"); if (live) live.removeAttribute("data-shape");  // its headings may have been drawn before the new words arrived
-    renderLive();
+    renderLive(); renderLiveDays();
     repaintFromCache();
   });
   function repaintFromCache() {

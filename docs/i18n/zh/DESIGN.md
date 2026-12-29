@@ -841,7 +841,7 @@ Desk **保留**的东西（因为它是应用的要义，而不是界面外壳�
   规范化 URL，记录锚文本 + 位置，对链接*类型*进行分类
   （internal/external/image/…），并生成链接统计。约 500 行，结构适合单元测试。
 - ✅ **数据库模式** — `ArticleLink`（url、normalized_url、link_text、position、
-  link_type、**classification** = source/reference/ad/social/navigation、
+  link_type、**classification** = 链接是以哪种方式找到的（`src/analytics/link_reading.py`）、
   `external_source_id`、`source_article_id`、is_working、http_status…）、
   `ExternalSource` 和 `LinkClassificationRule`。关系已经建立
   （`Article.links`、`ExternalSource.links`）。

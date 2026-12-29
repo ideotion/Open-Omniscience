@@ -830,7 +830,7 @@ _HANDED_ON_RAISES = {
     "src/backup/country_codes.py": 5,  # row 1369: StagedSchemaRefused(_DEFINITION_UNKNOWN_KIND), a module constant
     "src/backup/country_migration.py": 1,
     "src/backup/export_job.py": 12,
-    "src/backup/folder_backup.py": 9,  # row 776: _TempCreateRefused(num) is handed the errno only; its sentence is fixed. Row 1489: folder_manifest_refusal, twice, a said sentence with a fixed reason
+    "src/backup/folder_backup.py": 10,  # row 1742: an OSError with fixed words; row 776: _TempCreateRefused(num) is handed the errno only; its sentence is fixed. Row 1489: folder_manifest_refusal, twice, a said sentence with a fixed reason
     "src/backup/import_queue.py": 5,  # row 1110: WaitStopped(a module constant) came; the start refuses a window-parking writer by name
     "src/backup/lane_merge.py": 3,  # row 1019: LaneMemberInUse / LaneMergeError(str(SharedOpenRefused)), one of its two fixed sentences
     "src/backup/merge.py": 16,  # rows 1046/1048: RestoreRefused(_ACTIVATION_UNRECORDED); row 1110: WaitStopped(STOPPED_WHILE_WAITING), constants; row 1654: MergeError(_DEFINITION_UNKNOWN_KIND), a module constant
@@ -840,7 +840,7 @@ _HANDED_ON_RAISES = {
     "src/backup/staged_key.py": 14,  # row 1500: a third _DEFINITION_ sentence; row 1019: StagedKeyError(NOT_PREPARED), a module constant; row 1185 added six: raise _unknown_collation(...) x3, StagedSchemaRefused(_SCHEMA_UNREAD), and the two _DEFINITION_ sentences
     "src/backup/unbuffered_read.py": 1,  # row 1031: OSError(err, fixed words): the Windows error number, never a path or value
     "src/backup/stream_backup.py": 5,
-    "src/database/connect.py": 5,  # row 1721: an OSError with fixed words
+    "src/database/connect.py": 6,  # row 1721: an OSError with fixed words; row 1742: _not_regular's fixed words
 }
 
 

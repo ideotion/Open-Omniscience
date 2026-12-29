@@ -658,6 +658,9 @@ _DATABASE_NOT_RECORDS: dict[str, dict[str, int]] = {
 }
 NOT_RECORDS.update(_DATABASE_NOT_RECORDS)
 _MONITORING_CLASSIFIED: dict[str, dict[tuple[str, str], int]] = {
+    'src/monitoring/live_ai.py': {  # _failed keeps one of the module's fixed sentences, chosen from the exception's class and its own marker words
+        ('measured.around.timed', '_failed(failure)'): 1,
+    },
     'src/monitoring/preflight.py': {  # RobotsUnavailable.cause is one of three fixed tokens the fetcher sets (OPEN_QUEUE C1); no words read
         ('_check_one', 'refused = isinstance(exc, RobotsUnavailable) and exc.cause == "refused"'): 1,
     },

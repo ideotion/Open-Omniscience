@@ -548,8 +548,8 @@ def _import_queue_jobs() -> list[dict]:
     # be working. The item count is a real measurement and stays; what was wrong was the
     # NAME, which now says which of the two it is. A fixed string, so the DOM walker can
     # translate it (an f-string with the item label in it cannot be an exact key).
-    s_done = int(s.get("stages_done") or 0)
-    s_total = int(s.get("stages_total") or 0)
+    s_done = int(s.get("steps_done") or s.get("stages_done") or 0)
+    s_total = int(s.get("steps_total") or s.get("stages_total") or 0)
     tail = str(((s.get("live") or {}).get("progress") or s.get("live") or {}).get("phase") or "")
     # The item's own label comes from the import queue (src/backup/import_queue.py) and is
     # data here: the frame carries it as a value.
@@ -571,10 +571,11 @@ def _import_queue_jobs() -> list[dict]:
             # STAGES, not items: the run's last stage is the search-index merge, and with
             # every item done the item count reads 100% while that stage is still holding
             # the machine. The status publishes both; the BAR takes the one that counts
-            # the work actually left.
+            # the work actually left, with the steps inside a backup (row 1663).
             "progress": (
                 {"done": s_done, "total": s_total, "unit": "stages",
-                 "percent": round(100.0 * s_done / s_total, 1)}
+                 # Never 100 while it runs, however a reader rounds it (the search index of 45 backups is 1 step of 2,026).
+                 "percent": min(99.0, round(100.0 * s_done / s_total, 1))}
                 if s_total else None
             ),
             # The item count stays available beside it -- it is a real measurement and

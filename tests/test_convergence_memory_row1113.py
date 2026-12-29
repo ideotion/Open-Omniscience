@@ -37,6 +37,7 @@ from src.analytics.convergence import (
     find_convergences,
     shared_origin_detail,
 )
+from src.analytics.link_reading import of_articles
 from src.analytics.quarantine_scope import not_counted
 from src.database.models import (
     Article,
@@ -242,7 +243,7 @@ def _reference_find_convergences(
     # is gated out by this ordering, only by the structural bars above.
     clusters.sort(key=lambda c: (-c.baseline_share, -c.distinct_sources, -c.n_articles))
     return {
-        "clusters": [c.to_dict() for c in clusters[:limit]],
+        "clusters": [{**c.to_dict(), "link_reading": of_articles(session, c.article_ids)} for c in clusters[:limit]],
         "clusters_total": len(clusters),
         "scanned_places": len(place_articles),
         "window_days": window_days,

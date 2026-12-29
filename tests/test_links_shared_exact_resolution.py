@@ -98,6 +98,7 @@ def test_the_fixture_really_would_have_answered_without_the_guard(client):
     d = r.json()
     assert d["resolved"] == {"term": "already"}
     assert d["members"] == 3
+    assert d["link_reading"]["read_before"] == 3
     assert d["shared"], "the fixture must be capable of returning a shared link"
     assert d["shared"][0]["cited_by_articles"] == 3
 

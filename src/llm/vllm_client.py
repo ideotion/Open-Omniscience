@@ -45,6 +45,7 @@ from src.llm.ollama import (
     raise_for_status,
     shown_address,
 )
+from src.monitoring.live_ai import measured
 
 _LOG = logging.getLogger(__name__)
 
@@ -448,6 +449,7 @@ class VllmClient:
 
     # -- generation -------------------------------------------------------- #
 
+    @measured("vllm")
     def generate(
         self,
         prompt: str,

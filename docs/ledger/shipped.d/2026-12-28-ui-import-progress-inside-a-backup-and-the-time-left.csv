@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-28,ui,import progress inside a backup and the time left in its step (row 1663),shipped,PR #2829,src/backup/import_progress.py;src/backup/import_queue.py;src/static/app-backup.js;tests/test_import_progress_row1663.py,The circle counts the steps inside a backup and never goes back; the step under way shows its measured time left; the whole backup shows a reason and a past import as a comparison instead of a forecast.

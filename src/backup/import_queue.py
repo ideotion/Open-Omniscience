@@ -46,7 +46,14 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from src.backup import collector_exit, restore_marker, swap_wait, writer_wait
+from src.backup import (
+    collector_exit,
+    import_progress,
+    restore_marker,
+    runlog,
+    swap_wait,
+    writer_wait,
+)
 from src.monitoring import sentence, session_claim
 from src.monitoring.secret_scrub import holding, log_failure, record_text, scrubbed, scrubbed_value
 from src.paths import data_dir
@@ -657,6 +664,10 @@ class ImportQueueManager:
         self._run_id: str | None = None
         # Live progress of the sub-job currently in flight (mirrored, never authored).
         self._live: dict[str, Any] | None = None
+        # (run, the highest step count its status has shown): the count never goes back (row 1663).
+        self._steps_shown: tuple[Any, int] = (None, 0)
+        # (journal run, its size, the finished import nearest to that size), for the current backup only (row 1663).
+        self._past_import: tuple[str, int, dict[str, Any] | None] | None = None
         # THE CHECKPOINT GROUP (K > 1). None whenever no working copy is being
         # carried, which at the default K = 1 is always -- so every attribute below
         # is inert on the shipped default and the run is byte-identical to before.
@@ -2171,6 +2182,8 @@ class ImportQueueManager:
             if item.get("kind") not in STAGE_WALKING_KINDS:
                 return
             p = live.get("progress") if isinstance(live.get("progress"), dict) else live
+            if item.get("kind") == "corpus":
+                import_progress.note(item, p or {})
             s = stage_for_phase((p or {}).get("phase"))
             if s is None:
                 return
@@ -2178,6 +2191,23 @@ class ImportQueueManager:
             item["stage_reached"] = s if not isinstance(prev, int) else max(prev, s)
         except Exception as exc:  # noqa: BLE001 - bookkeeping must never cost an import
             log_failure(_LOG, "could not record the import stage", exc, *self._secrets(), level=logging.DEBUG)
+
+    def _note_past(self, live: dict) -> None:
+        """Once per backup, when its merge has begun: the finished import to compare its time with (row 1663).
+
+        Outside ``self._lock``: it reads journals from the disk, and the status must not wait for that. Never raises."""
+        try:
+            p = live.get("progress") if isinstance(live.get("progress"), dict) else live
+            run = runlog.active()
+            size = getattr(run, "staged_bytes", None)
+            if size is None or run is None or (p or {}).get("phase") != "merging":
+                return
+            if self._past_import is None or self._past_import[0] != run.run_id:
+                past = import_progress.nearest_past_import(size, held=import_progress.is_held(p or {}))
+                with self._lock:
+                    self._past_import = (run.run_id, size, past)
+        except Exception as exc:  # noqa: BLE001 - a comparison must not be able to fail an import
+            log_failure(_LOG, "could not read the earlier imports", exc, *self._secrets(), level=logging.DEBUG)
 
     def _await(self, status_fn, cancel_fn, *, poll: float = 0.4, on_poll=None) -> dict:
         """Drive one sub-manager to a terminal state, mirroring its live progress.
@@ -2192,6 +2222,7 @@ class ImportQueueManager:
             with self._lock:
                 self._live = st
                 self._note_stage(st)
+            self._note_past(st)
             if on_poll is not None:
                 try:
                     on_poll(st)
@@ -2807,7 +2838,7 @@ class ImportQueueManager:
         The per-item ELAPSED times are real measurements. No ETA for the run as a
         whole is emitted: the items are different kinds of work over different
         units, so extrapolating one from the other would be a fabricated number --
-        the caller shows the current item's own phase progress instead."""
+        ``time_left`` carries what is measured instead (``import_progress``)."""
         with self._lock:
             items = [dict(it) for it in self._items]
             cursor = self._cursor
@@ -2821,6 +2852,8 @@ class ImportQueueManager:
             left_out = [dict(lo) for lo in self._left_out]
             tuned = self._tuned
             tuning_done = self._tuning_done
+            past_import = self._past_import
+            run_id = self._run_id
             k = self._checkpoint_k
             open_group = len(self._group.item_ids) if self._group is not None else 0
         if state != "running":
@@ -2876,6 +2909,20 @@ class ImportQueueManager:
             if writer_waiting
             else None
         )
+        steps_done, steps_total = import_progress.run_steps(items, tuning_done)
+        with self._lock:
+            # A group thrown away takes finished backups back; the count a person has seen stays (row 1663).
+            if self._steps_shown[0] != run_id or not items:
+                self._steps_shown = (run_id, 0)
+            steps_done = max(steps_done, min(self._steps_shown[1], steps_total))
+            self._steps_shown = (run_id, steps_done)
+        time_left = None
+        if state == "running" and 0 <= cursor < len(items) and items[cursor].get("kind") == "corpus" and isinstance(live, dict):
+            p = live["progress"] if isinstance(live.get("progress"), dict) else live
+            run = runlog.active()
+            # Read for this backup's own run only: the one before it had another size.
+            size, past = past_import[1:] if past_import and run is not None and past_import[0] == run.run_id else (None, None)
+            time_left = import_progress.time_left(p, past, size)
         # R835: the folder the copies are in, for the screen only: added here at read time, never stored with the run (the
         # queue file can travel in a diagnostic bundle or field data) and never logged.
         if isinstance(safety_copies, dict) and ((safety_copies.get("leftovers") or {}).get("count") or 0) > 0:
@@ -2929,6 +2976,12 @@ class ImportQueueManager:
             # never wrong, it just is not the whole run.
             "stages_done": done + (1 if tuning_done else 0),
             "stages_total": len(items) + 1,
+            # The same run in finer steps (row 1663): a backup counts the steps inside it, so one large backup moves.
+            "steps_done": steps_done,
+            "steps_total": steps_total,
+            # What is known about the time: the step under way, and an earlier import to compare with. None when no backup
+            # is being imported right now. There is no figure for the whole backup (``import_progress``).
+            "time_left": time_left,
             "started_at": started,
             "ended_at": ended,
             "elapsed_s": round((ended or now) - started, 1) if started else None,

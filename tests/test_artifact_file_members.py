@@ -149,6 +149,7 @@ def test_the_categories_asked_for_are_the_flags_passed_to_the_enumerator(tmp_pat
         "include_osm": False,
         "include_models": True,
         "include_hf": False,
+        "left_out": None,
     }
     assert sorted(mf.name for mf, _ in got) == [
         "blobs/models/blobs/sha256-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",

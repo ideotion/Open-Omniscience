@@ -235,7 +235,9 @@
         const open = ids.length
           ? ` <button type="button" class="ghost tiny pat-open" data-pat-item="${i}">${_patEsc(tf("Open {n} articles", {n: _patNum(ids.length)}))}</button>`
           : "";
-        return `<li class="pat-item"><span>${_patEsc(patternItemText(type, it, t, tf, payload))}</span>${open}</li>`;
+        // Row 1696: how many of the articles citing this origin were read the old way.
+        const read = typeof ooLinkReadingHtml === "function" ? ooLinkReadingHtml(it.link_reading, true) : "";
+        return `<li class="pat-item"><span>${_patEsc(patternItemText(type, it, t, tf, payload))}</span>${open}${read}</li>`;
       }).join("");
       return head + `<ol class="pat-list">${rows}</ol>`;
     }

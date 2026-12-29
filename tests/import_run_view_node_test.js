@@ -57,6 +57,7 @@ const src = [
   extract("function _uxImHeroHtml("),
   extract("function _uxImFactsRows("),
   extract("function _uxImElapsedText("),
+  extract("function _uxImTimeLeftLines("),
   "let _ooImpPillHideT = null;",
   "let _ooImpRunSeen = false; const PLACES = [];",
   "function mentionPlacesImportStarts() { PLACES.push('starts'); }",
@@ -75,6 +76,8 @@ const _uxImDur = (s) => s + " s";
 const _uxImPhaseBits = (live) => (live && live.progress && live.progress.phase) ? "PHASE:" + live.progress.phase : "";
 const _uxVolPhase = (p) => "PHASE:" + p;
 const fmtDateTime = () => "WHEN";
+const _fmtBytes = (n) => n + " B";
+const _uxDurIso = (s) => s;
 
 function pillDom() {
   const els = {
@@ -91,9 +94,9 @@ const sandbox = {
   setTimeout: (fn, ms) => { timers.push(ms); return timers.length; }, clearTimeout: () => {},
 };
 const fn = new Function("tf", "t", "esc", "fmtNum", "ooLabelHtml", "ooLabelText", "_uxImDur", "_uxImPhaseBits",
-  "_uxVolPhase", "fmtDateTime", "window", "document", "setTimeout", "clearTimeout",
-  src + "\nreturn { _uxImRunModel, _uxImRunTitle, _uxImHeroHtml, _uxImFactsRows, _ooImportPillPaint, _uxImPctText, _uxImElapsedText, PLACES };");
-const M = fn(tf, t, esc, fmtNum, ooLabelHtml, ooLabelText, _uxImDur, _uxImPhaseBits, _uxVolPhase, fmtDateTime,
+  "_uxVolPhase", "fmtDateTime", "_fmtBytes", "_uxDurIso", "window", "document", "setTimeout", "clearTimeout",
+  src + "\nreturn { _uxImRunModel, _uxImRunTitle, _uxImHeroHtml, _uxImFactsRows, _ooImportPillPaint, _uxImPctText, _uxImElapsedText, _uxImTimeLeftLines, PLACES };");
+const M = fn(tf, t, esc, fmtNum, ooLabelHtml, ooLabelText, _uxImDur, _uxImPhaseBits, _uxVolPhase, fmtDateTime, _fmtBytes, _uxDurIso,
   sandbox.window, sandbox.document, sandbox.setTimeout, sandbox.clearTimeout);
 
 function run(extra) {
@@ -232,7 +235,42 @@ test("a finished run that left a backup behind does not read as finished", () =>
 test("the hover says what the percentage counts", () => {
   const html = M._uxImHeroHtml(M._uxImRunModel(run()), t, tf);
   assert(/title="The percentage counts import steps/.test(html), "the ring's hover names its unit");
-  assert(html.indexOf("left") === -1 && html.indexOf("remaining") === -1, "no time remaining anywhere");
+  // Row 1663: the time left is set apart from the card (its own empty line here), so the card itself claims none.
+  assert(html.indexOf('<div class="imp-hero-left"></div>') !== -1, "the line for the time left starts empty");
+  assert(!/ left[^"]/.test(html.replace('<div class="imp-hero-left"></div>', "")) && html.indexOf("remaining") === -1, "no time remaining in the card");
+});
+
+test("row 1663: the steps inside a backup move the percentage; an older server's counts still read", () => {
+  const m = M._uxImRunModel(run({ stages_done: 0, stages_total: 2, steps_done: 7, steps_total: 47 }));
+  assert(m.pct === 14 && m.stepsDone === 7 && m.stepsTotal === 47, JSON.stringify([m.pct, m.stepsDone, m.stepsTotal]));
+  assert(M._uxImHeroHtml(m, t, tf).indexOf("7 of 47 import steps") !== -1, "and the words count the same steps");
+  assert(M._uxImRunModel(run({ stages_done: 1, stages_total: 4 })).pct === 25, "whole items where the server sends no steps");
+  const rows = M._uxImFactsRows({ stages_done: 0, stages_total: 2, steps_done: 7, steps_total: 47 }, t, tf);
+  assert(rows.some((r) => r[1] === "7 of 47"), "the figures too: " + JSON.stringify(rows));
+});
+
+test("row 1663: a time is said only where it is measured, as an estimate; otherwise the reason", () => {
+  const say = (tl, extra) => M._uxImTimeLeftLines(M._uxImRunModel(run(Object.assign({ time_left: tl }, extra))), t, tf);
+  const step = { label: "Filing keywords", done: 34, total: 100, eta_seconds: 7230 };
+  let l = say({ step, past: null });
+  assert(l.length === 2 && l[0] === "Filing keywords: 34% done, about 7260 s left in this step (an estimate, at the speed of its last batches).", l[0]);
+  assert(/^Time left for the whole backup: not known\./.test(l[1]), l[1]);
+  l = say({ step: Object.assign({}, step, { eta_seconds: 200 }), past: null });
+  assert(l[0].indexOf("about 3 min left") !== -1, "minutes only below an hour: " + l[0]);
+  l = say({ step: Object.assign({}, step, { eta_seconds: 0.2 }), past: null });
+  assert(l[0].indexOf("about 1 s left") !== -1, "never 0 s: " + l[0]);
+  l = say({ step: Object.assign({}, step, { eta_seconds: null }), past: null });
+  assert(l[0] === "Filing keywords: 34% done. The time left is not measured yet.", l[0]);
+  l = say({ step: Object.assign({}, step, { eta_seconds: null, late: true }), past: null });
+  assert(l[0] === "Filing keywords: 34% done. The current batch is taking longer than estimated, so the time left is not known.", l[0]);
+  l = say({ step: { label: "x", done: null, total: 100, eta_seconds: null }, past: null });
+  assert(l[0] === "x: how far it is and the time left are not measured.", l[0]);
+  l = say({ step: null, past: null });
+  assert(l.length === 1 && /^Time left: not known\./.test(l[0]) && !/\d/.test(l[0]), "a reason, and no number: " + l[0]);
+  l = say({ step: null, past: { started_at: "d", bytes: 5, seconds: 60, this_bytes: 9 } });
+  assert(l[1] === "For comparison: in the import of WHEN, the steps after this one took 60 s. That backup's library was 5 B; this one's is 9 B.", l[1]);
+  assert(say(null).length === 0, "nothing for an older server or a run that imports no backup now");
+  assert(say({ step, past: null }, { state: "stopped" }).length === 0, "nothing once the run has ended");
 });
 
 test("the run's figures leave out what the server did not send", () => {

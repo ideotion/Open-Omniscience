@@ -61,6 +61,7 @@ from src.ai_layer.context import (
     dominant_script,
     text_budget_chars,
 )
+from src.monitoring import live_stats
 
 #: How long a resolved serving window is reused. The probe behind it shells out to
 #: ``nvidia-smi``; running that per ARTICLE would make the fix cost more than the
@@ -136,6 +137,7 @@ def _resolve_window(backend_name: str | None) -> dict:
                     "tokens": int(served),
                     "source": "the running vLLM server's own max_model_len (/v1/models)",
                     "backend": "vllm",
+                    "served": True,  # said by the server, not estimated (the live statistics show no estimate)
                 }
         except Exception:  # noqa: BLE001 - fall through to the estimate below
             pass
@@ -310,6 +312,7 @@ def split_for_sweep(text: str | None, budget_chars: int) -> tuple[list[str], dic
         "complete": True,
     }
     if len(parts) > 1:
+        live_stats.bump("ai_in_parts")
         cov["note"] = (
             f"read in {len(parts)} parts to cover all {len(body)} characters — every "
             "part was sent to the model; the parts are combined, not sampled"

@@ -5,7 +5,7 @@
 ---
 
 **Author:** [Ideotion](https://github.com/ideotion)
-**Version:** 0.7.2 (alpha — the medical-papers and subnational-law cycle; latest tagged release: `v0.5.0`, a pre-release, until the maintainer tags `v0.6.0`, `v0.7.0` and `v0.7.1`)
+**Version:** 0.7.2 (alpha — the medical-papers and subnational-law cycle; latest tagged release: `v0.5.0`, a pre-release, until the maintainer tags `v0.6.0`, `v0.7.0`, `v0.7.1` and `v0.7.2`)
 **License:** [GNU GPLv3](LICENSE)
 
 ---
@@ -31,7 +31,9 @@
 
 ## Status — v0.7.2: medical papers, subnational law and the widening
 
-> **`0.7.2` is the current version** (set 2026-12-27; still being built, see the pull requests on `main`). `0.7.1` (set 2026-12-25; its
+> **`0.7.2` is the current version** (set 2026-12-27; its tag is the
+> maintainer's): live figures and import progress, a steadier terminal view, the links earlier versions missed in
+> new articles, and fixes for erasing, uninstalling and backups. `0.7.1` (set 2026-12-25; its
 > tag is the maintainer's, on a release line of its own) is `0.7.0` with the fixes
 > that were ready just after it, mostly for uninstalling, encryption, signed files, backups and logs. The `0.7`
 > cycle adds a **retraction check** for the medical papers your articles cite (Crossref, keyless, on one consented
@@ -152,10 +154,14 @@ spine. See **[docs/QUICKSTART.md](docs/QUICKSTART.md)** to run it.
   for the interface's design history.)*
 - ✅ **Settings → Data &amp; backup**: one unified **Export / Back up** and **Import**
   flow that handles a corpus of **any size**. Pick a destination folder or drive and it
-  **streams** everything into it — the encrypted corpus as independently-authenticated
+  **streams** what you chose into it — the encrypted corpus as independently-authenticated
   **volumes + Reed-Solomon parity** (a corrupt or lost volume can be rebuilt), and the
   large public re-downloadable blobs (models / maps / Wikipedia dumps) copied as-is (no
-  2 GiB cap, never the whole archive in RAM). **Restore is additive-only**: it
+  2 GiB cap, never the whole archive in RAM). A backup does not hold eight things that stay in
+  the data folder (bulletin editions, import reports, keyword rings loaded or changed on this
+  computer, excluded keywords, the newsletter draft, dismissed cards, the local anchor book, waiting custody
+  entries): the page lists them with
+  their files. **Restore is additive-only**: it
   **complements** your corpus and **never replaces** it (preview-then-merge: nothing
   deleted, bit-for-bit dedup, conflicts keep your local value and report both). The old
   single-file `oo-backup-2` download and the destructive "replace your corpus" restore

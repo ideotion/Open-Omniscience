@@ -1677,7 +1677,8 @@ class ArticleLink(Base):
         link_text: The text of the link (anchor text).
         position: Position of the link in the article (character offset).
         link_type: Type of link (internal, external, image, etc.).
-        classification: Classification of the link (source, reference, ad, social, navigation, other).
+        classification: Which way the link was found: "read2", "read2-added", or "other" for a link read before 0.7.2
+            (src/analytics/link_reading.py). It says nothing about what the link is.
         external_source_id: Foreign key to ExternalSource (if identified).
         source_article_id: Foreign key to SourceArticle (if the link points to a known article).
         is_followable: Whether the link should be followed for scraping.
@@ -1705,7 +1706,7 @@ class ArticleLink(Base):
     )  # internal, external, image, script, stylesheet, etc.
     classification: Mapped[str | None] = mapped_column(
         String(50), default="other"
-    )  # source, reference, ad, social, navigation, other
+    )  # which way the link was found: src/analytics/link_reading.py
     external_source_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("external_sources.id"))
     source_article_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("source_articles.id"))
     is_followable: Mapped[bool | None] = mapped_column(Boolean, default=True)
