@@ -367,8 +367,10 @@ def names_a_model(path_rel: str) -> bool:
 
 def _read_manifest(path: Path) -> tuple[bytes, dict] | None:
     """The manifest at ``path``, or None when it is not one: a manifest is small, and a file that is not is never read whole."""
+    from src.database.connect import open_held
+
     try:
-        with open(path, "rb") as f:
+        with open_held(path) as f:  # not a plain open: closing one drops this process's locks on a second name of the library (R789)
             raw = f.read(_MANIFEST_MAX_BYTES + 1)
         data = json.loads(raw.decode("utf-8")) if len(raw) <= _MANIFEST_MAX_BYTES else None
     except Exception:  # noqa: BLE001 - unreadable, partial or not JSON

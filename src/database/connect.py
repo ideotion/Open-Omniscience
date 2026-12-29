@@ -617,6 +617,11 @@ def _acquire(p: Path) -> tuple[tuple[int, int], int]:
     if not stat.S_ISREG(got.st_mode):
         os.close(fd)  # the name now leads to a non-regular file, which no SQLite connection holds a lock on
         raise _not_regular(got.st_mode)
+    return _record(fd, got, name), fd
+
+
+def _record(fd: int, got: os.stat_result, name: str) -> tuple[int, int]:
+    """Write down a descriptor of ours, just opened on ``got``, in use until :func:`_release`."""
     key = (got.st_dev, got.st_ino)  # what was opened, even if the name moved since the stat
     with _hdr_lock:
         for other, fds in list(_hdr_fds.items()):
@@ -629,7 +634,7 @@ def _acquire(p: Path) -> tuple[tuple[int, int], int]:
             _hdr_fds[key] = [fd]
         _hdr_names[key] = name
         _hdr_uses[key] = _hdr_uses.get(key, 0) + 1
-        return key, fd  # the one just opened: an older number recorded for the key was not checked in this hold (row 335)
+        return key  # the caller reads through the one just opened: an older number recorded for the key was not checked here (row 335)
 
 
 def _release(key: tuple[int, int]) -> None:
@@ -931,6 +936,16 @@ def open_held(path: Path | str, mode: str = "rb", buffering: int = 0):
     if os.name == "nt":
         return open(path, "rb", buffering=buffering)  # noqa: SIM115 - the caller's ``with`` closes it
     key, fd = _acquire(Path(path))
+    return _HeldFile(fd, on_close=lambda: _release(key))
+
+
+def held_from(fd: int, path: Path | str):
+    """:func:`open_held` for a regular file that the caller found by the handle of its folder and has just opened as ``fd``, which leads
+    there from ``path``: a file somewhere else may be a second name of one SQLite has open here. ``fd`` is read-only, opened with
+    ``O_NONBLOCK`` and, where the system reports it, without ``O_NOFOLLOW`` (:func:`_still_ours_locked`). It belongs to the file returned."""
+    if os.name == "nt":
+        return os.fdopen(fd, "rb")
+    key = _record(fd, os.fstat(fd), os.path.abspath(path))  # should fstat raise, it stays open, as in _acquire
     return _HeldFile(fd, on_close=lambda: _release(key))
 
 

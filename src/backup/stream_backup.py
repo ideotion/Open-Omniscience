@@ -1924,7 +1924,7 @@ def _emit_member(st: _EmitState, mf: MemberFile) -> dict[str, Any]:
         return _emit_open(st, mf, mf.path.stat().st_size, None)
     from src.backup.folder_backup import _open_within
 
-    with os.fdopen(_open_within(mf.within, mf.path), "rb") as own:
+    with _open_within(mf.within, mf.path) as own:
         return _emit_open(st, mf, os.fstat(own.fileno()).st_size, own)
 
 
