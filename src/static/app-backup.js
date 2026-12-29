@@ -5241,6 +5241,9 @@
       const refusalLine = _refusals.length
         ? `<div class="card-caveat" style="margin-top:6px">${_refusals.map(esc).join("<br>")}</div>` : "";
 
+      const notHeld = perItem.some((r) => r.kind === "corpus" && _uxOutcome(r.state).ok)
+        ? _notInBackupHtml("An import does not bring these six things, because a backup does not hold them. They are in the data folder of the app that made the backup:", t) : "";   // row 1751
+
       host.innerHTML =
         `<div class="card" style="margin-top:8px;padding:12px;border-left:3px solid ${head.col}">`
         + `<div style="font-weight:700;font-size:15px">${esc(head.icon)} ${esc(head.text)}</div>`
@@ -5249,6 +5252,7 @@
         + _uxPerItemView(perItem, t, tf)
         + deltaView
         + `<div class="muted" style="font-size:12px;margin-top:6px">${esc(t("Additive restore: nothing in your corpus was replaced or deleted. Duplicates were skipped."))}</div>`
+        + notHeld
         + `<div style="margin-top:8px"><div class="muted" style="font-size:12px;margin-bottom:2px">${esc(t("Details by source"))}</div>${detailBlocks}</div>`
         + `</div>`;
     }
@@ -6411,6 +6415,25 @@
       }
       return out;
     }
+    // Row 1751 (R1271): what no backup holds, and its files in the data folder. The same six stand in index.html (the page and the
+    // export dialog) and unlock.js; tests/test_not_in_backup_row1751.py holds the lists together.
+    const _NOT_IN_BACKUP = [
+      ["Bulletin editions", "bulletin/editions"],
+      ["Import reports", "import_reports"],
+      ["Keyword rings loaded or changed on this computer", "rings/keyword_rings_local.yml"],
+      ["Excluded keywords", "keyword_filter.json"],
+      ["Newsletter draft", "briefing_draft.json"],
+      ["Dismissed cards and the reasons given", "briefing_dismissed.json, briefing_dismiss_reasons.json"],
+    ];
+    const _WIPE_NOT_IN_BACKUP = "A backup does not hold these six things, and this wipe erases them. To keep them, close the app first and copy them from the data folder. The copies are not encrypted:";
+    function _notInBackupHtml(lead, t) {
+      return `<div class="card-caveat" style="margin-top:6px">${esc(t(lead))}<ul style="margin:4px 0;padding-inline-start:18px">`
+        + _NOT_IN_BACKUP.map(([what, file]) => `<li>${esc(t(what))} — <code dir="ltr" translate="no">${esc(file)}</code></li>`).join("") + "</ul></div>";
+    }
+    function _notInBackupText(lead, t) {   // for a confirm box, which holds plain text only
+      return t(lead) + "\n" + _NOT_IN_BACKUP.map(([what, file]) => `- ${t(what)}: ${file}`).join("\n");
+    }
+
     function _uninstallPreviewHtml(p) {
       // Rows 499/501 (R861 e): every sentence is keyed and says what WILL be done; a folder rides as a value, isolated so a
       // right-to-left line cannot reorder it (R835), and the caveat never says "encrypted" or "destroyed" in advance.
@@ -6470,6 +6493,7 @@
         html += ` <span class="muted">${esc(p.overwrite_limit_parts.map((x) => tfp(x.i18n, x.vars || {})).join(" "))}</span>`;
       }
       html += ` <span class="muted">${withPath("An uninstall log is written to {path}.", p.audit_log)}</span>`;
+      if (p.wipe_data_dir && !window._ooWiped) html += _notInBackupHtml(_WIPE_NOT_IN_BACKUP, t);
       return html;
     }
 
@@ -6501,6 +6525,7 @@
       // Row 366(c): every line in the operator's language; the typed words stay the literal ASCII WIPE / UNINSTALL.
       if (sel.wipe_data && !window._ooWiped) {
         const backFirst = confirm((wipes ? [wipes, ..._uninstallLibraryParts(plan, tfr)].join("\n\n") : t("This mode WIPES your data and keys — IRREVERSIBLE.")) + "\n\n" +
+          _notInBackupText(_WIPE_NOT_IN_BACKUP, t) + "\n\n" +
           t("Create an encrypted backup first?") + "\n\n" + t("OK = back up now (then click Uninstall again)") + "\n" +
           t("Cancel = continue WITHOUT a backup"));
         if (backFirst) { openUnifiedExport(); return; }

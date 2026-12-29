@@ -860,8 +860,8 @@
       <h2>Storage footprint</h2>
       <div class="hint" style="margin-bottom:10px">The COMPLETE on-disk footprint across every store —
         the encrypted database, its WAL, Wikipedia dumps, offline map regions, backup staging, and the
-        local AI-model store (which lives outside the data folder). Only the encrypted corpus is
-        irreplaceable; the rest is re-downloadable. A recursive size measurement, so it runs on demand.</div>
+        local AI-model store (which lives outside the data folder).
+        A recursive size measurement, so it runs on demand.</div>
       <div id="library-storage"><div class="muted">Loading…</div></div>
     </section>
     </div>
@@ -2427,10 +2427,23 @@
     </section>
     <section class="panel">
       <div class="phead"><h2>Export / Backup</h2></div>
-      <p class="muted" style="margin-top:0">One place to back up everything, at any database size. Pick a destination folder or drive, choose what to include, and it streams into that folder — the encrypted corpus as volumes&nbsp;+&nbsp;parity, the large public blobs (models&nbsp;/&nbsp;maps&nbsp;/&nbsp;dumps) copied as-is. No size limit. (The older single-file backup below is being replaced by this.)</p>
+      <p class="muted" style="margin-top:0">One place to back up your library, at any size. Pick a destination folder or drive, choose what to include, and it streams into that folder — the encrypted corpus as volumes&nbsp;+&nbsp;parity, the large public blobs (models&nbsp;/&nbsp;maps&nbsp;/&nbsp;dumps) copied as-is. No size limit.</p>
       <!-- R637: a backup keeps a feed's login as written, so a restore can still fetch it, and one made without encryption is a plain
            file like the export (R637 amended 2026-11-09 06:13Z); visible by default, long form on hover. -->
       <p class="card-caveat" id="backup-feed-logins" style="margin:4px 0 0" title="Everywhere the app shows a feed address, a user name and password written into it are shown as ***@. The CSV export and the backups keep the address as written, so a re-import or a restore can still fetch a feed that needs that login. The export, like a backup made without encryption, is a plain file, so keep it private.">A backup keeps each feed address as you wrote it, a user name and password in it included, so a restore can still fetch that feed. A backup made without encryption is a plain file, so keep it private.</p>
+      <!-- Row 1751 (R1271): what no backup holds, on the page and in the dialog, always visible. The same six in app-backup.js and unlock.js. -->
+      <div class="card-caveat" id="backup-not-held" style="margin:6px 0 0">
+        <span>A backup does not hold these six things. They stay in the app’s data folder:</span>
+        <ul style="margin:4px 0;padding-inline-start:18px">
+          <li><span>Bulletin editions</span> — <code dir="ltr" translate="no">bulletin/editions</code></li>
+          <li><span>Import reports</span> — <code dir="ltr" translate="no">import_reports</code></li>
+          <li><span>Keyword rings loaded or changed on this computer</span> — <code dir="ltr" translate="no">rings/keyword_rings_local.yml</code></li>
+          <li><span>Excluded keywords</span> — <code dir="ltr" translate="no">keyword_filter.json</code></li>
+          <li><span>Newsletter draft</span> — <code dir="ltr" translate="no">briefing_draft.json</code></li>
+          <li><span>Dismissed cards and the reasons given</span> — <code dir="ltr" translate="no">briefing_dismissed.json, briefing_dismiss_reasons.json</code></li>
+        </ul>
+        <span>To keep them, close the app and copy them from there yourself. The copies are not encrypted.</span>
+      </div>
       <div class="row" style="margin-top:6px">
         <button data-on-click="openUnifiedExport()">Export / Back up…</button>
         <button data-on-click="openUnifiedImport()">Import…</button>
@@ -3385,7 +3398,7 @@
     <section class="panel">
       <h2 style="margin-top:0;font-size:13px">Keyword translations <span class="muted">&mdash; load rings from Wikidata</span></h2>
       <p class="hint" style="margin-top:0">A ring is one concept across languages (election / &eacute;lection / Wahl), and it is what lets a keyword appear in your own language with &ldquo;translated from&rdquo; beside it. This asks Wikidata for the concepts your corpus shows that no ring covers yet, worst-covered language first.</p>
-      <p class="card-caveat" style="margin-top:6px">These rings come from Wikidata and nobody reviews them. They are written to this install&rsquo;s own ring file, which is read at the lowest precedence, so a hand-curated ring always wins. Each one is marked as loaded from Wikidata, so you can remove it from that file &mdash; the file also holds rings restored from a backup, so do not delete the whole of it.</p>
+      <p class="card-caveat" style="margin-top:6px">These rings come from Wikidata and nobody reviews them. They are written to this install&rsquo;s own ring file, which is read at the lowest precedence, so a hand-curated ring always wins. Each one is marked as loaded from Wikidata, so you can remove it from that file &mdash; the file can also hold rings you added yourself, so do not delete the whole of it.</p>
       <div class="row" style="margin-top:8px;align-items:end">
         <div style="flex:0 0 140px"><label for="ring-limit">Concepts to load</label>
           <input id="ring-limit" type="number" min="1" max="500" step="1" value="20"></div>
@@ -4172,6 +4185,19 @@
            first" and "Download a backup first" open this dialog without passing the panel (the independent read of R637). -->
       <p class="card-caveat" id="ux-export-plain" style="margin:6px 0 0" hidden>Your library is not encrypted on this computer, so the export may place a temporary unencrypted copy of it on the destination drive and delete it at the end. A drive can keep traces of deleted files.</p>
       <p class="card-caveat" id="ux-backup-feed-logins" style="margin:6px 0 0" title="Everywhere the app shows a feed address, a user name and password written into it are shown as ***@. The CSV export and the backups keep the address as written, so a re-import or a restore can still fetch a feed that needs that login. The export, like a backup made without encryption, is a plain file, so keep it private.">A backup keeps each feed address as you wrote it, a user name and password in it included, so a restore can still fetch that feed. A backup made without encryption is a plain file, so keep it private.</p>
+      <!-- Row 1751 (R1271): what no backup holds, on the page and in the dialog, always visible. The same six in app-backup.js and unlock.js. -->
+      <div class="card-caveat" id="ux-backup-not-held" style="margin:6px 0 0">
+        <span>A backup does not hold these six things. They stay in the app’s data folder:</span>
+        <ul style="margin:4px 0;padding-inline-start:18px">
+          <li><span>Bulletin editions</span> — <code dir="ltr" translate="no">bulletin/editions</code></li>
+          <li><span>Import reports</span> — <code dir="ltr" translate="no">import_reports</code></li>
+          <li><span>Keyword rings loaded or changed on this computer</span> — <code dir="ltr" translate="no">rings/keyword_rings_local.yml</code></li>
+          <li><span>Excluded keywords</span> — <code dir="ltr" translate="no">keyword_filter.json</code></li>
+          <li><span>Newsletter draft</span> — <code dir="ltr" translate="no">briefing_draft.json</code></li>
+          <li><span>Dismissed cards and the reasons given</span> — <code dir="ltr" translate="no">briefing_dismissed.json, briefing_dismiss_reasons.json</code></li>
+        </ul>
+        <span>To keep them, close the app and copy them from there yourself. The copies are not encrypted.</span>
+      </div>
       <label class="switch" style="margin-top:8px" title="Every volume is read back off the destination and its checksum checked against the one recorded when it was written. It reads every byte a second time, which roughly doubles the time an export takes on a slow drive. Where this system can read past its own cache, it catches a drive that accepted the write and stored something else, and the panel says &quot;Verified&quot;; where it cannot, it says &quot;Written and re-read&quot; instead. No re-read reaches past the drive's own internal cache."><input type="checkbox" id="ux-verify" checked> Re-read every volume after writing and check it (verify)</label>
       <div class="hint" style="margin-top:6px">The corpus is written as encrypted volumes plus parity. Parity (corruption recovery) requires the analysis extra (numpy); otherwise the backup is volumes only.</div>
       <div class="hint" style="margin-top:2px">Every export writes a full new backup — nothing is reused from an earlier one, so it costs the time and the space of everything you selected.</div>

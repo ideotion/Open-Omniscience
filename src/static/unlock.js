@@ -571,12 +571,23 @@
         if (e && e.status === 500) $("lw-msg").textContent += " " + t("Offline — every new network request is refused. One in-flight request may finish.");
       }
     }
+    // Row 1751 (R1271): what no backup holds, the same list as app-backup.js _NOT_IN_BACKUP, said before the wipe can be confirmed
+    const _NOT_IN_BACKUP = [
+      ["Bulletin editions", "bulletin/editions"],
+      ["Import reports", "import_reports"],
+      ["Keyword rings loaded or changed on this computer", "rings/keyword_rings_local.yml"],
+      ["Excluded keywords", "keyword_filter.json"],
+      ["Newsletter draft", "briefing_draft.json"],
+      ["Dismissed cards and the reasons given", "briefing_dismissed.json, briefing_dismiss_reasons.json"],
+    ];
+    const _WIPE_NOT_IN_BACKUP = "A backup does not hold these six things, and this wipe erases them. To keep them, close the app first and copy them from the data folder. The copies are not encrypted:";
     async function lockUninstall(btn) {
       const mode = ($("lw-mode") || {}).value || "minimal";
       const removeFolder = mode === "full" || mode === "secure";
       const wipeData = mode === "secure";
       if (wipeData) {
         const backFirst = confirm(t("This mode WIPES your data and keys — IRREVERSIBLE.") + "\n\n" +
+          t(_WIPE_NOT_IN_BACKUP) + "\n" + _NOT_IN_BACKUP.map(([what, file]) => `- ${t(what)}: ${file}`).join("\n") + "\n\n" +
           t("Create an encrypted backup first?") + "\n\n" + t("OK = back up now (then click Uninstall again)") + "\n" +
           t("Cancel = continue WITHOUT a backup"));
         if (backFirst) { $("lw-msg").textContent = t("A backup needs the passphrase: unlock first, then use Uninstall in Settings."); return; }

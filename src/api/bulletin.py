@@ -157,8 +157,7 @@ def editions() -> dict:
         "count": len(rows),
         "method": "one JSON file per edition under data_dir()/bulletin/editions",
         "caveat": (
-            "Editions ride the encrypted backup and are restored additively — an "
-            "existing local edition is never overwritten by an imported one."
+            "Editions stay in this computer's data folder (bulletin/editions): a backup does not hold them."
         ),
     }
 

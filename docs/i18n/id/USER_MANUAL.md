@@ -1932,7 +1932,7 @@ dijelaskan di atas ([3.2](#32-kumpulkan-di-pengaturan--lanjutan--pengumpulan),
   - **Salinan yang disimpan oleh versi sebelumnya tidak diperiksa ulang.** Sebelum 0.7, PDF dengan beberapa halaman yang
     tidak terbaca dapat diimpor tanpa halaman-halaman itu, tanpa pemberitahuan apa pun. Salinan seperti itu tetap
     seperti adanya.
-- **Data & cadangan — Ekspor / Impor terpadu:** satu tempat untuk mencadangkan semuanya, pada
+- **Data & cadangan — Ekspor / Impor terpadu:** satu tempat untuk mencadangkan pustaka Anda, pada
   **ukuran basis data berapa pun**. **Ekspor / Cadangkan…** membuka dialog: pilih **folder
   atau drive tujuan**, centang apa yang disertakan (korpus, buletin yang diimpor, model LLM lokal,
   peta luring, dump Wikipedia), dan berikan **frasa sandi** — korpus terenkripsi dialirkan
@@ -1941,6 +1941,14 @@ dijelaskan di atas ([3.2](#32-kumpulkan-di-pengaturan--lanjutan--pengumpulan),
   (model / peta / dump) disalin **apa adanya**. **Tidak ada batas ukuran** dan arsipnya
   tidak pernah dimuat utuh di RAM. Frasa sandi **tidak dapat dipulihkan** — frasa sandi yang hilang berarti
   cadangan korpus tidak dapat dibuka.
+  - **Yang tidak dimuat cadangan.** Enam hal tidak ada dalam cadangan mana pun dan tetap berada di folder data
+    aplikasi: edisi buletin (`bulletin/editions`), laporan impor (`import_reports`), ring kata kunci yang dimuat
+    atau diubah di komputer ini (`rings/keyword_rings_local.yml`), kata kunci yang dikecualikan
+    (`keyword_filter.json`), draf nawala (`briefing_draft.json`), serta kartu yang disingkirkan dan alasan yang
+    diberikan (`briefing_dismissed.json`, `briefing_dismiss_reasons.json`). Pencopotan yang menghapus data Anda
+    juga menghapusnya. Untuk menyimpannya, tutup aplikasi dan salin sendiri; salinannya tidak terenkripsi. Pada
+    instalasi baru yang belum memiliki satu pun, letakkan di tempat yang sama di folder datanya selagi aplikasi
+    tertutup. Salinan seluruh folder data, yang dibuat selagi aplikasi tertutup, memuat semuanya.
   - **Setiap ekspor membuat folder bertanggalnya sendiri.** Tujuan yang Anda pilih adalah folder INDUK:
     di dalamnya, setiap ekspor membuat `YYYYMMDDHHMM_OpenOmniscience_Backup` — tanggal dan waktu
     lokal saat ekspor dimulai, sehingga folder-folder itu terurut sesuai urutan Anda membuatnya. Ekspor kedua
@@ -1993,8 +2001,7 @@ dijelaskan di atas ([3.2](#32-kumpulkan-di-pengaturan--lanjutan--pengumpulan),
     sebenarnya baris dari banyak tabel) — berapa banyak artikel yang masuk, berapa banyak yang
     disaring keluar sebagai non-artikel (lihat **Penyaringan non-artikel**, di bawah), dan
     "pekerjaan yang ditimbulkan" yang ditinggalkannya (mis. berapa banyak sumber yang baru diimpor masih
-    menunggu kualifikasi, lihat [§3.3](#33-sumber-di-pengaturan--lanjutan--sumber)). Laporan
-    itu sendiri ikut dalam cadangan terenkripsi Anda **berikutnya**, sehingga ia ikut bepergian bersama korpus. Laporan dapat
+    menunggu kualifikasi, lihat [§3.3](#33-sumber-di-pengaturan--lanjutan--sumber)). Laporan itu sendiri tetap berada di folder data komputer ini (`import_reports`); cadangan tidak memuatnya. Laporan dapat
     diunduh melalui `GET /api/backup/import-reports` (daftar) dan
     `GET /api/backup/import-reports/{filename}` (sebagai JSON, atau `?format=md` untuk
     tampilan Markdown yang mudah dibaca) — atau baca di **Pengaturan → Data & cadangan → Riwayat impor**, yang terbaru lebih dulu,
@@ -2006,8 +2013,7 @@ dijelaskan di atas ([3.2](#32-kumpulkan-di-pengaturan--lanjutan--pengumpulan),
     Selama impor berjalan, pengelola tugas menampilkan berapa banyak yang dikecualikan (**Dikecualikan**: N). Setelahnya
     cadangan itu tetap disebutkan: **Pengaturan → Data & cadangan → Riwayat impor** mencantumkannya sebagai entri
     tersendiri, dengan alasannya, apa yang dikecualikan bersama masing-masing, dan tautan **buka laporan** ke laporan
-    singkat; baris **Impor terakhir** di jendela **Impor** menghitungnya. Laporan itu ikut dalam cadangan Anda seperti
-    setiap laporan impor lainnya. Berkas Diagnostik dan Data lapangan menghitung cadangan yang dikecualikan tetapi tidak
+    singkat; baris **Impor terakhir** di jendela **Impor** menghitungnya. Laporan itu, seperti setiap laporan impor lainnya, tetap berada di folder data; cadangan tidak memuatnya. Berkas Diagnostik dan Data lapangan menghitung cadangan yang dikecualikan tetapi tidak
     pernah menyebutkan namanya. Untuk memasukkannya, impor lagi dengan frasa sandi yang benar; jika daftar volumenya
     tidak dapat diperiksa, cadangan itu sendiri mungkin telah berubah, dan frasa sandi mungkin tidak cukup. Jika tidak
     ada cadangan yang tersisa untuk diimpor, tidak ada yang dimulai dan pesannya menyatakan alasannya.

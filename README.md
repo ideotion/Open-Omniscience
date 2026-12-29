@@ -152,10 +152,13 @@ spine. See **[docs/QUICKSTART.md](docs/QUICKSTART.md)** to run it.
   for the interface's design history.)*
 - ✅ **Settings → Data &amp; backup**: one unified **Export / Back up** and **Import**
   flow that handles a corpus of **any size**. Pick a destination folder or drive and it
-  **streams** everything into it — the encrypted corpus as independently-authenticated
+  **streams** what you chose into it — the encrypted corpus as independently-authenticated
   **volumes + Reed-Solomon parity** (a corrupt or lost volume can be rebuilt), and the
   large public re-downloadable blobs (models / maps / Wikipedia dumps) copied as-is (no
-  2 GiB cap, never the whole archive in RAM). **Restore is additive-only**: it
+  2 GiB cap, never the whole archive in RAM). A backup does not hold six things that stay in
+  the data folder (bulletin editions, import reports, keyword rings loaded or changed on this
+  computer, excluded keywords, the newsletter draft, dismissed cards): the page lists them with
+  their files. **Restore is additive-only**: it
   **complements** your corpus and **never replaces** it (preview-then-merge: nothing
   deleted, bit-for-bit dedup, conflicts keep your local value and report both). The old
   single-file `oo-backup-2` download and the destructive "replace your corpus" restore

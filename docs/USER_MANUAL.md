@@ -1930,7 +1930,7 @@ Official **figures** are not here at all — they are data, so they live under
     content is missing from the stored text, and the result does not say so.
   - **Copies stored by earlier versions are not re-checked.** Before 0.7, a PDF with some unreadable pages could be
     imported with those pages missing, without a word. Such copies stay as they are.
-- **Data & backup — the unified Export / Import:** one place to back up everything, at
+- **Data & backup — the unified Export / Import:** one place to back up your library, at
   **any database size**. **Export / Back up…** opens a dialog: pick a **destination folder
   or drive**, tick what to include (corpus, imported newsletters, local LLM models,
   offline maps, Wikipedia dumps), and give a **passphrase** — the encrypted corpus streams
@@ -1939,6 +1939,14 @@ Official **figures** are not here at all — they are data, so they live under
   (models / maps / dumps) are copied **as-is**. There is **no size cap** and the archive is
   never held whole in RAM. The passphrase has **no recovery** — a lost passphrase means the
   corpus backup can't be opened.
+  - **What a backup does not hold.** Six things are in no backup and stay in the app's data folder: bulletin
+    editions (`bulletin/editions`), import reports (`import_reports`), keyword rings loaded or changed on this
+    computer (`rings/keyword_rings_local.yml`), excluded keywords (`keyword_filter.json`), the newsletter draft
+    (`briefing_draft.json`), and dismissed cards with the reasons given (`briefing_dismissed.json`,
+    `briefing_dismiss_reasons.json`). An uninstall that wipes your data erases them. To keep them, close the app
+    and copy them yourself; the copies are not encrypted. On a new install that has none of its own yet, put
+    them at the same places in its data folder while the app is closed. A copy of the whole data folder, made
+    with the app closed, holds them all.
   - **Each export makes its own dated folder.** The destination you pick is the PARENT:
     inside it, every export creates `YYYYMMDDHHMM_OpenOmniscience_Backup` — the local date
     and time the export started, so the folders sort in the order you made them. A second
@@ -1991,8 +1999,7 @@ Official **figures** are not here at all — they are data, so they live under
     is really rows across many tables) — how many articles came in, how many were
     screened out as non-articles (see **Non-article screening**, below), and the
     "work induced" it leaves behind (e.g. how many newly-imported sources are still
-    awaiting qualification, see [§3.3](#33-sources-in-settings--advanced--sources)). The report
-    itself rides your **next** encrypted backup, so it travels with the corpus. It is
+    awaiting qualification, see [§3.3](#33-sources-in-settings--advanced--sources)). The report itself stays in the data folder of this computer (`import_reports`); a backup does not hold it. It is
     downloadable via `GET /api/backup/import-reports` (list) and
     `GET /api/backup/import-reports/{filename}` (as JSON, or `?format=md` for a
     readable Markdown rendering) — or read them in **Settings → Data & backup → Import history**, newest first,
@@ -2004,7 +2011,7 @@ Official **figures** are not here at all — they are data, so they live under
     manager shows how many were left out (**Left out**: N). Afterwards they stay named:
     **Settings → Data & backup → Import history** lists them as their own entry, with the reason, what was left
     out with each, and an **open report** link to a short report; the **Last import** line in the **Import**
-    window counts them. That report travels in your backups like every other import report. The Diagnostics and
+    window counts them. That report, like every other import report, stays in the data folder; a backup does not hold it. The Diagnostics and
     Field data files count left-out backups but never name them. To bring one in, import it again with the right
     passphrase; if its list of volumes could not be checked, the backup itself may have changed, and the passphrase
     may not be enough. If no backup would be left to import, nothing starts and the message says why.
