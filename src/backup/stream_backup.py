@@ -949,6 +949,19 @@ _CKPT_SQL = {
 }
 
 
+def _scrub_log(conn: Any) -> None:
+    """Row 1579: overwrite the log's old copies of the store's first page before this checkpoint gives their blocks back. Not while
+    another thread is writing (it would have to wait for it): that log is emptied as it is. Never raises."""
+    from src.database.log_scrub import STORE_FILE, scrub_before_emptying
+    from src.database.writer import WriteGateBusy, write_lock
+
+    try:
+        with write_lock(timeout=0.05):
+            scrub_before_emptying(conn.connection.driver_connection, conn.connection.info.get(STORE_FILE))
+    except WriteGateBusy:
+        _LOG.debug("backup: the log is emptied without cleaning it first, another write is running")
+
+
 def _wal_row(mode: str) -> tuple[int, int, int] | None:
     """The result row ``(busy, log frames, checkpointed frames)`` of ``PRAGMA wal_checkpoint``
     in ``mode`` (``PASSIVE`` never waits for a reader or a writer; ``TRUNCATE`` waits for readers
@@ -958,6 +971,8 @@ def _wal_row(mode: str) -> tuple[int, int, int] | None:
 
     try:
         with engine.connect() as conn:
+            if mode == "TRUNCATE":
+                _scrub_log(conn)
             row = conn.exec_driver_sql(_CKPT_SQL[mode]).fetchone()
         if row is None or len(row) < 3:
             return None

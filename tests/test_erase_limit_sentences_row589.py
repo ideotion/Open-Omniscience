@@ -28,7 +28,7 @@ from src.safety import data_volume
 from tests.js_source_helper import python_function_source
 
 HOLDER_STATES = [ce.HOLDER_HELD, ce.HOLDER_UNKNOWN]
-_TAIL = "defence-in-depth only"
+_TAIL = "A byte-overwrite pass does NOT guarantee"
 _SRC = Path(__file__).resolve().parents[1] / "src"
 
 _RECORD = ce._RECORD_LEFT_SENTENCE
@@ -65,7 +65,7 @@ def test_the_named_sentences_are_all_kept_in_the_erase_s_own_order(monkeypatch, 
     _force_holder(monkeypatch, state)
     assert ce.finish_holder_check(report, 0) == state
     assert report["limit"] == pre + ce._PARTIAL_SENTENCE + " " + ce._FAILED_SENTENCE + " " + post + _closing(report)
-    assert ce._LIMIT_NOTE not in report["limit"] and "permanently unrecoverable" not in report["limit"]
+    assert ce._LIMIT_NOTE not in report["limit"] and "nothing in the erased library can be read" not in report["limit"]
     assert report["limit"].count(_TAIL) == 1
 
 
@@ -296,6 +296,15 @@ def _erase_lost(data: Path) -> dict:
     return ce.quick_crypto_erase(confirm=True)
 
 
+def test_an_erase_records_where_the_library_file_was(lost_drive, monkeypatch):
+    """Row 1627: the free-space overwrite after it writes on the data folder's drive only, and must know that the library was not there."""
+    data, inside = lost_drive
+    monkeypatch.setattr(ce, "_LIBRARY_PLACE", None)
+    where = (os.path.realpath(inside / "store.db"), (inside / "store.db").stat().st_dev)
+    _erase_lost(data)
+    assert where == ce._LIBRARY_PLACE
+
+
 @pytest.mark.skipif(os.name == "nt", reason="on Windows no erase rules another holder out (the state is never none): the next test is its shape there")
 def test_a_lost_drive_with_no_holder_says_the_drive_sentence_and_the_tail_only(lost_drive, monkeypatch):
     """PINNED, NOT ENDORSED, docket row 773 (R809's own limit, before any holder check): for a drive that went away the limit is the drive's
@@ -309,7 +318,7 @@ def test_a_lost_drive_with_no_holder_says_the_drive_sentence_and_the_tail_only(l
     assert report["limit"] == ce._drive_failure_sentence(report) + ce._DEFENCE_TAIL
     assert report["limit"].startswith(ce._DRIVE_LOST_SENTENCE)
     assert ce._RECORD_LEFT_SENTENCE not in report["limit"], "today the lost-drive limit does not carry this sentence"
-    assert "permanently unrecoverable" not in report["limit"] and report["removed"] is False
+    assert "nothing in the erased library can be read" not in report["limit"] and report["removed"] is False
 
 
 @pytest.mark.parametrize("state", HOLDER_STATES)
@@ -323,7 +332,7 @@ def test_a_lost_drive_with_a_holder_says_the_drive_sentence_then_the_holder_note
     assert report["drive_lost"] is True and report["other_holder"] == state and report["at_rest_record"] == "left", report
     assert report["limit"] == ce._drive_failure_sentence(report) + " " + _closing(report)
     assert ce._RECORD_LEFT_SENTENCE not in report["limit"]
-    assert report["limit"].count(_TAIL) == 1 and "permanently unrecoverable" not in report["limit"]
+    assert report["limit"].count(_TAIL) == 1 and "nothing in the erased library can be read" not in report["limit"]
     assert "limit_detail" not in report
 
 

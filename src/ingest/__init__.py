@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import contextlib
 import contextvars
+import functools
 import ipaddress
 import json
 import logging
@@ -68,6 +69,7 @@ from src.ingest.ssrf_guard import (
     names_at_proxy,
     refuse_local_through_proxy,
 )
+from src.monitoring import live_stats
 from src.monitoring.activity import activity_monitor
 from src.monitoring.secret_scrub import log_failure, record_text
 
@@ -1599,6 +1601,29 @@ class _RedirectChain:
             lock.__exit__(None, None, None)
 
 
+def _counts_failures[**P, R](fetch: Callable[P, R]) -> Callable[P, R]:
+    """Count a download that failed, for the task manager's live statistics (R1256), and raise it on unchanged.
+
+    Failed: the host could not be reached, the answer broke off, or it was no usable page. A robots.txt that could not be read is
+    counted where it is read, once per request, and not each time its remembered answer refuses a page. Not failed: what the app
+    itself refused (a rule of the site, a non-public address, a hop out of scope), and any request that shared its time with a
+    Stop or a change of the fetch mode."""
+
+    @functools.wraps(fetch)
+    def counted(*args: P.args, **kwargs: P.kwargs) -> R:
+        epoch = kill_switch_epoch()
+        try:
+            return fetch(*args, **kwargs)
+        except (BlockedTarget, RedirectOutOfScope):
+            raise
+        except (FetchFailed, requests.RequestException):
+            if not kill_switch_engaged_since(epoch):
+                live_stats.bump("fetches_failed")
+            raise
+
+    return counted
+
+
 class EthicalFetcher:
     """Stateful fetcher enforcing robots.txt (fail-closed) + per-host rate limits.
 
@@ -1948,6 +1973,7 @@ class EthicalFetcher:
 
     # -- public API -------------------------------------------------------- #
 
+    @_counts_failures
     def fetch(
         self,
         url: str,
@@ -2948,6 +2974,8 @@ class EthicalFetcher:
             fails = self._robots_fails.get(host_key, 0) + 1
             self._robots_fails[host_key] = fails
             self._robots_cause[host_key] = cause
+            if cause != "refused":  # the host or its robots.txt failed; a 401/403 is the site's own answer (R1256)
+                live_stats.bump("fetches_failed")
         else:
             fails = 0
             self._robots_fails.pop(host_key, None)

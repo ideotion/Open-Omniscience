@@ -383,9 +383,11 @@ class PlaintextLaneRefused(RuntimeError):
 
 
 def _corpus_path() -> Path:
+    """The library's file, where the app opens it (row 1619: ``DATABASE_URL`` can put it, or name it, elsewhere)."""
+    from src.api.unlock import main_db_path
     from src.paths import data_dir
 
-    return data_dir() / "open_omniscience.db"
+    return main_db_path() or data_dir() / "open_omniscience.db"
 
 
 def _corpus_is_encrypted() -> bool:

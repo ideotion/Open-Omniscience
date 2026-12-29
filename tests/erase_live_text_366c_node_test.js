@@ -91,29 +91,31 @@ function harness(byId) {
   const map = Object.assign({}, locale("en"));
   let lang = "en";
   const OOI18N = engine(map, () => lang);
-  const asked = { confirm: [], prompt: [], toast: [], requests: [] };
+  const asked = { confirm: [], prompt: [], toast: [], requests: [], overlay: [], exports: 0 };
+  const pages = [];
   const answers = { "/api/legal/action-token": { token: "t", header: "X-OO-Action-Token" } };  // row 1034
   let typed = null;
   const window = { OOI18N, console: { warn() {} } };
-  const document = { createElement: (tag) => new El(tag.toUpperCase()), getElementById: (id) => byId[id] || null };
+  const document = { createElement: (tag) => new El(tag.toUpperCase()), getElementById: (id) => byId[id] || null, querySelectorAll: (q) => pages.filter((p) => q.includes(p.sel)) };
   const names = ["_ooLiveWatch", "_ooLiveMark", "_ooLiveForeign", "_ooLiveDrop", "_ooLiveDraw", "_ooLiveTake", "ooLive", "ooLiveHtml",
-    "ooLiveRepaint", "_uninstallSel", "_panicScrubHtml", "_wipePageStorage", "_wipeHeaders", "_uninstallLibraryParts", "panicWipe", "secureErase", "uninstallApp", "encryptCorpus"];
-  const src = ["const _ooLiveNodes = new Set();", "let _ooLiveObs = null;", "let _panicPaint = null;", "let _panicScrubs = [];",
+    "ooLiveRepaint", "_uninstallSel", "_panicScrubHtml", "_wipePageStorage", "_wipeHeaders", "_clearWipedPages", "ooOverwriteAnswer", "_uninstallLibraryParts", "panicWipe", "secureErase", "uninstallApp", "encryptCorpus", "appShutdown"];
+  const src = ["const _ooLiveNodes = new Set();", "let _ooLiveObs = null;", "let _panicPaint = null;", "let _panicScrubs = [];", "let _panicOverwriting = false;",
     "const _atRestDoc = {};", refusedMap(APP), libraryMap(APP), 'let _uninstallLibPath = "";',
     ...["_DATA_BUT_LIBRARY", "_VENV_DATA", "_uninstallVenvData", "_uninstallLibraryLeft", "_uninstallPlanUrl"].map((n) => oneLine(APP, n)), ...names.map((n) => extractFrom(APP, n)),
     "const onUninstallMode = () => {};", "const shown = (p) => { _uninstallLibPath = p; };",
-    "return { shown, ooLiveRepaint, panicWipe, secureErase, uninstallApp, encryptCorpus };"].join("\n");
+    "return { shown, ooLiveRepaint, panicWipe, secureErase, uninstallApp, encryptCorpus, appShutdown, _clearWipedPages, _uninstallSel };"].join("\n");
   const api = async (url) => { asked.requests.push(url); const a = answers[url.split("?")[0]]; if (a instanceof Error) throw a; return a; };
   const fns = new Function("window", "document", "console", "OOI18N", "$", "api", "ooServerText", "esc", "MutationObserver", "confirm",
     "prompt", "toast", "localStorage", "fmtNum", "humanBytes", "_fmtBytes", "_failMsg", "_terminalOverlay", "openUnifiedExport",
     "loadAtRestState", src)(
     window, document, window.console, OOI18N, (id) => byId[id] || null, api, (s) => String(s), esc, undefined,
     (m) => { asked.confirm.push(m); return true; }, (m) => { asked.prompt.push(m); return typed; }, (m) => { asked.toast.push(m); },
-    { removeItem() {} }, (n) => String(n), (n) => n + " B", (n) => n + " B", (k) => k, () => {}, () => {}, () => {});
+    { removeItem() {} }, (n) => String(n), (n) => n + " B", (n) => n + " B", (k, e) => (e && e.message ? k + "|" + e.message : k), (m) => { asked.overlay.push(m); }, () => { asked.exports += 1; }, () => {});
   return {
-    fns, asked, fr: locale("fr"),
+    fns, asked, pages, window, byId, fr: locale("fr"),
     answer: (url, v) => { answers[url] = v; },
     type: (w) => { typed = w; },
+    panel: (e) => { byId["uninstall-panel"] = e; },
     switchTo: (l) => { lang = l; for (const k of Object.keys(map)) delete map[k]; Object.assign(map, locale(l)); fns.ooLiveRepaint(); },
   };
 }
@@ -200,6 +202,38 @@ async function main() {
     assert.ok(!h.asked.requests.includes("/api/safety/uninstall"));
     assert.ok(box.textContent.includes("Nothing was removed"), box.textContent);
   }
+  // Row 1627: after a panic wipe the app counts as locked and gives no plan. The data-wiping uninstall still runs, offers no backup of what is
+  // gone, and a refusal is said in the page's language. The power button's refusal is said too, and never as "shutting down".
+  {
+    const box = new El("DIV");
+    const h = harness({ "uninstall-result": box, "uninstall-mode": { value: "secure" }, "uninstall-passes-select": { value: "3" }, "uninstall-passes": { style: { display: "" } } });
+    assert.strictEqual(h.fns._uninstallSel().passes, 3);
+    const busy = "The free disk space is still being overwritten. Shut down the app when that has finished.";
+    const refused = Object.assign(new Error(busy), { status: 409 });
+    h.window._ooWiped = true;
+    assert.strictEqual(h.fns._uninstallSel().passes, null, "the overwrite after a wipe is the wipe's own: the uninstall would leave it out without a word");
+    h.answer("/api/safety/uninstall/plan", Object.assign(new Error("locked"), { status: 503 }));
+    h.answer("/api/safety/uninstall", refused);
+    h.answer("/api/system/shutdown", refused);
+    h.type("WIPE");
+    h.switchTo("fr");
+    await h.fns.uninstallApp();
+    assert.strictEqual(h.asked.exports, 0, "no backup is offered of a library that is gone");
+    assert.ok(h.asked.requests.includes("/api/safety/uninstall"), "the uninstall is asked for without a plan");
+    assert.ok(h.asked.toast.some((m) => m.endsWith("|" + h.fr[busy])), JSON.stringify(h.asked.toast));
+    h.asked.toast.length = 0;
+    await h.fns.appShutdown();
+    assert.deepStrictEqual([h.asked.toast, h.asked.overlay], [[h.fr[busy]], []]);
+    // The pages that showed the library are emptied; the panel with the result and the uninstall stays.
+    const panel = new El("DIV"), page = new El("DIV"), other = new El("DIV");
+    for (const p of [page, other]) { p.sel = "#main > .tab-page"; p.kids = null; p.replaceChildren = (...k) => { p.kids = k; }; }
+    page.contains = (x) => x === panel; other.contains = () => false;
+    h.panel(panel); h.pages.push(page, other);
+    h.fns._clearWipedPages();
+    assert.strictEqual(h.byId["uninstall-passes"].style.display, "none", "a choice made before the wipe is not left standing");
+    assert.ok(page.kids.includes(panel) && page.kids.length === 2 && other.kids.length === 1);
+  }
+
   // Row 1288: a plan with nothing to remove asks no confirm and says why, in the operator's language, following a switch.
   {
     const box = new El("DIV");
@@ -224,6 +258,15 @@ async function main() {
     assert.strictEqual(msg.textContent, "Tick the consent box first.");
     h.switchTo("fr");
     assert.strictEqual(msg.textContent, h.fr["Tick the consent box first."]);
+  }
+  // Row 1642: a finished encryption is confirmed also when an old library the app does not use is what keeps "encrypted" false.
+  for (const [atRest, said] of [[{ stores_encrypted: true }, 1], [{ stores_encrypted: false }, 0]]) {
+    const msg = new El("DIV");
+    const panel = { querySelector: (sel) => (sel === "#atrest-msg" ? msg : sel === "#atrest-consent" ? { checked: true } : { value: "a long passphrase" }) };
+    const h = harness({});
+    h.answer("/api/system/encrypt-db", { encrypted: false, reports: {}, at_rest: atRest });
+    await h.fns.encryptCorpus({ closest: () => panel });
+    assert.strictEqual(h.asked.toast.filter((m) => m.startsWith("Encrypted. Your passphrase is now required")).length, said);
   }
   console.log("erase_live_text_366c_node_test.js: OK");
 }

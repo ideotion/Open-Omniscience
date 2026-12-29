@@ -54,7 +54,7 @@ def test_a_record_left_keeps_key_material_may_remain(tmp_path, monkeypatch, stat
     assert report["other_holder"] == state
     assert ce._RECORD_LEFT_SENTENCE in report["limit"], "the holder check dropped 'key material may remain'"
     assert _holder_sentence(report) in report["limit"]
-    assert "permanently unrecoverable" not in report["limit"]
+    assert "nothing in the erased library can be read" not in report["limit"]
 
 
 @pytest.mark.skipif(os.name != "posix", reason="a hard link to a database copy")

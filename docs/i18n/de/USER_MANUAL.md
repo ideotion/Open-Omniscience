@@ -283,7 +283,15 @@ jeweils angezeigte Taste:
   öffnen Sie die Oberfläche: Online gehen führt immer über deren Zustimmungsfenster, nie über das Terminal.
 - **Servermeldungen (Server messages) (l)** zeigt die eigenen Meldungen des Servers (nicht unter Windows und nicht nach einer Aktualisierung aus den Einstellungen); drücken Sie eine beliebige Taste,
   um zurückzukehren.
-- **App beenden (Stop app) (s)** beendet die App nach einem zweiten Tastendruck. Es nennt die Aufträge, die dabei enden würden.
+- **App beenden (Stop app) (s)** beendet die App, sobald Sie zur Bestätigung **y** drücken. Es nennt die Aufträge, die dabei enden würden.
+- **Sammelgeschwindigkeit (Collection speed) (m)** wechselt zwischen dem Maximum und dem Ziel von 500 kbit/s, wie die
+  Geschwindigkeitstaste in der oberen Leiste der App.
+- **Tab** (Umschalt-Tab geht zurück, ein Klick auf die Zeile geht auch) wählt einen Auftrag in der Liste Prozesse aus (die Sammlung behält ihre eigene Taste, **p**). Dann
+  erscheinen die Tasten, die die Aufgabenverwaltung für diesen Auftrag anbietet: **Pausieren (a)**, **Fortsetzen (r)**,
+  **Abbrechen** oder **Stoppen (x)**, die Sie mit **y** bestätigen, und **+** und **-**, um einen wartenden Download
+  nach vorn oder nach hinten zu verschieben. Esc lässt den Auftrag los. Ein Download wird von hier nur fortgesetzt, solange die
+  App online ist und ihre Verbindungseinstellungen die sind, mit denen Sie ihn genehmigt haben; sonst wird nichts gesendet, und
+  Ihr Browser öffnet sich und fragt dort.
 
 Zwischen dem Kopf und dem Aktivitätsprotokoll listet **Prozesse (Processes)** die Aufträge so auf wie die Aufgabenverwaltung
 im Browser: Sammlung, Importe, Downloads, Sicherungen und die KI-Aufträge, jeweils mit Fortschritt, Zahlen,
@@ -2122,8 +2130,7 @@ Amtliche **Zahlen** stehen hier überhaupt nicht — sie sind Daten und liegen d
     Dateien der App (einschließlich der Auslagerungsordner der Analysen) werden gelöscht, nicht
     überschrieben, sodass ihr Inhalt von der Festplatte wiederherstellbar bleiben kann, bis sie
     wiederverwendet wird, und ebenso der des Schnappschusses, nachdem Sie ihn gelöscht haben. Eine Vollverschlüsselung der Festplatte, die
-    beim Schreiben eingeschaltet war, schützt sie; das Überschreiben des freien Speicherplatzes (das App-eigene
-    Überschreiben läuft in dieser Version nach der Notfall-Löschung einer verschlüsselten Bibliothek nicht) kann helfen, aber nicht zuverlässig auf SSDs oder Copy-on-Write-Datei-
+    beim Schreiben eingeschaltet war, schützt sie; das Überschreiben des freien Speicherplatzes (die App bietet es nach einer Notfall-Löschung an) kann helfen, aber nicht zuverlässig auf SSDs oder Copy-on-Write-Datei-
     systemen. Verschlüsseln Sie
     aus diesem Feld heraus statt mit `scripts/encrypt_db.py`, während die App läuft. Der **Doctor** (`GET /api/system/doctor`
     und dasselbe Feld) bestätigt den *tatsächlichen* Zustand jedes Speichers, indem er die
@@ -2193,9 +2200,11 @@ Amtliche **Zahlen** stehen hier überhaupt nicht — sie sind Daten und liegen d
   Deinstallieren und löschen**, bewusst entfernt von allem oben Genannten:
 
   - **Notfall-Löschung** — löscht unumkehrbar den Korpus und die Schlüssel auf diesem Rechner, die Protokolldateien der App (in einem Git-Checkout jede Datei auf der obersten Ebene seines eigenen `audit/`-Ordners; anderswo, etwa in einem mit `OO_AUDIT_DIR` gesetzten Ordner oder einer paketierten Installation, nur die Dateien mit den Protokollnamen der App; ein Unterordner bleibt stehen und wird benannt) sowie das, was diese Seite im Speicher des Browsers abgelegt hat (unter anderem Ihre Such-Tabs)
-    (doppelt bestätigt). **Verlauf und Cache Ihres Browsers liegen außerhalb der Reichweite der App:** Sein Verlauf behält die Adressen der hier geöffneten Seiten, Suchen eingeschlossen, und Versionen bis 0.6.0 ließen auch seinen Cache die gelesenen Artikel behalten. Löschen Sie sie im Browser selbst (*Browserdaten löschen*: Browserverlauf und Dateien im Cache). **Grenze:** Überschreiben an Ort und Stelle garantiert auf SSD/Flash *keine*
-    Unwiederherstellbarkeit — dafür verwenden Sie eine Vollverschlüsselung der Festplatte (LUKS/Qubes/Tails)
-    und vernichten den Schlüssel. Es gibt außerdem ein `panic`-Kommandozeilenwerkzeug und einen Betriebsmodus `--ephemeral`
+    (doppelt bestätigt). **Verlauf und Cache Ihres Browsers liegen außerhalb der Reichweite der App:** Sein Verlauf behält die Adressen der hier geöffneten Seiten, Suchen eingeschlossen, und Versionen bis 0.6.0 ließen auch seinen Cache die gelesenen Artikel behalten. Löschen Sie sie im Browser selbst (*Browserdaten löschen*: Browserverlauf und Dateien im Cache). **Was bleibt:** Ohne die Passphrase kann eine gelöschte
+    verschlüsselte Bibliothek nicht gelesen werden. Wer sowohl die Festplatte als auch die Passphrase hat, kann sie womöglich noch
+    aus freigegebenem Speicherplatz lesen; deshalb bietet die App danach an, den freien Speicherplatz der Festplatte zu überschreiben: Wählen Sie **Dreifacher Durchgang**, denn ein Durchgang
+    reichte in unseren Tests nicht. Auf einer großen Festplatte kann das lange dauern, und das Ergebnis sagt, ob es gelaufen ist. Schließen Sie danach alle Tabs und Fenster der App: Sie können noch im Arbeitsspeicher halten, was sie gezeigt haben. Das Kommandozeilenwerkzeug `panic` bietet dieses Überschreiben nicht an. **Grenze:** Ein Überschreiben erreicht auf SSD, Flash oder
+    Copy-on-Write-Datenträgern *nicht* alles; dort schützt eine Vollverschlüsselung der Festplatte (LUKS/Qubes/Tails), die von Anfang an eingeschaltet war. Es gibt außerdem ein `panic`-Kommandozeilenwerkzeug und einen Betriebsmodus `--ephemeral`
     (Daten nur im RAM, beim Beenden gelöscht).
     **Die Löschung ist nur vollständig, wenn kein anderes Programm die Datenbank geöffnet hat.** Ein Programm, das sie noch geöffnet hat (eine zweite Kopie der App, ein Datenbankwerkzeug), kann während der Löschung das Schlüsselmaterial der Datenbank wieder auf die Festplatte schreiben. Unter Linux und macOS sucht die Löschung nach einem solchen Programm, überschreibt höchstens zwei Sekunden lang weiter, solange es da ist, und ist es am Ende noch da, sagt das Ergebnis, dass die Löschung möglicherweise unvollständig ist. Ein Programm, das die Datenbank geöffnet hat, aber in diesem Moment keine Sperre auf ihr hält, ist nicht zu sehen, daher kann die Prüfung es übersehen. Unter Windows und überall, wo diese Prüfung fehlschlägt, kann die Löschung es nicht erkennen, und das Ergebnis sagt das.
   - **App deinstallieren** — entfernt die **virtuelle Umgebung** (virtualenv) und die **Desktop-Starter** der App
@@ -2300,7 +2309,7 @@ Amtliche **Zahlen** stehen hier überhaupt nicht — sie sind Daten und liegen d
   jedem Start neu erzeugt); ein Programm, das keines von beiden sendet, wird abgewiesen. Im gesperrten Zustand kann die Löschung
   den Schlüssel nicht verwenden, daher nennt sie die Datenbank nur dann verschlüsselt, wenn sie es ohne
   den Schlüssel belegen kann, und sagt andernfalls, dass sie nicht als verschlüsselt bestätigt werden konnte, und überschreibt sie wie eine Datei, die
-  unverschlüsselt sein kann; der Entsperrbildschirm zeigt die eigene Zusammenfassung der Löschung, nicht das vollständige Ergebnisfeld.
+  unverschlüsselt sein kann; der Entsperrbildschirm zeigt die eigene Zusammenfassung der Löschung, nicht das vollständige Ergebnisfeld, und bietet nach einer Notfall-Löschung dasselbe Überschreiben des freien Speicherplatzes an.
 
   Die Governance und die roten Linien zur doppelten Verwendbarkeit (Dual Use), die all dem Grenzen setzen, stehen in
   [`GOVERNANCE.md`](GOVERNANCE.md) (auch unter **Hilfe & Doku**).

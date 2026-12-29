@@ -296,7 +296,7 @@ def search(
     try:
         rows = conn.execute(sql, params).fetchall()
     except sqlite3.OperationalError as exc:
-        log_failure(_LOG, f"dump FTS search failed for {query!r}", exc, level=logging.WARNING)
+        log_failure(_LOG, "dump FTS search failed", exc, level=logging.WARNING, quotes_input=True)
         out["reason"] = "search-error"
         return out
     finally:

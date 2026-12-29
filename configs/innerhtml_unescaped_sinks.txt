@@ -103,8 +103,8 @@ app-backup.js loadAlternates 1
 app-backup.js loadImportHistory 1
 app-backup.js loadPlantedCheck 1
 app-backup.js onUninstallMode 1
-app-backup.js panicWipe 1
-app-backup.js secureErase 1
+app-backup.js panicWipe 2
+app-backup.js secureErase 3
 app-backup.js tick 2
 app-claim.js claimExport 1
 app-claim.js claimVerify 1
@@ -425,6 +425,7 @@ taskmanager.js paintEgress 1
 taskmanager.js paintHealth 1
 taskmanager.js renderHistory 1
 taskmanager.js renderLedger 2
+taskmanager.js renderLive 4
 taskmanager.js renderPerformance 1
 taskmanager.js renderProcesses 1
 taskmanager.js renderQueue 1

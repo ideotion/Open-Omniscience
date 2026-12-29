@@ -278,10 +278,11 @@ def test_a_busy_scan_answers_with_the_last_report_instead_of_waiting(lane, scope
     assert again["from_previous_read"] is True and again["per_edition"] == first["per_edition"]
 
 
-def test_coverage_carries_the_counters_and_the_bundle_member_carries_counts_only(lane, scope):
+def test_coverage_carries_the_counters_and_the_bundle_member_carries_counts_only(lane, scope, monkeypatch):
     _page(lane, "en", "Fixture Hall", HALL, 1)
     lane.commit()
     scope('[["FXL", "2026-10-01"]]', [], _geo({"2 Fixture Road, Fixtureville": [_hit(48.85, 2.35)]}))
+    monkeypatch.setattr(L, "time", SimpleNamespace(monotonic=lambda: 0.0))  # the default time budget: a pause of the machine is no part of this test
     full = edition_coverage(lane, now=T0)["located"]
     assert full["measured"] is True and full["per_edition"]["en"]["located"] == 1 and full["located_points"] == 1
     assert full["per_press_lane"] is None and full["per_press_lane_reason"] == "press-body-addresses-not-read"

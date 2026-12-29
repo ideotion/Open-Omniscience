@@ -195,16 +195,14 @@ def _models_left_out() -> dict:
 def _library_encrypted() -> bool:
     """Whether the library's file and every part file beside it are ciphertext on this computer's disk (header reads). A retired copy of a
     part does not count: an export never carries one."""
-    from src.database.at_rest_state import SEGMENT_DIR
     from src.database.connect import is_encrypted_file
-    from src.database.segment_open import SEGMENT_NAME_RE
-    from src.versioned.store import _corpus_is_encrypted, _corpus_path
+    from src.database.segment_open import SEGMENT_NAME_RE, corpus_folder
+    from src.versioned.store import _corpus_is_encrypted
 
     if not _corpus_is_encrypted():
         return False
-    parts = _corpus_path().parent / SEGMENT_DIR
     try:
-        return not any(SEGMENT_NAME_RE.match(p.name) and is_encrypted_file(p) is not True for p in parts.iterdir())
+        return not any(SEGMENT_NAME_RE.match(p.name) and is_encrypted_file(p) is not True for p in corpus_folder().iterdir())
     except OSError:
         return True  # no parts
 

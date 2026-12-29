@@ -652,7 +652,7 @@ def write_summary_for_export_job(
     try:
         return write_backup_summary(d, export_facts(d, volume_status=volume_status))
     except Exception as exc:  # noqa: BLE001 - see the docstring: never fail the backup over this
-        log_failure(_LOG, f"export summary: could not write {SUMMARY_NAME} in {d}", exc, level=logging.WARNING)
+        log_failure(_LOG, f"export summary: could not write {SUMMARY_NAME} in the chosen folder", exc, level=logging.WARNING, quotes_input=True)
         # The volume backup that handed over its run keeps the CLASS of this failure in the storage-events journal, so a backup that
         # ended "ok" with no summary beside it says why; with no note (the folder backup) it stays at the log line.
         storage_events.run_facts(run_note, summary_error=type(exc).__name__)

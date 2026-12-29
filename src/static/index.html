@@ -3896,7 +3896,7 @@
       <div class="phead"><h2>Uninstall &amp; wipe</h2></div>
       <p class="muted" style="margin-top:0">Both actions below are irreversible. Read each note before pressing.</p>
       <h3 style="margin-bottom:6px; color:var(--err)">Panic wipe</h3>
-      <p class="muted" style="margin-top:0">Irreversibly destroys the corpus's encryption key (crypto-erase) and removes the app's data, keys and logs on this machine — the encrypted store becomes permanently unrecoverable at any size, then the app must be restarted. This cannot be undone. You'll be offered an optional full free-space overwrite afterward as defence-in-depth (that pass alone does not guarantee erasure on SSD/flash/copy-on-write disks — the real guarantee is the destroyed key).</p>
+      <p class="muted" style="margin-top:0">Irreversibly destroys the key data of an encrypted library and removes the app's data, keys and logs on this machine, then the app must be restarted. This cannot be undone. Without the passphrase, an erased encrypted library cannot be read. Someone who has this disk and the passphrase may still read it from freed disk space, so the app then offers to overwrite that space. An overwrite does not reach everything on an SSD, flash or copy-on-write disk.</p>
       <p class="muted" style="margin-top:0">Your browser's own history and cache are outside the app's reach: its history keeps the addresses of the pages you opened here, searches included, and versions up to 0.6.0 also let its cache keep the articles you read. Clear them in your browser (Clear browsing data: browsing history and cached files).</p>
       <button class="danger" data-on-click="panicWipe()">Wipe everything now</button>
       <div id="panic-result" class="hint"></div>
@@ -3922,7 +3922,7 @@
       </div>
       <div id="uninstall-passes" style="display:none;margin:4px 0">
         <label class="row" for="uninstall-passes-select" style="gap:6px;align-items:center">
-          <span>Optional full free-space overwrite after the wipe (defence-in-depth — the crypto-erase already makes the corpus unrecoverable)</span>
+          <span>Overwrite the free disk space after the wipe (three passes recommended): without it, someone who has this disk and your passphrase (or only the disk, if the library was not encrypted) may still read the erased library from freed disk space</span>
           <select id="uninstall-passes-select">
             <option value="">None (crypto-erase only)</option>
             <option value="1">Single pass</option>

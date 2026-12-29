@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-25,privacy/logs,row 1647 the error log names nothing typed or chosen,shipped,PR #2827,src/monitoring/errorlog_typed.py;src/monitoring/errorlog.py;tests/test_errorlog_typed_text_row1647.py,"Failure lines of search, Wikipedia, PDF import and export carry a length, an id or a class only; older lines are cleaned at each start and whenever the log is read; a guard test looks at every warning made in src."

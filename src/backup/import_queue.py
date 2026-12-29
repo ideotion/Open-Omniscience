@@ -2565,6 +2565,9 @@ class ImportQueueManager:
             # R784: a live folder that could not take its category here, ``{category: reason code}``
             # (fixed codes, never the path).
             "refused_targets": dict(p.get("refused_targets") or {}),
+            "models_beside_another": bool(p.get("models_beside_another")),
+            "models_same_name": p.get("models_same_name", 0),
+            "models_same_name_list": list(p.get("models_same_name_list") or []),
             "refused_dest_links": p.get("refused_dest_links", 0),
             "refused_layout": p.get("refused_layout", 0),
             # Row 607 (R899) and row 613 (R904): model-cache files left out for their format, and members whose place lay

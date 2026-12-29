@@ -1996,6 +1996,7 @@ not listed). "ORM" marks a name that is also a model table above.
 | `law_version_index` | table |  | `src/law/pit_search.py` |
 | `loc` | table |  | `src/osm/reader.py` |
 | `match_probe` | virtual |  | `src/database/fts.py` |
+| `oo_log_scrub` | table |  | `src/database/log_scrub.py` |
 | `oo_meta` | table |  | `src/analytics/columnar.py` |
 | `oo_scratch` | table |  | `src/backup/merge.py` |
 | `osm_addresses` | virtual |  | `src/osm/places.py` |

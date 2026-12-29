@@ -284,6 +284,8 @@ def _failure_code(orig: BaseException | None) -> str | None:
 def _on_invalidate(dbapi_connection, connection_record, exception) -> None:
     """Record WHAT invalidated a connection and who was holding it. Never raises."""
     global _INVALIDATED, _INVAL_LOGGED_AT, _INVAL_SUPPRESSED
+    if getattr(type(exception), "oo_planned", False) is True:   # the app's own replacement of a new library's first connection: no failure
+        return
     try:
         thread = threading.current_thread()
         # Everything that reads a foreign object happens BEFORE the lock is taken. The record

@@ -141,6 +141,10 @@ def test_documented_lines_file_delta_passes_and_only_that():
     rows = PLAIN_ROWS.replace(HEAD, OLD).replace(HEAD[:9], OLD[:9]) + "| Delta | R1059, lines file only | |\n"
     lines_only = lambda sha: ["docs/process/release-notes-0.8.0-lines.md"]  # noqa: E731
     assert pg.check(_body(rows), HEAD, DOCS, lines_only).problems == []
+    own = lambda sha: ["docs/process/lines.d/0.8.0-row-1.md"]  # noqa: E731  (R1258: one file per pull request)
+    assert pg.check(_body(rows), HEAD, DOCS, own).problems == []
+    below = lambda sha: ["docs/process/lines.d/sub/x.md"]  # noqa: E731
+    assert pg.check(_body(rows), HEAD, DOCS, below).problems
     more = lambda sha: ["docs/process/release-notes-0.8.0-lines.md", "src/app.py"]  # noqa: E731
     assert pg.check(_body(rows), HEAD, DOCS, more).problems
     # No Delta row: the same old SHA fails.

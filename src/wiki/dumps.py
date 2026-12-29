@@ -252,7 +252,7 @@ class DumpDownloadManager:
         # PERF-09: owner-measured bytes-over-time, one sampler per key.
         # In-memory ONLY and deliberately not in _save(): a rate restored
         # from a state file describes a transfer that is no longer running.
-        self._rates = RateRegistry()
+        self._rates = RateRegistry(live="bytes_wiki")
         # Up to ``max_concurrent`` downloads run in PARALLEL (maintainer
         # 2026-06-13). When MORE dumps are requested than the capacity, the
         # excess becomes a REAL, reorderable queue (the T9 fr-before-en
@@ -528,11 +528,19 @@ class DumpDownloadManager:
                 # R772: the panel says, before the click, which transport "Resume the queue" (or row 821's "Resume all") would use
                 # now, and sends its token back with the click, so a transport that changed in between is refused rather than used
                 if transport is None:
-                    from src.safety.transport_watch import display_token, mode_now, resume_transport
+                    from src.safety.transport_watch import (
+                        display_token,
+                        hold_reason,
+                        mode_now,
+                        resume_transport,
+                    )
 
                     tid = mode_now()
                     transport = (resume_transport(tid), display_token(tid))
                 d["resume_transport"], d["resume_token"] = transport
+                # R1255: whether a Resume would go over the transport this download was approved on, by the rule ``start`` holds it with.
+                # The terminal panel posts a resume only on True.
+                d["resume_as_approved"] = not d.get("held_by") and hold_reason(e.queued_mode, tid) is None
             out.append(d)
         return out
 

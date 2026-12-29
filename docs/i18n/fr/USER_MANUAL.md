@@ -320,8 +320,15 @@ la plus récente. Cliquez sur les boutons, ou appuyez sur la touche indiquée su
   par sa fenêtre de consentement, jamais par le terminal.
 - **Messages du serveur (Server messages) (l)** affiche les messages propres du serveur
   (pas sous Windows, ni après une mise à jour faite depuis les Paramètres) ; appuyez sur n'importe quelle touche pour revenir.
-- **Arrêter l'application (Stop app) (s)** arrête l'application, après un second appui.
+- **Arrêter l'application (Stop app) (s)** arrête l'application, une fois que vous appuyez sur la touche **y** pour confirmer.
   Il nomme les tâches qui prendraient fin.
+- **Vitesse de collecte (Collection speed) (m)** passe du maximum à l'objectif de 500 kbit/s et inversement, comme le bouton de
+  vitesse de la barre du haut de l'application.
+- **Tab** (Maj-Tab revient en arrière, un clic sur la ligne marche aussi) choisit une tâche dans la liste Processus (la collecte garde son propre bouton, **p**). Les boutons
+  que le gestionnaire de tâches propose pour cette tâche apparaissent alors : **Suspendre (a)**, **Reprendre (r)**, **Annuler**
+  ou **Arrêter (x)**, que vous confirmez avec la touche **y**, et **+** et **-** pour avancer ou reculer un téléchargement en attente.
+  Échap libère la tâche. Un téléchargement ne reprend d'ici que si l'application est en ligne et que ses réglages de connexion
+  sont ceux avec lesquels vous l'avez approuvé ; sinon rien n'est envoyé, et votre navigateur s'ouvre et vous le demande.
 
 Entre l'en-tête et le journal d'activité, **Processus (Processes)** liste les tâches comme le gestionnaire de tâches du
 navigateur : collecte, importations, téléchargements, sauvegardes et tâches d'IA, chacune avec sa progression, ses
@@ -2221,8 +2228,7 @@ Les **chiffres** officiels ne sont pas du tout ici — ce sont des données, ils
     délestage des analyses) sont supprimés, pas écrasés : leur contenu peut donc rester
     récupérable sur le disque jusqu'à ce que l'espace soit réutilisé, de même que celui de
     l'instantané après que vous l'avez supprimé. Un chiffrement intégral du disque actif au moment
-    où ils ont été écrits les protège ; écraser l'espace libre (l'écrasement de
-    l'application elle-même ne fonctionne pas, dans cette version, après l'effacement d'urgence d'une bibliothèque chiffrée) peut aider, mais pas de façon fiable sur les SSD ni sur les systèmes de fichiers
+    où ils ont été écrits les protège ; écraser l'espace libre (l'application le propose après un effacement d'urgence) peut aider, mais pas de façon fiable sur les SSD ni sur les systèmes de fichiers
     en copie sur écriture. Chiffrez depuis ce panneau plutôt qu'avec `scripts/encrypt_db.py`
     pendant que l'application tourne. Le **doctor** (`GET /api/system/doctor`,
     et le même panneau) atteste l'état *réel* de chaque magasin de données en lisant les
@@ -2291,9 +2297,11 @@ Les **chiffres** officiels ne sont pas du tout ici — ce sont des données, ils
   Désinstaller et effacer**, délibérément à l'écart de tout ce qui précède :
 
   - **Effacement d’urgence** — supprime de façon irréversible le corpus et les clés sur cette machine, les fichiers journaux de l’application (dans un checkout git, chaque fichier au premier niveau de son propre dossier `audit/` ; ailleurs, comme un dossier défini avec `OO_AUDIT_DIR` ou une installation empaquetée, seulement les fichiers portant les noms des journaux de l’application ; un sous-dossier est laissé en place et nommé), ainsi que ce que cette page gardait dans le stockage du navigateur (vos onglets de recherche, entre autres)
-    (double confirmation). **L’historique et le cache propres à votre navigateur sont hors de portée de l’application :** son historique garde les adresses des pages ouvertes, recherches comprises, et les versions jusqu’à 0.6.0 laissaient aussi son cache garder les articles lus. Effacez-les dans le navigateur lui-même (*Effacer les données de navigation* : historique de navigation et fichiers en cache). **Limite :** l'écrasement sur place ne garantit *pas* l'impossibilité
-    de récupération sur SSD/mémoire flash — pour cela, utilisez le chiffrement intégral du disque (LUKS/Qubes/Tails)
-    et détruisez la clé. Il existe aussi une commande CLI `panic` et un mode d'exécution `--ephemeral`
+    (double confirmation). **L’historique et le cache propres à votre navigateur sont hors de portée de l’application :** son historique garde les adresses des pages ouvertes, recherches comprises, et les versions jusqu’à 0.6.0 laissaient aussi son cache garder les articles lus. Effacez-les dans le navigateur lui-même (*Effacer les données de navigation* : historique de navigation et fichiers en cache). **Ce qui reste :** sans la phrase secrète, une bibliothèque chiffrée
+    effacée ne peut pas être lue. Quelqu'un qui a à la fois le disque et la phrase secrète peut peut-être encore la lire
+    dans l'espace disque libéré ; l'application propose donc ensuite d'écraser l'espace libre du disque : choisissez **Triple passe**, car une seule passe n'a pas suffi
+    dans nos tests. Cela peut être long sur un grand disque, et le résultat dit si l'écrasement a eu lieu. Fermez tous les onglets et fenêtres de l'application quand vous avez terminé : ils peuvent encore garder en mémoire ce qu'ils affichaient. La commande `panic` ne propose pas cet écrasement. **Limite :** un écrasement n'atteint *pas* tout sur un SSD, une mémoire flash ou
+    un disque en copie sur écriture ; la protection y est un chiffrement intégral du disque (LUKS/Qubes/Tails) actif depuis le début. Il existe aussi une commande CLI `panic` et un mode d'exécution `--ephemeral`
     (données en RAM uniquement, effacées à la sortie).
     **L’effacement n’est complet que si aucun autre programme n’a la base de données ouverte.** Un programme qui l’a encore ouverte (une deuxième copie de l’application, un outil de base de données) peut réécrire sur le disque les éléments de clé de la base pendant l’effacement. Sous Linux et macOS, l’effacement le recherche, continue d’écraser pendant au plus deux secondes tant qu’il est là, et s’il y est encore à la fin, le résultat indique que l’effacement est peut-être incomplet. Un programme qui a la base de données ouverte mais ne détient aucun verrou dessus à ce moment-là ne peut pas être vu, donc la vérification peut le manquer. Sous Windows, et partout où cette vérification échoue, l’effacement ne peut pas le savoir, et le résultat le dit.
   - **Désinstaller l'application** — supprime le **virtualenv** et les **lanceurs de bureau** de l'application,
@@ -2399,7 +2407,7 @@ Les **chiffres** officiels ne sont pas du tout ici — ce sont des données, ils
   chaque démarrage) ; un programme qui n’envoie ni l’un ni l’autre est refusé. Lancé en état verrouillé, l’effacement ne peut pas
   utiliser la clé : il ne qualifie donc la base de données de chiffrée que sur des preuves qu’il peut lire sans
   la clé, et sinon il indique qu’elle n’a pas pu être confirmée comme chiffrée et l’écrase comme un fichier qui peut
-  ne pas être chiffré ; l’écran de déverrouillage affiche le résumé propre à l’effacement, pas le panneau de résultat complet.
+  ne pas être chiffré ; l’écran de déverrouillage affiche le résumé propre à l’effacement, pas le panneau de résultat complet, et propose le même écrasement de l’espace libre du disque après un effacement d’urgence.
 
   La gouvernance et les lignes rouges liées au double usage qui encadrent tout cela se trouvent dans
   [`GOVERNANCE.md`](GOVERNANCE.md) (également dans **Aide & docs**).

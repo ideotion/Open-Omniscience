@@ -31,6 +31,7 @@ from pydantic import BaseModel
 
 from src.api import control_lane
 from src.api.cross_site import refuse_cross_site_get
+from src.monitoring import live_stats
 from src.monitoring.activity import activity_monitor
 from src.monitoring.secret_scrub import http_detail, log_failure
 
@@ -63,6 +64,10 @@ def system_shutdown(body: ShutdownBody) -> dict:
     """
     if not body.confirm:
         raise HTTPException(status_code=400, detail="confirmation required to shut down")
+    from src.api.safety import why_not_stopped_now
+
+    if (busy := why_not_stopped_now()) is not None:
+        raise HTTPException(status_code=409, detail=busy)
     from src.safety.shutdown import request_shutdown
 
     return request_shutdown(confirm=True)
@@ -265,6 +270,13 @@ def system_vitals() -> dict:
     except Exception as exc:  # noqa: BLE001 - the vitals never fail on a ledger read
         log_failure(_LOG, "vitals: chronology summary unavailable", exc, level=logging.DEBUG)
     return out
+
+
+@router.get("/live-stats")
+def live_statistics() -> dict:
+    """The task manager's live figures (R1256): the last 60 seconds, the average while active and the highest since the app
+    started, for collection, the engine, downloads, a backup import and this computer. Numbers only, from memory."""
+    return live_stats.snapshot()
 
 
 @router.get("/network")

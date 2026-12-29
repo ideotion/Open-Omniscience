@@ -53,7 +53,9 @@ function makeBrowser() {
 
 const SIX = [0, 1, 2, 3, 4, 5];
 const offline = (tab) => tab.fetch("/api/system/network", { method: "POST", body: "{}" });
-const within = (p, ms) => Promise.race([p, tick(ms).then(() => { throw new Error("it was still waiting after " + ms + " ms"); })]);
+// `ms` in steps of 10 that the event loop has to run one by one: a computer that stands still for a moment uses up one step, not the whole limit.
+const steps = async (ms) => { for (let gone = 0; gone < ms; gone += 10) await tick(10); };
+const within = (p, ms) => Promise.race([p, steps(ms).then(() => { throw new Error("it was still waiting after " + ms + " ms"); })]);
 
 (async () => {
   // 1. the fake browser really holds a seventh request (without room being made)

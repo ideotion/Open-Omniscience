@@ -1441,6 +1441,7 @@ def _panic_rescrub_drained():
         crypto_erase.rescrub_held(close=True)
     for generation in list(crypto_erase._LINKED_HELD):  # row 1613: those behind a ``corpus`` link are kept apart
         crypto_erase.rescrub_linked(generation, close=True)
+    crypto_erase._LIBRARY_PLACE = None  # row 1627: which erased files an overwrite waits for
 
 
 @pytest.fixture

@@ -3,7 +3,7 @@
 # whose docstring states the method and its blind spots. tests/test_i18n_frozen_renderers.py
 # requires the scan to equal this list exactly. THE LIST IS THE RATCHET: a fix deletes its own
 # line in the same PR; a new freeze would have to add one, in plain sight in the diff.
-# The fifteen unlock.js lines stay on purpose (row 367; the three lock-screen wipe ones, row 1034; the at-start ones, rows 1021, 1604): the page's
+# The eighteen unlock.js lines stay on purpose (row 367; the six lock-screen wipe ones, rows 1034 and 1627; the at-start ones, rows 1021, 1604): the page's
 # language is read once when the page loads, or picked in the first-launch step, which is the only place it can be set; these texts are
 # written after that, and the page has no switcher and no listener for a change made in another tab. Pinned by tests/test_unlock_language_once.py.
 app-boot.js load
@@ -45,6 +45,8 @@ taskmanager.js paintEgress
 taskmanager.js refresh
 taskmanager.js renderHistory
 unlock.js _afterAtStartFailure
+unlock.js _lockOffer
+unlock.js _lockScrub
 unlock.js _lockWipeFailed
 unlock.js _sayStartError
 unlock.js _waitOutTheRun
@@ -53,6 +55,7 @@ unlock.js dlContinue
 unlock.js dlRestartRequired
 unlock.js doAtStart
 unlock.js go
+unlock.js line
 unlock.js lockPanic
 unlock.js lockUninstall
 unlock.js sayBeforeEntering

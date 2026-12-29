@@ -506,7 +506,7 @@ def run_feed_once(
             # R772(a): the run's transport changed. Not this page's failure, exactly as for a Stop (below): the attempt is forgotten,
             # it is not counted as an error, and the pass stops fetching (every later fetch would be refused the same way). What the
             # pass already holds is still stored; the caller sees the stopped run at its next check and holds the lane.
-            _LOG.info("fetching %s was stopped: the transport changed", external_id)
+            _LOG.info("fetching entity %s was stopped: the transport changed", entity.id)
             if attempts is not None:
                 attempts.pop(entity.id, None)
             break
@@ -516,11 +516,11 @@ def run_feed_once(
                 # BACKLOG_COOLDOWN_S), it is not counted as an error, and the pass stops fetching: with the switch still engaged every
                 # later fetch would be refused the same way. The change is already recorded with no text, which the catch-up asks
                 # for again. The cost: a genuine failure sharing the window with a Stop is asked again.
-                log_failure(_LOG, f"fetching {external_id} was cut by the network kill switch", exc, level=logging.INFO)
+                log_failure(_LOG, f"fetching entity {entity.id} was cut by the network kill switch", exc, level=logging.INFO, quotes_input=True)
                 if attempts is not None:
                     attempts.pop(entity.id, None)
                 break
-            log_failure(_LOG, f"fetching {external_id} failed", exc, level=logging.WARNING)
+            log_failure(_LOG, f"fetching entity {entity.id} failed", exc, level=logging.WARNING, quotes_input=True)
             result.errors.append(f"{external_id}: {type(exc).__name__}")
             continue
         allowance -= 1
@@ -551,6 +551,7 @@ def run_feed_once(
         # for the feeds after it, or (with the catch-up) be asked for again at the head of every
         # pass: its lane writes run in a SAVEPOINT (the corpus index path commits on its own, so
         # it gets none), and a failure is named and moved on from.
+        entity_id = entity.id  # read before a failure can leave the session unable to load it
         lane_sp = lane.begin_nested()
         try:
             outcome, article_id = store_version(lane, adapter, entity, version, corpus=corpus)
@@ -569,10 +570,10 @@ def run_feed_once(
             try:
                 lane_sp.rollback()
             except Exception as rollback_exc:
-                log_failure(_LOG, f"{external_id}: the savepoint rollback failed after a failure", rollback_exc)
-                log_failure(_LOG, f"{external_id}: the failure the savepoint rollback followed", exc)
+                log_failure(_LOG, f"the savepoint rollback of entity {entity_id} failed after a failure", rollback_exc, quotes_input=True)
+                log_failure(_LOG, f"the failure the savepoint rollback of entity {entity_id} followed", exc, quotes_input=True)
                 raise LaneTransactionLost(
-                    f"{external_id}: {type(exc).__name__}; then the savepoint rollback "
+                    f"entity {entity_id}: {type(exc).__name__}; then the savepoint rollback "
                     f"failed: {type(rollback_exc).__name__}"
                 ) from None
             if corpus is not None and hasattr(corpus, "rollback"):
@@ -588,11 +589,12 @@ def run_feed_once(
                 failures = store_failures[entity.id] = store_failures.get(entity.id, 0) + 1
             log_failure(
                 _LOG,
-                f"storing {external_id} failed"
+                f"storing entity {entity_id} failed"
                 + (f" ({broke})" if broke else "")
                 + (f", {failures} in a row: the catch-up asks for it again after {backlog_cooldown(failures) / 60:.0f} min (a new edit to it still brings it back sooner)" if failures > 1 else ""),
                 exc,
                 level=logging.WARNING,
+                quotes_input=True,
             )
             result.errors.append(f"{external_id}: store: {type(exc).__name__}" + (f" ({broke})" if broke else ""))
             continue

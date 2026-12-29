@@ -12,7 +12,8 @@ were enough to cause it with no browser open.
 So while the panel says it is drawing (the ``X-OO-Panel: drawing`` header on its health reads), :class:`HeldConsoleHandler` keeps the
 newest :data:`KEEP` lines in memory instead of writing them, and writes them out when the panel shows the server's messages (its ``l``
 key sends ``X-OO-Panel: messages``). A panel that stops asking (it ended, it was killed) is taken as gone after :data:`HOLD_S`: the next
-line writes the held ones first. The server's own "Shutting down" ends the hold at once, so a Ctrl-C shows the stop as it did before.
+line writes the held ones first. The server's own "Shutting down" ends the hold at once, so a Ctrl-C shows the stop as it did before,
+after the warnings and errors that were held.
 
 ONLY THE CONSOLE. The log files, the error journal and the in-memory journals are other handlers and are never held. A held line is the
 text the handler would have written: the passphrase filter runs before ``emit``, as for any handler. A line printed by something other
@@ -29,8 +30,11 @@ from collections import deque
 
 #: How long one "drawing" stands. The panel reads at least every 8 s, and a busy server can keep each of its reads waiting for seconds.
 HOLD_S = 60.0
-#: The lines kept while the panel is drawn; older ones are let go (the log files have them).
+#: The lines kept while the panel is drawn, warnings and errors apart from the others (the panel's own reads fill 200 lines in two minutes);
+#: older ones are let go. The web server's lines go to the window only; what the app itself logs is in its log files too.
 KEEP = 200
+#: A longer line is cut in the middle (a traceback names its cause last): 200 of any length would be memory without a bound.
+KEEP_CHARS = 8000
 
 
 class ConsoleHold:
@@ -41,7 +45,9 @@ class ConsoleHold:
         self._lock = threading.RLock()
         self._ended = False
         self._until = 0.0
-        self._kept: deque[tuple[logging.StreamHandler, str]] = deque(maxlen=KEEP)
+        self._count = 0
+        self._kept: deque[tuple[int, logging.StreamHandler, str]] = deque(maxlen=KEEP)
+        self._serious: deque[tuple[int, logging.StreamHandler, str]] = deque(maxlen=KEEP)
 
     def panel_says(self, word: str | None, now: float | None = None) -> None:
         """What the panel's request said about the window; any other word, or none, changes nothing."""
@@ -53,28 +59,30 @@ class ConsoleHold:
         elif word == "messages":
             self.release()
 
-    def keep(self, handler: logging.StreamHandler, text: str, now: float | None = None) -> bool:
+    def keep(self, handler: logging.StreamHandler, text: str, now: float | None = None, *, serious: bool = False) -> bool:
         """Keep ``text`` for ``handler`` when the panel is drawing; False when it is not, and the caller writes it."""
         with self._lock:
             if (time.monotonic() if now is None else now) >= self._until:
                 return False
-            self._kept.append((handler, text))
+            self._count += 1
+            if len(text) > KEEP_CHARS:
+                text = text[: KEEP_CHARS // 4] + "\n[...]\n" + text[-(KEEP_CHARS * 3 // 4):]
+            (self._serious if serious else self._kept).append((self._count, handler, text))
             return True
 
     def pending(self) -> bool:
-        return bool(self._kept)
+        return bool(self._kept or self._serious)
 
-    def release(self, *, write: bool = True) -> None:
-        """The window is the server's again: write the kept lines, oldest first (``write=False``: the server is stopping; it lets them go
-        and nothing is held after it)."""
+    def release(self, *, stopping: bool = False) -> None:
+        """The window is the server's again: write the kept lines, oldest first. ``stopping``: the server is ending, so only the warnings
+        and errors are written (no request list in front of them) and nothing is held after it."""
         with self._lock:
-            self._ended = self._ended or not write
+            self._ended = self._ended or stopping
             self._until = 0.0
-            kept = list(self._kept)
+            kept = sorted([*self._serious, *([] if stopping else self._kept)], key=lambda line: line[0])
             self._kept.clear()
-        if not write:
-            return
-        for handler, text in kept:
+            self._serious.clear()
+        for _n, handler, text in kept:
             with contextlib.suppress(Exception):  # a window that has gone takes no line, and nothing else may fail for it
                 handler.stream.write(text)
                 handler.flush()
@@ -88,13 +96,13 @@ class HeldConsoleHandler(logging.StreamHandler):
 
     def emit(self, record: logging.LogRecord) -> None:
         if record.name == "uvicorn.error" and record.msg == "Shutting down":
-            HOLD.release(write=False)
+            HOLD.release(stopping=True)
         try:
             text = self.format(record) + self.terminator
         except Exception:  # noqa: BLE001 - as logging's own emit does
             self.handleError(record)
             return
-        if HOLD.keep(self, text):
+        if HOLD.keep(self, text, serious=record.levelno >= logging.WARNING):
             return
         if HOLD.pending():
             HOLD.release()

@@ -63,7 +63,7 @@ def test_a_folder_mounted_in_the_data_folder_is_left_whole_and_named(base, monke
     assert not (base / "open_omniscience.db").exists() and not (base / "annotations" / "a.jsonl").exists()
     assert report["mounts_left"] == [str(base / "attached")]
     assert report["removed"] is False and report["unlisted_folders"] == 0
-    assert SAID in report["limit"] and "permanently unrecoverable" not in report["limit"]
+    assert SAID in report["limit"] and "nothing in the erased library can be read" not in report["limit"]
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="Linux names the mount an open folder was reached through")

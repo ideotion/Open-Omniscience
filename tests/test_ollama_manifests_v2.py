@@ -68,6 +68,9 @@ def only(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     monkeypatch.setenv("USERPROFILE", str(tmp_path / "home"))
     monkeypatch.setattr(om, "_LINUX_SERVICE_STORE", tmp_path / "service")
+    stores = om.candidate_stores
+    if tmp_path / "service" not in stores():  # the app looks for a service's folder on Linux only: elsewhere it stands for any folder of another owner
+        monkeypatch.setattr(om, "candidate_stores", lambda: [*stores(), tmp_path / "service"])
     return tmp_path
 
 

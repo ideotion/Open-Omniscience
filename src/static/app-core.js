@@ -4202,11 +4202,16 @@
     // NOT panic: the data directory, corpus and keys are untouched.
     async function appShutdown() {
       const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
-      if (!confirm(t("Shut down the app? The server will stop and you'll need to relaunch it. Your data is untouched.")))
+      // After a wipe there is no data to call untouched, and the overwrite is offered only as long as this app runs.
+      if (!confirm(window._ooWiped ? t("Shut down the app? The free disk space cannot be overwritten from here any more after that.")
+        : t("Shut down the app? The server will stop and you'll need to relaunch it. Your data is untouched.")))
         return;
       try {
         await api("/api/system/shutdown", {method: "POST", body: JSON.stringify({confirm: true})});
-      } catch (e) { /* the server may drop the connection as it exits — expected */ }
+      } catch (e) {
+        // A refusal is an answer; a dropped connection is the server exiting, as expected.
+        if (e && e.status) { toast(t(e.message), "err"); return; }
+      }
       _terminalOverlay(t("The app is shutting down — you can close this tab."), {tryClose: true});
     }
     // Esc closes the task manager; Tab is trapped inside it (OO-D13-001).
@@ -4480,6 +4485,8 @@
       // from its text so no caller is handed an object an earlier caller may have changed; a
       // 200 refills the holder (no ETag on the answer empties the tag).
       const {polled, conditional, ...init} = opts;
+      // Row 1627: after a wipe this page asks only for what the wipe's own panel needs; the rest was erased and its pages cleared.
+      if (window._ooWiped && !/^\/api\/(safety\/|legal\/|system\/shutdown$)/.test(path)) throw new Error("This app's data was erased while it was running: nothing is read or saved again until the app is restarted. Restart the app.");
       // a copy taken when the request is sent: the holder may be refilled by another call while this one is in flight
       const _cond = (conditional && conditional.etag && conditional.path === path) ? {etag: conditional.etag, text: conditional.text} : null;
       const kwView = OO_KW_VIEW_RE.test(path);
@@ -4583,7 +4590,7 @@
             }
             data = text;
           }
-          if (res.status === 503 && data && data.locked) { location.replace("/unlock"); throw new Error(data.detail); }
+          if (res.status === 503 && data && data.locked) { if (!window._ooWiped) location.replace("/unlock"); throw new Error(data.detail); }
           if (kwView && res.status === 503 && data && data.detail && data.detail.not_read === true) {
             _ooKwSeen(path, true);
             throw ooNotReadError(data.detail.rebuilding);
