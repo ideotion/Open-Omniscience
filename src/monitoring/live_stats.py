@@ -651,7 +651,7 @@ def snapshot() -> dict[str, Any]:
                     _machine("disk_write", "Written to disk by the app", "bytes_per_second"),
                 ],
             },
-            *live_ai.groups(),
+            *live_ai.ai_groups(),
         ],
     }
 

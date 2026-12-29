@@ -436,7 +436,7 @@ def _context_length(backend: str | None) -> int | None:
     return next((out["tokens"] for at, out in list(_window_cache.values()) if out.get("served") and now - at < WINDOW_TTL_S), None)
 
 
-def groups() -> list[dict[str, Any]]:
+def ai_groups() -> list[dict[str, Any]]:
     """The four AI groups of :func:`src.monitoring.live_stats.snapshot`. Asking is what keeps :func:`_watch` reading."""
     _watch()
     with _LOCK:
