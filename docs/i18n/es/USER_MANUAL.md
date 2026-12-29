@@ -1968,7 +1968,7 @@ Las **cifras** oficiales no están aquí en absoluto: son datos, así que viven 
     (`rings/keyword_rings_local.yml`), las palabras clave excluidas (`keyword_filter.json`), el borrador de
     boletín (`briefing_draft.json`) y las tarjetas descartadas con los motivos indicados
     (`briefing_dismissed.json`, `briefing_dismiss_reasons.json`). Una desinstalación que borra sus datos las
-    elimina. Para conservarlas, cierre la aplicación y cópielas a mano; las copias no están cifradas. En una
+    elimina. Para conservarlas, cierre la aplicación y cópielas a mano; las copias que haga no estarán cifradas. En una
     instalación nueva que aún no tenga ninguna, póngalas en los mismos lugares de su carpeta de datos con la
     aplicación cerrada. Una copia de toda la carpeta de datos, hecha con la aplicación cerrada, las contiene
     todas.
