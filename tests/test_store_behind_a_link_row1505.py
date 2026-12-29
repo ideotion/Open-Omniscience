@@ -198,6 +198,7 @@ def test_an_interrupt_just_after_the_log_went_keeps_the_note(tmp_path, monkeypat
     link, real = _linked(tmp_path)
     wal = real.with_name(real.name + "-wal")
     monkeypatch.setattr(encrypt_tool.Pinned, "holds", lambda _self: wal.write_bytes(b"saves") > 0)
+    monkeypatch.setattr("src.database.shut_out.still_as", lambda *_a: True)  # row 1678's look refuses such a log; the note must hold if it is missed
     unlink = encrypt_tool._unlink_side_file
 
     def then_stop(path, **kw):

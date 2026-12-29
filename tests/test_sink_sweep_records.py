@@ -306,7 +306,7 @@ CLASSIFIED: dict[str, dict[tuple[str, str], int]] = {
         # R830/R7a: a corrupt answer from the live check after a scoped activation goes to the damage registry, which records
         # only corruption and only its code and name (the same call as ``country_form._note_damage``); nothing else is kept
         ("check_live_after_scoped_activation", 'damage.registry.note(damage.FILE_CORPUS, exc, statement="PRAGMA quick_check", path=live_db_path())'): 1,
-        ("_lock_holder_note", 'name = getattr(exc, "filename", None)'): 1,
+        ("_lock_holder_note", 'name = getattr(exc, "filename2", None) or getattr(exc, "filename", None)  # a replace is refused for its destination'): 2,
         ("classify_restore_error", "msg = str(exc)"): 1,
         ("classify_restore_error", "if _file_is_locked(exc):"): 1,
         ("_carry_and_swap", "if not comes_back or not _file_is_locked(exc):"): 1,  # row 1678: a code is read, nothing is written

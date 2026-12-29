@@ -992,6 +992,38 @@ def test_what_a_program_saved_between_two_tries_is_never_lost(tmp_path, monkeypa
     assert not list(tmp_path.glob("*.replaced-*")), "no second name of the unencrypted file is left"
 
 
+def test_what_a_program_saved_into_a_log_that_would_not_go_yet_is_never_lost(tmp_path, monkeypatch):
+    """The step before: the first removal of the custody log's own log is refused; its holder saves and dies. That log is not removed."""
+
+    @contextmanager
+    def nobody_shut_out(_path, *, wait_s=None):
+        Path(str(live) + "-wal").touch()  # a connection that only looked: its log is there, and empty
+        yield shut_out.Held(None)
+
+    monkeypatch.setattr(shut_out, "others_shut_out", nobody_shut_out)
+    monkeypatch.setattr(encrypt_tool, "SIDE_FILE_PAUSE_S", 0.001)
+    live = _store(tmp_path / "live.db", 30)
+    tries = []
+
+    def unlink(path, *a, _real=os.unlink, **k):
+        if str(path) == str(live) + "-wal":
+            tries.append(1)
+            if len(tries) == 1:
+                saves = "from src.database.connect import connect; import os, sys; c = connect(sys.argv[1]); "
+                saves += "c.execute(\"INSERT INTO notes VALUES ('x')\"); c.commit(); os._exit(0)"
+                subprocess.run([sys.executable, "-c", saves, str(live)], check=True, cwd=_REPO)
+                exc = PermissionError(13, "in use")
+                exc.winerror = 32  # type: ignore[attr-defined]
+                raise exc
+        return _real(path, *a, **k)
+
+    scope_os(monkeypatch, encrypt_tool, unlink=unlink)
+    with pytest.raises(encrypt_tool.EncryptToolError):
+        encrypt_tool.encrypt_database(live, _KEY, library=False)
+    assert len(tries) == 1
+    _whole(live, 31)
+
+
 def test_a_file_that_cannot_be_looked_at_is_not_taken_for_unchanged(tmp_path, monkeypatch):
     live = _store(tmp_path / "live.db", 3)
     was = shut_out.seen_as(live)

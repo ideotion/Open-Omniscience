@@ -863,11 +863,11 @@ def swap_in_corpus(
     with library_generation.swap_window(working):
         dispose_engine()  # before the lock: closing a connection of ours drops it
         with others_shut_out(target) as others:
+            log = target.with_name(target.name + "-wal")
+            library_was, log_was = seen_as(target), seen_as(log)  # before ``check``, so nothing written during it is missed
             if check is not None:
                 check()
             others.again()  # ``check`` closes a connection of its own
-            log = target.with_name(target.name + "-wal")
-            library_was, log_was = seen_as(target), seen_as(log)
 
             def before_removal() -> None:
                 """Nobody saved since: neither into the file nor into the log that is about to go."""

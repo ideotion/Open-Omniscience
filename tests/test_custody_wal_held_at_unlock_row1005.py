@@ -236,7 +236,7 @@ def test_the_swap_retries_only_beside_a_store_other_than_the_library():
     import inspect
 
     src = inspect.getsource(encrypt_tool._export_and_swap)
-    assert "_unlink_side_file(stale, retry=not library)" in src and "os.unlink(stale)" not in src
+    assert "_unlink_side_file(stale, retry=not library, look=None if library else log_unchanged)" in src and "os.unlink(stale)" not in src
 
 
 def test_a_side_file_that_vanishes_after_a_held_refusal_counts_as_gone_and_asks_for_a_recount(tmp_path, monkeypatch):

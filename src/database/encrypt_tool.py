@@ -443,7 +443,7 @@ SIDE_FILE_TRIES = 12
 SIDE_FILE_PAUSE_S = 0.25
 
 
-def _unlink_side_file(path: Path, *, retry: bool, sleep: Callable[[float], None] | None = None) -> bool:
+def _unlink_side_file(path: Path, *, retry: bool, sleep: Callable[[float], None] | None = None, look: Callable[[], None] | None = None) -> bool:
     """Remove a store's ``-wal`` or ``-shm``; return True when the file VANISHED by itself instead (see below).
 
     For a store other than the library (R1010, row 1005: on Windows a connection that still holds the custody log's
@@ -452,11 +452,14 @@ def _unlink_side_file(path: Path, *, retry: bool, sleep: Callable[[float], None]
     file untouched, and the next unlock tries again. A side file that is gone when tried again (the holder closed, and
     SQLite checkpointed and removed it itself) counts as gone, and the caller must re-read the plaintext store before the
     swap: that checkpoint may have written rows the export never saw. Any other refusal is raised at once. The library is
-    never retried here (the gate it holds may be what the holder waits on, R741). Nothing is logged."""
+    never retried here (the gate it holds may be what the holder waits on, R741). ``look`` is called before every try and may raise: the
+    holder may have written meanwhile (row 1678). Nothing is logged."""
     import time
 
     pause = sleep or time.sleep
     for attempt in range(SIDE_FILE_TRIES if retry else 1):
+        if look is not None:
+            look()
         try:
             os.unlink(path)
             return False
@@ -807,7 +810,12 @@ def _export_and_swap(
                 # held around the swap only, never the export, so a status read waits a moment at most.
                 # Row 1678: no other PROCESS either, from before anything goes until a minute after the replace.
                 with probes_held(), _library_window(enc_tmp) if library else nullcontext(), others_shut_out(p) as others:
-                    store_was = seen_as(p)
+                    store_was, log_was = seen_as(p), seen_as(wal)
+
+                    def log_unchanged() -> None:
+                        if _holds_bytes(wal, unreadable=True) and not still_as(wal, log_was):
+                            raise EncryptToolError(sentence.said(_CHANGED_WHILE_ENCRYPTING, name=p.name))
+
                     if seen is not None and _store_seen(p) != seen:  # row 1005: another connection wrote since the drain
                         raise EncryptToolError(sentence.said(_CHANGED_WHILE_ENCRYPTING, name=p.name))
                     if direct_seen is not None and _store_seen(p) != direct_seen:  # written since the export began
@@ -832,7 +840,7 @@ def _export_and_swap(
                         # outside the exception table of the ``try`` around it on CPython 3.13 (R163; tests/test_gates_survive_an_interrupt.py)
                         if not stale.exists():
                             continue
-                        if _unlink_side_file(stale, retry=not library):
+                        if _unlink_side_file(stale, retry=not library, look=None if library else log_unchanged):
                             vanished = True
                             continue
                         removed.append(suffix)
