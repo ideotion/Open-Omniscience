@@ -403,6 +403,11 @@ Open Omniscience targets a **single local user** on a **Qubes OS Debian AppVM**:
   and drafts, the Home briefing (article titles and links), word lists and calendars, some settings files, what Diagnostics
   saved, and logs, reports and working files, which can name sources and articles; downloads are not encrypted either. Only full-disk
   encryption protects these files. **Version 0.6.0 showed "Every store is encrypted" without saying this.**
+- **The task manager's totals by day (R1256).** `live_stats_days.json` in the data folder is one of these plain-text files: for each of the
+  last 90 days, how much was downloaded, analysed, imported and asked of the local AI. It holds numbers only, so it names no source and
+  no article, but it shows on which days the app was used and how much. It is in no backup and no diagnostics export. The emergency wipe
+  and the secure uninstall both erase it, with its lock file, also in a folder the app shares with other files, and nothing
+  is written there again until the app is started anew. Enforced by `tests/test_live_ai_and_days.py`.
 - **A library kept in another folder with `DATABASE_URL` (rows 1619 and 1642).** The app keeps its source stores (`wiki.db`, `law.db`, `osm.db`,
   `medical.db`) in its data folder wherever the library lies, and the encryption, the status, the finish at the next unlock and the
   backup's check look for them there. Encrypting one needs free room for three copies of it; a failure keeps the store as it was and is

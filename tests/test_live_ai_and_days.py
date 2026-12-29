@@ -688,6 +688,70 @@ def test_nothing_is_written_when_nothing_was_counted_or_the_folder_was_erased(cl
     assert live_history._DAYS is None and not live_history._NEW  # what the folder held is gone from memory too
 
 
+@pytest.fixture(params=["the app's own folder", "a folder shared with a person's files"])
+def counted_folder(request, clock, tmp_path, monkeypatch):
+    """A data folder with the daily file in it as the app writes it, its lock file, and a copy a stopped write left."""
+    folder = tmp_path / ("OOS data" if request.param.startswith("the app") else "projects")
+    folder.mkdir()
+    monkeypatch.setattr(live_history, "data_dir", lambda: folder)
+    ls.bump("articles_stored", 5)
+    live_history.flush()
+    (folder / "live_stats_days.json.tmp.999999.1").write_text("{}", encoding="utf-8")
+    assert len(_daily_files(folder)) == 3
+    if folder.name == "projects":
+        (folder / "thesis.docx").write_bytes(b"years of work")
+    return folder
+
+
+def _daily_files(folder):
+    return sorted(p.name for p in folder.glob("live_stats_days*"))
+
+
+def _only_the_person_s_file_is_left(folder):
+    if folder.name == "projects":
+        assert [p.name for p in folder.iterdir()] == ["thesis.docx"]
+        assert (folder / "thesis.docx").read_bytes() == b"years of work"
+    else:
+        assert not folder.exists()
+
+
+def test_the_emergency_wipe_erases_the_daily_file_and_nothing_writes_it_again(counted_folder):
+    """It is not encrypted and shows when the app was used, so it must go with the rest (R1256)."""
+    from src.safety.panic import panic_wipe
+
+    report = panic_wipe(counted_folder, confirm=True)
+    assert report["files_wiped"] == report["files_seen"] == 3  # each overwritten, then removed, and counted in the report
+    _only_the_person_s_file_is_left(counted_folder)
+    ls.bump("articles_stored", 5)
+    live_history.flush()
+    with pytest.raises(OSError):
+        live_history.days()
+    _only_the_person_s_file_is_left(counted_folder)
+
+
+def test_the_secure_uninstall_erases_the_daily_file(counted_folder, tmp_path):
+    """The uninstall's own program, with the list of names the uninstall hands it."""
+    import subprocess
+    import sys
+
+    from src.safety.data_scope import folder_scope
+    from src.safety.uninstall import _WATCHER_SRC, _app_only, _keys_spec
+    from tests._watcher_script import watcher_file
+
+    ended = subprocess.Popen([sys.executable, "-c", "pass"])
+    ended.wait()
+    shared = counted_folder.name == "projects"
+    scope = folder_scope(counted_folder)
+    assert scope["broad"] is shared
+    audit = tmp_path / "uninstall.log"
+    plan = {"files": [], "venv": None, "app_folder": None, "wipe_data_dir": str(counted_folder), "audit_log": str(audit),
+            "app_only": _app_only(scope), "keys_spec": _keys_spec()}
+    subprocess.run([sys.executable, watcher_file(_WATCHER_SRC), str(ended.pid)], input=(json.dumps(plan) + "\n").encode("ascii"),
+                   check=True, timeout=60)
+    _only_the_person_s_file_is_left(counted_folder)
+    assert "(3/3 files" in audit.read_text(encoding="utf-8")
+
+
 def test_every_column_is_a_counter_and_no_backup_or_export_names_the_file():
     from pathlib import Path
 
