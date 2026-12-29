@@ -453,6 +453,15 @@ segundo plano, a partir de qualquer aba.
     saindo da barra superior.)*
 - A janela lê **ao vivo dos sistemas responsáveis pelo trabalho**, então nunca pode
   divergir do que está de fato acontecendo — nenhum estado paralelo.
+- **Estatísticas ao vivo** é uma linha acima das abas que se abre com um clique. Para a coleta,
+  a análise, os downloads, a IA local, a importação de um backup e este computador, ela mostra
+  os **últimos 60 segundos**, a **média**, o **maior valor** e, para o que é contado, o total
+  desde que o aplicativo foi iniciado. A média deixa de fora o tempo em que nada foi contado.
+  Para o processador e a memória, é a média de todas as leituras. Um número que o aplicativo não
+  consegue medir indica **não medido** e o motivo. Os **Totais por dia**, recolhidos logo
+  abaixo, guardam os últimos 90 dias: apenas números, sem títulos, palavras, endereços nem nomes
+  de fontes. Esse arquivo **não é criptografado**, não entra em nenhum backup nem exportação e é
+  apagado com os dados do aplicativo. Nada disso sai do seu computador.
 
 ### 3.0b Fluxo
 

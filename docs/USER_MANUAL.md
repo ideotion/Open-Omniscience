@@ -448,6 +448,15 @@ background, from any tab.
     of the top bar.)*
 - The window reads **live from the systems that own the work**, so it can never
   disagree with what is actually happening — no shadow state.
+- **Live statistics** is a line above the tabs that opens with a click. For collection,
+  analysis, downloads, the local AI, a backup import and this computer it shows the **last 60
+  seconds**, the **average**, the **highest** value and, for what is counted, the total since
+  the app started. The average leaves out the time in which nothing was counted. For the
+  processor and the memory it is the average of all readings. A figure the app cannot measure
+  says **not measured** and why. **Totals by day**, folded below, keeps the last 90 days:
+  numbers only, no titles, words, addresses or source names. That file is **not encrypted**, is
+  in no backup or export, and is erased with the app's data. Nothing of this leaves your
+  computer.
 
 ### 3.0b Feed
 

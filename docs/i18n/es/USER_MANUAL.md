@@ -473,6 +473,16 @@ cualquier pestaña.
     constantes vitales se trasladaron aquí desde la barra superior.)*
 - La ventana lee **en directo de los sistemas que realizan el trabajo**, así que nunca puede
   contradecir lo que realmente está ocurriendo: no hay estado paralelo.
+- **Estadísticas en directo** es una línea encima de las pestañas que se abre con un clic. Para
+  la recopilación, el análisis, las descargas, la IA local, la importación de una copia de
+  seguridad y este ordenador, muestra los **últimos 60 segundos**, la **media**, el **máximo
+  alcanzado** y, para lo que se cuenta, el total desde que se inició la aplicación. La media
+  deja fuera el tiempo en el que no se contó nada. Para el procesador y la memoria es la media
+  de todas las lecturas. Una cifra que la aplicación no puede medir indica **no medido** y el
+  motivo. Los **Totales por día**, plegados debajo, conservan los últimos 90 días: solo números,
+  sin títulos, palabras, direcciones ni nombres de fuentes. Ese archivo **no está cifrado**, no
+  figura en ninguna copia de seguridad ni exportación, y se borra con los datos de la
+  aplicación. Nada de esto sale de su ordenador.
 
 ### 3.0b Flujo
 
