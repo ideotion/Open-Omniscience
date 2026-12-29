@@ -623,7 +623,8 @@
     if (s.done == null) return '<div class="vnote">' + esc(tf("{step}: how far it is and the time left are not measured.", { step: t(s.label) })) + "</div>";
     var vars = { step: t(s.label), pct: fmtNum(Math.floor(100 * s.done / Math.max(1, s.total)), 0) };
     if (s.eta_seconds != null) vars.time = fmtDur(s.eta_seconds);
-    return '<div class="vnote">' + esc(tf(s.eta_seconds == null ? "{step}: {pct}% done. The time left is not measured yet."
+    return '<div class="vnote">' + esc(tf(s.late ? "{step}: {pct}% done. The current batch is taking longer than estimated, so the time left is not known."
+      : s.eta_seconds == null ? "{step}: {pct}% done. The time left is not measured yet."
       : "{step}: {pct}% done, {time} left in this step at the speed of its last batches.", vars)) + "</div>";
   }
   function renderLive() {

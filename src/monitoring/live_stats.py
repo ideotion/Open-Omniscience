@@ -380,19 +380,25 @@ def import_step(table: str | None, done: int = 0, total: int = 0, batch: int = 0
             _STEP["marks"].append((_clock(), done))
 
 
-def _read_step() -> dict[str, Any] | None:
+def step_now() -> dict[str, Any] | None:
+    """The table a backup import is copying now, how far it is and the time left in it, or None when none is being copied.
+
+    The one place this is measured: the task manager and the import screen (``src.backup.import_progress``) both show it."""
     with _STEP_LOCK:
         if _STEP is None:
             return None
         table, total, marks, gaps = _STEP["table"], _STEP["total"], list(_STEP["marks"]), _STEP["gaps"]
     (t0, d0), (t1, d1) = marks[0], marks[-1]
-    eta = None
+    eta, late = None, False
     if gaps:
         d1 = None
     elif d1 > d0 and t1 > t0:
-        # At the speed of the last batches (up to ten), less the time already spent on the batch in hand.
-        eta = max(0.0, (total - d1) * (t1 - t0) / (d1 - d0) - (_clock() - t1))
-    return {"label": STEP_LABELS.get(table, STEP_OTHER), "done": d1, "total": total, "eta_seconds": eta}
+        # At the speed of the last batches (up to ten), less the time already spent on the batch in hand. Once
+        # the batch in hand has used up all of it, the time left is not known: never "0 s" for an hour.
+        eta = (total - d1) * (t1 - t0) / (d1 - d0) - (_clock() - t1)
+        if eta <= 0:
+            eta, late = None, True
+    return {"label": STEP_LABELS.get(table, STEP_OTHER), "done": d1, "total": total, "eta_seconds": eta, "late": late}
 
 
 # --------------------------------------------------------------------------- #
@@ -592,7 +598,7 @@ def snapshot() -> dict[str, Any]:
     graphics card, which src/monitoring/live_ai.py reads on a thread of its own because someone is looking."""
     from src.monitoring import live_ai
 
-    step = _read_step()
+    step = step_now()
     model = _speed("bytes_model", "AI models from Ollama")
     model["eta_seconds"] = _model_eta()
     at = step["label"] if step else None

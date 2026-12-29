@@ -2647,8 +2647,8 @@
       const runBar = document.getElementById("ux-imp-bar");
       if (runBar) {
         if (st.state === "running" && st.stages_total) {
-          runBar.max = st.stages_total;
-          runBar.value = Math.min(st.stages_done || 0, st.stages_total);
+          runBar.max = st.steps_total || st.stages_total;
+          runBar.value = Math.min((st.steps_total ? st.steps_done : st.stages_done) || 0, runBar.max);
           runBar.style.display = "";
         } else {
           runBar.style.display = "none";
@@ -3215,17 +3215,17 @@
     // figure below is one the server already publishes; nothing here is computed from
     // time or bytes the run did not measure.
     //
-    // THE PERCENTAGE COUNTS IMPORT STEPS: each item of the run is one step, and the
-    // search-index merge after the last item is one more (`stages_done` /
-    // `stages_total`, the same figure the task manager's import job already shows).
+    // THE PERCENTAGE COUNTS IMPORT STEPS: a backup counts the steps inside it, any other
+    // item one, and the search-index merge after the last item one more (`steps_done` /
+    // `steps_total`, the same figure the task manager's import job shows; row 1663).
     // It is not a share of bytes or of time, so it can sit still through a long
     // backup and then move; the hover says so. An older server without the two
     // fields gets no percentage at all, never one taken from the item count.
     //
     // The current phase's OWN bar is drawn only when that phase publishes a counter
     // (merge steps, articles re-indexed). Otherwise it is indeterminate and says why.
-    // No time remaining is shown anywhere: the server emits none for a run, because
-    // its items are different kinds of work.
+    // The time left is said for the step under way only, where its speed is measured
+    // (_uxImTimeLeftLines); none is computed for the run or for a whole backup.
     const _UX_IM_FAILED_STATES = { error: 1, cancelled: 1, discarded: 1, interrupted: 1 };
     // Row 837: an item whose outcome is unknown (rows 832, 836: the app stopped before the result was recorded, so its
     // save may or may not have landed; the two causes _uxImLandingUnknownLine reads) is counted apart, never as failed.
@@ -3261,7 +3261,9 @@
         else if (_uxImOutcomeUnknown(it)) tally.unknown++;
         else if (_UX_IM_FAILED_STATES[it.state]) tally.failed++;
       }
-      const sd = Number(st && st.stages_done), stt = Number(st && st.stages_total);
+      // Row 1663: the steps INSIDE a backup, where the server counts them; an older server counts whole items only.
+      const fine = !!(st && st.steps_total);
+      const sd = Number(st && (fine ? st.steps_done : st.stages_done)), stt = Number(st && (fine ? st.steps_total : st.stages_total));
       const counted = isFinite(sd) && isFinite(stt) && stt > 0;
       const pct = counted ? Math.max(0, Math.min(100, Math.floor(100 * Math.min(sd, stt) / stt))) : null;
       const curIdx = (st && Number.isInteger(st.cursor)) ? st.cursor : -1;
@@ -3281,7 +3283,41 @@
         live: p,
         phaseFrac,
         elapsed: (st && st.elapsed_s != null) ? st.elapsed_s : null,
+        timeLeft: (st && st.state === "running" && st.time_left) || null,
       };
+    }
+
+    // Row 1663. Pure: what is known about the time left, one plain sentence per line (set as textContent). A time comes only
+    // from the speed the step under way was measured at (live_stats.py, the task manager's own reading) and says it is an
+    // estimate. The whole backup gets none, and the line says why; an earlier import is quoted as what it was, a past fact.
+    function _uxImTimeLeftLines(m, t, tf) {
+      const tl = m.timeLeft;
+      if (!tl) return [];
+      const out = [], s = tl.step;
+      if (s) {
+        const step = t(s.label);
+        if (s.done == null) out.push(tf("{step}: how far it is and the time left are not measured.", { step }));
+        else {
+          const pct = fmtNum(Math.floor(100 * s.done / Math.max(1, s.total)), 0);
+          if (s.late) out.push(tf("{step}: {pct}% done. The current batch is taking longer than estimated, so the time left is not known.", { step, pct }));
+          else if (s.eta_seconds == null) out.push(tf("{step}: {pct}% done. The time left is not measured yet.", { step, pct }));
+          else {
+            const e = Number(s.eta_seconds);
+            const min = Math.round(e / 60);
+            const time = min < 1 ? _uxImDur(Math.max(1, e)) : min < 60 ? _uxDurIso(tf("{n} min", { n: fmtNum(min, 0) })) : _uxImDur(min * 60);
+            out.push(tf("{step}: {pct}% done, about {time} left in this step (an estimate, at the speed of its last batches).", { step, pct, time }));
+          }
+        }
+        out.push(t("Time left for the whole backup: not known. The speed of the later steps can only be measured once they run."));
+      } else {
+        out.push(t("Time left: not known. This step cannot be timed ahead, and the speed of the later steps can only be measured once they run."));
+      }
+      const p = tl.past;
+      if (p) {
+        out.push(tf("For comparison: in the import of {date}, the steps after this one took {time}. That backup's library was {size}; this one's is {now}.", {
+          date: fmtDateTime(p.started_at), time: _uxImDur(p.seconds), size: _fmtBytes(p.bytes), now: _fmtBytes(p.this_bytes) }));
+      }
+      return out;
     }
 
     // The run's title, by its own state. A finished run that left a backup behind
@@ -3298,7 +3334,7 @@
 
     // The hover of the percentage, word for word the same in the dialog and the top bar.
     function _uxImPctHover(t) {
-      return t("The percentage counts import steps: each backup or item is one step, and merging the search index after the last one is one more. It is not a share of the data or of the time, so it can stay still during a large backup. The re-index of imported articles continues after the import and is shown in the task manager.");
+      return t("The percentage counts import steps: a backup counts every step of its own import, any other item, an old single-file backup included, counts as one step, and merging the search index after the last one is one more. It is not a share of the data or of the time, so a long step of a large backup can keep it still for hours. The re-index of imported articles continues after the import and is shown in the task manager.");
     }
 
     function _uxImPctText(pct, tf) {
@@ -3356,7 +3392,7 @@
         + `<span class="imp-ring-pct">${pctTxt}</span></div>`
         + `<div class="imp-hero-body"><div class="imp-hero-top"><b class="imp-hero-title">${esc(_uxImRunTitle(m, t))}</b>${elapsed}</div>`
         + `<div class="imp-hero-steps muted" title="${hover}">${steps}</div>`
-        + now + phase
+        + now + phase + `<div class="imp-hero-left"></div>`
         + `<div class="imp-chips">${chips.join("")}</div></div>`;
     }
 
@@ -3392,6 +3428,14 @@
       const time = host.querySelector(".imp-hero-time");
       const txt = _uxImElapsedText(model, t);
       if (time && time.textContent !== txt) time.textContent = txt;
+      // The time left, apart for the same reason: it changes while the card's facts do not.
+      const left = host.querySelector(".imp-hero-left");
+      if (left) {
+        const lines = _uxImTimeLeftLines(model, t, tf);
+        while (left.children.length > lines.length) left.lastElementChild.remove();
+        while (left.children.length < lines.length) left.appendChild(document.createElement("div"));
+        lines.forEach((line, i) => { if (left.children[i].textContent !== line) left.children[i].textContent = line; });
+      }
     }
 
     // While the hero shows, the native bar it replaces is hidden by CSS (its own logic
@@ -3432,7 +3476,8 @@
       const n = (v) => fmtNum(Number(v), 0);
       if (st.started_at) rows.push([t("Started"), (typeof fmtDateTime === "function") ? fmtDateTime(st.started_at * 1000) : ""]);
       if (st.elapsed_s != null) rows.push([t("Elapsed"), _uxImDur(st.elapsed_s)]);
-      if (st.stages_total) rows.push([t("Import steps finished"), tf("{done} of {total}", { done: n(Math.min(st.stages_done || 0, st.stages_total)), total: n(st.stages_total) })]);
+      const steps = st.steps_total ? [st.steps_done, st.steps_total] : [st.stages_done, st.stages_total];
+      if (steps[1]) rows.push([t("Import steps finished"), tf("{done} of {total}", { done: n(Math.min(steps[0] || 0, steps[1])), total: n(steps[1]) })]);
       if (st.items_total != null) rows.push([t("Items in this import"), n(st.items_total)]);
       if (st.items_committed != null) rows.push([t("Written to your corpus"), n(st.items_committed)]);
       if (st.items_staged) rows.push([t("Merged — not yet saved"), n(st.items_staged)]);

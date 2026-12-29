@@ -161,7 +161,10 @@ def test_an_import_is_read_by_its_batches(clock):
     assert _rows("import")["import_keywords"]["now"] == 100
     step = _groups()["import"]["step"]
     assert (step["label"], step["done"], step["total"]) == ("Filing keywords", 250, 1000)
-    assert step["eta_seconds"] == pytest.approx(750 * 120 / 250 - 100)
+    assert step["eta_seconds"] == pytest.approx(750 * 120 / 250 - 100) and step["late"] is False
+    clock.t += 3600  # this batch has used up all the time the last ones promised: not known, and never "0 s left"
+    step = _groups()["import"]["step"]
+    assert step["eta_seconds"] is None and step["late"] is True
     ls.import_step("keywords", 1000, 1000)  # the last batch: the step is over
     assert _groups()["import"]["step"] is None
     row = _rows("import")["import_keywords"]
@@ -343,7 +346,7 @@ def test_the_merge_reports_its_batches_and_clears_its_step(clock, monkeypatch):
 
     assert copy() == 5
     assert seen == [("articles", 5, None)]  # made in one go: counted, but its commit comes later, so it has no speed
-    assert ls._read_step() is None  # and never left standing at 0 %
+    assert ls.step_now() is None  # and never left standing at 0 %
     monkeypatch.setattr(merge, "_window_ids_for", lambda *a: 2)
     seen.clear()
     assert copy() == 5
@@ -352,7 +355,7 @@ def test_the_merge_reports_its_batches_and_clears_its_step(clock, monkeypatch):
     ls.import_step("articles", 0, 10)
     with pytest.raises(ZeroDivisionError), merge._step_watch(con, 1, 1, "articles", None, None, None):
         raise ZeroDivisionError
-    assert ls._read_step() is None
+    assert ls.step_now() is None
 
 
 def test_a_model_download_counts_what_arrives(clock):
