@@ -623,7 +623,7 @@
   "An official translation": "官方译本",
   "An official translation; the publishing body is not recorded": "官方译本；发布机构未被记录",
   "An older single-stream file exists but cannot be random-accessed — re-download to enable reading.": "存在较旧的单流文件，但无法随机访问——请重新下载以启用读取。",
-  "An overwrite leaves some free space unwritten, and it cannot reach what an SSD, a copy-on-write file system or a snapshot keeps elsewhere. In tests on Linux, one pass left data that could be read with the passphrase; three passes left none.": "覆写会留下一部分未写入的可用空间，并且无法触及 SSD、写时复制文件系统或快照保存在别处的内容。在 Linux 上的测试中，一次覆写后仍留有可用口令读取的数据；三次覆写后没有留下。",
+  "An overwrite leaves some free space unwritten, and it cannot reach what an SSD, a copy-on-write file system or a snapshot keeps elsewhere. In tests on Linux, one pass left data that could be read with the passphrase; three passes often left none, but not always.": "覆写会留下一部分未写入的可用空间，并且无法触及 SSD、写时复制文件系统或快照保存在别处的内容。在 Linux 上的测试中，一次覆写后仍留有可用口令读取的数据；三次覆写后通常没有留下，但并非每次都如此。",
   "An unencrypted archive protects nothing at rest and deliberately excludes your signing keys.": "未加密归档在静态下不提供任何保护，并刻意不包含您的签名密钥。",
   "An unencrypted copy of each database is kept beside it, in case something goes wrong. The list of unencrypted files above shows it, with an Erase button once that database opens with your passphrase.": "每个数据库旁边都会保留一份未加密的副本，以防出现问题。上方的未加密文件列表会显示它；当该数据库能用您的口令短语打开时，会提供“擦除”按钮。",
   "An unencrypted library that the app does not use lies in the data folder: {path} ({size}, last changed {date}). Anyone who can read this disk can read it. The app can't know whether you still need it, so it leaves it there: look at it before you delete it.": "数据文件夹中有一个应用不使用的未加密资料库：{path}（{size}，最后更改于 {date}）。任何能读取此磁盘的人都能读取它。应用无法知道您是否仍需要它，因此将其留在原处：删除前请先查看。",

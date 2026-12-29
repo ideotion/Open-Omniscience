@@ -90,7 +90,8 @@ _LIMIT_NOTE = (
 # Row 1627: the note of a free-space overwrite that ran after the erase of an encrypted library. A locale key too.
 _SCRUB_NOTE = (
     "An overwrite leaves some free space unwritten, and it cannot reach what an SSD, a copy-on-write file system or a snapshot "
-    "keeps elsewhere. In tests on Linux, one pass left data that could be read with the passphrase; three passes left none."
+    "keeps elsewhere. In tests on Linux, one pass left data that could be read with the passphrase; three passes often left none, "
+    "but not always."
 )
 
 

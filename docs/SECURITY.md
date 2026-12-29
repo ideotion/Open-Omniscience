@@ -517,7 +517,7 @@ Open Omniscience targets a **single local user** on a **Qubes OS Debian AppVM**:
   passphrase can use such a copy to read the pages that are still there. Measured on Linux, ext4, a 40 MB made-up library, straight after the
   erase: 2,530 of its 2,531 pages could be read this way; on a file system mounted to discard freed blocks at once, none. The free-space overwrite offered after the erase was refused in
   these versions when the erased library was encrypted, because the app then counts as locked.
-  *Since 0.7.2, the log:* before the app empties the library's log it overwrites, in place, every copy of the first page in the part of the log about to
+  *Since 0.7.2, the log:* before the app empties the library's log it overwrites, in place and written through to the disk, every copy of the first page in the part of the log about to
   be given back (`src/database/log_scrub.py`): at the checkpoints it runs itself, at the end of an import and at an ordinary close; and the short journal SQLite
   writes when a new library is switched to a log is overwritten too (not on Windows). In the same test, which had no import and no safety copy, no copy was left, before and after the erase. **It does not reach the old library file an import
   replaces:** every import builds the new library beside the old one and puts it in its place, and the old file's first page, with the same salt, is freed as it is; so is the first page of a
@@ -532,7 +532,7 @@ Open Omniscience targets a **single local user** on a **Qubes OS Debian AppVM**:
   (`files_still_open`; on macOS and Windows only the ones the erase itself keeps are counted). The `panic` command line offers no overwrite. The tab the wipe was started from is cleared of what it showed;
   the browser may still hold it in memory until the tab is closed, and other tabs and windows of the app keep what they show. It writes on the data folder's drive only, and the result says so when the
   library file was on another one (`library_elsewhere`). It can take hours on a large disk; a page whose request was cut off asks how it ended. One pass left readable copies in tests: it always leaves 64 MB free and the file system may reserve more; a pass that a write error or the file system's largest file size (4 GB on FAT32) ends early leaves more, and is counted as a pass. Three passes left none in three
-  runs, which guarantees nothing, and three are what the app recommends. The erased library's encrypted
+  runs on a 400 MB test disk, and in 6 of 9 on one of 172 MB, where the unwritten 64 MB weigh more; so they guarantee nothing, and three are what the app recommends. The erased library's encrypted
   blocks themselves can stay in the part an overwrite leaves unwritten: on a 400 MB test disk about three quarters of a 40 MB library's were still there after one pass and after three. Without a
   copy of the first page they cannot be read, with the passphrase or without. Not measured on Windows, macOS or a real SSD. Full-disk encryption that was on
   when the data was written protects against someone who does not also have its key. The Secure uninstall has the same limit; its optional

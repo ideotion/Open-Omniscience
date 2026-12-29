@@ -100,6 +100,26 @@ def test_no_copy_of_the_first_page_is_left_in_the_log(store):
     assert _rows(path) == 63
 
 
+def test_what_the_new_round_wrote_over_itself_reaches_the_disk_too(store, monkeypatch):
+    """In a small log the fill goes over every first page and nothing is left to overwrite. It must be synced all the same: the checkpoint gives
+    the blocks back at once, and on the disk they would still hold the old pages (measured on raw disk images: 7 copies left, 0 with the sync)."""
+    path, conn = store
+    _grow(conn, 2)
+    assert 0 < _copies(path) < log_scrub._FILL_PAGES
+    seen, real = [], log_scrub.os.fsync
+
+    def synced(fd):
+        seen.append((os.fstat(fd).st_ino, conn.in_transaction, _copies(path)))
+        real(fd)
+
+    monkeypatch.setattr(log_scrub.os, "fsync", synced)
+    flushed = []
+    monkeypatch.setattr(log_scrub, "drive_flush", lambda fd: flushed.append(os.fstat(fd).st_ino))
+    assert _overwrite(path, conn) == 0
+    log = _wal(path).stat().st_ino
+    assert seen == [(log, True, 0)] and flushed == [log], "before the transaction ends, and so before anybody can empty the log"
+
+
 def test_a_save_made_after_the_new_round_began_survives_a_crash(store, tmp_path):
     """The frames of the current round are never touched: a copy of the files as a crash would leave them opens with every row."""
     path, conn = store
