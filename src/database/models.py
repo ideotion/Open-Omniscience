@@ -60,7 +60,14 @@ from sqlalchemy import (
 # `text`, and inside a class body the attribute shadows the module-level name, so
 # `__table_args__` would call the MappedColumn. Measured, as a TypeError at import.
 from sqlalchemy import text as sql_text
-from sqlalchemy.orm import DeclarativeBase, Mapped, backref, mapped_column, relationship
+from sqlalchemy.orm import (
+    DeclarativeBase,
+    Mapped,
+    backref,
+    mapped_column,
+    object_session,
+    relationship,
+)
 
 # Engine, session lifecycle, and the FastAPI dependency live in session.py and
 # have NO import-time side effects (no create_all, no monitoring thread). They are
@@ -76,6 +83,7 @@ from src.database.session import (  # noqa: E402
     get_session,
     init_db,
 )
+from src.monitoring import live_stats  # noqa: E402
 
 # =============================================================================
 # Compressed Text Type for SQLAlchemy
@@ -542,6 +550,12 @@ class Source(Base):
 
     def __repr__(self):
         return f"<Source(name='{self.name}', domain='{self.domain}')>"
+
+
+@event.listens_for(Source, "after_insert")
+def _count_new_source(mapper, connection, target: "Source") -> None:
+    """One more source for the task manager's live statistics (R1256), counted when its transaction commits."""
+    live_stats.stage(object_session(target), sources_new=1)
 
 
 @event.listens_for(Source, "before_insert")

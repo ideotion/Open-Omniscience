@@ -291,6 +291,15 @@ def _one_restore_at_a_time(fn):  # noqa: ANN001, ANN202
     return wrapper
 
 
+def _whole_file(p: Path) -> bytes:
+    """The content of ``p``. The path is the caller's, so it can lead to the library in use: read so that it keeps its locks (row 1721)."""
+    # Imported here: importing the app must not import the store's module (the boot takes the key first)
+    from src.database.connect import store_file
+
+    with store_file(p) as whole:
+        return whole.read()
+
+
 @_one_restore_at_a_time
 @storage_events.run_refusals_net("import", via="single-file", refused_as=((HTTPException, "not-a-file"),))
 @restore_marker.marked  # R712: an export refuses to start or resume while this runs (src/backup/restore_marker.py)
@@ -338,7 +347,7 @@ def restore_legacy_path(
         if size > _MAX_RESTORE_BYTES:
             raise HTTPException(status_code=413, detail="the file exceeds the 2 GiB legacy restore cap; restore it as a volume set")
         try:
-            data = p.read_bytes()
+            data = _whole_file(p)
         except OSError as exc:
             raise HTTPException(status_code=400, detail=f"could not read {p}: {http_detail(exc, "", passphrase)}") from None
         # Before a byte is decrypted (R788, row 325): a corpus a country migration left half done refuses now. Asked BEFORE the writer

@@ -337,14 +337,14 @@
     function _lockWipeFailed(key, e) {
       $("lw-msg").textContent = e && e.status === 403
         ? t("This action is accepted only from the app's own page; reload the page and try again.")
-        : tfl(key, { error: (e && e.message) || "" });
+        : tfl(key, { error: e && e.message ? t(e.message) : "" });
     }
     // Row 1499: locked, the app has not opened the library, so it cannot confirm one kept elsewhere; said before the question (and in unlock.html, at Decline)
     const _LIBRARY_ELSEWHERE = "If your library file is kept outside the data folder (by a DATABASE_URL set by hand, or a link), it is NOT erased here. To erase it too, unlock the app and use its own uninstall, which has a box for it.";
     const _BROWSER_LINE = "Your browser's own history and cache are outside the app's reach: its history keeps the addresses of the pages you opened here, searches included, and versions up to 0.6.0 also let its cache keep the articles you read. Clear them in your browser (Clear browsing data: browsing history and cached files).";
     // The SAME predicate as the app's own result panel (app-backup.js panicWipe, `clean`): every field it reads is read here
     // (tests/test_wipe_while_locked_row1034.py keeps the two lists equal), so this screen never calls a result clean that the
-    // app would not. Only a clean result may say "crypto-erased", that the key is destroyed, or that the app starts anew.
+    // app would not. Only a clean result may say "crypto-erased", that the key data was overwritten, or that the app starts anew.
     function _eraseClean(r) {
       const n = (v) => Number(v) || 0;
       const sum = (o) => (o && typeof o === "object") ? Object.values(o).reduce((a, v) => a + (Number(v) || 0), 0) : 0;
@@ -358,7 +358,7 @@
       const segShort = Math.max(n(seg.partially_overwritten) + n(seg.not_overwritten) + n(seg.left),
         (seg.corpus === "not_overwritten" || seg.corpus === "partially_overwritten") ? 1 : 0);
       const shapedN = Object.keys(shaped).filter((f) => n(shaped[f]) > 0).reduce((a, f) => a + n(shaped[f]), 0);
-      return (r.other_holder || "unknown") === "none" && n(r.unlisted_folders) === 0 && !(Array.isArray(r.mounts_left) && r.mounts_left.length) && n(r.partially_overwritten) === 0
+      return (r.other_holder || "unknown") === "none" && n(r.unlisted_folders) === 0 && !(Array.isArray(r.mounts_left) && r.mounts_left.length) && !(Array.isArray(r.migration_copy_left) && r.migration_copy_left.length) && n(r.partially_overwritten) === 0
         && n(r.not_overwritten) === 0 && !back && !notRemoved && r.keys_link !== true
         && !((r.not_removed || []).length > 0 || n(r.keys_left) > 0) && !shapedN
         && !(Array.isArray(r.hf_token_left) && r.hf_token_left.length) && !n(lf.left) && !n(lf.refused) && !n(lf.keys)
@@ -407,9 +407,12 @@
       const mountsLeft = Array.isArray(r.mounts_left) ? r.mounts_left.map(String) : [];
       if (mountsLeft.length) lines.push(t("These are mounted inside the data folder from another place, so the erase did not remove them. It erased in them only files it knows by the app’s own names: check them by hand.") + " \u2066" + mountsLeft.slice(0, 20).join(", ") + "\u2069"
         + (mountsLeft.length > 20 ? " " + tfl("+ {n} more (not shown)", { n: String(mountsLeft.length - 20) }) : ""));
+      // Row 1623: the whole copy of the library that migrate-countries made, still there: named with its folder
+      const migrationLeft = Array.isArray(r.migration_copy_left) ? r.migration_copy_left.map(String) : [];
+      if (migrationLeft.length) lines.push(t("The command migrate-countries made a whole copy of your library, and this erase did not remove it. Delete it yourself. It is in:") + " \u2066" + migrationLeft.join(", ") + "\u2069");
       if (r.drive_lost === true) lines.push(t("The data drive disconnected during the erase: it was only partially erased, and what was left on it could not be checked."));
       const enc = {
-        encrypted: "The main database was encrypted, and its key was destroyed.",
+        encrypted: "The main database was encrypted, and its key data was overwritten.",
         encrypted_key_left: "The main database was encrypted, but its first page could not be overwritten, so its key may still be on the disk.",
         not_encrypted: "The main database was not encrypted.",
         unknown: "Whether the main database was encrypted could not be determined.",
@@ -465,16 +468,82 @@
           .join(" "));
       }
       if (separate.length) lines.push(t("Old pages of these databases may remain on the disk after the overwrite and delete. Full-disk encryption is the remedy."));
-      if (clean) lines.push(t("The corpus key is destroyed — the encrypted store is now permanently unrecoverable."));
-      if (r.limit) lines.push(String(r.limit));
+      if (clean) lines.push(t("The key data of the encrypted library was overwritten: without the passphrase, the library cannot be read."));
+      if (r.limit) lines.push(t(String(r.limit)));
       const holder = r.other_holder || "unknown";
       if (holder === "held") lines.push(t("Another program had the database open during the erase, so the erase may be incomplete: that program may have written the database’s key material back to the disk. Close that program or restart the computer."));
       else if (holder !== "none") lines.push(t("The erase could not check whether another program had the database open. If one did, the erase may be incomplete: close such a program or restart the computer."));
       if (r.removed === true && r.folder_kept_foreign !== true) lines.push(t("The data folder was removed."));
       if (!clean) lines.push(t("Not everything could be confirmed erased: some data or key material may remain on this computer."));
-      lines.push(t("The optional full overwrite of free disk space is not offered on this screen."));
       if (clean && r.removed === true) lines.push(t("The wipe ran. Open the app again: it starts as a new install."));
       return lines;
+    }
+    // Row 1627 (R1242): the free-space overwrite, offered here as in the app's own panel, with the same words. Never for a drive that is
+    // not there or went away: it would write to whatever disk is at its place.
+    function _lockOffer(box, r) {
+      if (r.drive_absent === true || r.drive_lost === true) return;
+      const line = (key) => { const p = document.createElement("p"); p.textContent = t(key); box.appendChild(p); return p; };
+      const notRun = line("The free disk space has not been overwritten.");
+      line(r.encrypted_corpus === true
+        ? "Someone who has this disk and your passphrase may still be able to read the erased library from freed disk space. The step against this is to overwrite the free disk space now. Three passes are recommended: in tests, one pass was not enough."
+        : r.encrypted_corpus === false ? "Your store was not encrypted, so a full disk-overwrite is recommended before you stop."
+          : "Your store could not be confirmed as encrypted, so a full disk-overwrite is recommended before you stop.");
+      if (r.encrypted_corpus === true) line("Plaintext left on the disk from before the corpus was encrypted in place is not covered by this: overwriting free space may reach it, but not reliably on SSDs or copy-on-write file systems, and only full-disk encryption that was on when it was written protects it.");
+      const row = document.createElement("div");
+      for (const [passes, label] of [[1, "Single pass"], [3, "Triple pass (recommended)"], [8, "Octuple pass"]]) {
+        const b = document.createElement("button");
+        b.type = "button"; b.className = "danger"; b.textContent = t(label);
+        b.addEventListener("click", (ev) => { if (ev.isTrusted === true) _lockScrub(box, row, notRun, passes); });
+        row.appendChild(b);
+      }
+      box.appendChild(row);
+      line("This may take several hours on a large disk. Restart the app when you are done.");
+    }
+    // Row 1627: an overwrite can take hours, longer than a browser waits for an answer (Firefox: five minutes). When the answer is cut off, the
+    // page asks how it ended until it did. A refusal by the server is an answer, never a cut-off one.
+    async function ooOverwriteAnswer(ask, passes) {
+      const before = (await ask({ confirm: true, result: true })).run;
+      try { return await ask({ confirm: true, passes }); } catch (e) {
+        if (e && e.status) throw e;
+        for (let lost = 0; ;) {
+          let s = null;
+          try { s = await ask({ confirm: true, result: true }); lost = 0; } catch (again) {
+            if ((again && again.status) || (lost += 1) > 12) throw e;  // a minute without any answer: the app is gone
+          }
+          if (s && s.run === before) throw e;  // the request never reached the server: the answer there is an earlier overwrite's
+          if (s && s.result) return s.result;
+          if (s && !s.running) throw e;
+          await new Promise((done) => setTimeout(done, 5000));
+        }
+      }
+    }
+    async function _lockScrub(box, row, notRun, passes) {
+      if (!confirm(t("Overwrite all free disk space on this machine? This cannot be undone and can take several hours on a large disk."))) return;
+      const buttons = Array.from(row.querySelectorAll("button"));
+      const out = document.createElement("p");
+      buttons.forEach((b) => { b.disabled = true; });
+      out.textContent = t("Running full overwrite… this can take a while.");
+      box.appendChild(out);
+      try {
+        const headers = await _actionHeaders();
+        const r = await ooOverwriteAnswer((body) => post("/api/safety/secure-erase", body, headers), passes);
+        if (r.scrub_not_done) {
+          out.textContent = t({
+            other_drive: "Free disk space was not overwritten: the folder above the erased data folder is on another drive, so writing there would not reach the erased data.",
+            drive_unread: "Free disk space was not overwritten: the app could not tell which drive held the erased data folder.",
+            nothing_written: "Free disk space was not overwritten: nothing could be written on the drive that held the data, which may already be full.",
+          }[r.scrub_not_done] || "Free disk space was not overwritten: no folder on the drive that held the data could be used for it.");
+        } else {
+          notRun.remove();
+          out.textContent = [t("Full overwrite complete. Restart the app."), t(String(r.limit || ""))]
+            .concat(passes > Number(r.passes) ? [tfl("Passes that wrote something: {done} of {asked}.", { done: String(r.passes), asked: String(passes) })] : [])
+            .concat(r.library_elsewhere === true ? [t("The library file was on another drive, which this overwrite did not reach.")] : [])
+            .concat(Number(r.files_still_open) > 0 ? [t("The app still had some erased files open, so their disk space was not overwritten. Run the overwrite again in a minute.")] : [])
+            .concat(r.scrub_folder_left ? [tfl("The overwrite could not remove all its temporary files from {path}: remove that folder by hand.", { path: "\u2068" + r.scrub_folder_left + "\u2069" })] : [])
+            .join(" ");
+        }
+      } catch (e) { out.textContent = tfl("Full overwrite failed: {error}", { error: (e && e.message) || "" }); }
+      buttons.forEach((b) => { b.disabled = false; });
     }
     async function lockPanic(btn) {
       // Row 610: the at-rest state cannot be read while locked, so the first-page line is said (said when in doubt).
@@ -494,6 +563,7 @@
         const lines = _lockPanicLines(r);
         box.textContent = "";
         for (const l of lines) { const p = document.createElement("p"); p.textContent = l; box.appendChild(p); }
+        _lockOffer(box, r);
       } catch (e) {
         box.textContent = "";
         _lockWipeFailed("Panic wipe failed: {error}", e); btn.disabled = false;
@@ -1008,7 +1078,7 @@
           .then((r) => showUninstalling((r && Array.isArray(r.note_parts) && r.note_parts.length
             ? r.note_parts.concat(Array.isArray(r.overwrite_limit_parts) ? r.overwrite_limit_parts : [])
               .map((p) => tfl(p.i18n, p.vars || {})).join(" ") : (r && r.note)) || "Uninstalling — you can close this window."))
-          .catch((e) => { $("lg-msg").textContent = (e.status === 403 && _legalRefused) || e.message; b.disabled = false; });
+          .catch((e) => { $("lg-msg").textContent = (e.status === 403 && _legalRefused) || t(e.message); b.disabled = false; });
       }
     });
     document.addEventListener("change", (ev) => {

@@ -4143,7 +4143,8 @@
       head.style.fontWeight = "600";
       const kept = _uxKeptCopiesLine((d.kept || {}).n, (d.kept || {}).bytes);
       const rows = _unencryptedRows(d, files, _unencryptedPanel);
-      box.replaceChildren(head, ...rows, ...(kept ? [kept] : []), where);
+      const old = !files.length && doc.at_rest && doc.at_rest.old_library;  // row 1642: named above, so never "none was found"
+      box.replaceChildren(...(old ? [] : [head]), ...rows, ...(kept ? [kept] : []), where);
     }
 
     async function _unencryptedEncrypt(btn, f, reload) {
@@ -5232,6 +5233,24 @@
       if (tgtWhy) {
         out.lines.push(ooLabelText(t("Restore incomplete — the Hugging Face model cache was not restored"), _hfTargetWhy(tgtWhy, t)));
       }
+      // Ollama models: why they were not (all) written, one whole sentence each; and where they went when that is not the
+      // folder an Ollama that runs as a service of the computer reads.
+      const modelsWhy = (fm.refused_targets || {}).models;
+      if (modelsWhy) {
+        out.lines.push(({
+          "not-writable": t("Restore incomplete — Ollama models not restored, or not all of them, because this app cannot write to their folder"),
+          "no-space": t("Restore incomplete — Ollama models not restored, or not all of them, because the disk is full"),
+        })[modelsWhy] || t("Restore incomplete — Ollama models not restored, or not all of them, because their folder could not be used"));
+        out.incomplete = true;
+      }
+      if (fm.models_beside_another) out.lines.push(t("The Ollama models were put into the app's own model folder (models/ollama in your data folder). This app cannot write to another folder of Ollama models on this computer: if your Ollama does not list the restored models, it reads that other folder. To use them, let the app run Ollama itself (Settings → AI)."));
+      const sameName = fm.models_same_name || 0;
+      if (sameName) {
+        const names = (fm.models_same_name_list || []).slice(0, 6).map((r) => `${r.category}/${r.rel}`);
+        const hidden = sameName - names.length;
+        out.lines.push(ooLabelText(t("That other folder has a different model of the same name. Both are kept, and the one you get depends on the folder your Ollama reads"),
+          fmtNum(sameName, 0) + (names.length ? " — " + names.join(" · ") + (hidden > 0 ? " " + tf("+ {n} more (not shown)", { n: hidden }) : "") : "")));
+      }
       const left = fm.hf_not_chosen || 0;
       if (left) {
         out.lines.push(left === 1
@@ -5315,6 +5334,23 @@
       const tgtWhy = (p.refused_targets || {}).hf_models;
       if (tgtWhy) {
         lines.push(ooLabelText(t("Restore incomplete — the Hugging Face model cache was not restored"), _hfTargetWhy(tgtWhy, t)));
+      }
+      // Ollama models: why they were not (all) written, one whole sentence each; and where they went when that is not the
+      // folder an Ollama that runs as a service of the computer reads.
+      const modelsWhy = (p.refused_targets || {}).models;
+      if (modelsWhy) {
+        lines.push(({
+          "not-writable": t("Restore incomplete — Ollama models not restored, or not all of them, because this app cannot write to their folder"),
+          "no-space": t("Restore incomplete — Ollama models not restored, or not all of them, because the disk is full"),
+        })[modelsWhy] || t("Restore incomplete — Ollama models not restored, or not all of them, because their folder could not be used"));
+      }
+      if (p.models_beside_another) lines.push(t("The Ollama models were put into the app's own model folder (models/ollama in your data folder). This app cannot write to another folder of Ollama models on this computer: if your Ollama does not list the restored models, it reads that other folder. To use them, let the app run Ollama itself (Settings → AI)."));
+      const sameName = p.models_same_name || 0;
+      if (sameName) {
+        const names = (p.models_same_name_list || []).slice(0, 6).map((r) => `${r.category}/${r.rel}`);
+        const hidden = sameName - names.length;
+        lines.push(ooLabelText(t("That other folder has a different model of the same name. Both are kept, and the one you get depends on the folder your Ollama reads"),
+          fmtNum(sameName, 0) + (names.length ? " — " + names.join(" · ") + (hidden > 0 ? " " + tf("+ {n} more (not shown)", { n: hidden }) : "") : "")));
       }
       if (linkedCats.length) {
         lines.push(ooLabelText(t("Restore incomplete — these folders in the backup are links, and a restore never follows a link, so nothing in them was restored. To restore them, copy the real folder into the backup in place of the link"),
@@ -5710,6 +5746,16 @@
       if (foreign.length) {
         overall += `<div class="caveat">${esc(tfw("These stores do not open with this passphrase (another passphrase, or a damaged file) and are left as they are: {names}.", { names: names(foreign) }))}</div>`;
       }
+      // Row 1642: a whole library in the clear that nothing else on this page would name
+      const old = ar.old_library;
+      if (outside && old && old.path) {
+        overall += `<div class="caveat"><b>${esc(tfw("An unencrypted library that the app does not use lies in the data folder: {path} ({size}, last changed {date}). Anyone who can read this disk can read it. The app can't know whether you still need it, so it leaves it there: look at it before you delete it.", { path: String(old.path), size: humanBytes(old.bytes || 0), date: _unencryptedDate(old) }))}</b></div>`;
+      }
+      // Row 1619: said for an encrypted library only; none of them is one of the stores listed below
+      const beside = Array.isArray(ar.beside_library) ? ar.beside_library : [];
+      if (outside && beside.length) {
+        overall += `<div class="caveat">${esc(tfw("Beside your library are unencrypted files that the app does not use and leaves as they are: {names}. The app keeps its own source stores in the data folder. These files may be an older copy of your data or belong to another program: check them before you delete them.", { names: beside.join(", ") }))}</div>`;
+      }
       // Row 1048 (R1036): what an interrupted encryption left; the stores' own state is read from their files on the lines below
       const leftovers = Array.isArray(ar.export_leftovers) ? ar.export_leftovers : [];
       if (leftovers.length) {
@@ -5752,7 +5798,8 @@
         const keysLeft = (((r && r.reports) || {})["signing keys"] || {}).left || [];  // row 1497
         ooLive(msg, () => [named ? t(_OTHER_NAME_AFTER) : "", keysLeft.length ? t("A signing key could not be encrypted and is still stored in plain form. It still works, and the app tries again at the next unlock.") : ""].filter(Boolean).join(" "));
         // "Encrypted" only when every store is (R742); the panel below says which are not.
-        if (r && r.encrypted) toast(t("Encrypted. Your passphrase is now required at every start — there is no recovery."), "ok");
+        // Row 1642: an old library the app does not use is named by the panel and keeps no finished encryption unconfirmed.
+        if (r && (r.encrypted || (r.at_rest || {}).stores_encrypted)) toast(t("Encrypted. Your passphrase is now required at every start — there is no recovery."), "ok");
         loadAtRestState();
       } catch (e) {
         // A keyed refusal (the library still in use R741, a partial run R742) is translated whole; a store refused for room (R793)
@@ -5819,6 +5866,8 @@
                    t("This cannot be undone. Type-confirm follows."))) return;
       if (prompt(t("To confirm, type WIPE in capitals:")) !== "WIPE") {
         toast(t("Panic wipe cancelled."), "err"); return; }
+      const wipedBefore = window._ooWiped === true;
+      let paintBefore = null;
       try {
         // R818 (a): an unencrypted main database is overwritten in full after it is deleted, which may take minutes: said before,
         // as information only (nothing to answer). Read from the at-rest state the page holds, or asked for once here.
@@ -5830,19 +5879,25 @@
         // rest of _wipePageStorage's list), so a failed or refused server wipe still removes it.
         _wipePageStorage();
         // Row 1610: the answer comes only once every unencrypted database is overwritten in full, so the page says that it is running.
+        // An earlier wipe's result and its buttons come back if this one fails.
+        paintBefore = _panicPaint;
         _panicPaint = null;
         ooLiveHtml($("panic-result"), () => `<span class="hint">${esc(t("The erase is running. It can take several minutes when a database is not encrypted. Closing this page does not stop it; quitting the app does."))}</span>`);
         // Phase 1 — instant crypto-erase (destroys the SQLCipher salt; fast at any size).
+        // Row 1627: from here the app counts as locked, and a background request must not take this page to the lock screen: the
+        // wipe's result and its overwrite are here (app-core.js api()).
+        window._ooWiped = true;
         const r = await api("/api/safety/panic", {method: "POST", headers: await _wipeHeaders(), body: JSON.stringify({confirm: true})});
         _wipePageStorage();   // once more: another open window of the app may have written in between
         // R815 (3): the crypto-erase guarantee only for a main database KNOWN to be encrypted; plaintext or unknown fails closed.
         const plaintext = r.encrypted_corpus !== true;
-        // R792, read here before the offer below: it may never call the corpus unrecoverable unless the erase result is clean.
+        // R792, read here before the offer below: it says what an encrypted library's overwrite is for only when there was one.
         const holder = r.other_holder || "unknown";
         // R798: a folder the erase could not list holds files it never checked, so that result is never clean either.
         const unlisted = Number(r.unlisted_folders) || 0;
         // Row 1326: what is mounted inside the data folder from another place is left alone and named, so that result is never clean.
         const mountsLeft = Array.isArray(r.mounts_left) ? r.mounts_left.map(String) : [];
+        const migrationLeft = Array.isArray(r.migration_copy_left) ? r.migration_copy_left.map(String) : [];  // row 1623: the copy migrate-countries made, still there
         // R797 (row 332): a file whose rewrite stopped short (to keep free disk space, or on an error) was only partially overwritten.
         const partial = Number(r.partially_overwritten) || 0;
         // Row 332, Revision 3: a file it could not overwrite at all (a read-only key file), counted once, apart from the two above.
@@ -5901,7 +5956,7 @@
           (seg.corpus === "not_overwritten" || seg.corpus === "partially_overwritten") ? 1 : 0);
         // Row 1610: each database kept apart from the library (the custody log, a lane) that was not encrypted, or not shown to be: one line per store.
         const separate = Array.isArray(r.separate_stores) ? r.separate_stores.filter((s) => s && typeof s === "object") : [];
-        const clean = holder === "none" && unlisted === 0 && partial === 0 && failed === 0 && !back && !notRemoved && !keysLink && !leftOver && !shapedN && !hfTokenLeft.length && !mountsLeft.length && !linkedLeft && !linkedRefused && !linkedKeys && !driveAbsent && !driveLost && !plaintext && !keyLeft && !recordLeft && !copiesShort && !segShort && !auditLeft.length && !auditUnwritten.length && !separate.length;
+        const clean = holder === "none" && unlisted === 0 && partial === 0 && failed === 0 && !back && !notRemoved && !keysLink && !leftOver && !shapedN && !hfTokenLeft.length && !mountsLeft.length && !migrationLeft.length && !linkedLeft && !linkedRefused && !linkedKeys && !driveAbsent && !driveLost && !plaintext && !keyLeft && !recordLeft && !copiesShort && !segShort && !auditLeft.length && !auditUnwritten.length && !separate.length;
         // R815 (2)/(4): the plaintext main database kept outside the data folder, said apart from the file count, never in it.
         const tfwNow = (window.OOI18N && OOI18N.tf)
           ? OOI18N.tf
@@ -5919,9 +5974,9 @@
           not_overwritten: "The unencrypted main database was not overwritten.",
           first_page: "The unencrypted main database had its first page overwritten.",
         })[ps.state] : null;
-        // R819 (4): the three states, said beside the result: encrypted (key destroyed), not encrypted, could not be determined.
+        // R819 (4): the three states, said beside the result: encrypted (key data overwritten), not encrypted, could not be determined.
         const encLine = {
-          encrypted: "The main database was encrypted, and its key was destroyed.",
+          encrypted: "The main database was encrypted, and its key data was overwritten.",
           encrypted_key_left: "The main database was encrypted, but its first page could not be overwritten, so its key may still be on the disk.",
           not_encrypted: "The main database was not encrypted.",
           unknown: "Whether the main database was encrypted could not be determined.",
@@ -5962,13 +6017,13 @@
         }).join("") + (separate.length ? `<div class="card-caveat">${esc(t("Old pages of these databases may remain on the disk after the overwrite and delete. Full-disk encryption is the remedy."))}</div>` : "");
         // R815 (3): said plainly, visible beside the result, whenever there was a main database that is not known to be encrypted.
         const plainNote = plaintext && (driveAbsent ? !!ps : (r.encrypted_corpus === false || Number(r.files_seen) > 0 || !!ps));
-        // Phase 2 — OPTIONAL full free-space overwrite, offered honestly per store state. When the erase may be incomplete, the
-        // notice beside the result already asks for it, and the "already cryptographically unrecoverable" wording is not shown.
+        // Phase 2 — the full free-space overwrite, offered honestly per store state. When the erase may be incomplete, the
+        // notice beside the result already asks for it. Rows 1579 and 1627: after the erase of an encrypted library, clean or not, it is the
+        // step against someone who has the disk and the passphrase, with three passes recommended.
         const rec = () => plaintext
           ? (r.encrypted_corpus === false ? t("Your store was not encrypted, so a full disk-overwrite is recommended before you stop.")
             : t("Your store could not be confirmed as encrypted, so a full disk-overwrite is recommended before you stop."))
-          : !clean ? t("Plaintext left on the disk from before the corpus was encrypted in place is not covered by this: overwriting free space may reach it, but not reliably on SSDs or copy-on-write file systems, and only full-disk encryption that was on when it was written protects it.")
-          : t("For defence-in-depth against forensic recovery, you can also overwrite the freed disk space. This is optional — the corpus is already cryptographically unrecoverable.") +
+          : t("Someone who has this disk and your passphrase may still be able to read the erased library from freed disk space. The step against this is to overwrite the free disk space now. Three passes are recommended: in tests, one pass was not enough.") +
             " " + t("Plaintext left on the disk from before the corpus was encrypted in place is not covered by this: overwriting free space may reach it, but not reliably on SSDs or copy-on-write file systems, and only full-disk encryption that was on when it was written protects it.");
         // The file count is ONE keyed frame, its numbers grouped (R14).
         const tfw = (window.OOI18N && OOI18N.tf)
@@ -5976,7 +6031,7 @@
           : ((str, vars) => str.replace(/\{(\w+)\}/g, (m, k) => (vars && vars[k] != null) ? String(vars[k]) : m));
         // R792: only "none" is a clean erase. Another program that still had the database open may have written the key material
         // back into the files it holds ("held"), and on Windows, or when the check failed, the erase cannot tell ("unknown"): the
-        // result then never says the store is unrecoverable, and the notice stays visible beside it.
+        // result is then never clean, and the notice stays visible beside it.
         // R809: with the drive absent or lost no free-space overwrite is offered below, so the note never points at one.
         const noOverwrite = driveAbsent || driveLost;
         const holderNote = () => holder === "held"
@@ -6012,8 +6067,8 @@
             ? t("The main database was not encrypted, so no key was destroyed: old pages of it may remain on the disk after the overwrite and delete. Full-disk encryption is the remedy.")
             : t("The main database could not be confirmed as encrypted, so this erase cannot promise it is unreadable: old pages of it may remain on the disk after the overwrite and delete. Full-disk encryption is the remedy."))}</div>` : "") +
           separateHtml() +
-          (clean ? `${esc(t("The corpus key is destroyed — the encrypted store is now permanently unrecoverable."))} ` : "") +
-          `<span class="muted">${esc(r.limit)}</span>` +
+          (clean ? `${esc(t("The key data of the encrypted library was overwritten: without the passphrase, the library cannot be read."))} ` : "") +
+          `<span class="muted">${esc(t(r.limit || ""))}</span>` +
           // Row 1337: the app went offline when the wipe was asked for, and stays so whatever the erase answered.
           (r.offline === true && !clean ? `<div class="hint">${esc(t("Offline — every new network request is refused. One in-flight request may finish."))}</div>` : "") +
           (holder === "none" ? "" : `<div class="card-caveat">${esc(holderNote())}</div>`) +
@@ -6055,6 +6110,7 @@
           (failed ? `<div class="card-caveat">${esc(tfw("Some files could not be overwritten before they were deleted (files: {n}; the app log names them), so the erase may be incomplete. Make them writable, then run the wipe again and a full overwrite of free disk space below.", { n: fmtNum(failed, 0) }))}</div>` : "") +
           (partial ? `<div class="card-caveat">${esc(tfw("Some files were only partially overwritten before they were deleted (files: {n}; {done} of {known}): the rewrite stopped to keep free disk space, or on an error, so the erase may be incomplete. Free some disk space, then run a full overwrite of free disk space below.", { n: fmtNum(partial, 0), done: humanBytes(Number(r.partial_bytes_done) || 0), known: humanBytes(Number(r.partial_bytes_known) || 0) }))}</div>` : "") +
           (unlisted ? `<div class="card-caveat">${esc(tfw("The erase could not list {n} of the folders it was to erase, so it could not check the files in them: the erase may be incomplete. Make those folders readable (the app log names them), then run the wipe again and a full overwrite of free disk space below.", { n: fmtNum(unlisted, 0) }))}</div>` : "") +
+          (migrationLeft.length ? `<div class="card-caveat">${esc(t("The command migrate-countries made a whole copy of your library, and this erase did not remove it. Delete it yourself. It is in:"))} <bdi translate="no" dir="ltr">${auditNames(migrationLeft)}</bdi></div>` : "") +
           (mountsLeft.length ? `<div class="card-caveat">${esc(t("These are mounted inside the data folder from another place, so the erase did not remove them. It erased in them only files it knows by the app’s own names: check them by hand."))} <bdi translate="no" dir="ltr">${auditNames(mountsLeft)}</bdi></div>` : "") +
           // R711: in a folder the app does not own, only its files went; the folder and the rest stayed, and the names are in the report.
           (r.scope === "app-only"
@@ -6065,21 +6121,26 @@
             : "") +
           // R809 / R812: no free-space overwrite is offered for a drive that is not there, or that went away during the erase: it
           // would write to whatever disk is at its place.
-          (driveAbsent || driveLost ? "" : `<div class="hint" style="margin-top:8px">${esc(rec())}` +
+          (driveAbsent || driveLost ? "" : `<div class="hint" style="margin-top:8px">` +
+          (_panicScrubs.some((s) => !s.scrub_not_done) ? "" : `<b>${esc(t("The free disk space has not been overwritten."))}</b> `) + `${esc(rec())}` +
+          (_panicOverwriting ? `<div class="card-caveat" style="margin-top:6px">${esc(t("Running full overwrite… this can take a while."))}</div>` :
           `<div class="row" style="gap:6px;margin-top:6px">` +
           `<button class="danger" data-on-click="secureErase(1)">${esc(t("Single pass"))}</button>` +
-          `<button class="danger" data-on-click="secureErase(3)">${esc(t("Triple pass"))}</button>` +
-          `<button class="danger" data-on-click="secureErase(8)">${esc(t("Octuple pass"))}</button>` +
-          `</div><div class="muted" style="margin-top:4px">${esc(t("This may take several minutes on a large disk. Restart the app when you are done."))}</div></div>`) +
+          `<button class="danger" data-on-click="secureErase(3)">${esc(t("Triple pass (recommended)"))}</button>` +
+          `<button class="danger" data-on-click="secureErase(8)">${esc(t("Octuple pass"))}</button></div>`) +
+          `<div class="muted" style="margin-top:4px">${esc(t("This may take several hours on a large disk. Restart the app when you are done."))}</div></div>`) +
+          `<div class="hint">${esc(t("The app's pages were cleared after the wipe. When you are done, close every tab and window of the app: they may still hold in memory what they showed."))}</div>` +
           // the free-space overwrites run from the buttons above, each listed under it (secureErase)
           _panicScrubs.map(_panicScrubHtml).join("");
         ooLiveHtml($("panic-result"), _panicPaint);
+        _clearWipedPages();
         toast(clean ? t("Local data crypto-erased. Restart the app.")
           : driveAbsent ? t("The erase failed. Read the notice under the wipe button.")  // R809: a failure, never "may be incomplete"
           : t("The erase may be incomplete. Read the notice under the wipe button."), clean ? "warn" : "err");
       } catch (e) {
-        _panicPaint = null;
-        ooLiveHtml($("panic-result"), () => "");  // it is not running any more: the failure is said below
+        window._ooWiped = wipedBefore;
+        _panicPaint = paintBefore;
+        ooLiveHtml($("panic-result"), paintBefore || (() => ""));  // it is not running any more: the failure is said below
         toast(_failMsg("Panic wipe failed: {error}", e), "err");
         // Row 1337: a wipe that failed after it was accepted leaves the app offline; one refused before that changed nothing. Read, never assumed.
         try {
@@ -6093,6 +6154,7 @@
     // The panic wipe's result and the free-space overwrites run under it (row 366(c)): one render, kept for a language switch.
     let _panicPaint = null;
     let _panicScrubs = [];
+    let _panicOverwriting = false;  // shown in place of the buttons for as long as an overwrite runs
     // One free-space overwrite's result, as HTML. Pure, translated where it is called, so a redraw follows a switch.
     function _panicScrubHtml(r) {
       const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
@@ -6114,7 +6176,11 @@
         return `<div class="card-caveat" style="margin-top:6px">${esc(t(notDone || "Free disk space was not overwritten: no folder on the drive that held the data could be used for it."))}</div>`;
       }
       return `<div class="hint" style="margin-top:6px"><span class="pill warn">${esc(t("overwritten"))}</span> ` +
-        `${esc(String(r.passes))}× — ${esc(_fmtBytes(r.bytes_written || 0))}. <span class="muted">${esc(r.limit)}</span></div>` +
+        `${esc(String(r.passes))}× — ${esc(_fmtBytes(r.bytes_written || 0))}. <span class="muted">${esc(t(r.limit || ""))}</span></div>` +
+        (Number(r.asked) > Number(r.passes) ? `<div class="card-caveat">${esc(tfw("Passes that wrote something: {done} of {asked}.", {done: fmtNum(Number(r.passes), 0), asked: fmtNum(Number(r.asked), 0)}))}</div>` : "") +
+        (r.library_elsewhere === true ? `<div class="card-caveat">${esc(t("The library file was on another drive, which this overwrite did not reach."))}</div>` : "") +
+        // Row 1627: blocks of files the app still held open were not free, so this overwrite did not reach them
+        (Number(r.files_still_open) > 0 ? `<div class="card-caveat">${esc(t("The app still had some erased files open, so their disk space was not overwritten. Run the overwrite again in a minute."))}</div>` : "") +
         // R805 (c)4: the folder is now outside the data folder, so it is shown as the plain path it is.
         (r.scrub_folder_left
           ? `<div class="card-caveat">${esc(tfw("The overwrite could not remove all its temporary files from {path}: remove that folder by hand.", { path: "\u0001path\u0002" })).replace("\u0001path\u0002", () => `<bdi translate="no">${esc(String(r.scrub_folder_left))}</bdi>`)}</div>`
@@ -6132,19 +6198,58 @@
       return {"Content-Type": "application/json", [(r && r.header) || "X-OO-Action-Token"]: (r && r.token) || ""};
     }
 
-    // Phase 2 of the panic flow: an optional full free-space overwrite (defence-in-depth
-    // on top of the crypto-erase). passes is 1 / 3 / 8 (Single / Triple / Octuple).
+    // Row 1627: the wiped app's page stays for the result and its overwrite, so what the other pages showed (articles, searches, lists)
+    // goes from them here. Nothing is asked of the server any more (app-core.js api()), so nothing draws them again.
+    function _clearWipedPages() {
+      const choice = $("uninstall-passes"); if (choice) choice.style.display = "none";  // the overwrite is now the wipe result's own (_uninstallSel sends none)
+      const keep = $("uninstall-panel");  // the result, its overwrite and the uninstall: all that still works
+      for (const el of document.querySelectorAll("#main > .tab-page, dialog, #simple-root")) {
+        if (el.tagName === "DIALOG" && el.open) el.close();
+        const p = document.createElement("p");
+        p.className = "muted";
+        // English on purpose: the page translates a new text itself, and again at each language switch (i18n.js).
+        p.textContent = "The app's pages were cleared after the wipe. When you are done, close every tab and window of the app: they may still hold in memory what they showed.";
+        el.replaceChildren(p, ...(keep && el.contains(keep) ? [keep] : []));
+      }
+      // Outside the pages: the task manager's lists, the last host fetched, the palette's results, the last hover text.
+      for (const el of document.querySelectorAll("#jobs-body, .tm-panel > div, #activity-host, #pal-list, #oo-tip")) el.replaceChildren();
+    }
+
+    // Row 1627: an overwrite can take hours, longer than a browser waits for an answer (Firefox: five minutes). When the answer is cut off, the
+    // page asks how it ended until it did. A refusal by the server is an answer, never a cut-off one.
+    async function ooOverwriteAnswer(ask, passes) {
+      const before = (await ask({ confirm: true, result: true })).run;
+      try { return await ask({ confirm: true, passes }); } catch (e) {
+        if (e && e.status) throw e;
+        for (let lost = 0; ;) {
+          let s = null;
+          try { s = await ask({ confirm: true, result: true }); lost = 0; } catch (again) {
+            if ((again && again.status) || (lost += 1) > 12) throw e;  // a minute without any answer: the app is gone
+          }
+          if (s && s.run === before) throw e;  // the request never reached the server: the answer there is an earlier overwrite's
+          if (s && s.result) return s.result;
+          if (s && !s.running) throw e;
+          await new Promise((done) => setTimeout(done, 5000));
+        }
+      }
+    }
+
+    // Phase 2 of the panic flow: the full free-space overwrite (rows 1579, 1627). passes is 1 / 3 / 8 (Single / Triple / Octuple).
     async function secureErase(passes) {
       const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
       const box = $("panic-result");
       // The request below carries confirm:true itself, so the person's yes has to be asked HERE: the
       // only prompt before this was in panicWipe, which the Single/Triple/Octuple buttons outlive
       // (audit A-011).
-      if (!confirm(t("Overwrite all free disk space on this machine? This cannot be undone and can take several minutes on a large disk."))) return;
+      if (!confirm(t("Overwrite all free disk space on this machine? This cannot be undone and can take several hours on a large disk."))) return;
       try {
         toast(t("Running full overwrite… this can take a while."), "warn");
-        const r = await api("/api/safety/secure-erase",
-          {method: "POST", body: JSON.stringify({confirm: true, passes})});
+        _panicOverwriting = true;
+        if (box && _panicPaint) ooLiveHtml(box, _panicPaint);
+        const headers = await _wipeHeaders();
+        const ask = (body) => api("/api/safety/secure-erase", {method: "POST", headers, body: JSON.stringify(body)});
+        const r = {...await ooOverwriteAnswer(ask, passes), asked: passes};
+        _panicOverwriting = false;
         // Row 366(c): listed under the wipe's result and drawn by its render, so it follows a language switch with it.
         if (box) {
           _panicScrubs.push(r);
@@ -6152,7 +6257,11 @@
           ooLiveHtml(box, _panicPaint || (() => _panicScrubs.map(_panicScrubHtml).join("")));
         }
         toast(r.scrub_not_done ? t("Free disk space was not overwritten. Restart the app.") : t("Full overwrite complete. Restart the app."), "warn");
-      } catch (e) { toast(_failMsg("Full overwrite failed: {error}", e), "err"); }
+      } catch (e) {
+        _panicOverwriting = false;
+        if (box && _panicPaint) ooLiveHtml(box, _panicPaint);
+        toast(_failMsg("Full overwrite failed: {error}", e), "err");
+      }
     }
 
     // Resolve {mode, remove_folder, wipe_data, passes} from the picker. Data is removed
@@ -6168,7 +6277,7 @@
         ? !!(($("uninstall-data") || {}).checked)
         : (mode === "secure");
       const passesRaw = (($("uninstall-passes-select") || {}).value) || "";
-      const passes = (wipe_data && passesRaw) ? parseInt(passesRaw, 10) : null;
+      const passes = (wipe_data && passesRaw && !window._ooWiped) ? parseInt(passesRaw, 10) : null;
       // R1208: the box for a library outside the data folder counts only while it is shown, for the path the page named with it.
       const wipe_library = wipe_data && _uninstallLibPath && ($("uninstall-library") || {}).checked ? _uninstallLibPath : "";
       return {mode, remove_folder, wipe_data, wipe_library, passes};
@@ -6188,7 +6297,7 @@
     async function onUninstallMode() {
       const sel = _uninstallSel();
       const cust = $("uninstall-custom"); if (cust) cust.style.display = sel.mode === "custom" ? "" : "none";
-      const pdiv = $("uninstall-passes"); if (pdiv) pdiv.style.display = sel.wipe_data ? "" : "none";
+      const pdiv = $("uninstall-passes"); if (pdiv) pdiv.style.display = sel.wipe_data && !window._ooWiped ? "" : "none";  // after a wipe the overwrite is offered with the wipe's result: the uninstall sends none
       const box = $("uninstall-preview"); if (!box) return;
       try {
         const p = await api(_uninstallPlanUrl(sel));
@@ -6205,6 +6314,7 @@
       interpreter_folder: "The app folder {path} is kept: it sits inside a Python installation's folder, or holds a Python environment other than its own .venv, so it is not deleted.",
       home: "The app folder {path} is kept: it is, or holds, your home folder.",
       root: "The app folder {path} is kept: it is the root of a drive or of the file system.",
+      links_unread: "{path} is kept: the links in your data folder could not all be checked, so some of your data may be inside it. You can try again later.",
       not_identified: "The app folder {path} is kept: it could not be identified as this app's own install folder, so it is not deleted.",
     };
     // Row 1289: what the removal keeps at a device boundary (src/safety/uninstall.py NOTE_BOUNDARY_KEPT, the same keys).
@@ -6212,6 +6322,7 @@
       other_device: "{path} is on another disk or file system: it is kept, untouched (the uninstall never crosses into another disk).",
       mount_point: "{path} is a mount point: it is kept, untouched (the uninstall never crosses into another disk).",
       reparse_point: "{path} is a junction or another reparse point: it is kept, untouched (the uninstall never crosses into another disk).",
+      links_unread: "{path} is kept: the links in your data folder could not all be checked, so some of your data may be inside it. You can try again later.",
       unreadable: "{path} could not be looked at: it is kept, untouched.",
       holds_wiped: "{path} is on another disk or is a mount point, and holds your data folder or columnar store: those are wiped as planned, and everything else in it is kept, untouched.",
     };
@@ -6234,6 +6345,11 @@
     const _uninstallLibraryLeft = (p) => !!(p && p.wipe_data && p.library && (p.library.what === "not_erased" || p.library.copies.length));
     function _uninstallLibraryParts(p, tf2) {   // the same sentences for the confirm, as plain text (row 1506: named where the question is asked)
       const lib = p.library, out = _uninstallVenvData(p) ? [tf2(_VENV_DATA, { path: p.venv_data })] : [];
+      if (!p.app_folder_kept) for (const k of p.kept_inside || []) {   // row 1652: a file a link in the data folder leads to
+        if (k.what === "linked") out.push(tf2(k.library_erased
+          ? "The folder {path} is inside the app folder and is kept, except your library file, which is erased: the rest of the app folder is deleted around it."
+          : "Your data at {path} is inside the app folder and is kept: the rest of the app folder is deleted around it.", { path: k.path }));
+      }
       if (!lib) return out;
       const inside = !p.app_folder_kept && (p.kept_inside || []).some((k) => k.what === "library");
       if (inside) out.push(tf2("Your library file {path} is inside the app folder and is kept: the rest of the app folder is deleted around it.", { path: lib.path }));
@@ -6320,7 +6436,9 @@
       catch (_e) { plan = null; }
       // R1208: a wipe is asked for only with what it takes and leaves said here, and a library outside the data folder only at the path
       // its box was ticked for: with no plan, or another path since, nothing is asked and the preview is drawn again.
-      if (sel.wipe_data && (!plan || (sel.wipe_library && !(plan.library && plan.library.what === "erase" && plan.library.path === sel.wipe_library)))) {
+      // After a panic wipe the app counts as locked and gives no plan, and what the mode would wipe is gone already: the server's own rules hold,
+      // as on the lock screen.
+      if (sel.wipe_data && ((!plan && !window._ooWiped) || (sel.wipe_library && !(plan && plan.library && plan.library.what === "erase" && plan.library.path === sel.wipe_library)))) {
         ooLive($("uninstall-result"), () => ((window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s))("What would be removed could not be read, or has changed since it was shown. Nothing was removed: check the preview and try again."));
         onUninstallMode();
         return;
@@ -6329,7 +6447,7 @@
       const wipes = _uninstallLibraryLeft(plan) && plan.wipe_data_dir ? tfr(_DATA_BUT_LIBRARY, { path: plan.wipe_data_dir }) : null;
       // Only the data-wiping modes risk losing the corpus — offer a backup there first.
       // Row 366(c): every line in the operator's language; the typed words stay the literal ASCII WIPE / UNINSTALL.
-      if (sel.wipe_data) {
+      if (sel.wipe_data && !window._ooWiped) {
         const backFirst = confirm((wipes ? [wipes, ..._uninstallLibraryParts(plan, tfr)].join("\n\n") : t("This mode WIPES your data and keys — IRREVERSIBLE.")) + "\n\n" +
           t("Create an encrypted backup first?") + "\n\n" + t("OK = back up now (then click Uninstall again)") + "\n" +
           t("Cancel = continue WITHOUT a backup"));
@@ -6391,7 +6509,7 @@
         _terminalOverlay(
           t("Open Omniscience has been uninstalled and the app has stopped. You can close this window."),
           {tryClose: true});
-      } catch (e) { toast(_failMsg("Uninstall failed: {error}", e), "err"); }
+      } catch (e) { toast(_failMsg("Uninstall failed: {error}", { message: t(String((e && e.message) || e)) }), "err"); }
     }
 
     // -- First-run onboarding (empty corpus) -------------------------------- //

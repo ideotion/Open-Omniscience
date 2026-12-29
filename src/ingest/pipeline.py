@@ -28,6 +28,7 @@ from sqlalchemy.orm import Session
 
 from src.database.models import Article, FeedFetchState, Source
 from src.ingest.dedup_front import mark_stored, seen_canonical_url, seen_content_hash
+from src.monitoring import live_stats
 from src.monitoring.secret_scrub import log_failure, record_text
 
 if TYPE_CHECKING:
@@ -399,6 +400,7 @@ def store_fetched(
     # near-future re-check of the same URL/hash (the field-measured
     # re-served-feed-item case) becomes an instant front hit.
     mark_stored(canonical_url=canonical_final, content_hash=content_hash)
+    live_stats.bump("articles_stored")
     _maybe_record_custody(article)
     _maybe_index_keywords(session, article, source)
     _maybe_index_links(session, article, fetched.content, fetched.final_url)

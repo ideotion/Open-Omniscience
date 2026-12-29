@@ -19,11 +19,11 @@ function el(tag) {
 const text = (n) => n.textContent + n.children.map(text).join(" | ");
 const buttons = (n) => (n.tag === "button" ? [n] : []).concat(...n.children.map(buttons));
 
-function page({ corpus = "encrypted", list, safety, yes = true, erase = { removed: true, message: "Overwritten, then deleted." } }) {
+function page({ corpus = "encrypted", atRest, list, safety, yes = true, erase = { removed: true, message: "Overwritten, then deleted." } }) {
   const nodes = { "atrest-unencrypted": el("div"), "ux-imp-copies-list": el("div") };
   const seen = { posts: [], asked: [], toasts: [], reads: 0 };
   const deps = {
-    window: {}, OOI18N: undefined, $: (id) => nodes[id], _atRestDoc: { corpus: { state: corpus } },
+    window: {}, OOI18N: undefined, $: (id) => nodes[id], _atRestDoc: { corpus: { state: corpus }, at_rest: atRest },
     document: { createElement: el, getElementById: (id) => nodes[id] }, humanBytes: (n) => n + " B", fmtNum: String,
     confirm: (m) => { seen.asked.push(m); return yes; }, toast: (m, k) => seen.toasts.push([m, k]),
     _uxDeletedToast: (r) => seen.toasts.push([r.message, "ok"]),
@@ -100,6 +100,12 @@ const WHERE = "It cannot find a copy that was moved or made elsewhere.";
       const said = text(bad.nodes["atrest-unencrypted"]);
       assert.ok(said.includes("The app could not look for unencrypted copies.") && !said.includes("No unencrypted copy"), said);
     }
+  }
+  { // row 1642: an unencrypted library the panel names above: never "none was found" under it, and the places are still said
+    const old = page({ atRest: { old_library: { path: "/d/open_omniscience.db" } }, list: { files: [], unread: 0, busy: [] } });
+    await old._unencryptedPanel();
+    const said = text(old.nodes["atrest-unencrypted"]);
+    assert.ok(said.includes(WHERE) && !said.includes("No unencrypted copy was found"), said);
   }
   { // no button while something runs, and why; nothing at all for a library that is itself unencrypted
     const busy = page({ list: { files: [file()], unread: 0, busy: ["import"] } });

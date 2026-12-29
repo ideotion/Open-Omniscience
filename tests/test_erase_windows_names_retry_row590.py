@@ -85,7 +85,7 @@ def test_the_late_pass_lets_the_descriptors_go_and_then_retries(monkeypatch):
     monkeypatch.setattr(ce, "rescrub_held", lambda **k: calls.append(("rescrub", k["close"], k["generation"])))
     monkeypatch.setattr(ce, "retry_names_left", lambda g, last=False: calls.append(("retry", g, last)))
     panic._late_pass(3)
-    assert calls == [("rescrub", True, 3), ("retry", 3, True)], "the names after the descriptors that held them"
+    assert calls == [("rescrub", False, 3), ("rescrub", True, 3), ("retry", 3, True)], "the names after the descriptors that held them"
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows refuses to unlink an open file; elsewhere the name goes at once")

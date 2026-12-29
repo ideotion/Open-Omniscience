@@ -26,6 +26,7 @@ from pathlib import Path
 import pytest
 
 from src.database import connect as connect_mod
+from tests.os_scope import scope_os
 
 pytestmark = pytest.mark.skipif(
     os.name == "nt", reason="fcntl locks are POSIX; Windows keeps its own read path"
@@ -993,3 +994,140 @@ def test_a_header_read_that_keeps_landing_on_another_file_never_answers_from_its
     assert connect_mod.is_encrypted_file(path) is None
     assert len(reads) == 3
 
+
+
+def test_two_reads_that_open_a_file_at_once_leave_nothing_open(tmp_path, monkeypatch):
+    """Row 1721: each records a descriptor of its own; a later read used to forget one of them, which then
+    counted as something else's, so neither was ever closed."""
+    f = tmp_path / "small.txt"
+    f.write_bytes(b"x" * 100)
+    key, real, inner = _key(f), os.open, []
+
+    def open_twice(path, *a, **k):
+        if not inner and str(path) == str(f):
+            inner.append(None)
+            inner[0] = connect_mod._acquire(f)  # the other read opens and records first
+        return real(path, *a, **k)
+
+    with monkeypatch.context() as mp:
+        scope_os(mp, connect_mod, open=open_twice)
+        first = connect_mod._acquire(f)
+    assert first[1] != inner[0][1] and len(connect_mod._hdr_fds[key]) == 2
+    with connect_mod.store_reader(f):  # the read that used to forget one
+        assert len(connect_mod._hdr_fds[key]) == 2
+    connect_mod._release(key)
+    connect_mod._release(key)
+    assert key not in connect_mod._hdr_fds
+    for _k, fd in (first, inner[0]):
+        with pytest.raises(OSError):
+            os.fstat(fd)
+
+
+def test_a_restore_pointed_at_the_library_in_use_keeps_its_locks(tmp_path, monkeypatch):
+    """Row 1721: the single-file restore reads the file the request names; that can be the library itself."""
+    from fastapi import HTTPException
+
+    from src.api import backup_v2
+
+    path = _store(tmp_path, "plain")
+    monkeypatch.setattr(backup_v2, "refuse_half_migrated_store", lambda: (_ for _ in ()).throw(HTTPException(418, "read")))
+    holder = connect_mod.connect(path, check_same_thread=False)
+    try:
+        holder.isolation_level = None
+        holder.execute("PRAGMA journal_mode=DELETE").fetchone()  # its locks then lie on the library's own file
+        holder.execute("BEGIN IMMEDIATE")
+        take = "import sqlite3, sys; sqlite3.connect(sys.argv[1], timeout=0).execute('BEGIN IMMEDIATE')"
+
+        def refused() -> bool:
+            return "locked" in subprocess.run([sys.executable, "-c", take, str(path)], capture_output=True, text=True, timeout=60).stderr
+
+        assert refused()
+        with pytest.raises(HTTPException) as got:
+            backup_v2.restore_legacy_path(str(path), None)
+        assert got.value.status_code == 418  # the whole file was read
+        assert refused(), "reading the named file gave the library's locks away"
+        holder.execute("ROLLBACK")
+    finally:
+        holder.close()
+
+
+@pytest.fixture
+def an_open_that_raised(tmp_path):
+    """A standard open that raised keeps every sweep from closing for ``_AUDIT_STALE_S``."""
+    import sqlite3
+
+    with pytest.raises(sqlite3.Error):
+        sqlite3.connect(f"file:{tmp_path / 'missing.db'}?mode=ro", uri=True)
+    assert connect_mod._audit_pending
+    yield
+    connect_mod._audit_pending.clear()
+    connect_mod._sweep()
+
+
+def test_a_look_at_many_files_after_an_open_that_raised_waits_for_room(tmp_path, monkeypatch, an_open_that_raised):
+    """Row 1721: nothing may be closed for a while then, and a few hundred files would use up the process's descriptors, so the check
+    would find nothing and the next open of the library would fail."""
+    import sqlite3
+
+    from src.backup import own_net, planted_check
+    from src.safety import leftovers
+
+    monkeypatch.setattr(connect_mod, "_AUDIT_STALE_S", 1.5)
+    monkeypatch.setattr(connect_mod, "_full_since", None)
+    many = tmp_path / "many"
+    many.mkdir()
+    for i in range(300):
+        (many / f"a{i:03}.txt").write_bytes(b"x" * 100)
+    (many / "z.txt").write_text('{"merged_from": "0123456789abcdef", "lines": 1}\n', "utf-8")
+    most, real = [], connect_mod._acquire
+
+    def counted(p):
+        got = real(p)
+        most.append(sum(len(v) for v in connect_mod._hdr_fds.values()))
+        return got
+
+    monkeypatch.setattr(connect_mod, "_acquire", counted)
+    out = planted_check.scan(many, tmp_path / "no-reports")
+    assert [e["name"] for e in out["created"]] == ["z.txt"]
+    (many / "z.txt").write_bytes(b"SQLite format 3\x00" + b"x" * 84)
+    monkeypatch.setattr(connect_mod, "_AUDIT_STALE_S", 60.0)
+    with pytest.raises(sqlite3.Error):
+        sqlite3.connect(f"file:{tmp_path / 'missing.db'}?mode=ro", uri=True)
+    monkeypatch.setattr(connect_mod, "_AUDIT_STALE_S", 1.5)
+    folder = own_net.Folder(many)
+    try:
+        assert leftovers._folder_facts(folder, many.stat())[2] == leftovers.PLAINTEXT
+    finally:
+        folder.close()
+    assert len(most) > 301 and max(most) <= connect_mod._IDLE_READERS_MAX + 8  # the walk's order is the folder's: it may end early
+
+
+def test_a_look_that_never_gets_room_ends_and_the_next_ones_do_not_wait_again(tmp_path, monkeypatch, an_open_that_raised):
+    import time
+
+    from src.backup import planted_check
+
+    monkeypatch.setattr(connect_mod, "_ROOM_WAIT_S", 0.5)
+    monkeypatch.setattr(connect_mod, "_full_since", None)
+    for i in range(200):
+        (tmp_path / f"b{i:03}.txt").write_bytes(b"x" * 100)
+    began = time.monotonic()
+    for _ in range(3):
+        with pytest.raises(OSError, match="too many files kept open"):
+            planted_check.scan(tmp_path, tmp_path / "no-reports")  # never "nothing found"
+    assert time.monotonic() - began < 20
+    assert connect_mod._idle_readers() <= connect_mod._IDLE_READERS_MAX
+
+
+def test_reading_a_whole_file_asks_for_no_more_than_the_file(tmp_path, monkeypatch):
+    f = tmp_path / "backup.bin"
+    f.write_bytes(b"ab" * 5000)
+    asked, real = [], connect_mod.read_at
+    monkeypatch.setattr(connect_mod, "read_at", lambda fd, n, at: (asked.append(n), real(fd, n, at))[1])
+    with connect_mod.store_file(f) as fh:
+        assert fh.read() == b"ab" * 5000 and fh.read() == b""
+    assert max(asked) <= 10_001
+    monkeypatch.setattr(connect_mod, "_READ_MAX", 3000)  # a file larger than one read
+    with connect_mod.store_file(f) as fh:
+        fh.seek(1)
+        assert fh.read() == (b"ab" * 5000)[1:]

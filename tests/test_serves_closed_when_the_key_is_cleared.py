@@ -151,7 +151,7 @@ def unlock_ready(monkeypatch, tmp_path):
     monkeypatch.setattr(forensics, "wal_state_before_open", lambda: None)
     monkeypatch.setattr(unlock_mod, "_begin_recovery_notice", lambda wal_state: None)
     monkeypatch.setattr(unlock_mod, "_end_recovery_notice", lambda token: None)
-    monkeypatch.setattr(unlock_mod, "_close_after_checkpoint", lambda conn, passphrase=None: None)
+    monkeypatch.setattr(unlock_mod, "_close_after_checkpoint", lambda conn, passphrase=None, **_k: None)
     return tmp_path / "oo.db"
 
 

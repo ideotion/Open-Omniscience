@@ -57,7 +57,7 @@ def test_both_staging_paths_ask_before_a_byte_is_decrypted_and_before_the_writer
     assert ask < vj.index("refuse_while_writer_jobs_run(") < vj.index("staged = read_volume_backup(")
     legacy = (ROOT / "src/api/backup_v2.py").read_text("utf-8")
     ask = legacy.index("refuse_half_migrated_store()")
-    assert legacy.index("data = p.read_bytes()") < ask < legacy.index("refuse_while_writer_jobs_run(") < legacy.index("staged = _stage_upload(")
+    assert legacy.index("data = _whole_file(p)") < ask < legacy.index("refuse_while_writer_jobs_run(") < legacy.index("staged = _stage_upload(")
 
 
 def test_run_restore_still_asks_before_preparing_and_at_the_working_copy():

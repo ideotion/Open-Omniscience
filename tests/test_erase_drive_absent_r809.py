@@ -82,7 +82,7 @@ def test_a_drive_not_there_is_a_failure_and_nothing_is_made(marked):
     out = _erase(data)
     assert out["drive_absent"] is True and out["removed"] is False, out
     assert out["limit"] == S1, "the sentence alone: no reassurance of any kind"
-    assert "unrecoverable" not in out["limit"]
+    assert "key data" not in out["limit"]
     assert not data.exists() and not data.parent.exists(), "nothing is made where the drive should be"
     # what was erased elsewhere is counted apart, and is real
     assert out["files_seen"] == len(crypto_erase._DUCK_FILES) and not any((outside / n).exists() for n in crypto_erase._DUCK_FILES)
@@ -134,7 +134,7 @@ def test_a_drive_that_goes_away_during_the_erase_is_partial_and_unchecked(marked
     monkeypatch.setattr(crypto_erase, "_drive_lost", lambda anchor: anchor is not None)
     out = _erase(data)
     assert out["drive_lost"] is True and out["removed"] is False and out["unlisted_folders"] == 0, out
-    assert out["limit"].startswith(S3) and "permanently unrecoverable" not in out["limit"]
+    assert out["limit"].startswith(S3) and "nothing in the erased library can be read" not in out["limit"]
     # R812 (b): the erase had made the app forget the drive's id before it went away, so that is said (never restored).
     assert out["drive_forgotten"] is True and out["limit"].startswith(S3 + " " + S6)
     assert crypto_erase.settle_removed(out) is False
@@ -224,7 +224,7 @@ def test_the_cli_says_failed_and_exits_2_never_a_traceback(monkeypatch, capsys):
     assert e.value.code == 2
     text = capsys.readouterr().out
     assert "ERASE FAILED" in text and S1 in text and "Files erased outside the data drive: 2 of 2." in text
-    assert "Wiped" not in text and "unrecoverable" not in text
+    assert "Wiped" not in text and "key data" not in text
 
 
 def test_the_cli_exits_1_when_the_drive_went_away(monkeypatch, capsys):
@@ -247,7 +247,7 @@ def test_the_panic_page_says_failed_and_offers_no_overwrite():
     assert 'driveAbsent ? "erase failed"' in js
     assert '"Files erased outside the data drive: {done} of {total}."' in js
     assert S1 in js and S3 in js
-    assert '(driveAbsent || driveLost ? "" : `<div class="hint" style="margin-top:8px">${esc(rec())}`' in js
+    assert '(driveAbsent || driveLost ? "" : `<div class="hint" style="margin-top:8px">`' in js
 
 
 @pytest.mark.parametrize("layout", ["absent", "mismatch"])
@@ -270,7 +270,7 @@ def test_the_real_cli_in_a_fresh_process_exits_2_without_a_traceback(tmp_path, l
                          timeout=120, cwd=os.getcwd())
     assert run.returncode == 2, run.stdout + run.stderr
     assert "Traceback" not in run.stderr and "ERASE FAILED: " + S1 in run.stdout
-    assert "Wiped" not in run.stdout and "unrecoverable" not in run.stdout
+    assert "Wiped" not in run.stdout and "key data" not in run.stdout
     if layout == "absent":
         assert not data.exists() and not data.parent.exists(), "nothing is made where the drive should be"
     for p, b in files.items():
@@ -299,7 +299,7 @@ def test_no_free_space_overwrite_where_the_drive_is_not(marked):
     assert out["drive_absent"] is True
     scrub = crypto_erase.full_secure_erase(1, _cap_bytes=4096)
     assert scrub["scrub_not_done"] == "drive_absent" and scrub["bytes_written"] == 0 and scrub["scrub_location"] == "none"
-    assert "unrecoverable" not in scrub["limit"] and "defence-in-depth only" in scrub["limit"]
+    assert "key data" not in scrub["limit"] and "does NOT guarantee" in scrub["limit"]
     assert _hashes(data) == {str(p.relative_to(data)): b for p, b in files.items()} | {
         data_volume.MARKER_NAME: (data / data_volume.MARKER_NAME).read_bytes()}
     assert "drive_absent" in crypto_erase.SCRUB_NOT_DONE
@@ -370,7 +370,7 @@ def test_a_drive_that_changes_before_the_key_step_is_stopped_and_keeps_its_id(ma
     monkeypatch.setattr(crypto_erase, "_drive_same", _same)
     out = _erase(data)
     assert out["drive_lost"] is True and out["drive_forgotten"] is False and out["removed"] is False, out
-    assert out["limit"].startswith(S3) and S6 not in out["limit"] and "permanently unrecoverable" not in out["limit"]
+    assert out["limit"].startswith(S3) and S6 not in out["limit"] and "nothing in the erased library can be read" not in out["limit"]
     key = data / "keys" / "custody_ed25519.pem"
     assert key.read_bytes() == files[key], "the key material on a changed drive is never touched"
     assert (data / "wiki_dumps" / "enwiki-latest-pages-articles.xml.bz2").read_bytes() == files[data / "wiki_dumps" / "enwiki-latest-pages-articles.xml.bz2"]

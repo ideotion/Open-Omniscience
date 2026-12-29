@@ -272,6 +272,8 @@ def precheck(argv: list[str]) -> None:
         print("THE ERASE MAY BE INCOMPLETE: these are mounted inside the data folder from another place, so they were not "
               "removed, and only files known by the app's own names were erased in them: " + ", ".join(ascii(p) for p in report["mounts_left"][:20])
               + (f" and {len(report['mounts_left']) - 20} more" if len(report["mounts_left"]) > 20 else ""))
+    if report.get("migration_copy_left"):  # row 1623
+        print("THE ERASE IS NOT COMPLETE: " + crypto_erase.migration_copy_sentence(report))
     if report.get("after_erase_failures"):
         print("The erase completed; these steps after it failed: " + ", ".join(report["after_erase_failures"]))
     if not returned:

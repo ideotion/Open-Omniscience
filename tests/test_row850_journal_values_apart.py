@@ -835,12 +835,12 @@ _HANDED_ON_RAISES = {
     "src/backup/lane_merge.py": 3,  # row 1019: LaneMemberInUse / LaneMergeError(str(SharedOpenRefused)), one of its two fixed sentences
     "src/backup/merge.py": 16,  # rows 1046/1048: RestoreRefused(_ACTIVATION_UNRECORDED); row 1110: WaitStopped(STOPPED_WHILE_WAITING), constants; row 1654: MergeError(_DEFINITION_UNKNOWN_KIND), a module constant
     "src/backup/newsletter_export.py": 2,
-    "src/backup/own_net.py": 3,  # row 1046: OSError(ELOOP, fixed words, the copy's own name), never a value; row 1497: NotADirectoryError the same way
+    "src/backup/own_net.py": 6,  # row 1046: OSError(ELOOP, fixed words, the copy's own name), never a value; row 1497: NotADirectoryError the same way; row 1721: three OSErrors the same way
     "src/backup/runlog.py": 1,
     "src/backup/staged_key.py": 14,  # row 1500: a third _DEFINITION_ sentence; row 1019: StagedKeyError(NOT_PREPARED), a module constant; row 1185 added six: raise _unknown_collation(...) x3, StagedSchemaRefused(_SCHEMA_UNREAD), and the two _DEFINITION_ sentences
     "src/backup/unbuffered_read.py": 1,  # row 1031: OSError(err, fixed words): the Windows error number, never a path or value
     "src/backup/stream_backup.py": 5,
-    "src/database/connect.py": 4,
+    "src/database/connect.py": 5,  # row 1721: an OSError with fixed words
 }
 
 

@@ -35,7 +35,7 @@ def failing_unlock(monkeypatch, tmp_path):
     monkeypatch.setattr(unlock_mod, "_begin_recovery_notice", lambda wal_state: None)
     monkeypatch.setattr(unlock_mod, "_end_recovery_notice", lambda token: None)
     monkeypatch.setattr(connect_mod, "connect", lambda *a, **k: object())
-    monkeypatch.setattr(unlock_mod, "_close_after_checkpoint", lambda conn, passphrase=None: None)
+    monkeypatch.setattr(unlock_mod, "_close_after_checkpoint", lambda conn, passphrase=None, **_k: None)
     monkeypatch.setattr(connect_mod, "set_passphrase", lambda p: held.append(p))
 
     def finish(**kw):
@@ -176,7 +176,7 @@ def test_the_unlock_hands_the_typed_key_to_the_checkpoint_close(failing_unlock, 
     names it. MUTATION TARGET: the call in ``_unlock_locked`` that leaves ``passphrase=`` out."""
     held, path = failing_unlock
     seen: list = []
-    monkeypatch.setattr(unlock_mod, "_close_after_checkpoint", lambda conn, passphrase=None: seen.append(passphrase))
+    monkeypatch.setattr(unlock_mod, "_close_after_checkpoint", lambda conn, passphrase=None, **_k: seen.append(passphrase))
     with pytest.raises(RuntimeError, match="the finish failed"):
         unlock_mod._unlock_locked(PassphraseBody(passphrase=_PASS), path)
     assert seen == [_PASS]

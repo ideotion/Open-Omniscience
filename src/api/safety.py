@@ -37,6 +37,26 @@ router = APIRouter(prefix="/api/safety", tags=["safety"])
 # name. ``_ERASE_LOCK`` keeps two overwrites from running at once on one volume.
 _PANIC_DONE = threading.Event()
 _ERASE_LOCK = threading.Lock()
+#: How the last overwrite of this process ended, for a page whose request was cut off (None: none ended yet), and how many were started,
+#: so that the page never takes an earlier one's answer for its own.
+_LAST_OVERWRITE: dict | None = None
+_OVERWRITES = 0
+
+
+def overwrite_running() -> bool:
+    return _ERASE_LOCK.locked()
+
+
+def why_not_stopped_now() -> str | None:
+    """Row 1627: what a stop of the app would cut short, as a sentence the pages translate (a locale key), or None. An overwrite cut short leaves
+    its fill file on a nearly full disk; an erase cut short leaves data."""
+    if overwrite_running():
+        return "The free disk space is still being overwritten. Shut down the app when that has finished."
+    if _PANIC_RUNNING.is_set():
+        return "The app is erasing data or overwriting free disk space. Stop it when that has finished."
+    return None
+
+
 #: Set while a panic wipe runs (row 428: a safety copy is never deleted beside an erase).
 _PANIC_RUNNING = threading.Event()
 
@@ -69,9 +89,11 @@ class PanicBody(BaseModel):
 
 class SecureEraseBody(BaseModel):
     confirm: bool = False
-    # Optional full free-space overwrite AFTER the panic crypto-erase (Single/Triple/
-    # Octuple pass). Defence-in-depth only — the corpus is already unrecoverable.
+    # The free-space overwrite AFTER the panic erase (Single/Triple/Octuple pass; three are recommended, row 1627).
     passes: int = 1
+    # Row 1627: a large disk takes longer than a browser waits for an answer. True asks only whether an overwrite is running and how the last one of
+    # this process ended; it starts nothing.
+    result: bool = False
 
 
 class UninstallBody(BaseModel):
@@ -84,7 +106,7 @@ class UninstallBody(BaseModel):
     # R1208: the box for a library kept outside the data folder, off by default: the path the page showed for it. Erased only with
     # the data, and only when that is still the library's path; any other text erases nothing there.
     wipe_library: str = ""
-    # Optional defence-in-depth free-space scrub (Single/Triple/Octuple pass), on top of
+    # Optional free-space scrub (Single/Triple/Octuple pass), on top of
     # the crypto-erase, run by the watcher AFTER the data dir is wiped. Only meaningful
     # when data is actually wiped (secure/custom+wipe_data); ignored otherwise. Parity
     # with /api/safety/secure-erase's post-panic offer -- a Secure uninstall should get
@@ -218,11 +240,11 @@ def panic(body: PanicBody) -> dict:
     confirm=true, sent from the app's own page (row 1034, R1032: this server's Origin and the per-start token,
     :mod:`src.api.action_token`). Answers while the store is locked too: a locked app can be wiped without its passphrase.
 
-    Phase 1 of the two-phase wipe (audit OO-02): destroys the SQLCipher salt page so the
-    encrypted corpus is permanently unrecoverable at any size, then removes the data dir —
-    fast enough to complete even under seizure. The response reports whether the corpus
-    was encrypted (``encrypted_corpus``); if not, the caller should recommend the optional
-    full pass below. The app must be restarted afterwards. See the honest limit in the
+    Phase 1 of the two-phase wipe (audit OO-02): destroys the SQLCipher salt page, so that without the
+    passphrase nothing in the encrypted corpus can be read, then removes the data dir —
+    fast enough to complete even under seizure. Someone holding the disk and the passphrase may still find a copy
+    of that page in freed blocks (row 1579), so the caller offers the full pass below, and recommends it. The response
+    reports whether the corpus was encrypted (``encrypted_corpus``). The app must be restarted afterwards. See the honest limit in the
     response.
     """
     if not body.confirm:
@@ -254,13 +276,19 @@ def panic(body: PanicBody) -> dict:
     return answerable(report)
 
 
-@router.post("/secure-erase")
+@router.post("/secure-erase", dependencies=[Depends(require_this_page)])
 def secure_erase(body: SecureEraseBody) -> dict:
-    """Optional phase 2: a full free-space overwrite of the corpus volume after /panic.
+    """Phase 2: a full free-space overwrite of the corpus volume after /panic, ``passes`` times (1/3/8; three are recommended).
+    Requires confirm=true, sent from the app's own page (row 1627, R1242: as the wipe itself, :mod:`src.api.action_token`), and a
+    panic wipe in this process. Answers while the store is locked, which is what this process is once an encrypted library is erased.
 
-    Defence-in-depth ONLY — the panic crypto-erase already made the corpus unrecoverable;
-    this scrubs the freed ciphertext blocks ``passes`` times (1/3/8). Requires confirm=true.
-    Honest limit: byte-overwrite does not guarantee erasure on SSD/flash/CoW media."""
+    It is the step against someone who has the disk and the passphrase (row 1579). It waits until the wipe has let go of the files
+    it deleted, whose blocks are not free before that. Honest limit: a byte overwrite does not guarantee erasure on SSD/flash/CoW media.
+
+    ``result=true`` starts nothing: ``{"running": bool, "run": how many were started, "result": the last one's answer or null}``."""
+    global _LAST_OVERWRITE, _OVERWRITES
+    if body.result:
+        return {"running": overwrite_running(), "run": _OVERWRITES, "result": _LAST_OVERWRITE}
     if not body.confirm:
         raise HTTPException(status_code=400, detail="set confirm=true to run the full overwrite")
     if not _PANIC_DONE.is_set():
@@ -273,7 +301,9 @@ def secure_erase(body: SecureEraseBody) -> dict:
     if not _ERASE_LOCK.acquire(blocking=False):
         raise HTTPException(status_code=409, detail="a full overwrite is already running")
     try:
-        return full_secure_erase(body.passes)
+        _LAST_OVERWRITE, _OVERWRITES = None, _OVERWRITES + 1
+        _LAST_OVERWRITE = full_secure_erase(body.passes)
+        return _LAST_OVERWRITE
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=http_detail(exc)) from exc
     finally:
@@ -303,13 +333,15 @@ def uninstall(body: UninstallBody) -> dict:
 
     Modes (data dies only in 'secure'/'custom' opt-in): minimal = venv + launchers;
     full = + the app folder; secure = + wipe data & keys via the same crypto-erase as
-    /api/safety/panic (destroys the SQLCipher salt page + keys, unrecoverable at any
-    size). ``passes`` (1/3/8) optionally adds the same defence-in-depth free-space
+    /api/safety/panic (destroys the SQLCipher salt page + keys, at any
+    size). ``passes`` (1/3/8) optionally adds the same free-space
     scrub /api/safety/secure-erase offers after a panic wipe. Deletion happens in a
     detached watcher after the server exits — so the response returns first and the
     app shuts down cleanly."""
     if not body.confirm:
         raise HTTPException(status_code=400, detail="set confirm=true to uninstall")
+    if (busy := why_not_stopped_now()) is not None:  # it stops the app too
+        raise HTTPException(status_code=409, detail=busy)
     if body.passes is not None and body.passes not in (1, 3, 8):
         raise HTTPException(status_code=400, detail="passes must be one of (1, 3, 8)")
     rf, wd = _uninstall_flags(body)

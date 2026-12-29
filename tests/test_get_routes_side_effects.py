@@ -161,6 +161,10 @@ _ROUTES: dict[str, tuple[frozenset[str], frozenset[str], str]] = {
         frozenset(), frozenset({"oo-count-supersede"}),
         "row 509: a daemon watcher that lives only while its count runs, re-sending the interrupt to that count's own read once a newer count supersedes it; joined before the request answers",
     ),
+    "/api/safety/uninstall/plan": (
+        frozenset(), frozenset({"erase-anchor-book"}),
+        "row 1623: looks for the country migration's copies on a daemon thread of its own, read-only and joined for a bounded time, so a drive that does not answer never holds the page",
+    ),
     "/api/briefing": (frozenset(), frozenset({"oo-briefing-refresh"}), "starts the briefing refresh in a daemon thread: derived data, de-duplicated by its slot"),
     "/api/scheduler/activity": (frozenset(), frozenset({"oo-plan-preview"}), "computes the plan preview in a daemon thread: derived, cached by its key"),
     "/api/diagnostics/keyword-engine": (

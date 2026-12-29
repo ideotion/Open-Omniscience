@@ -134,6 +134,20 @@
   .chips { display: flex; flex-wrap: wrap; gap: 4px; margin: 2px 0; }
   .tm-upnext { margin: 4px 0 2px; padding-inline-start: 22px; display: flex; flex-direction: column; gap: 2px; }
   .tm-upnext li { font-size: 13px; line-height: 1.5; }
+  /* Live statistics: one table per group, the same columns in each, scrolling inside its own box at phone width. */
+  .tm-live { border-bottom: 1px solid var(--line, #232733); background: var(--panel, #14171d); }
+  .tm-live > summary { cursor: pointer; padding: 8px 16px; font-weight: 600; font-size: 13px; }
+  .tm-live > summary:focus-visible { outline: 2px solid var(--accent, #4a9eff); outline-offset: -2px; }
+  #live-body { padding: 0 18px 12px; max-width: 980px; }
+  .live-scroll { overflow-x: auto; }
+  .live-scroll table { width: 100%; min-width: 620px; border-collapse: collapse; table-layout: fixed; font-size: 13px; }
+  .live-scroll th, .live-scroll td { padding: 4px 6px; border-bottom: 1px solid var(--line, #1c2029); text-align: end;
+                                     font-weight: 500; font-variant-numeric: tabular-nums; vertical-align: top; }
+  .live-scroll thead th { font-size: 11px; color: var(--muted, #8c95a6); }
+  .live-scroll th:first-child { text-align: start; width: 34%; text-transform: none; letter-spacing: normal; color: var(--fg-soft, #c4cad6); }
+  .live-scroll tbody td:nth-child(2) { font-weight: 700; }
+  .live-scroll svg { width: 100%; height: 22px; display: block; }
+  .live-why { font-size: 11px; color: var(--muted, #8c95a6); font-weight: 400; }
   #tm-foot { padding: 10px 18px; font-size: 11px; color: var(--muted, #8c95a6); border-top: 1px solid var(--line, #232733); }
 /* The language menu's row hover (was an inline onmouseover/onmouseout pair; Q1127). */
 #lang-menu [role="menuitem"]:hover, #lang-menu [role="menuitem"]:focus-visible { background: var(--line); }
@@ -189,6 +203,11 @@
   <h1 class="sr-only" data-i18n>Task manager</h1>
   <!-- Always-visible resource summary (state + CPU/RAM/↓/jobs) -->
   <div class="tm-summary" id="tm-summary"></div>
+  <!-- Live statistics (R1256, asked by the maintainer 2026-12-27): folded behind one click, read only while open. -->
+  <details class="tm-live" id="tm-live">
+    <summary data-i18n>Live statistics</summary>
+    <div id="live-body"></div>
+  </details>
   <nav class="tm-tabs" id="tm-tabs" role="tablist">
     <button class="active" data-panel="processes" role="tab" data-i18n>Processes</button>
     <button data-panel="performance" role="tab" data-i18n>Performance</button>

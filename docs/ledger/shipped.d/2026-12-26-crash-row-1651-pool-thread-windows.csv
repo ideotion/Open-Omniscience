@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-26,crash,row 1651 a worker pool given up on leaves no thread waiting on Windows,shipped,PR #2827,src/analytics/reindex_parallel.py;tests/test_workers_end_with_the_app_row1329.py,On Windows the app's process ends when the app is closed even when a re-analysis or an import had been stopped before.

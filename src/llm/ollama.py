@@ -20,6 +20,7 @@ from dataclasses import dataclass
 
 import httpx
 
+from src.monitoring import live_stats
 from src.monitoring.secret_scrub import record_text, scrubbed
 
 # Real, currently-existing Ollama tags suitable for CPU-only single-user use.
@@ -928,9 +929,12 @@ class OllamaClient:
                     if not line:
                         continue
                     try:
-                        yield _json.loads(line)
+                        prog = _json.loads(line)
                     except ValueError:
                         continue
+                    if isinstance(prog, dict):
+                        live_stats.model_progress(str(prog.get("digest") or ""), prog.get("completed"), prog.get("total"))
+                    yield prog
         except httpx.HTTPStatusError as exc:
             raise LLMError(f"Ollama error pulling {model!r}: {_http_error_text(exc)}") from exc
         except httpx.HTTPError as exc:

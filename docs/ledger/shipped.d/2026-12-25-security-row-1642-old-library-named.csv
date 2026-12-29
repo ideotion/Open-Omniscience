@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-25,security,row 1642 an old unencrypted library in the data folder is named,shipped,PR #2827,src/database/at_rest_state.py;src/safety/leftovers.py;src/api/unlock.py;src/static/app-backup.js;scripts/encrypt_db.py;tests/test_old_library_left_behind_row1642.py,The at-rest status names an unencrypted open_omniscience.db in the data folder that is not the library in use and is not complete beside it; copies of it are listed and never offered for erasing.

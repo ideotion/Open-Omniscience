@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import json
 import os
+import sqlite3
+import subprocess
+import sys
 
 import pytest
 
@@ -319,3 +322,41 @@ def test_a_header_the_merge_wrote_on_windows_is_found(dirs):
     _report(reports, "r.json", logs={"stray.json": {"appended": 1}})
     out = pc.scan(base, reports)
     assert out["counts"]["data_files_with_log_header"] == 0 and [e["name"] for e in out["created"]] == ["stray.json"]
+
+
+_TRY = "import sqlite3, sys; c = sqlite3.connect(sys.argv[1], timeout=0); c.execute('BEGIN IMMEDIATE')"
+
+
+@pytest.mark.parametrize("mode", ["wal", "delete"])
+def test_the_check_keeps_the_locks_of_a_library_in_use(dirs, mode):
+    """It runs whenever the Import page opens, beside the live library. On Linux and macOS closing any descriptor on a file drops every lock
+    this program holds on it: another program could then save in the middle of a save, or delete the log under the app."""
+    base, reports = dirs
+    lib = base / "open_omniscience.db"
+    con = sqlite3.connect(lib, isolation_level=None)
+    try:
+        assert con.execute(f"PRAGMA journal_mode={mode}").fetchone()[0] == mode
+        con.execute("CREATE TABLE t (x)")
+        con.execute("BEGIN IMMEDIATE")
+        con.execute("INSERT INTO t VALUES (1)")
+
+        def refused() -> bool:
+            r = subprocess.run([sys.executable, "-c", _TRY, str(lib)], capture_output=True, text=True, timeout=60)
+            assert r.returncode == 0 or "database is locked" in r.stderr, r.stderr
+            return r.returncode != 0
+
+        assert refused()
+        assert pc.scan(base, reports)["counts"]["data_files_with_log_header"] == 0
+        assert refused(), "the check gave the library's locks away"
+        con.execute("COMMIT")
+    finally:
+        con.close()
+
+
+def test_a_header_is_found_wherever_it_lies(dirs, monkeypatch):
+    base, reports = dirs
+    monkeypatch.setattr(pc, "_CHUNK", 100)
+    for before in (0, 1, 80, 99, 100, 101, 350):
+        (base / f"stray-{before}.txt").write_text("x" * before + _HEADER + "more\n" * 50, "utf-8", newline="\n")
+    (base / "stray-none.txt").write_text("x" * 500, "utf-8")
+    assert {e["name"] for e in pc.scan(base, reports)["created"]} == {f"stray-{n}.txt" for n in (0, 1, 80, 99, 100, 101, 350)}

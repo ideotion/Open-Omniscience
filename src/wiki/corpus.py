@@ -41,6 +41,7 @@ from sqlalchemy.orm import Session
 from src.database.models import Article, Source, WikiPage, WikiRevision
 from src.database.source_lookup import source_for_domain
 from src.monitoring.secret_scrub import log_failure
+from src.utils.log_typed_text import text_said
 from src.utils.markup_blocks import (
     Resync,
     needs_char_resync,
@@ -807,7 +808,7 @@ def sync_watched(session: Session, *, extractor=None, limit: int = 200) -> dict:
             res = sync_page_to_corpus(session, page, extractor=extractor)
         except Exception as exc:  # noqa: BLE001 - one bad page must not abort the batch
             session.rollback()
-            log_failure(_LOG, f"corpus sync failed for {page.wiki}:{page.title}", exc, level=logging.WARNING)
+            log_failure(_LOG, f"corpus sync failed for tracked page {page.id}", exc, level=logging.WARNING, quotes_input=True)
             out["skipped"] += 1
             continue
         out["pages"] += 1
@@ -879,7 +880,7 @@ def ingest_dump_pages(
             res = ingest_dump_page(session, wiki, title, extractor=extractor, base_dir=base_dir)
         except Exception as exc:  # noqa: BLE001 - one bad page must not abort the batch
             session.rollback()
-            log_failure(_LOG, f"dump corpus ingest failed for {wiki}:{title}", exc, level=logging.WARNING)
+            log_failure(_LOG, f"dump corpus ingest failed for a page of {wiki} (title {text_said(title)})", exc, level=logging.WARNING, quotes_input=True)
             res = {"page": title, "status": "error"}
         st = res.get("status", "")
         counts[st if st in counts else "skipped"] += 1

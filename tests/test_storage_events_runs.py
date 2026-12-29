@@ -805,7 +805,7 @@ _PATH_CHECKS = (
     ("src/backup/volume_job.py", "if not destp.is_dir():", 12),
     ("src/backup/volume_job.py", "if not srcp.is_dir():", 12),
     ("src/api/backup_v2.py", "if not p.is_file():", 4),
-    ("src/api/backup_v2.py", "data = p.read_bytes()", 12),
+    ("src/api/backup_v2.py", "data = _whole_file(p)", 12),
     ("src/backup/folder_backup.py", "if not destp.is_dir():", 16),
 )
 
@@ -834,7 +834,7 @@ def test_the_path_checks_stay_where_they_were_written_and_nothing_wraps_or_enter
     assert seen == 6, f"expected the 6 path checks, found {seen}"
     legacy = ast.parse((ROOT / "src/api/backup_v2.py").read_text(encoding="utf-8"))
     (read,) = [
-        t for t in ast.walk(legacy) if isinstance(t, ast.Try) and any(ast.unparse(b).startswith("data = p.read_bytes()") for b in t.body)
+        t for t in ast.walk(legacy) if isinstance(t, ast.Try) and any(ast.unparse(b).startswith("data = _whole_file(p)") for b in t.body)
     ]
     assert [type(b).__name__ for b in read.body] == ["Assign"], "nothing but the read itself in the try"
     assert len(read.handlers) == 1 and [type(b).__name__ for b in read.handlers[0].body] == ["Raise"], "the handler of the read is its raise"

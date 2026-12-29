@@ -130,6 +130,7 @@ NO_ROOM = "There is not enough free space on that drive to encrypt this file. No
 BUSY_TO_ENCRYPT = "Nothing can be encrypted while an import, restore, backup, encryption, repair, rebuild or erase is running."
 LIMIT = "On an SSD or a copy-on-write file system (APFS, btrfs, ZFS), the drive may still keep old copies of its blocks."
 
+_OLD_LIBRARY = "open_omniscience.db"
 _ID_KEY = secrets.token_bytes(32)  # process-local: an identity is an HMAC under it, never a device or file number
 _LOCK = threading.Lock()
 
@@ -267,6 +268,10 @@ def _all(missed: list[str] | None = None) -> Iterator[_Found]:
         here = os.path.realpath(folder)
         beside = [(sid, at) for sid, at in stores if os.path.realpath(at.parent) == here]
         live = {at.name for _sid, at in beside}
+        if place == "data" and _OLD_LIBRARY not in live:
+            # Row 1642: copies of a library that was here before DATABASE_URL moved it. Listed with no store of their own, so never
+            # offered for erasing: nothing tells whether another good copy exists. The library file itself: at_rest_state.old_library.
+            beside.append(("", folder / _OLD_LIBRARY))
         names = _data_names(folder, missed)
         for name in names:
             if name in live:
@@ -333,16 +338,11 @@ def _db_state(folder: own_net.Folder, name: str, key: str | None) -> str:
     from src.database import at_rest_state
 
     try:
-        fd = folder.open_ro(name)
+        with folder.reader(name) as fd:
+            st = os.fstat(fd)
+            plain = own_net.header_kind(fd) if stat.S_ISREG(st.st_mode) else None
     except OSError:
         return UNKNOWN
-    try:
-        st = os.fstat(fd)
-        plain = own_net.header_kind(fd) if stat.S_ISREG(st.st_mode) else None
-    except OSError:
-        return UNKNOWN
-    finally:
-        os.close(fd)
     mark = own_net.overwritten_before(name, st)
     if mark is not None:  # this app began to overwrite it: its first bytes are random now and say nothing
         return PLAINTEXT if mark.get("plain") else UNKNOWN
@@ -380,6 +380,8 @@ def _walk(folder: own_net.Folder, depth: int = 0) -> Iterator[tuple[own_net.Fold
 
 def _folder_facts(root: own_net.Folder, st: os.stat_result) -> tuple[int, float, str]:
     """``(bytes, newest change, state)`` of a held working folder: unencrypted as soon as one file in it has SQLite's plain header."""
+    from src.database.connect import room_for_a_reader
+
     size, newest, plain = 0, st.st_mtime, False
     for folder, name, sub in _walk(root):
         newest = max(newest, sub.st_mtime)
@@ -388,13 +390,11 @@ def _folder_facts(root: own_net.Folder, st: os.stat_result) -> tuple[int, float,
         size += sub.st_size
         if not plain and sub.st_size >= 16:
             try:
-                fd = folder.open_ro(name)
+                room_for_a_reader()
+                with folder.reader(name) as fd:
+                    plain = stat.S_ISREG(os.fstat(fd).st_mode) and own_net.header_kind(fd) is True
             except OSError:
                 continue
-            try:
-                plain = stat.S_ISREG(os.fstat(fd).st_mode) and own_net.header_kind(fd) is True
-            finally:
-                os.close(fd)
     return size, newest, PLAINTEXT if plain else UNKNOWN
 
 
@@ -524,7 +524,7 @@ def _row(f: _Found, rows: dict[str, dict[str, Any]], key: str | None, safety: di
         got = safety.get(f.name)
         why = NOT_RECORDED if got is None else (str(got.get("reason")) if not got.get("deletable") else None)
     elif f.kind == EXPORT:
-        why = None if f.name in exports else NOT_RECORDED
+        why = None if f.store and f.name in exports else NOT_RECORDED  # with no store (row 1642) the name may be another file's
     if why is None and not f.is_folder and st.st_nlink > 1:
         why = OTHER_NAME
     return {
@@ -634,8 +634,10 @@ def _in_use_idents() -> set[tuple[int, int]] | None:
 def _erase_file(folder: own_net.Folder, name: str, want: tuple[int, int], used: set[tuple[int, int]], *, record: bool = True) -> str:
     """Overwrite and remove ONE ordinary file, held by a descriptor, never one of ``used``. ``whole``, ``partial``, or the sentence that
     says what is left."""
+    if want in used:
+        return NOT_THE_FILE  # before it is opened: closing it again would drop this process's locks on it (row 1721)
     try:
-        fd = folder.open_ro(name)
+        fd = folder.open_to_erase(name)
     except OSError:
         return NOT_THE_FILE
     fd_open = True
@@ -757,6 +759,8 @@ def _erase_held(f: _Found, folder: own_net.Folder, ident: str, busy: Callable[[]
         return {"message": BUSY}
     if f.kind == PRE_RESTORE:
         return remove_copy(f.name, busy=busy)
+    if f.kind == EXPORT and not f.store:
+        return {"message": NOT_RECORDED}
     if f.kind == EXPORT:
         return enc_leftover.remove_leftover(f.name, busy=busy)
     why = OTHER_NAME if not f.is_folder and st.st_nlink > 1 else _why_kept(f, _store_rows(), _newest(f, folder, st))
@@ -800,6 +804,8 @@ def _erase_with_its_log(folder: own_net.Folder, name: str, want: tuple[int, int]
     if not any(_there(folder, name + side) for side in _SIDES):
         return _erase_file(folder, name, want, used)
     try:
+        if want in used or folder.lstat(name).st_nlink != 1:  # before it is opened, as in _erase_file
+            return NOT_THE_FILE
         fd = folder.open_rw(name)
     except OSError:
         return NOT_OVERWRITTEN

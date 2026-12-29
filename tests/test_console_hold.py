@@ -30,8 +30,8 @@ def _handler():
     return h, out
 
 
-def _record(msg, name="uvicorn.access"):
-    return logging.LogRecord(name, logging.INFO, __file__, 1, msg, None, None)
+def _record(msg, name="uvicorn.access", level=logging.INFO):
+    return logging.LogRecord(name, level, __file__, 1, msg, None, None)
 
 
 def test_nothing_is_held_until_a_panel_says_it_draws(hold):
@@ -83,6 +83,33 @@ def test_the_servers_shutdown_is_shown_at_once_without_the_backlog(hold):
     h.handle(_record("Shutting down", name="uvicorn.error"))
     h.handle(_record("Finished", name="uvicorn.error"))
     assert out.getvalue() == "Shutting down\nFinished\n"
+
+
+def test_an_error_is_neither_pushed_out_by_requests_nor_lost_when_the_server_stops(hold):
+    """The web server's own traceback goes to the window only, and the panel's reads fill 200 lines in two minutes."""
+    h, out = _handler()
+    hold.panel_says("drawing")
+    h.handle(_record("before"))
+    h.handle(_record("Exception in ASGI application", name="uvicorn.error", level=logging.ERROR))
+    for i in range(C.KEEP):
+        h.handle(_record(f"line {i}"))
+    hold.panel_says("messages")
+    lines = out.getvalue().splitlines()
+    assert lines[0] == "Exception in ASGI application" and len(lines) == C.KEEP + 1, "in the order they came"
+    hold.panel_says("drawing")
+    h.handle(_record("GET /"))
+    h.handle(_record("another", name="uvicorn.error", level=logging.ERROR))
+    h.handle(_record("Shutting down", name="uvicorn.error"))
+    assert out.getvalue().splitlines()[C.KEEP + 1:] == ["another", "Shutting down"]
+
+
+def test_a_very_long_line_is_cut_while_it_is_held(hold):
+    h, out = _handler()
+    hold.panel_says("drawing")
+    h.handle(_record("Traceback" + "x" * 1_000_000 + "\nValueError: the cause"))
+    hold.panel_says("messages")
+    said = out.getvalue()
+    assert len(said) < C.KEEP_CHARS + 20 and said.startswith("Traceback") and said.endswith("\nValueError: the cause\n")
 
 
 def test_a_read_in_flight_as_the_server_stops_hides_nothing_after_it(hold):

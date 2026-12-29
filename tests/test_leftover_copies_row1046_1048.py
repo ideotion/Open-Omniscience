@@ -16,6 +16,7 @@ import os
 import shutil
 import sqlite3
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -719,3 +720,33 @@ def test_a_mark_of_an_earlier_file_under_the_name_lends_it_nothing(folder):
     assert own.note_overwritten(p.name, stale, "partial", True)
     assert own.note_overwritten(p.name, st, "pending", False)
     assert own._marks()[p.name]["plain"] is False
+
+
+@pytest.mark.skipif(os.name == "nt", reason="fcntl locks are POSIX")
+def test_a_second_name_of_the_library_in_use_is_listed_and_refused_with_its_locks_kept(folder):
+    """Row 1721: closing any descriptor on the library's file drops this process's locks on it."""
+    import subprocess
+    import sys
+
+    from src.database import enc_leftover as el
+
+    data, live = folder
+    second = data / "corpus.db.enc-20260101T000000Z"
+    os.link(live, second)
+    os.utime(live, (time.time() - 3600,) * 2)
+    take = "import sqlite3, sys; sqlite3.connect(sys.argv[1], timeout=0).execute('BEGIN IMMEDIATE')"
+
+    def refused() -> bool:
+        return "locked" in subprocess.run([sys.executable, "-c", take, str(live)], capture_output=True, text=True, timeout=60).stderr
+
+    con = sqlite3.connect(live, isolation_level=None)
+    try:
+        con.execute("BEGIN IMMEDIATE")
+        assert refused()
+        assert [(f["name"], f["kind"]) for f in el.list_leftovers()] == [(second.name, el.PLAINTEXT)]
+        assert refused(), "the list gave the library's locks away"
+        assert el.remove_leftover(second.name)["message"] == el.NOT_IDENTIFIED and second.exists()
+        assert refused(), "the refused delete gave the library's locks away"
+        con.execute("ROLLBACK")
+    finally:
+        con.close()

@@ -12,23 +12,24 @@ phases:
 
   1. ``quick_crypto_erase`` — the surgical quick pass. The store is SQLCipher
      encrypted by default and its key is derived from a random 16-byte salt kept
-     in the first database page. Destroy that page and the key can NEVER be
-     re-derived: the ciphertext body (however many GB) becomes permanent noise
-     without touching it. Instant at any size, safe if interrupted. It also
+     in the first database page. Without a copy of that page the key can not be
+     re-derived, even with the passphrase, and the ciphertext body (however many
+     GB) is noise without touching it. Instant at any size, safe if interrupted. It also
      destroys the on-disk signing keys, ``anchors.db`` (encrypted or plaintext,
      matching the corpus since audit finding L1, 2026-07-17 -- either way a full
      overwrite destroys it), clears the in-memory passphrase, and removes the
      data dir.
 
-  2. ``full_secure_erase`` — an OPTIONAL defence-in-depth pass. Because the quick
-     pass already unlinked the files, this scrubs the freed ciphertext blocks by
-     filling the volume's free space with random data (chunked, ``passes`` times).
-     Honest about its limit: on SSD/flash/copy-on-write filesystems wear-levelling
-     can retain blocks, so this is belt-and-braces on top of crypto-erase, never a
-     stronger guarantee than it.
+  2. ``full_secure_erase`` — the free-space overwrite, offered after it. Rows 1579
+     and 1627: against someone who has the disk AND the passphrase the first phase
+     is not enough, because freed blocks can hold earlier copies of that first page
+     (the log SQLite emptied, src/database/log_scrub.py), and the ciphertext body is
+     still there. This fills the volume's free space with random data (chunked,
+     ``passes`` times; three are recommended, one was measured not to be enough).
+     On SSD/flash/copy-on-write filesystems wear-levelling can retain blocks.
 
 Both refuse to run without an explicit ``confirm``. Neither implies physical
-erasure it cannot deliver — the real guarantee is the destroyed salt.
+erasure it cannot deliver: what holds is that nothing opens without the passphrase.
 """
 
 from __future__ import annotations
@@ -79,13 +80,18 @@ _ANCHORS_DB = "anchors.db"
 _DUCK_FILES = ("analytics.duckdb", "analytics.duckdb.kdf", "analytics.duckdb.wal", ".oo_columnar_probe.duckdb")
 _KEY_FILES = ("custody_ed25519.pem", "custody_ml_dsa_65.key")
 
+# Row 1579: what holds after the erase of an encrypted library, measured. A locale key: the page shows it translated, whole.
 _LIMIT_NOTE = (
-    "The guarantee here is crypto-erase: the SQLCipher salt is destroyed, so the "
-    "encrypted corpus is permanently unrecoverable regardless of storage medium. A "
-    "byte-overwrite pass is defence-in-depth only — it does NOT guarantee "
-    "unrecoverability on SSD/flash or copy-on-write filesystems (wear-levelling / "
-    "snapshots may retain old blocks). For belt-and-braces on a plaintext store, use "
-    "full-disk encryption (LUKS/Qubes/Tails) and destroy that key too."
+    "The first page of each encrypted database, which its key is made with, was overwritten: without the passphrase, nothing in "
+    "the erased library can be read. Someone who has both this disk and the passphrase may still read it from freed disk space, "
+    "unless that space is overwritten or the disk discards freed blocks. An overwrite cannot reach what an SSD, a copy-on-write "
+    "file system or a snapshot keeps elsewhere. This was measured on Linux only, not on Windows, macOS or a real SSD."
+)
+# Row 1627: the note of a free-space overwrite that ran after the erase of an encrypted library. A locale key too.
+_SCRUB_NOTE = (
+    "An overwrite leaves some free space unwritten, and it cannot reach what an SSD, a copy-on-write file system or a snapshot "
+    "keeps elsewhere. In tests on Linux, one pass left data that could be read with the passphrase; three passes often left none, "
+    "but not always."
 )
 
 
@@ -93,7 +99,7 @@ _LIMIT_NOTE = (
 _LIMIT_NOTE_NOT_CLEAN = (
     "The salt was destroyed in every file this erase reached, but another program that had the database open may have "
     "written it back into files it still held; if so, the encrypted corpus may still be recoverable with the passphrase. "
-    "A byte-overwrite pass is defence-in-depth only — it does NOT guarantee unrecoverability on SSD/flash or copy-on-write "
+    "A byte-overwrite pass does NOT guarantee unrecoverability on SSD/flash or copy-on-write "
     "filesystems (wear-levelling / snapshots may retain old blocks)."
 )
 
@@ -108,8 +114,12 @@ _MOUNTS_LEFT_SENTENCE = (
     "Folders or files mounted inside the data folder from another place were not removed, and only files known by the app's own names "
     "were erased in them: the erase of the data folder is not complete (count: {n})."
 )
+#: Row 1623: said with the folder each is in, for a copy that ``migrate-countries`` kept and this erase did not remove.
+_MIGRATION_COPY_SENTENCE = (
+    "The command migrate-countries made a whole copy of your library, and this erase did not remove it. Delete it yourself. It is in:"
+)
 _LIMIT_NOTE_UNLISTED = (
-    _UNLISTED_SENTENCE + " A byte-overwrite pass is defence-in-depth only — it does NOT guarantee unrecoverability on "
+    _UNLISTED_SENTENCE + " A byte-overwrite pass does NOT guarantee unrecoverability on "
     "SSD/flash or copy-on-write filesystems (wear-levelling / snapshots may retain old blocks)."
 )
 
@@ -218,7 +228,7 @@ def _incomplete_sentences(report: dict) -> str:
 
 _SEGMENTS_SHORT_SENTENCE = "Some corpus files could not be overwritten, or only partially, so the erase may be incomplete (count: {n})."
 _DEFENCE_TAIL = (
-    " A byte-overwrite pass is defence-in-depth only — it does NOT guarantee unrecoverability on "
+    " A byte-overwrite pass does NOT guarantee unrecoverability on "
     "SSD/flash or copy-on-write filesystems (wear-levelling / snapshots may retain old blocks)."
 )
 # R815 (3): the clean guarantee (_LIMIT_NOTE) only for a main database positively known to be encrypted. Plaintext fails closed to
@@ -261,7 +271,7 @@ PLAIN_STORE_STATE_UNKNOWN = {
 }
 #: R819 (4): what the erase found the main database to be, said on the CLI and in the HTTP answer (``corpus_encryption``).
 CORPUS_ENCRYPTION = {
-    "encrypted": "The main database was encrypted, and its key was destroyed.",
+    "encrypted": "The main database was encrypted, and its key data was overwritten.",
     "encrypted_key_left": "The main database was encrypted, but its first page could not be overwritten, so its key may still be "
                           "on the disk.",
     "not_encrypted": "The main database was not encrypted.",
@@ -367,7 +377,7 @@ _LAST_ERASE_SEPARATE = False
 
 def _guarantee_state(report: dict) -> bool | None:
     """R820 (6): ``encrypted_corpus`` as far as the guarantee may lean on it: an encrypted main database whose first page could not
-    be overwritten (``encrypted_key_left``) keeps its key on the disk, so it is never "unrecoverable" (None: the unknown sentence)."""
+    be overwritten (``encrypted_key_left``) keeps its key on the disk, so the encrypted sentence is never said for it (None: the unknown sentence)."""
     if report.get("corpus_encryption") == "encrypted_key_left":
         return None
     return report.get("encrypted_corpus")
@@ -584,6 +594,17 @@ def _latch(base: Path) -> None:
         latch_erased(base)
 
 
+#: Row 1627: where the library file an erase is about to remove really is (a ``DATABASE_URL`` file or a linked one may be on another drive than
+#: the data folder): its real path and its device.
+_LIBRARY_PLACE: tuple[str, int] | None = None
+
+
+def _note_library_place(main: Path) -> None:
+    global _LIBRARY_PLACE
+    with contextlib.suppress(OSError):  # not there (a second erase): the first one's answer stays
+        _LIBRARY_PLACE = (os.path.realpath(main), os.stat(main).st_dev)
+
+
 def _latch_outside(paths: dict, base: Path) -> None:
     """R802: the stores an override put outside ``base`` (``DATABASE_URL``'s main file, ``OO_COLUMNAR_DIR``'s columnar files), each
     latched by its exact file and side files, so nothing in this process makes them again; their folder is never latched whole."""
@@ -593,6 +614,7 @@ def _latch_outside(paths: dict, base: Path) -> None:
         files: list[Path] = []
         main = paths.get("main_db")
         if isinstance(main, Path):
+            _note_library_place(main)
             files += [main, *(Path(str(main) + s) for s in ("-wal", "-shm", "-journal"))]
         store = paths.get("store_dir")
         if isinstance(store, Path):
@@ -2358,19 +2380,29 @@ def _book_place(link: str) -> tuple[str, bool]:
 def _in_time(ask: Any) -> Any:
     """``ask()``'s answer, or None when it did not come within :data:`_BOOK_ANSWER_S` or failed. Asked on a thread of its own that is
     left behind when a drive does not answer, so the erase goes on without it."""
-    got: list[Any] = []
+    return _all_in_time([ask])[0]
 
-    def _ask() -> None:
+
+def _all_in_time(asks: list[Any]) -> list[Any]:
+    """:func:`_in_time` for several questions at once, each on a thread of its own and all within the one wait, so that one drive that does
+    not answer never hides what the others say."""
+    got: dict[int, Any] = {}
+
+    def _ask(i: int) -> None:
         with contextlib.suppress(OSError, ValueError, RuntimeError):
-            got.append(ask())
+            got[i] = asks[i]()
 
-    asker = threading.Thread(target=_ask, name="erase-anchor-book", daemon=True)
-    try:
-        asker.start()
-    except RuntimeError:  # no thread to be had: not looked at
-        return None
-    asker.join(_BOOK_ANSWER_S)
-    return got[0] if got else None
+    askers = [threading.Thread(target=_ask, args=(i,), name="erase-anchor-book", daemon=True) for i in range(len(asks))]
+    until = time.monotonic() + _BOOK_ANSWER_S
+    for asker in askers:
+        try:
+            asker.start()
+        except RuntimeError:  # no thread to be had: not looked at
+            break
+    for asker in askers:
+        if asker.ident is not None:
+            asker.join(max(0.0, until - time.monotonic()))
+    return [got.get(i) for i in range(len(asks))]
 
 
 def _key_files_lock() -> contextlib.AbstractContextManager:
@@ -2966,6 +2998,86 @@ def _db_copies(folder: Path, base: Path, dbs: list[Path], unlisted=None, dfd: in
             continue
         out.append(Path(entry.path))
     return out
+
+
+def migration_copy_sentence(report: dict) -> str:
+    """Row 1623: the sentence naming each folder where a copy ``migrate-countries`` made is still there, or "". A character that does
+    not print (a folder may have any name) is written as an escape."""
+    left = ["".join(c if c.isprintable() else ascii(c)[1:-1] for c in p) for p in report.get("migration_copy_left") or []]
+    return f"{_MIGRATION_COPY_SENTENCE} " + ", ".join(f'"{p}"' for p in left) + "." if left else ""
+
+
+class _KeptFolder(NamedTuple):
+    """Row 1623: a folder the migration made for its copy, held open where the platform can, with the ``backups`` it is in."""
+
+    path: Path
+    dfd: int | None
+    up: int | None
+    ident: tuple[int, int]
+
+
+def _kept_copies(folder: Path, stems: set[str], dfd: int | None, unlisted, taken: set[tuple[int, int]], far: dict[str, bool]) -> list[tuple[_KeptFolder, list[Path]]]:
+    """Row 1623 (R1236): the copies of the library ``migrate-countries`` kept below ``folder`` (data_scope.kept_copies, which never waits
+    for a drive), each with its folder. One behind a link or on another drive is never entered: its real place goes to ``far``, with
+    whether that is another drive. ``taken``:
+    the folders found already, by identity (one folder under two spellings is taken once). The caller closes the handles
+    (:func:`_kept_done`). Never raises."""
+    from src.safety.data_scope import KEPT_COPY_PARENT, kept_copies
+
+    found, unseen = kept_copies(folder, stems)
+    for place in unseen:
+        unlisted(OSError(errno.ETIMEDOUT, "", place))
+    far.update((c.real, c.other_drive) for c in found if not c.direct)
+    out: list[tuple[_KeptFolder, list[Path]]] = []
+    for sub in dict.fromkeys((folder / c.name).parent for c in found if c.direct):
+        files = [folder / c.name for c in found if c.direct and (folder / c.name).parent == sub]
+        up = sfd = None
+        if dfd is not None:
+            up, _err = _open_below(dfd, (KEPT_COPY_PARENT,))
+            sfd = _open_below(up, (sub.name,))[0] if up is not None else None
+        held = sfd is not None if dfd is not None else _kind(sub.parent) == _kind(sub) == "dir"
+        try:
+            st = os.fstat(sfd) if sfd is not None else os.lstat(sub)
+        except OSError:
+            held, st = False, None
+        if not held or st is None or (st.st_dev, st.st_ino) in taken:
+            if not held:
+                unlisted(OSError(errno.EIO, "", str(sub)))  # another drive mounted there, or it changed since the look
+                far.update((c.real, True) for c in found if folder / c.name in files)
+            for fd in (up, sfd):
+                if fd is not None:
+                    _close_quietly(fd)
+            continue
+        _kept_one_name(files, sfd)
+        out.append((_KeptFolder(sub, sfd, up, (st.st_dev, st.st_ino)), files))
+    return out
+
+
+def _kept_one_name(files: list[Path], dfd: int | None) -> None:
+    """A stop between the copy's final name and the removal of its ``.partial`` one leaves one file under both: the second name goes,
+    or the copy would be refused as a file with another name."""
+    for p in [f for f in files if f.name.endswith(".partial")]:
+        whole = p.with_name(p.name.removesuffix(".partial"))
+        try:
+            a, b = (os.lstat(w, **kw) for w, kw in (_at(p, dfd), _at(whole, dfd)))
+        except OSError:
+            continue
+        if (a.st_dev, a.st_ino) == (b.st_dev, b.st_ino) and a.st_ino and _unlink_same(p, (a.st_dev, a.st_ino), dfd):
+            files.remove(p)
+
+
+def _kept_done(folders: list[_KeptFolder]) -> None:
+    """The migration's folders, and the ``backups`` they were in, removed when nothing is left in them, and their handles closed."""
+    for f in folders:
+        with contextlib.suppress(OSError):
+            os.rmdir(f.path.name if f.up is not None else f.path, dir_fd=f.up)
+        if f.dfd is not None:
+            _close_quietly(f.dfd)
+    for up in {f.up for f in folders if f.up is not None}:
+        _close_quietly(up)
+    for top in {f.path.parent for f in folders}:
+        with contextlib.suppress(OSError):
+            os.rmdir(top)
 
 
 #: R826: the one folder the split corpus writes in the data folder, and the only names in it that are the app's: a segment
@@ -3664,7 +3776,7 @@ def _corpus_report(sweep: dict) -> dict:
 
 def _copy_kind(name: str) -> str:
     """R823: what a copy is, for the report (count and kind only, never a name)."""
-    for kind in ("pre-restore", "pre-encrypt", "pre-rebuild", "salvage", "damaged", "rebuild"):
+    for kind in ("pre-restore", "pre-encrypt", "pre-country-form", "pre-rebuild", "salvage", "damaged", "rebuild"):
         if kind in name:
             return kind
     return "encrypting" if ".enc-" in name or ".replaced-" in name else "copy"
@@ -5989,6 +6101,9 @@ def _quick_crypto_erase(*, data_dir: Path | None, generation: int, missed: list[
     # A segment keeps its name until its outcome (:func:`_corpus_settle`): 5b and step 6 never write it by path either.
     copies_left["_left"].update(f["ident"] for f in corpus_sweep.get("files", []))
     copy_dirs: list[int] = []
+    kept_folders: list[_KeptFolder] = []  # row 1623
+    migration_copies: list[Path] = []
+    migration_far: dict[str, bool] = {}
     copies_off = _off_drive()
     # Row 1497: an encryption leaves a plaintext copy beside the anchor book too, at the book's real place when it is reached through a
     # link. Only the copies are looked for there; the book itself is step 4's. Asked here, once the keys and the passphrase are gone,
@@ -6004,11 +6119,23 @@ def _quick_crypto_erase(*, data_dir: Path | None, generation: int, missed: list[
         copied_dbs.append(book_plain)
     if drive_absent:
         copied_dbs = [db for db in copied_dbs if not _under(db, base)]
-    for folder in dict.fromkeys([*([] if copies_off else [base]), *(db.parent for db in copied_dbs if not (copies_off and _under(db, base)))]):
-        cdfd = _copy_folder(folder, _unlisted)
-        if cdfd is not None:
-            copy_dirs.append(cdfd)
-        for p in _db_copies(folder, base, copied_dbs, _unlisted, dfd=cdfd):
+    folders = list(dict.fromkeys([*([] if copies_off else [base]), *(db.parent for db in copied_dbs if not (copies_off and _under(db, base)))]))
+    from src.safety.data_scope import data_folder_stems
+
+    # Row 1623: the migration keeps its copy beside the name the library is opened by, which may be a link to it elsewhere.
+    by_name = [main_db] if main_db is not None and not ((copies_off or drive_absent) and _under(main_db, base)) else []
+    folders += [db.parent for db in by_name if db.parent not in folders]
+    for folder in folders:
+        folder_fd = _copy_folder(folder, _unlisted)
+        if folder_fd is not None:
+            copy_dirs.append(folder_fd)
+        here = [(c, folder_fd) for c in _db_copies(folder, base, copied_dbs, _unlisted, dfd=folder_fd)]
+        stems = {db.stem for db in (*copied_dbs, *by_name) if db.parent == folder} | (data_folder_stems() if folder == base else set())
+        for k, files in _kept_copies(folder, stems, folder_fd, _unlisted, {f.ident for f in kept_folders}, migration_far):
+            kept_folders.append(k)
+            migration_copies += files
+            here += [(c, k.dfd) for c in files]
+        for p, cdfd in here:
             # A copy's log or journal, its index and its side file are part of the copy: only a shortfall is counted for them, so
             # a proven copy's log never makes the "could not be shown to be encrypted" sentence (Opus read, row 402).
             side = p.name.endswith(("-wal", "-journal"))
@@ -6048,6 +6175,7 @@ def _quick_crypto_erase(*, data_dir: Path | None, generation: int, missed: list[
             # Known by its name only, never positively (R839 as amended): another name keeps it unwritten, its own name removed.
             s, overwritten, w = _shred(
                 p, keyed=False, head_bytes=None if mode == "whole" else _SQLCIPHER_PAGE1, zeros=mode == "zeros", unreached=_unreached,
+                at=_At(cdfd, p.name) if cdfd is not None and p in migration_copies else None,  # row 1623: in the folder held, never by path
                 # a copy's .json side file holds no salt: held to the reserve (R797 (b)); its logs go through _copy_take
             )
             seen += s
@@ -6154,6 +6282,7 @@ def _quick_crypto_erase(*, data_dir: Path | None, generation: int, missed: list[
     for cdfd in copy_dirs:
         with contextlib.suppress(OSError):
             os.close(cdfd)
+    _kept_done(kept_folders)
 
     # 5c) Row 1238 (R1112): the app's log folder (``audit/``, in the install folder): every file the app writes in it, rotated ones
     #     included, overwritten whole and removed, by the same _track as the stores and with the same limits (a link removed and
@@ -6344,10 +6473,10 @@ def _quick_crypto_erase(*, data_dir: Path | None, generation: int, missed: list[
     overwrite_failures[:] = list(dict.fromkeys(overwrite_failures))  # a file failing in two steps is named once
     unlisted_folders[:] = list(dict.fromkeys(unlisted_folders))  # 5b and 6 walk the same folders
     # the keys and corpus folders go by the app's own names even when mounted, so no walk names a mount there: named here
-    by_name = [] if off_now else sorted(str(m) for m in _mounts_below(base) if m.relative_to(base).parts[0] in ("keys", CORPUS_DIR))
+    mounted = [] if off_now else sorted(str(m) for m in _mounts_below(base) if m.relative_to(base).parts[0] in ("keys", CORPUS_DIR))
     if not off_now and corpus_sweep.get("linked") and _kind(corpus_dir) != "absent":
-        by_name.append(str(corpus_dir))  # row 1532: the link stays, with whatever behind it was not this library's by a record
-    mounts_left[:] = dict.fromkeys([*mounts_left, *by_name])
+        mounted.append(str(corpus_dir))  # row 1532: the link stays, with whatever behind it was not this library's by a record
+    mounts_left[:] = dict.fromkeys([*mounts_left, *mounted])
     if mounts_left:
         _LOG.error("CRYPTO-ERASE: did not remove %d folder(s) or file(s) mounted inside the data folder from another place; the erase "
                    "may be incomplete", len(mounts_left))
@@ -6371,7 +6500,7 @@ def _quick_crypto_erase(*, data_dir: Path | None, generation: int, missed: list[
             _masked(overwrite_failures, base),
         )
     # R820 (6): the guarantee only for "encrypted"; a store whose first page (its salt) could not be overwritten keeps its key on the
-    # disk, so neither the result nor the free-space scrub after it may call it unrecoverable (security reads, row 396).
+    # disk, so neither the result nor the free-space scrub after it may say that nothing opens without the passphrase (security reads, row 396).
     corpus_encryption = (None if main_pin in (None, "absent") or main_unreached
                          else "not_encrypted" if encrypted is False else "unknown" if encrypted is None or page1_moved
                          else "encrypted" if main_db is not None and str(_real(main_db)) in head_reals else "encrypted_key_left")
@@ -6389,6 +6518,19 @@ def _quick_crypto_erase(*, data_dir: Path | None, generation: int, missed: list[
         len(overwrite_failures),
     )
     link_counts = _link_counts(links)
+    # Row 1623: looked for once more at the very end, so that one a later step took is not named
+    # (nothing is asked of a data drive that is not there).
+    asked = [p for p in migration_copies if not ((drive_absent or drive_lost) and _under(p, base))]
+    # One behind a link has gone only if this erase took it (its real folder was the library's own, or is inside the data folder and on its
+    # drive): on another drive, "not there" may be a drive that went away. Without an answer it is named.
+    def _far_left() -> list[str]:
+        took = {os.path.normcase(os.path.realpath(p) + end) for p in migration_copies for end in ("", ".partial")}  # a second name went first
+        inside = os.path.join(os.path.normcase(os.path.realpath(base)), "")
+        return [f for f, away in migration_far.items()
+                if os.path.lexists(f) or not (os.path.normcase(f) in took or not away and os.path.normcase(f).startswith(inside))]
+
+    far_now = _in_time(_far_left) if migration_far else []
+    migration_left = list(dict.fromkeys([*(str(p.parent) for p in asked if _present(p)), *(os.path.dirname(f) for f in (migration_far if far_now is None else far_now))]))
     # R797 (c) / Revision 3 (row 332): each file said once, under its own reason: a partial rewrite, a file it could not look at
     # (an unlisted folder's), or one it could not overwrite at all.
     partial_paths = {e[0] for e in partials}
@@ -6414,6 +6556,7 @@ def _quick_crypto_erase(*, data_dir: Path | None, generation: int, missed: list[
         + (_SHAPED_LEFT_SENTENCE.format(folders=", ".join(f for f, v in shaped_left.items() if v["left"]), n=shaped_items) + " "
            if shaped_items else "")
         + (_MOUNTS_LEFT_SENTENCE.format(n=len(mounts_left)) + " " if mounts_left else "")
+        + (migration_copy_sentence({"migration_copy_left": migration_left}) + " " if migration_left else "")
         + (_NOT_REMOVED_SENTENCE + " " if kept_foreign and left["not_removed"] else ""),
     ]
     if _open_names_stay() and not off_now and not drive_lost and not drive_absent and not folder_moved:
@@ -6507,6 +6650,7 @@ def _quick_crypto_erase(*, data_dir: Path | None, generation: int, missed: list[
         # Row 1326: what is mounted inside the data folder from another place, not removed and named here (never in a log); any one
         # makes the result not clean.
         "mounts_left": mounts_left,
+        "migration_copy_left": migration_left,  # row 1623: the folder of each, by its path
         # R797 (c), row 332: the files a whole rewrite stopped short on (disk reserve, error), as bytes done of bytes known; each
         # is in overwrite_failures too, and any one makes the result "may be incomplete".
         "partially_overwritten": shorts["partially_overwritten"],
@@ -6529,7 +6673,7 @@ def _quick_crypto_erase(*, data_dir: Path | None, generation: int, missed: list[
         + (_LIMIT_NOTE_UNLISTED + ("" if guaranteed is True else " " + _plain_sentence(guaranteed)) if unlisted_folders
            # R828 (2): with the record left, the clean guarantee is never said beside "key material may remain"; row 378: nor beside
            # "the erase of the data folder is not complete" or a sign-in token that may remain
-           else _DEFENCE_TAIL.lstrip() if (record_state == "left" or separate_recs or shaped_items or mounts_left or hf_token_left or link_counts["left"]
+           else _DEFENCE_TAIL.lstrip() if (record_state == "left" or separate_recs or shaped_items or mounts_left or migration_left or hf_token_left or link_counts["left"]
                                            or (audit_logs is not None and (audit_logs["left"] or audit_logs["removed_not_overwritten"]))
                                            or link_counts["refused"] or link_counts["keys"] or any(shorts.values()))
            and guaranteed is True
@@ -6548,6 +6692,68 @@ def _free_bytes(folder: Path) -> int | None:
         return shutil.disk_usage(folder).free
     except OSError:
         return None
+
+
+#: Row 1627: how long the free-space scrub waits for the erase to let go of the files it deleted: past the late pass (15 s) and the
+#: bounded rewrites around it.
+_HELD_WAIT_S = 45.0
+_HELD_STEP_S = 0.25
+
+
+def _wait_for_held(base: Path) -> int:
+    """Wait until this process holds none of the library files the erase deleted (:func:`_still_open`), then have the file system write
+    out what it freed (ext4 gives freed blocks out again only after that). Returns how many are still held after :data:`_HELD_WAIT_S`.
+    Never raises."""
+    from src.database.connect import let_go_of_idle_readers
+    from src.safety.panic import close_returned
+
+    until = time.monotonic() + _HELD_WAIT_S
+    while True:
+        if not held_count():  # the wipe's own late pass is over, or writing its last bytes: it holds the lock until they are written
+            if _HELD_LOCK.acquire(timeout=max(0.0, until - time.monotonic())):
+                _HELD_LOCK.release()
+            # Always, not only when a file is seen open: on macOS nothing tells of these two.
+            close_returned()
+            let_go_of_idle_readers()
+        left = _still_open(base)
+        if not left or time.monotonic() >= until:
+            break
+        time.sleep(_HELD_STEP_S)
+    _sync_disks()
+    return left
+
+
+def _still_open(base: Path) -> int:
+    """How many deleted library files (of the data folder, or the library itself when it was kept elsewhere) this process still holds open: the descriptors the erase keeps for its late pass,
+    and, where the system can be asked (Linux), a connection that a request had in use when the pool was closed, and the descriptor the
+    app's own readers keep on the library (R789). The blocks of the whole library are not free before each is closed."""
+    kept = held_count()
+    here: tuple[str, ...] = (os.path.realpath(base) + os.sep,)
+    own = 0
+    if _LIBRARY_PLACE is not None:
+        here += (_LIBRARY_PLACE[0],)
+    try:
+        for fd in os.listdir("/proc/self/fd"):
+            with contextlib.suppress(OSError):  # closed since the list was read
+                name = os.readlink("/proc/self/fd/" + fd)
+                if name.endswith(" (deleted)") and name.startswith(here) and (
+                        name.startswith(here[1:]) or re.search(r"\.(db|duckdb)\b", os.path.basename(name))):
+                    own += 1
+    except OSError:  # not Linux: only the kept ones are known
+        own = 0
+    return max(kept, own)
+
+
+#: The flush asks every mounted file system, and one that does not answer must not hold the overwrite for good.
+_SYNC_WAIT_S = 60.0
+
+
+def _sync_disks() -> None:
+    sync = getattr(os, "sync", None)  # not on Windows
+    if sync is not None:
+        flush = threading.Thread(target=sync, name="oo-erase-flush", daemon=True)
+        flush.start()
+        flush.join(_SYNC_WAIT_S)
 
 
 def _fill_free_space(path: Path, cap: int | None) -> int:
@@ -6617,7 +6823,7 @@ SCRUB_NOT_DONE = ("other_drive", "drive_unread", "no_folder", "nothing_written",
 def full_secure_erase(
     passes: int = 1, *, base_dir: Path | None = None, _cap_bytes: int | None = None
 ) -> dict:
-    """Optional defence-in-depth free-space scrub of the corpus volume.
+    """The free-space scrub of the corpus volume, offered after the panic erase.
 
     Run AFTER ``quick_crypto_erase`` (which already unlinked the files): fills the
     volume's free space with random data ``passes`` times so the freed ciphertext
@@ -6630,7 +6836,11 @@ def full_secure_erase(
     the data folder while it is there (a folder the erase kept), else in the nearest folder above it that is there, and only on the
     drive that held the data folder (its device, read when the erase latched it); never through a link. When no such folder can be
     used, the free space is NOT overwritten and ``scrub_not_done`` says why. The private folder is removed on every way out, and a
-    crash-left one only under R799's conditions. ``scrub_folder`` is the folder it was made in, shown to the operator."""
+    crash-left one only under R799's conditions. ``scrub_folder`` is the folder it was made in, shown to the operator.
+
+    Row 1627: the erase keeps descriptors on the files it deleted for a while (``panic._LATE_RESCRUB_S``), and a request may still use a
+    connection. The blocks of those files are not free until they are let go: this waits for that first (:func:`_wait_for_held`). ``files_still_open`` is how many were still held when it
+    wrote (0: none)."""
     if passes not in _ALLOWED_PASSES:
         raise ValueError(f"passes must be one of {_ALLOWED_PASSES}, got {passes!r}")
 
@@ -6645,17 +6855,20 @@ def full_secure_erase(
         base = data_dir_path() if erased_folder_of(data_dir_path()) else data_dir()
     latched = erased_folder_of(base)
     # R809: the marked data drive is not there, or another drive is at its place: nothing is written at its path (the fill files
-    # would land on whatever disk is there, never on the erased data), and nothing says the corpus is unrecoverable.
+    # would land on whatever disk is there, never on the erased data), and nothing says the corpus was erased.
+    # Row 1627: the wait comes first, so that the drive and the folder are looked at right before the first write, never 45 s earlier.
+    gone = ("absent", "unidentified")
+    still_open = _wait_for_held(base) if latched and (base_dir is not None or _drive_state(base) not in gone) else 0
     drive_now = _drive_state(base) if base_dir is None else "unwatched"
-    drive_absent = drive_now in ("absent", "unidentified")
+    drive_absent = drive_now in gone
     if not latched and not drive_absent:
         base.mkdir(parents=True, exist_ok=True)
     where = base
     while not where.is_dir() and where.parent != where:
         where = where.parent
     not_done: str | None = "drive_absent" if drive_absent else None
+    dev = erased_device(base) if latched else None
     if latched and not_done is None:
-        dev = erased_device(base)
         try:
             here = os.stat(where).st_dev
         except OSError:
@@ -6669,31 +6882,39 @@ def full_secure_erase(
     total = 0
     scrub_dir: Path | None = None
     left_behind = False
+    done = 0
+    elsewhere = latched and base_dir is None and _LIBRARY_PLACE is not None and _LIBRARY_PLACE[1] != dev
     if not_done is None:
         with erase_owned() if latched else contextlib.nullcontext():  # the scrub's own private files, on this thread
             _sweep_crash_left_scrubs(where)
             try:
                 scrub_dir = Path(tempfile.mkdtemp(prefix=_SCRUB_PREFIX, dir=where))
+                if latched and os.stat(scrub_dir).st_dev != dev:  # the drive went away since the look above
+                    os.rmdir(scrub_dir)
+                    scrub_dir, not_done = None, "other_drive"
             except OSError:
                 not_done = "no_folder"
             if scrub_dir is not None:
                 try:
                     for i in range(passes):
                         fill = scrub_dir / f"scrub_{i}.bin"
-                        total += _fill_free_space(fill, _cap_bytes)
+                        wrote = _fill_free_space(fill, _cap_bytes)  # nothing once the drive is gone: the folder went with it
+                        total += wrote
+                        done += wrote > 0
                         with contextlib.suppress(OSError):
                             fill.unlink()
+                        _sync_disks()  # the next pass gets the blocks this one gave back, and those another program freed
                 finally:  # every way out, an interrupt included
                     shutil.rmtree(scrub_dir, ignore_errors=True)
                     left_behind = os.path.lexists(scrub_dir)
             if not_done is None and total == 0:
                 not_done = "nothing_written"  # a full drive, a free space that could not be read, a fill file that could not be made
 
-    _LOG.warning("SECURE-ERASE scrub on %s (%d passes, %d bytes total)", _masked([str(base)], base)[0], passes, total)
+    _LOG.warning("SECURE-ERASE scrub on %s (%d passes, %d bytes total)", _masked([str(base)], base)[0], done, total)
     return {
         "phase": "free-space-scrub",
         "data_dir": str(base),
-        "passes": passes,
+        "passes": done or passes,  # those that wrote; the number asked for when nothing was written (scrub_not_done says so)
         "bytes_written": total,
         # R802: "data-folder", "above-data-folder" (the erased folder is not made again for the scrub) or "none".
         "scrub_location": "none" if scrub_dir is None else ("data-folder" if where == base else "above-data-folder"),
@@ -6701,12 +6922,16 @@ def full_secure_erase(
         "scrub_folder": None if scrub_dir is None else str(where),
         # R805 (c)1: why the free space was not overwritten (one of SCRUB_NOT_DONE), never a scrubbed claim then.
         "scrub_not_done": not_done,
+        # Row 1627: erased files the app still held open when it wrote, so their blocks were not free and not overwritten.
+        "files_still_open": still_open,
+        # Row 1627: the library file was on another drive than the data folder: this overwrite wrote only on the data folder's.
+        "library_elsewhere": elsewhere,
         # The private folder when it could not be removed (shown as a plain path, to remove by hand); None when it was.
         "scrub_folder_left": str(scrub_dir) if (scrub_dir is not None and left_behind) else None,
         "reserve_bytes": _DISK_RESERVE,
         # Never the clean guarantee when nothing was overwritten (a drive that went away during the erase lands here as
         # "other_drive" or "drive_absent"; its own result already says what happened to it): the plain limit of an overwrite only.
         # R815 (3): the crypto-erase guarantee only when the erase before it found the main database encrypted.
-        "limit": _DEFENCE_TAIL.strip() if not_done or (_LAST_ERASE_SEPARATE and _LAST_ERASE_ENCRYPTED is True)
-        else _clean_note(_LAST_ERASE_ENCRYPTED),
+        "limit": "" if elsewhere and not not_done else _DEFENCE_TAIL.strip() if not_done or (_LAST_ERASE_SEPARATE and _LAST_ERASE_ENCRYPTED is True)
+        else _SCRUB_NOTE if _LAST_ERASE_ENCRYPTED is True else _clean_note(_LAST_ERASE_ENCRYPTED),
     }

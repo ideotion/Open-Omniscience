@@ -33,6 +33,7 @@ from typing import IO, Any
 from defusedxml.common import DefusedXmlException
 
 from src.monitoring.secret_scrub import exception_text, log_failure
+from src.utils.log_typed_text import text_said
 from src.wiki.dumps import dump_filename, validate_wiki_code
 
 # A downloaded dump arrives over the network: parse it as UNTRUSTED XML, through the
@@ -250,7 +251,7 @@ def find_page(wiki: str, title: str, *, base_dir: Path | None = None) -> dict:
     try:
         page = _extract_page(paths["data"], hit["offset"], hit["pageid"])
     except (OSError, ValueError, ET.ParseError, DefusedXmlException) as exc:
-        log_failure(_LOG, f"dump block read failed for {wiki}:{title}", exc, level=logging.WARNING)
+        log_failure(_LOG, f"dump block read failed for a page of {wiki} (title {text_said(title)})", exc, level=logging.WARNING, quotes_input=True)
         return {"found": False, "reason": "block-unreadable", "error": exception_text(exc, typed=False),
                 "wiki": wiki.lower()}
     if page is None:

@@ -27,7 +27,7 @@ for a coordinator-class one.
 THE DELTA EXCEPTION (R735, R814, R1059). A row whose SHA is an earlier head still passes when the
 table has a ``Delta`` row naming one of those rulings and every file that differs between that SHA
 and the head, apart from what came from main unchanged, is one the ruling allows: the release-notes
-lines files for R1059; locale files and NEW ledger fragments for R735/R814.
+lines files, shared or one per pull request (R1258), for R1059; locale files and NEW ledger fragments for R735/R814.
 
 THE PR BODY IS UNTRUSTED INPUT. It is read from a file or from an environment variable, never from
 a command line built by interpolation, and parsed with plain string operations: nothing in it is
@@ -145,7 +145,7 @@ _LEDGER_FRAGMENT_RE = re.compile(r"docs/ledger/(?:shipped|shipped_log|lessons|ru
 
 #: The rulings that allow a gate row to name an earlier head, and what may differ since.
 DELTA_RULES: dict[str, tuple[str, ...]] = {
-    "R1059": ("docs/process/release-notes-*-lines.md",),
+    "R1059": ("docs/process/release-notes-*-lines.md", "docs/process/lines.d/*.md"),
     "R735": ("src/static/locales/*.json", _LEDGER_FRAGMENT),
     "R814": ("src/static/locales/*.json", _LEDGER_FRAGMENT),
 }

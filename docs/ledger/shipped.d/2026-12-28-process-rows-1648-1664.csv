@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-28,process,rows 1664 and 1648: one release-lines file per pull request; a test on a fixed clock,shipped,PR #2827,docs/process/lines.d/;scripts/release_lines.py;scripts/pr_gates.py;tests/test_release_lines_row1664.py;tests/test_wiki_located.py,Each pull request writes its release lines in a file of its own (R1258) and scripts/release_lines.py prints a version's lines; a coverage test of the located addresses no longer depends on the machine's speed.

@@ -142,6 +142,8 @@ NOT_RECORDS: dict[str, dict[str, int]] = {
         "conn.info is kept as a name, a log call the scan cannot read": 3,
         "connection_record.info is kept as a name, a log call the scan cannot read": 1,
     },
+    # R1256: the session's own info dict, holding this module's own counter names and integers until the commit; never words, and nothing is logged
+    "src/monitoring/live_stats.py": {"session.info is kept as a name, a log call the scan cannot read": 6},
     "src/analytics/day_counts.py": {"session.info is kept as a name, a log call the scan cannot read": 1},  # the session's own info dict: one request's memo of the live per-day sums (R625)
     # Row 544: the DBAPI connection's own ``info`` dict, holding (schema version, bool) for the mention pair-uniqueness
     # probe of ``_corpus_keyword_rows``; an int and a bool, never words, and nothing is logged
@@ -208,7 +210,10 @@ NOT_RECORDS: dict[str, dict[str, int]] = {
                                        "_LOG.info is kept as a name, a log call the scan cannot read": 1},
     "src/wiki/lane_search.py": {"getattr reaches how, a way round the scan of the log calls": 1},
     "src/backup/runlog.py": {"getattr reaches attr, a way round the scan of the log calls": 1},
-    "src/backup/folder_backup.py": {"the caught exception 'exc' is used outside a scrubbing call": 5},  # row 776: the temp file's create reads its errno and Windows code once (Windows C runtime errno, raised as _TempCreateRefused with the errno and a fixed sentence, never the words); R787: reads the errno of the OSError from placing one restored member to tell a name this system cannot hold (refused, that member only) from any other failure (raised); row 591 adds its Windows code (``getattr(exc, "winerror", None)``); row 629 reads both once, in ``_restore_copy``, and hands ``_is_name_error`` the two numbers, never the exception; and ``_place_new`` reads the errno of a failed hard link to tell a drive without hard links from any other failure (raised); its words are not used
+    # Row 1668: both ways of restoring hand the OSError of a model that could not be written to ``_ModelsRestore.stops_all`` and
+    # ``.failed`` (four calls), and these read its errno only (three uses): to tell "no file handle left" from the rest, and to
+    # pick one of the module's fixed codes; the system's words are not used
+    "src/backup/folder_backup.py": {"the caught exception 'exc' is used outside a scrubbing call": 12},  # row 776: the temp file's create reads its errno and Windows code once (Windows C runtime errno, raised as _TempCreateRefused with the errno and a fixed sentence, never the words); R787: reads the errno of the OSError from placing one restored member to tell a name this system cannot hold (refused, that member only) from any other failure (raised); row 591 adds its Windows code (``getattr(exc, "winerror", None)``); row 629 reads both once, in ``_restore_copy``, and hands ``_is_name_error`` the two numbers, never the exception; and ``_place_new`` reads the errno of a failed hard link to tell a drive without hard links from any other failure (raised); its words are not used
     "src/backup/staged_key.py": {"the caught exception 'exc' is used outside a scrubbing call": 4},  # R829 A, row 432: ``_seal_refusal``, the lock probe of a failed seal (``_held_now``) and the first read of ``disarm_staged`` (a lock is IN_USE, not "no database") read only the SQLite result code, to pick one of the module's fixed sentences; row 1190: ``seal_plaintext`` reads only ``SharedOpenRefused.cannot_tell`` (a bool) to pick IN_USE_HERE or NOT_PREPARED; the words are read, stored and logged nowhere
     "src/database/encrypt_segments.py": {"the caught exception 'why' is used outside a scrubbing call": 1,  # row 1081: a part the encrypt skips reads ``_Skip.reason``, one of the module's own fixed reason codes (raised from SegmentUnavailable.reason, itself a fixed code); never words
                                          "the caught exception 'exc' is used outside a scrubbing call": 1,  # re-raised as _Skip(exc.reason): SegmentUnavailable's fixed reason code only
@@ -423,6 +428,12 @@ _DATABASE_CLASSIFIED: dict[str, dict[tuple[str, str], int]] = {
     },
     # Row 156: a staged backup member's open or ATTACH reads only whether the SQLite code was busy or locked, to refuse it as in use
     # with fixed words instead of "no key opens it"; nothing of the error is kept, served or logged
+    'src/backup/stream_backup.py': {
+        ('_scrub_log', 'scrub_before_emptying(conn.connection.driver_connection, conn.connection.info.get(STORE_FILE))'): 1,  # row 1579: two integers
+    },
+    'src/scheduler/hygiene.py': {
+        ('checkpoint_wal', 'scrub_before_emptying(cur, raw.info.get(STORE_FILE))'): 1,  # row 1579: two integers
+    },
     'src/backup/staged_key.py': {
         ('_open_with', 'if held_by_another(exc):'): 1,
     },
@@ -605,6 +616,9 @@ _DATABASE_CLASSIFIED: dict[str, dict[tuple[str, str], int]] = {
         ('_clear_wrote', 'session.info.pop(_CHANGES_BASELINE, None)'): 1,
         ('release_idle_connection', 'if connection.info.get(_NON_READ_STATEMENT):'): 1,
         ('release_idle_connection', 'began_at = session.info.get(_CHANGES_BASELINE) or {}'): 1,
+        # Row 1579: the pool's record of a connection holds which file it was opened on (two integers) and that it was used once.
+        ('_note_store_file', 'connection_record.info[STORE_FILE] = getattr(_OPENED, "file", None)'): 1,
+        ('_replace_the_connection_that_made_the_file', 'info = connection_record.info'): 1,
     },
     'src/database/verify.py': {
         ('classify_error', 'found = damage.corruption_of(exc)'): 1,

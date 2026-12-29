@@ -35,6 +35,8 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from src.api.action_token import require_this_page
+from src.database.file_identity import identity
+from src.database.log_scrub import scrub_before_emptying
 from src.monitoring import storage_events
 from src.monitoring.secret_scrub import (
     UNENCODABLE_PASSPHRASE,
@@ -170,6 +172,9 @@ ALLOWED_WHILE_LOCKED = (
 ALLOWED_EXACT_WHILE_LOCKED = (
     "/api/safety/panic",
     "/api/safety/uninstall",
+    # Row 1627 (R1242): the overwrite that follows a panic wipe. The wipe of an encrypted library leaves this process with no store and
+    # no key, which reads as locked. It needs the app's own page like the two above, and a panic wipe in this process.
+    "/api/safety/secure-erase",
 )
 
 ALLOWED_ONLY_WHILE_FRESH = (
@@ -307,6 +312,8 @@ def doctor() -> dict:
             "looks_encrypted": at_rest["looks_encrypted"],  # R821: header only, never counted as encrypted
             "plaintext_snapshots": at_rest["plaintext_snapshots"],
             "export_leftovers": at_rest.get("export_leftovers", []),  # row 1048: names only
+            "beside_library": at_rest.get("beside_library", []),  # row 1619: names only
+            "old_library": at_rest.get("old_library"),  # row 1642: path, size and date of an unencrypted library the app does not use
             "other_names": at_rest.get("other_names", []),  # row 1505: unencrypted stores with a second name (a hard link)
         },
         "corpus": _corpus_line(),
@@ -1222,7 +1229,7 @@ def _close_serves_of_the_cleared_key() -> None:
     close_serves_for_cleared_key()
 
 
-def _close_after_checkpoint(conn, passphrase: str | None) -> None:
+def _close_after_checkpoint(conn, passphrase: str | None, opened: tuple[int, int] | None = None) -> None:
     """Close the verify connection, writing the recovered log back into the database FIRST, through
     ``execute``, and NEVER waiting for a reader.
 
@@ -1252,6 +1259,8 @@ def _close_after_checkpoint(conn, passphrase: str | None) -> None:
     try:
         conn.execute("PRAGMA busy_timeout = 0")
         began = time.monotonic()
+        # Row 1579: a last session that ended without its shutdown left its log for this connection to empty.
+        scrub_before_emptying(conn, opened)
         row = conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
         storage_events.note_checkpoint("unlock", truncate=row, seconds=time.monotonic() - began)
         if row is not None and int(row[0]) != 0:
@@ -1404,13 +1413,14 @@ def _unlock_locked(body: PassphraseBody, p: Path) -> dict:
         _recovery_token = _begin_recovery_notice(_wal_state)
         _verify_t0 = time.monotonic()
         try:
+            _opened = identity(p)
             conn = connect(p, key=body.passphrase, check_same_thread=False)
             # The size in pages against the database's, off the connection that just proved the key and before anything writes or
             # checkpoints through it: the encrypted header cannot be read from the file's bytes, so this is where an encrypted
             # store can be read at all. It describes the file the last session left unless a key was REFUSED first (each refusal
             # folds the log into the file), which the reading says. Never raises; a fact (counts only), not a verdict.
             _pages = page_reading.from_connection(conn, p, refused_before=_REFUSED_ATTEMPTS)
-            _close_after_checkpoint(conn, passphrase=body.passphrase)
+            _close_after_checkpoint(conn, passphrase=body.passphrase, opened=_opened)
         except StoreHeldError:
             # Not a refused key: nothing was checked, so nothing is counted, and the answer says what holds it.
             raise HTTPException(status_code=409, detail=STORE_IN_USE) from None

@@ -436,6 +436,7 @@ def checkpoint_wal(
         busy_ms = _ckpt_busy_timeout_ms() if busy_timeout_ms is None else busy_timeout_ms
 
         from src.database.damage import guard_raw_driver
+        from src.database.log_scrub import STORE_FILE, scrub_before_emptying
         from src.database.writer import write_lock
 
         t0 = time.monotonic()
@@ -471,6 +472,8 @@ def checkpoint_wal(
                     # file. There is nothing to predict: not waiting is the fix.
                     if not passive_without_gate:
                         page_size, passive_row = _passive_step(cur)
+                    # Row 1579: the log's old copies of the store's first page are overwritten before their blocks go back.
+                    scrub_before_emptying(cur, raw.info.get(STORE_FILE))
                     row = cur.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
             finally:
                 # ALWAYS restore before the connection returns to the pool

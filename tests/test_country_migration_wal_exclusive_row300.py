@@ -328,6 +328,14 @@ def test_a_crash_left_wal_is_taken_and_its_rows_are_kept(tmp_path, leg):
 _WATCH: dict = {"live": set(), "held": False, "hits": []}
 
 
+def _windows_header_read(caller) -> bool:
+    """The one open that is allowed, on Windows only: ``is_encrypted_file``, which row 1579's log step asks too. Windows has no locks that a
+    ``close`` drops; elsewhere that function keeps its descriptor (R789) and an ``open`` in it is a hit like any other."""
+    from src.database.connect import is_encrypted_file
+
+    return os.name == "nt" and caller is not None and caller.f_code is is_encrypted_file.__code__
+
+
 def _audit_open(event: str, args: tuple) -> None:
     """Observes every ``open`` audit event (``builtins.open``, ``io.open``, ``os.open``) of the process without replacing
     anything (R351: no os function is swapped for every caller). Inert outside the held window of the one test using it."""
@@ -336,7 +344,7 @@ def _audit_open(event: str, args: tuple) -> None:
     p = args[0]
     if isinstance(p, (str, bytes, os.PathLike)):
         with contextlib.suppress(Exception):
-            if os.path.realpath(os.fsdecode(p)) in _WATCH["live"]:
+            if os.path.realpath(os.fsdecode(p)) in _WATCH["live"] and not _windows_header_read(sys._getframe(1)):
                 _WATCH["hits"].append(os.fsdecode(p))
 
 

@@ -1,10 +1,10 @@
-"""Why the fifteen unlock.js lines stay on the frozen-renderer list (row 367, Plan's ruling).
+"""Why the eighteen unlock.js lines stay on the frozen-renderer list (row 367, Plan's ruling).
 
 ``configs/i18n_frozen_renderers.txt`` keeps ``unlock.js dlCheck``, ``dlContinue``, ``dlRestartRequired``, ``go``, ``tick``
-and ``waitReadyThenEnter``, (row 1034) the lock-screen wipe's ``_lockWipeFailed``, ``lockPanic`` and ``lockUninstall``, and (row 1021) the encrypt-at-start
+and ``waitReadyThenEnter``, (row 1034) the lock-screen wipe's ``_lockWipeFailed``, ``lockPanic`` and ``lockUninstall``, (row 1627) ``_lockOffer``, ``_lockScrub`` and ``line``, and (row 1021) the encrypt-at-start
 view's ``doAtStart``, ``_afterAtStartFailure``, ``_sayStartError``, ``_waitOutTheRun``, ``sayBeforeEntering`` and ``watch`` (rows 1021, 1604):
 they write translated words once, and nothing on the lock page could ask them to redraw.
-That is safe only while the lock page's language is settled before any of those fifteen has drawn anything: ``OOI18N.init`` reads the saved
+That is safe only while the lock page's language is settled before any of those eighteen has drawn anything: ``OOI18N.init`` reads the saved
 choice once when the page loads, and the first-launch language step may set it (its one ``setLang`` is inside ``pickLanguage``). There is no
 switcher on the page and no listener for a change made in another tab. If any of these facts changes, those lines freeze in the wrong language and must be held through ooLive like the app's own.
 """
@@ -36,7 +36,7 @@ def test_the_lock_page_sets_its_language_only_in_the_first_launch_step():
     )
     assert "setLang" in _body("pickLanguage"), "and that place is the first-launch language step"
     # ... reached only from the language step's own buttons, and that step only from the first-launch branch, before the
-    # fifteen lines can draw.
+    # eighteen lines can draw.
     assert len(re.findall(r"\bpickLanguage\(", _JS)) == 2, (
         "pickLanguage is declared and called once"
     )
@@ -62,7 +62,7 @@ def test_the_lock_page_sets_its_language_only_in_the_first_launch_step():
 def test_the_lock_page_has_no_language_switcher():
     for switcher in ("oo-lang-select", "lang-switch", "lang-menu"):
         assert f'id="{switcher}"' not in _HTML and switcher not in _JS, (
-            switcher + " on the lock page would leave the fifteen unlock.js lines frozen"
+            switcher + " on the lock page would leave the eighteen unlock.js lines frozen"
         )
 
 
@@ -73,6 +73,8 @@ def test_the_listed_lines_are_still_the_ones_this_reason_covers():
     rows = sorted(line.split()[1] for line in listed.splitlines() if line.startswith("unlock.js "))
     assert rows == [
         "_afterAtStartFailure",  # row 1021: the at-start page after a failed answer, same page, same reason
+        "_lockOffer",  # row 1627: the overwrite offered after that wipe, the same page and reason
+        "_lockScrub",
         "_lockWipeFailed",  # row 1034: the lock-screen wipe lines, drawn on the same page under the same reason
         "_sayStartError",  # row 1021: the start-up error beside the unlock form after a failed open at start
         "_waitOutTheRun",  # row 1021: the phase line while the encryption at start runs
@@ -81,6 +83,7 @@ def test_the_listed_lines_are_still_the_ones_this_reason_covers():
         "dlRestartRequired",
         "doAtStart",  # row 1021: the consent reminder on the encrypt-at-start view, same page, same reason
         "go",
+        "line",  # row 1627
         "lockPanic",
         "lockUninstall",
         "sayBeforeEntering",  # row 1604: what a start asked to encrypt ended with, until Continue

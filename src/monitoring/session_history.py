@@ -1028,6 +1028,12 @@ def _loop() -> None:
         except Exception as exc:  # noqa: BLE001 - best-effort and throttled on its own
             log_failure(_LOG, "session ledger: memory observe failed", exc, level=logging.DEBUG)
         try:
+            from src.monitoring.live_stats import tick as _live_tick
+
+            _live_tick()  # the task manager's live statistics (R1256): memory only, no thread of its own
+        except Exception as exc:  # noqa: BLE001 - best-effort: a reading must never kill the liveness thread
+            log_failure(_LOG, "session ledger: live statistics tick failed", exc, level=logging.DEBUG)
+        try:
             # The vitals history rides this same tick (R119): no thread of its own.
             from src.monitoring.vitals_history import tick
 

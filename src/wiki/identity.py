@@ -98,7 +98,7 @@ def parse_external_id(external_id: str) -> WikiIdentity:
     """
     wiki, sep, rest = external_id.partition(":")
     if not sep or not wiki or not rest:
-        raise ValueError(f"not a wiki lane external id: {external_id!r}")
+        raise ValueError(f"not a wiki lane external id (length {len(external_id)})")
     match = _PAGE_ID_FORM.match(rest)
     if match is not None:
         return WikiIdentity(wiki=wiki, page_id=int(match.group(1)))
