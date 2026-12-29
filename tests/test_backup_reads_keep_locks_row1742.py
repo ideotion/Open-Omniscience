@@ -136,7 +136,8 @@ def test_a_list_of_the_models_reads_a_link_to_it(tmp_path, held, by):
 
 
 def test_many_backups_of_a_second_name_keep_one_descriptor(tmp_path, held, monkeypatch):
-    monkeypatch.setattr(connect, "_IDLE_READERS_MAX", 3)
+    connect.let_go_of_idle_readers()
+    monkeypatch.setattr(connect, "_IDLE_READERS_MAX", connect._idle_readers() + 3)  # those of an earlier test in this process may still wait
     monkeypatch.setattr(connect, "_ROOM_WAIT_S", 0)
     root, at = _in_the_cache(tmp_path, held)
     for n in range(5):
