@@ -50,6 +50,7 @@ from typing import Any
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from src.analytics.link_reading import as_before
 from src.analytics.managed import UNSEGMENTED
 from src.database.models import Article, ArticleLink, Source
 from src.database.source_names import shown_source_name
@@ -188,13 +189,14 @@ def latest_articles(
     meta["scan_capped"] = len(rows) >= scan_cap
 
     # Cited-source (outbound external link) count per scanned article — cheap, no decrypt.
+    # Only the links the old way of reading finds (R1265): one gate must ask the same of an old and a new article.
     ids = [r[0] for r in rows]
     link_count: dict[int, int] = {}
     for i in range(0, len(ids), _SQL_IN_CHUNK):
         chunk = ids[i : i + _SQL_IN_CHUNK]
         for aid, n_links in (
             session.query(ArticleLink.article_id, func.count(ArticleLink.id))
-            .filter(ArticleLink.link_type == "external", ArticleLink.article_id.in_(chunk))
+            .filter(ArticleLink.link_type == "external", as_before(), ArticleLink.article_id.in_(chunk))
             .group_by(ArticleLink.article_id)
         ):
             link_count[aid] = int(n_links)

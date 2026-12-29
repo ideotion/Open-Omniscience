@@ -935,14 +935,22 @@
     box.textContent = "";
     box.appendChild(frag);
   }
-  if (window.OOI18N && window.OOI18N.ready) window.OOI18N.ready.then(paintOrigSource);
-  else paintOrigSource();
+  // Row 1696: on a cited link, how many of the articles counted as citing it were read the old way.
+  function paintLinkReading() {
+    Array.prototype.forEach.call(document.querySelectorAll(".shared[data-old]"), function (el) {
+      el.title = TF("More of your articles may link here than are counted. Stored before the app read every link of a page: {old} of the {n} counted.",
+        {old: el.getAttribute("data-old"), n: el.getAttribute("data-n")});
+    });
+  }
+  if (window.OOI18N && window.OOI18N.ready) window.OOI18N.ready.then(function () { paintOrigSource(); paintLinkReading(); });
+  else { paintOrigSource(); paintLinkReading(); }
 
   // A language switch re-asks for the keywords in the new language and redraws the tab
   // if it was open: the labels carry translations INTO the old one. (This page has no
   // switcher of its own; the listener costs nothing and keeps the port's contract.)
   document.addEventListener("oo:langchange", function () {
     paintOrigSource();
+    paintLinkReading();
     Array.prototype.forEach.call(document.querySelectorAll("#rp-read a.r-kw-mark"), function (a) { a.title = T(_KW_TITLE); });
     primeKeywords();
     var pane = document.getElementById("rp-keywords");

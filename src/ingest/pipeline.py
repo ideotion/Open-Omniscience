@@ -463,41 +463,16 @@ def _maybe_index_links(session: Session, article: Article, html: str | None, bas
     if os.getenv("OO_NO_INDEX") == "1" or not html:
         return
     try:
-        from src.database.models import ArticleLink
         from src.database.write import run_write_with_retry
+        from src.ingest.batch import _link_rows
         from src.services.link_analyzer import LinkExtractor
 
-        links = LinkExtractor().extract_links(html, base_url=base_url, article_id=article.id)
-
-        def _build_rows() -> list[ArticleLink]:
-            # Rebuilt inside the retry's work callable: a rollback on a transient
-            # lock expunges pending objects, so the rows must be fresh each attempt.
-            seen: set[str] = set()
-            out: list[ArticleLink] = []
-            for ln in links:
-                if ln.get("link_type") != "external":
-                    continue
-                nu = ln.get("normalized_url") or ln.get("url")
-                if not nu or nu in seen:
-                    continue
-                seen.add(nu)
-                ltext = ln.get("link_text") or None
-                out.append(
-                    ArticleLink(
-                        article_id=article.id,
-                        url=(ln.get("url") or nu)[:1000],
-                        normalized_url=nu[:1000],
-                        link_text=ltext[:500] if ltext else None,
-                        position=ln.get("position"),
-                        link_type="external",
-                    )
-                )
-                if len(out) >= 300:  # guard against pathological link-farm pages
-                    break
-            return out
+        links = LinkExtractor().outbound_links(html, base_url)
 
         def _work() -> None:
-            rows = _build_rows()
+            # Built inside the retry's work callable: a rollback on a transient lock expunges
+            # pending objects, so the rows must be fresh each attempt.
+            rows = _link_rows(article.id, links)
             if rows:
                 session.add_all(rows)
                 session.commit()

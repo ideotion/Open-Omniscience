@@ -30,6 +30,7 @@ Author: Open Omniscience Team
 
 import logging
 import re
+from bisect import bisect_left
 from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urljoin, urlparse, urlsplit, urlunparse
@@ -66,6 +67,30 @@ def _site(netloc: str) -> str:
     except ValueError:
         host = after
     return host[4:] if host.startswith("www.") else host
+
+
+_OPENING_TAG = re.compile(r"<[A-Za-z][^<>]*>")
+
+#: The most outbound links kept for one article (a page that is only a list of links).
+MAX_LINKS = 300
+
+
+class _Places:
+    """Where a text beginning with an opening tag stands in a page: the answers of ``html.find(text, start)``, from an index of
+    the page's opening tags, so a page's links are not each looked for through the whole page."""
+
+    def __init__(self, html: str) -> None:
+        self._html = html
+        self._at: dict[str, list[int]] = {}
+        for m in _OPENING_TAG.finditer(html):
+            self._at.setdefault(m.group(), []).append(m.start())
+
+    def find(self, text: str, start: int) -> int:
+        places = self._at.get(text[: text.index(">") + 1], [])
+        for i in range(bisect_left(places, start), len(places)):
+            if self._html.startswith(text, places[i]):
+                return places[i]
+        return -1
 
 
 class LinkExtractor:
@@ -219,6 +244,69 @@ class LinkExtractor:
                 extracted_links = []
 
         return extracted_links
+
+    def outbound_links(self, html_content: str | None, base_url: str, limit: int = MAX_LINKS) -> list[dict[str, Any]]:
+        """The page's outbound links to keep for an article, in page order: external, each address once, at most ``limit``.
+
+        Row 1696 (R1265). :meth:`extract_links` drops every element whose HTML, written again by the parser, is not in the page
+        letter for letter, and so misses most links of most pages. This reads every element, where the parser found it. What
+        COUNTS as an outbound link is unchanged (:meth:`_determine_link_type`: images, scripts, frames, social, ad, tracking,
+        document and same-site links stay out).
+
+        ``classification`` says which way finds the link (:mod:`src.analytics.link_reading`). The links the old way finds are
+        exactly those it kept, with the same position and text, and they come before the others when ``limit`` cuts."""
+        from src.analytics.link_reading import READ_BY_BOTH, READ_ONLY_NOW
+
+        if not html_content or not html_content.strip():
+            return []
+        try:
+            soup = BeautifulSoup(html_content, "html.parser")
+            # Every tag the old way looked for, because it searched on from wherever the last one was found.
+            elements = soup.find_all(["a", "img", "script", "link", "iframe", "source", "video", "audio"])
+        except Exception as e:  # noqa: BLE001 - a page the parser cannot read: what the old way falls back to
+            log_failure(logger, "Error reading a page's links", e)
+            before: dict[str, dict[str, Any]] = {}
+            for old in self.extract_links(html_content, base_url):
+                self._keep(before, old, READ_BY_BOTH, limit)
+            return list(before.values())
+
+        places = _Places(html_content)
+        lines = [0]
+        for m in re.finditer("\n", html_content):
+            lines.append(m.end())
+        both: dict[str, dict[str, Any]] = {}
+        every: dict[str, dict[str, Any]] = {}
+        old_position = 0
+        for element in elements:
+            link: dict[str, Any] | None = None
+            try:
+                if element.name in ("a", "link"):  # no other tag is ever an outbound link (_determine_link_type)
+                    at = lines[(element.sourceline or 1) - 1] + (element.sourcepos or 0)
+                    link = self._extract_link_from_element(element, base_url, None, at)
+            except Exception as e:  # noqa: BLE001 - one bad link never breaks the rest
+                log_failure(logger, "skipping a link element", e, level=logging.DEBUG)
+            found = places.find(str(element), old_position)
+            if found != -1:
+                old_position = found
+                if link:
+                    self._keep(both, {**link, "position": found}, READ_BY_BOTH, limit)
+            # A <link> is an instruction to the browser (a font to fetch, a host to connect to), not something a reader can
+            # follow; nor is an address that is no web address (a share button's ``whatsapp://send``). The few of either
+            # that the old way kept stay, and no more come in.
+            if link and element.name == "a" and link["normalized_url"]:
+                self._keep(every, link, READ_ONLY_NOW, None)
+        for address, link in every.items():
+            if len(both) >= limit:
+                break
+            both.setdefault(address, link)
+        return sorted(both.values(), key=lambda link: link["position"])
+
+    @staticmethod
+    def _keep(kept: dict[str, dict[str, Any]], link: dict[str, Any], word: str, limit: int | None) -> None:
+        """Add ``link`` to ``kept`` under its address, if it is an outbound link not there yet and there is room."""
+        address = link.get("normalized_url") or link.get("url")
+        if link.get("link_type") == "external" and address and address not in kept and (limit is None or len(kept) < limit):
+            kept[address] = {**link, "classification": word}
 
     def _extract_link_from_element(
         self, element, base_url: str | None, article_id: int | None, position: int

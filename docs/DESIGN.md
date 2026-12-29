@@ -844,7 +844,7 @@ Article-link detection is **scaffolded but not wired**:
   from HTML, normalises URLs, tracks anchor text + position, classifies link *type*
   (internal/external/image/…), and produces link statistics. ~500 lines, unit-shaped.
 - ✅ **DB schema** — `ArticleLink` (url, normalized_url, link_text, position,
-  link_type, **classification** = source/reference/ad/social/navigation,
+  link_type, **classification** = which way the link was found (`src/analytics/link_reading.py`),
   `external_source_id`, `source_article_id`, is_working, http_status…),
   `ExternalSource`, and `LinkClassificationRule`. Relationships are in place
   (`Article.links`, `ExternalSource.links`).

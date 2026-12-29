@@ -267,6 +267,7 @@ def source_citation_tally(session, source_id: int) -> dict:
     drills, both directions: "domains this source cites" IS "which qualified
     sources this source has mentioned" -- one shape answers both, per the ruling).
     """
+    from src.analytics.link_reading import of_articles
     from src.catalog.normalize import is_social, registrable_domain
     from src.database.models import Article, ArticleLink, Source
     from src.database.stand_in import not_a_stand_in_source
@@ -295,12 +296,14 @@ def source_citation_tally(session, source_id: int) -> dict:
             "qualified": 0, "disqualified": 0, "pending": 0, "never_registered": 0,
             "filtered_commerce": 0, "filtered_social": 0, "filtered_infrastructure": 0,
         },
+        "link_reading": None,
         "caveat": TALLY_CAVEAT,
     }
 
     article_ids = [aid for (aid,) in session.query(Article.id).filter(Article.source_id == source_id)]
     if not article_ids:
         return empty
+    empty["link_reading"] = reading = of_articles(session, article_ids)  # R1265: how many were read the old way
 
     rows = (
         session.query(ArticleLink.normalized_url, ArticleLink.article_id)
@@ -367,5 +370,6 @@ def source_citation_tally(session, source_id: int) -> dict:
             "filtered_social": len(filtered["social"]),
             "filtered_infrastructure": len(filtered["infrastructure"]),
         },
+        "link_reading": reading,
         "caveat": TALLY_CAVEAT,
     }

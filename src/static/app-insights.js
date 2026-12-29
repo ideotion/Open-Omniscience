@@ -1295,6 +1295,7 @@
 
     // -- Most-cited sources (corpus-wide co-citation) ----------------------- //
     async function loadCitedSources() {
+      const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : ((s) => s);
       const box = $("cs-list");
       const by = $("cs-by").value;
       const win = $("cs-window").value.trim();
@@ -1309,14 +1310,16 @@
           return;
         }
         const max = Math.max(...d.items.map(i => i.citations), 1);
-        box.innerHTML = d.items.map(it => {
+        const old = d.items.some((it) => it.read_before > 0);
+        box.innerHTML = (old ? `<p class="card-caveat">${esc(t("For articles stored before the app read every link of a page, often more than half of the links are missing, more on some sites than on others. Do not compare sites by these counts."))}</p>` : "")
+          + d.items.map(it => {
           const label = by === "domain" ? it.domain : (it.link_text || it.domain || it.sample_url || it.normalized_url);
           const key = by === "domain" ? `domain=${encodeURIComponent(it.domain)}` : `url=${encodeURIComponent(it.normalized_url)}`;
           const sub = by === "domain" ? "" : `<div class="cs-url muted">${esc(it.sample_url || it.normalized_url)}</div>`;
           return `<div class="cs-row"><div class="cs-head" data-key="${esc(key)}" data-on-click="expandCitedSource(this)" tabindex="0" role="button" data-on-key="Enter Space" data-on-keydown="ooPrevent(event);expandCitedSource(this)">
             <div class="cs-bar" style="width:${(it.citations/max*100).toFixed(1)}%"></div>
             <div class="cs-main"><span class="cs-label">${esc(label || "—")}</span>${sub}</div>
-            <span class="cs-count">${it.citations}</span></div>
+            <span class="cs-count"${it.read_before > 0 ? ` title="${esc(ooLinkReadingText({articles: it.citations, read_before: it.read_before, no_link: 0}, true))}"` : ""}>${it.citations}</span></div>
             <div class="cs-arts"></div></div>`;
         }).join("");
       } catch (e) { box.innerHTML = `<div class="muted">Could not load: ${esc(e.message)}</div>`; }
@@ -1337,9 +1340,10 @@
           if (out) out.textContent = `No new domain is cited by ≥${gate} distinct sources yet.`;
           return;
         }
-        const sample = cands.slice(0, 8).map(c => `${c.domain} (${c.source_citers} sources)`).join("\n");
+        const sample = cands.slice(0, 8).map(c => `${c.domain} (${c.source_citers} sources; ${c.read_before} of ${c.article_citers} articles read the old way)`).join("\n");
         const more = cands.length > 8 ? `\n…and ${cands.length - 8} more` : "";
-        if (!confirm(`Register ${cands.length} frequently-cited domain(s) as new DISABLED “cited” sources?\n\n${sample}${more}\n\nMetadata only — they are never fetched until you enable them.`)) {
+        const old = cands.some(c => c.read_before > 0) ? "\n\n" + t("For articles stored before the app read every link of a page, often more than half of the links are missing, more on some sites than on others. Do not compare sites by these counts.") : "";
+        if (!confirm(`Register ${cands.length} frequently-cited domain(s) as new DISABLED “cited” sources?\n\n${sample}${more}\n\nMetadata only — they are never fetched until you enable them.${old}`)) {
           if (out) out.textContent = "Cancelled.";
           return;
         }
@@ -1413,12 +1417,12 @@
             : "";
           // Row 99: links shared only because one outlet carries them on most of its pages, counted apart.
           const furn = (c.shared_origin_furniture_links > 0)
-            ? `<div class="muted" style="font-size:11px;margin-top:2px" title="${esc(t("A link counts as an outlet's page furniture (a footer, app or subscription link) when at least half of the articles stored from that source carry it, and the source has at least 20 stored articles. Measured on your corpus."))}">${esc(
+            ? `<div class="muted" style="font-size:11px;margin-top:2px" title="${esc(t("A link counts as an outlet's page furniture (a footer, app or subscription link) when at least half of the articles stored from that source carry it, or half of its newest ones, and the source has at least 20 stored articles. Measured on your corpus."))}">${esc(
                 _tfn("{n} more shared links are one outlet's page furniture and are not counted.", { n: String(c.shared_origin_furniture_links) }))}</div>`
             : "";
           return `<div class="cs-row" style="display:block;padding:8px 0;border-bottom:1px solid var(--border)">
             <div style="display:flex;align-items:baseline;justify-content:space-between;gap:8px">${head}${counts}</div>
-            ${srcLine}${warn}${furn}</div>`;
+            ${srcLine}${warn}${furn}${ooLinkReadingHtml(c.link_reading)}</div>`;
         }).join("");
         const total = d.clusters_total != null ? d.clusters_total : clusters.length;
         const more = () => ((total > clusters.length)

@@ -428,6 +428,25 @@
       return ooLabelHtml(esc(t("Server text, in English")), `<span lang="en" dir="ltr">${esc(r.text)}</span>`);
     }
 
+    // Row 1696 (R1265): what a figure built on links says about the way its articles were read. ``r`` is the server's
+    // {articles, read_before, no_link}. ``citing``: the figure counts the articles that link to one page, so the articles
+    // that link to it unseen are not among them. "" when every article was read the present way.
+    function ooLinkReadingText(r, citing) {
+      if (!r || !(r.read_before > 0 || (r.articles > 0 && r.no_link === r.articles))) return "";
+      const t = (window.OOI18N && OOI18N.t) ? OOI18N.t : (s) => s;
+      const n = (x) => fmtNum(x, 0);
+      return (citing
+        ? _tfn("More of your articles may link here than are counted. Stored before the app read every link of a page: {old} of the {n} counted.",
+          {old: n(r.read_before), n: n(r.articles)})
+        : _tfn("Stored before the app read every link of a page: {old} of these {n} articles. With no link recorded: {none}.",
+          {old: n(r.read_before), n: n(r.articles), none: n(r.no_link)}))
+        + " " + t("For articles stored before the app read every link of a page, often more than half of the links are missing, more on some sites than on others. Do not compare sites by these counts.");
+    }
+    function ooLinkReadingHtml(r, citing) {
+      const said = ooLinkReadingText(r, citing);
+      return said ? `<p class="card-caveat oo-link-reading" style="margin:6px 0 0">${esc(said)}</p>` : "";
+    }
+
     // TEXT DRAWN IN THE ACTIVE LANGUAGE THAT FOLLOWS A LANGUAGE SWITCH (row 364, for the row 352 list). The i18n walker
     // records the first text it sees on a node as "the English", so a renderer that writes t() output into an ordinary
     // node leaves text no later switch can change. The walker keeps out of anything under [data-i18n-dyn].

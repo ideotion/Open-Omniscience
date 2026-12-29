@@ -55,9 +55,11 @@ def _min_sources() -> int:
 def cited_domain_stats(session) -> dict[str, dict]:
     """Per externally-cited registrable domain: the distinct citing SOURCES + ARTICLES.
 
-    Returns ``{domain: {"sources": set[int], "articles": set[int]}}``. Independence is
+    Returns ``{domain: {"sources": set[int], "articles": set[int], "read_before": int}}``: ``read_before`` of the
+    articles were read the old way (R1265, ``src.analytics.link_reading``). Independence is
     the size of ``sources`` (distinct outlets, each named by its oldest source's id), never ``articles``.
     """
+    from src.analytics.link_reading import READ_NOW
     from src.catalog.normalize import host_name
     from src.database.models import Article, ArticleLink
     from src.database.stand_in import not_a_stand_in_article_id
@@ -79,10 +81,13 @@ def cited_domain_stats(session) -> dict[str, dict]:
 
     # A stand-in article (the placeholder a salvage copy writes for a lost one) is no outlet: the links kept for it are left out, so its
     # placeholder source never counts as a distinct citer and never promotes a domain into a new source.
-    q = session.query(ArticleLink.id, ArticleLink.normalized_url, ArticleLink.article_id).filter(
+    q = session.query(ArticleLink.id, ArticleLink.normalized_url, ArticleLink.article_id, ArticleLink.classification).filter(
         ArticleLink.link_type == "external", not_a_stand_in_article_id(ArticleLink.article_id)
     )
-    for _link_id, nu, aid in keyset_scan(q, ArticleLink.id):
+    read_now: set[int] = set()
+    for _link_id, nu, aid, word in keyset_scan(q, ArticleLink.id):
+        if word in READ_NOW:
+            read_now.add(aid)
         dom = host_name(nu)  # row 809: a non-host (a word, a stray scheme, an IP address) is no cited site
         if not dom:
             continue
@@ -93,7 +98,7 @@ def cited_domain_stats(session) -> dict[str, dict]:
             by_sources.setdefault(dom, set()).add(outlets.primary_id(sid))
 
     return {
-        dom: {"sources": by_sources.get(dom, set()), "articles": arts}
+        dom: {"sources": by_sources.get(dom, set()), "articles": arts, "read_before": len(arts - read_now)}
         for dom, arts in by_articles.items()
     }
 
@@ -173,6 +178,7 @@ def promote_cited_sources(
             "domain": dom,
             "source_citers": n_sources,
             "article_citers": len(s["articles"]),
+            "read_before": s["read_before"],
         }
         candidates.append(entry)
         if not dry_run:

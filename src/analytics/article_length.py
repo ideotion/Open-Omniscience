@@ -33,6 +33,7 @@ from __future__ import annotations
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from src.analytics.link_reading import as_before
 from src.analytics.managed import UNSEGMENTED
 from src.analytics.quarantine_scope import not_counted
 from src.database.models import Article, ArticleLink, Source
@@ -154,7 +155,7 @@ def article_length_report(session: Session) -> dict:
     for _aid, c in (
         session.query(ArticleLink.article_id, func.count(ArticleLink.id))
         .join(Article, Article.id == ArticleLink.article_id)
-        .filter(ArticleLink.link_type == "external", not_counted(Article.id))
+        .filter(ArticleLink.link_type == "external", as_before(), not_counted(Article.id))  # as_before: old and new articles alike (R1265)
         .group_by(ArticleLink.article_id)
     ):
         link_counts.append(int(c))
