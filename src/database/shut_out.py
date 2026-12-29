@@ -31,7 +31,8 @@ log again right before every try. Who has the file open is asked of the system (
 
 LIMITS. A program that opened the old file before the replace and first reads later than :data:`KEEP_S` after it, or after this process
 has died. One of our own old connections closing in the very moment another program opens the file (until the lock is taken again). A
-network drive that does not pass locks between computers.
+network drive that does not pass locks between computers. A Stop pressed while an import waits for the space of a replaced file is
+seen when that wait ends (about a minute at most).
 """
 
 from __future__ import annotations
@@ -163,11 +164,16 @@ def _drop_if_deleted(key: tuple[int, int], fd: int) -> None:
 def descriptor_numbers() -> set[str]:
     """The numbers of this module's descriptors, each checked: they are no connections, and the counts of what this process has open on
     a store leave them out (``connect._parked_reader_numbers``)."""
+    return {str(fd) for fd in held_files()}
+
+
+def held_files() -> dict[int, tuple[int, int]]:
+    """This module's descriptors, each checked, and the file each is on."""
     if os.name != "posix":
-        return set()
+        return {}
     with _LOCK:
         mine = [(fd, key) for key, fd in _PARKED.items()] + [(fd, key) for fd, _until, key in _KEPT] + _SPARE
-        return {str(fd) for fd, key in mine if _ours(fd, key)}
+        return {fd: key for fd, key in mine if _ours(fd, key)}
 
 
 def _take(fd: int) -> bool:
@@ -354,8 +360,9 @@ def let_go_deleted() -> None:
 
 @contextmanager
 def _briefly() -> Iterator[bool]:
-    ours = _LOCK.acquire(timeout=1.0)
+    ours = False
     try:
+        ours = _LOCK.acquire(timeout=1.0)
         yield ours
     finally:
         if ours:

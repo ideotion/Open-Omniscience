@@ -726,7 +726,22 @@ def on_stage(name):
             open_elsewhere()
             threading.Thread(target=later, daemon=True).start()
 
-if mode.startswith("late"):  # it opens the library only when the swap itself begins
+if mode == "late-unseen":  # refused for a holder no look sees, then a program is seen for longer than the patience, then unseen again
+    M._bounded_patience_s = lambda: 3.0
+    real, tries, ends = M.swap_in_corpus, [], []
+    def look(_p):
+        if len(tries) == 1 and not ends:
+            ends.append(time.monotonic() + 3.0)  # not seen at the refusal itself, only from the next look on
+            return False
+        return bool(ends) and time.monotonic() < ends[0] + 2.0
+    shut_out.used_by_another_process = look
+    def swap(*a, **k):
+        tries.append(1)
+        if len(tries) < 3:
+            raise shut_out.LibraryOpenElsewhere
+        return real(*a, **k)
+    M.swap_in_corpus = swap
+elif mode.startswith("late"):  # it opens the library only when the swap itself begins
     real = M.swap_in_corpus
     def swap(*a, **k):
         if not child:
@@ -769,6 +784,12 @@ def _import(tmp_path: Path, mode: str) -> dict:
     run = subprocess.run([sys.executable, str(script), mode, str(art), "row1678-pw"], capture_output=True, text=True, env=_env(data), timeout=300)
     assert run.returncode == 0, run.stderr[-3000:]
     return json.loads(run.stdout.strip().splitlines()[-1])
+
+
+def test_a_program_that_was_waited_out_starts_the_patience_for_an_unseen_one_again(tmp_path):
+    """Else the old time still counts, and the next refusal ends the import at once with its merged work lost."""
+    out = _import(tmp_path, "late-unseen")
+    assert out["refused"] is None and out["committed"] is True and out["imported"] == 1, out
 
 
 @_POSIX
@@ -1022,6 +1043,30 @@ def test_the_space_is_really_given_back_when_the_header_of_the_library_was_read(
         with contextlib.suppress(OSError):
             open_here.append(os.readlink(f"/proc/self/fd/{n}"))
     assert [n for n in open_here if n.startswith(str(tmp_path)) and n.endswith("(deleted)")] == []
+
+
+@_POSIX
+def test_the_header_reader_of_the_new_file_goes_while_the_old_one_is_still_locked(tmp_path, other):
+    """The kept descriptor is no connection, so it holds no reader of the NEW file; one of the old file stays, or its close would drop
+    the lock."""
+    from src.database import connect as connect_module
+
+    live, new = _store(tmp_path / "live.db", 30, _KEY), _store(tmp_path / "new.db", 5, _KEY)
+    early = other(live, _KEY)
+    early("raw")
+    old = shut_out._key(live)
+    with connect_module.store_reader(live):  # a reader that is in use over the replace
+        merge.swap_in_corpus(new, live)
+    assert connect_module.is_encrypted_file(live) is True
+    assert shut_out._key(live) not in connect_module._hdr_fds and old in connect_module._hdr_fds
+    time.sleep(0.02)
+    mine = connect(live, key=_KEY)
+    try:
+        mine.execute("INSERT INTO notes VALUES ('mine')")
+        mine.commit()
+        assert "locked" in early("sql SELECT count(*) FROM notes")
+    finally:
+        mine.close()
 
 
 @_POSIX

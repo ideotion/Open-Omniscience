@@ -14488,7 +14488,8 @@ def run_restore(
                     continue
                 if unseen_since is None:
                     unseen_since = _swap_clock()
-                if not long_swap or _swap_clock() >= min(named_ends, unseen_since + _bounded_patience_s()):
+                quiet_since = max(unseen_since, last_named[0] or unseen_since)  # its patience starts again after a holder that was waited out
+                if not long_swap or _swap_clock() >= min(named_ends, quiet_since + _bounded_patience_s()):
                     raise RestoreRefused(OPEN_ELSEWHERE_REFUSAL)
                 swap_wait.beat(swap_began_wall, swap_wait.OTHER_PROGRAM)
                 _swap_sleep(2.0)  # saves and new connections get their turn between two tries

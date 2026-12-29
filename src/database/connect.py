@@ -247,12 +247,17 @@ def _held_open_nt(path: str, ident: tuple[int, int]) -> bool:
 
 
 def _holds_descriptor_on(ident: tuple[int, int]) -> bool:
+    from src.database.shut_out import descriptor_numbers
+
+    ours = descriptor_numbers()  # row 1678: may have been opened after the read under the key, so they are no evidence of it
     for folder in ("/proc/self/fd", "/dev/fd"):
         try:
             names = os.listdir(folder)
         except OSError:
             continue
         for n in names:
+            if n in ours:
+                continue
             try:
                 st = os.fstat(int(n))  # this process's own descriptor: a stat, never a read
             except (OSError, ValueError):
@@ -745,9 +750,12 @@ def _sweep() -> None:
             idle = _idle_names_locked()
             names = [_hdr_names.get(k, "") for k in _hdr_fds]
             ours = _ours_locked()
+        from src.database.shut_out import held_files
+
+        locked = held_files()  # row 1678: no connections; but closing a reader of the same file would drop their lock on it
         if not idle or any(_leads_out_of_an_erase(name) for name in names):
             return  # row 1603: the steps below ask every descriptor of ours. All are kept then, and a kept descriptor drops nothing
-        foreign = _foreign_fd_keys(ours)
+        foreign = _foreign_fd_keys(ours | locked.keys())
         if foreign is None:
             return  # cannot tell: keep them all (a kept descriptor drops nothing)
         groups = {k: _group_of(name) for k, name in idle.items()}
@@ -759,16 +767,16 @@ def _sweep() -> None:
             now_foreign, unplaced = _validate_ours_locked()
             if unplaced:
                 return
-            _close_free_locked(groups, foreign | now_foreign)
+            _close_free_locked(groups, foreign | now_foreign, set(locked.values()))
     finally:
         _sweep_lock.release()
 
 
 def _close_free_locked(
-    groups: dict[tuple[int, int], tuple[str, set[tuple[int, int]], bool]], foreign: set[tuple[int, int]]
+    groups: dict[tuple[int, int], tuple[str, set[tuple[int, int]], bool]], foreign: set[tuple[int, int]], locked: set[tuple[int, int]]
 ) -> None:
     for key, (real, group, uncertain) in groups.items():
-        if key not in _hdr_fds or _hdr_uses.get(key) or uncertain:
+        if key not in _hdr_fds or _hdr_uses.get(key) or uncertain or key in locked:
             continue
         reachable = key in group  # the name still leads to this file
         if reachable and real in store_pins.PINNED:
