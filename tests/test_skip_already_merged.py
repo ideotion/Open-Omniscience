@@ -40,8 +40,18 @@ def _write_manifest(tmp_path, **fields):
 #  artifact_source_digest: reading the identity of the BYTES, cheaply
 # --------------------------------------------------------------------------- #
 def test_reads_the_whole_archive_digest_from_the_manifest(tmp_path):
-    d = _write_manifest(tmp_path, kind="oo-volumes-2", plaintext_sha256=_DIGEST, volumes=[])
+    d = _write_manifest(tmp_path, kind="oo-volumes-1", plaintext_sha256=_DIGEST, volumes=[])
     assert m.artifact_source_digest(d) == _DIGEST
+
+
+def test_the_identity_is_read_by_the_manifests_kind(tmp_path):
+    """Each kind has one identity, the one its reader checks."""
+    members = [{"name": "corpus.db", "plaintext_sha256": "b" * 64}]
+    alone = m.artifact_source_digest(_write_manifest(tmp_path, kind="oo-volumes-2", members=members))
+    both = m.artifact_source_digest(_write_manifest(tmp_path, kind="oo-volumes-2", members=members, plaintext_sha256=_DIGEST))
+    assert alone is not None and both == alone != _DIGEST
+    older = m.artifact_source_digest(_write_manifest(tmp_path, kind="oo-volumes-1", members=members, plaintext_sha256=_DIGEST))
+    assert older == _DIGEST
 
 
 def test_a_manifest_without_a_digest_is_an_unknown_not_an_error(tmp_path):
@@ -57,7 +67,7 @@ def test_a_malformed_digest_is_refused(tmp_path):
     """A truncated or non-hex value must not become an identity -- matching on a
     degenerate key is how a skip starts refusing imports it never performed."""
     for bad in ("", "abc", _DIGEST[:63], 12345, None, ["a" * 64]):
-        d = _write_manifest(tmp_path, kind="oo-volumes-2", plaintext_sha256=bad)
+        d = _write_manifest(tmp_path, kind="oo-volumes-1", plaintext_sha256=bad)
         assert m.artifact_source_digest(d) is None, f"accepted {bad!r}"
 
 

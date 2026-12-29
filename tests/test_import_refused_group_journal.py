@@ -32,6 +32,13 @@ def data(tmp_path, monkeypatch):
     return tmp_path
 
 
+@pytest.fixture(autouse=True)
+def thrown_away_stays(monkeypatch):
+    """Row 1822 lets the backups of a thrown-away group come again by themselves (tests/test_import_same_backup_twice.py). What is said
+    of them until then, and for good after a Stop, is asked here."""
+    monkeypatch.setattr(ImportQueueManager, "_once_more", lambda self, ended: iter(()))
+
+
 def _journal(data, rid: str, outcome: str) -> None:
     lines = [
         {"ev": "run_begin", "t": "2026-12-02T09:10:12+00:00", "kind": "import", "label": "x"},

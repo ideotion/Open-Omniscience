@@ -6,6 +6,7 @@ Copyright (C) 2026 Ideotion. GPL-3.0-or-later.
 
 from __future__ import annotations
 
+import ast
 import datetime as dt
 import subprocess
 import sys
@@ -88,3 +89,55 @@ def test_both_pip_audit_steps_pass_the_table_and_nothing_else():
         assert 'ignores="$(python scripts/pip_audit_ignores.py)"' in run
         assert "pip-audit --skip-editable $ignores" in run
         assert "--ignore-vuln" not in run, "an ignore lives in configs/pip_audit_ignores.tsv with its reason, never inline"
+
+
+def _other_uses_of_bleach(source: str) -> list[str]:
+    """Everything in ``source`` that reaches bleach other than ``import bleach`` and ``bleach.clean``."""
+    tree = ast.parse(source)
+    cleaned = {id(n.value) for n in ast.walk(tree) if isinstance(n, ast.Attribute) and n.attr == "clean"}
+    found = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            found += [f"line {node.lineno}: import {a.name}" for a in node.names if a.name.split(".")[0] == "bleach" and (a.name != "bleach" or a.asname)]
+        elif isinstance(node, ast.ImportFrom) and not node.level and (node.module or "").split(".")[0] == "bleach":
+            found.append(f"line {node.lineno}: from {node.module} import")
+        elif isinstance(node, ast.ImportFrom) and any(a.name == "bleach" for a in node.names):
+            found.append(f"line {node.lineno}: bleach taken from another module")
+        elif isinstance(node, ast.Attribute) and node.attr == "bleach":
+            found.append(f"line {node.lineno}: bleach reached through another module")
+        elif isinstance(node, ast.Name) and node.id == "bleach" and id(node) not in cleaned:
+            found.append(f"line {node.lineno}: bleach used other than as bleach.clean")
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str) and node.value.split(".")[0] == "bleach":
+            found.append(f"line {node.lineno}: the module name {node.value!r}")  # importlib, sys.modules
+    return found
+
+
+def test_the_app_uses_nothing_of_bleach_but_clean():
+    """Row 1852 (R1286): the ignore for GHSA-g75f-g53v-794x holds only while ``bleach.linkify`` cannot be reached from the app."""
+    uses = {}
+    for path in (ROOT / "src").rglob("*.py"):
+        text = path.read_text(encoding="utf-8")
+        if "bleach" in text:
+            uses[path.relative_to(ROOT).as_posix()] = _other_uses_of_bleach(text)
+    assert "src/utils/security.py" in uses, "the one place that cleans HTML with bleach is gone: look at row 1853 again"
+    assert not {p: u for p, u in uses.items() if u}
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "import bleach\nbleach.linkify(t, parse_email=True)",
+        "from bleach import linkify",
+        "from bleach.linkifier import Linker",
+        "import bleach.linkifier",
+        "from src.utils.security import bleach as b\nb.linkify(t)",
+        "from src.utils import security\nsecurity.bleach.linkify(t)",
+        "import bleach as b\nb.linkify(t)",
+        "import bleach\nb = bleach\nb.linkify(t)",
+        "import bleach\ngetattr(bleach, 'linkify')(t)",
+        "import importlib\nimportlib.import_module('bleach.linkifier')",
+    ],
+)
+def test_every_way_to_the_linkifier_is_seen(source):
+    assert _other_uses_of_bleach(source)
+    assert not _other_uses_of_bleach("import bleach\nbleach.clean(t, strip=True)")

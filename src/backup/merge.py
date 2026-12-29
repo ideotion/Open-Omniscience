@@ -12202,9 +12202,10 @@ def artifact_source_digest(src: str | os.PathLike[str]) -> str | None:
         manifest = load_manifest(src)
     except Exception:  # noqa: BLE001 - an unreadable manifest is an unknown, not an error
         return None
-    digest = manifest.get("plaintext_sha256")
-    if digest is None and "members" in manifest:
+    if manifest.get("kind") == "oo-volumes-2":
+        # By the kind, never by which key is there: each kind's reader checks its own key against the content.
         return _members_digest(manifest.get("members"))
+    digest = manifest.get("plaintext_sha256")
     if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
         return None
     return digest

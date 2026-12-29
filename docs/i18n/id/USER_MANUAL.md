@@ -2926,8 +2926,9 @@ pengungkapan"). Tidak satu pun merupakan bug; masing-masing menentukan cara memb
 - **Impor berhenti sebelum membaca suatu cadangan.** Impor terlebih dahulu menyalin pustaka cadangan ke berkas
   persiapan pribadi dan bekerja pada salinan itu. Jika salinan itu tidak dapat dipakai, cadangan tersebut tidak diimpor
   dan tidak ada apa pun darinya yang mencapai pustaka Anda. Dalam impor beberapa cadangan, cadangan berikutnya tetap
-  dilanjutkan, tetapi cadangan yang digabungkan tepat sebelumnya dan belum tersimpan juga dibatalkan: daftarnya
-  menyatakan yang mana, dan mengimpornya lagi aman. Pesannya memberikan alasan; tiga di antara yang mungkin adalah:
+  dilanjutkan, dan cadangan yang digabungkan tepat sebelumnya dan belum tersimpan diimpor lagi dengan sendirinya dalam
+  impor yang sama. Setelah impor dihentikan, hal itu tidak terjadi: daftarnya menyatakan yang mana, dan mengimpornya
+  lagi aman. Pesannya memberikan alasan; tiga di antara yang mungkin adalah:
   - "Salinan cadangan yang disiapkan sedang terbuka di bagian lain aplikasi ini, jadi tidak ada yang dibaca darinya.":
     bagian lain aplikasi masih membuka salinan itu. Bagian itu mungkin melepaskannya sebentar lagi, atau baru ketika
     aplikasi dimulai ulang. Aplikasi tidak mencoba lagi dengan sendirinya.

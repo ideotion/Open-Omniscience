@@ -3060,10 +3060,10 @@ de l'audit-07). Aucune n'est un bogue ; chacune conditionne la lecture d'un rés
   vérification préalable échoue. Votre corpus actuel n'est touché dans aucun cas ; la restauration ne fait jamais
   qu'*ajouter*, elle ne remplace jamais.
 - **Un import s'est arrêté avant de lire une sauvegarde.** L'import copie d'abord la bibliothèque de la sauvegarde dans un fichier privé
-  préparé à cet effet et travaille sur cette copie. Si la copie est inutilisable, cette sauvegarde n'est pas importée et rien n'en
-  parvient dans votre bibliothèque. Dans un import de plusieurs sauvegardes, les suivantes continuent, mais les sauvegardes fusionnées juste
-  avant et pas encore enregistrées sont abandonnées elles aussi : la liste dit lesquelles, et les importer de nouveau est sans risque. Le
-  message donne la raison ; trois des raisons possibles sont :
+  préparé à cet effet et travaille sur cette copie. Si la copie est inutilisable, cette sauvegarde n'est pas importée et rien n'en parvient
+  dans votre bibliothèque. Dans un import de plusieurs sauvegardes, les suivantes continuent, et les sauvegardes fusionnées juste avant et
+  pas encore enregistrées sont importées de nouveau d'elles-mêmes au cours du même import. Si vous arrêtez l'import, elles ne le sont pas :
+  la liste dit lesquelles, et les importer de nouveau est sans risque. Le message donne la raison ; trois des raisons possibles sont :
   - « La copie préparée de la sauvegarde était ouverte ailleurs dans cette application, donc rien n'y a été lu. » : une autre partie de
     l'application avait encore la copie ouverte. Elle peut la libérer dans un instant, ou seulement au redémarrage de l'application.
     L'application ne réessaie pas d'elle-même.

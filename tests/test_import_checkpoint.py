@@ -129,6 +129,13 @@ def test_the_setting_refuses_a_value_outside_the_range_rather_than_clamping(monk
         assert app_settings.save_settings({"import_checkpoint_k": good}).import_checkpoint_k == good
 
 
+@pytest.fixture
+def thrown_away_stays(monkeypatch):
+    """Row 1822 lets the backups of a thrown-away group come again by themselves (tests/test_import_same_backup_twice.py). What is said
+    of them until then, and for good after a Stop, is asked here."""
+    monkeypatch.setattr(ImportQueueManager, "_once_more", lambda self, ended: iter(()))
+
+
 def _queue(tmp_path, items, k):
     q = ImportQueueManager(state_path=tmp_path / "queue.json")
     q._items = [
@@ -298,6 +305,7 @@ class _FakeVolumeManager:
         pass
 
 
+@pytest.mark.usefixtures("thrown_away_stays")
 def test_a_memory_refusal_on_the_last_item_discards_the_whole_group_and_names_each_as_not_merged(
     tmp_path, monkeypatch
 ):
@@ -384,6 +392,7 @@ def test_a_failure_text_that_cannot_be_scrubbed_is_withheld_whole(tmp_path, monk
     assert _PW not in out and "withheld" in out
 
 
+@pytest.mark.usefixtures("thrown_away_stays")
 def test_the_saved_discard_reason_and_item_error_carry_no_passphrase(tmp_path, monkeypatch):
     held = {"state": "done", "summary": {"held": True, "source_digest": "d", "report": {"held": True}}}
     mgr = _FakeVolumeManager([held, {"state": "error", "error": f"driver said KEY '{_PW}' failed"}])
@@ -420,6 +429,7 @@ def _run_two(tmp_path, monkeypatch, outcome):
     return q, json.dumps(q._items) + (tmp_path / "queue.json").read_text(encoding="utf-8")
 
 
+@pytest.mark.usefixtures("thrown_away_stays")
 def test_a_refusal_the_restore_returns_is_scrubbed_in_the_item_error_and_the_saved_report(
     tmp_path, monkeypatch
 ):
