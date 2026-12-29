@@ -57,6 +57,9 @@ WHY_STAYS = "It stays loaded until the AI engine is stopped."
 WHY_NO_CARD = "No graphics card reading: none was found, or the AI is not working."
 WHY_NOT_ASKED = "The app has not asked the AI engine for it lately."
 WHY_NO_MODEL = "The AI has not been used since the start."
+WHY_TOO_SHORT = "The last AI answers were too short to measure it."
+WHY_AT_WORK = "The model is at work; this time starts again when it has answered."
+WHY_SEVERAL_CARDS = "There are several graphics cards, and the app does not know which one the model uses."
 
 WATCH_EVERY_S = 5
 WATCH_AFTER_FAILURE_S = 60
@@ -66,35 +69,45 @@ WATCH_AFTER_ANSWER_S = 600
 class Per:
     """An amount over what it took (tokens over seconds, seconds over answers): the last 60 seconds, all of it, the highest.
 
-    ``floor``: how much must be summed before a figure counts for the highest, so that one tiny answer is no record."""
+    ``least``: what took less counts for none of the three; a text the engine still had in memory is "read" in a few
+    milliseconds, which is no speed. The highest is the highest figure the last 60 seconds ever had, looked at or not, so
+    neither ``now`` nor the average can be above it."""
 
-    def __init__(self, floor: float) -> None:
+    def __init__(self, least: float = 0.0) -> None:
         self._lock = threading.Lock()
-        self._floor = floor
+        self._least = least
         self._seen: deque[tuple[float, float, float]] = deque(maxlen=4000)
         self._amount = self._over = 0.0
         self._max: float | None = None
 
     def add(self, amount: float | None, over: float | None) -> None:
-        if amount is None or not over or over < 0 or amount < 0:
+        if amount is None or not over or over < max(0.0, self._least) or amount < 0:
             return
         with self._lock:
+            self._expire()
             self._seen.append((ls._clock(), amount, over))
             self._amount += amount
             self._over += over
-            a, o = self._window()
-            if o >= self._floor:
-                self._max = max(self._max or 0.0, a / o)
+            self._highest(*self._sums())
 
-    def _window(self) -> tuple[float, float]:
-        cut = ls._clock() - ls.WINDOW_S
-        while self._seen and self._seen[0][0] <= cut:
-            self._seen.popleft()
+    def _sums(self) -> tuple[float, float]:
         return sum(a for _, a, _o in self._seen), sum(o for _, _a, o in self._seen)
+
+    def _highest(self, amount: float, over: float) -> None:
+        if self._seen:
+            self._max = amount / over if self._max is None else max(self._max, amount / over)
+
+    def _expire(self) -> None:
+        cut, (a, o) = ls._clock() - ls.WINDOW_S, self._sums()
+        while self._seen and self._seen[0][0] <= cut:
+            _at, gone, took = self._seen.popleft()
+            a, o = (a - gone, o - took) if len(self._seen) > 1 else self._sums()
+            self._highest(a, o)  # what is left was the last 60 seconds until the next one went or came
 
     def read(self) -> dict[str, Any]:
         with self._lock:
-            a, o = self._window()
+            self._expire()
+            a, o = self._sums()
             return {"now": a / o if o else None, "avg": self._amount / self._over if self._over else None, "max": self._max}
 
 
@@ -102,7 +115,7 @@ _PER: dict[str, Per] = {}
 _LOCK = threading.Lock()
 _LAST: dict[str, Any] = {}  # model, backend, at, times (does the engine report them), reason
 _RUNS: dict[int, dict[str, Any]] = {}  # task token -> its kind, the articles left, and when the last ones were done
-_CPU = ls.Gauge()
+_CPU = Per()  # a reading every five seconds, and only while the AI works: the last 60 seconds of them, never a covered minute
 
 
 def reset() -> None:
@@ -111,10 +124,10 @@ def reset() -> None:
     for name in RATES:
         ls._RATES[name] = ls.Rate()
     for name in ("write", "read"):
-        _PER[name] = Per(floor=1.0)
+        _PER[name] = Per(least=0.1)
     for name in ("answer_s", "wait_s", "load_s", "read_s", "write_s", "context"):
-        _PER[name] = Per(floor=1)
-    _CPU = ls.Gauge()
+        _PER[name] = Per()
+    _CPU = Per()
     with _LOCK:
         _LAST.clear()
         _RUNS.clear()
@@ -202,7 +215,7 @@ def _reason(failure: Exception) -> str:
         return REASON_MISSING
     # The clients wrap httpx's error; its class is told by name, so this module needs no HTTP library.
     kinds = {c.__name__ for c in type(failure.__cause__ or failure).__mro__}
-    if "HTTPStatusError" in kinds:
+    if kinds & {"HTTPStatusError", "JSONDecodeError", "AttributeError"}:  # a refusal, or an answer that is not an answer's form
         return REASON_ERROR
     if kinds & {"ReadTimeout", "WriteTimeout", "PoolTimeout"}:
         return REASON_SLOW
@@ -245,7 +258,7 @@ def tick() -> None:
     from src.llm.inflight import inflight
 
     if inflight()["n"]:
-        _CPU.put(ls._GAUGES["cpu_all"].last())
+        _CPU.add(ls._GAUGES["cpu_all"].last(), 1)
 
 
 def _standstill(marks: list[tuple[float, int]], now: float) -> bool:
@@ -285,7 +298,7 @@ _WATCH_LOCK = threading.Lock()
 _WATCHING = False
 _NEXT = {"model": 0.0, "card": 0.0}
 _SEEN: dict[str, tuple[float, dict[str, Any]]] = {}
-_CARD = {"load": ls.Gauge(), "memory": ls.Gauge()}
+_CARD = {"load": Per(), "memory": Per()}
 
 
 def _watch_reset() -> None:
@@ -295,7 +308,7 @@ def _watch_reset() -> None:
         _NEXT.update(model=0.0, card=0.0)
         _SEEN.clear()
         for name in _CARD:
-            _CARD[name] = ls.Gauge()
+            _CARD[name] = Per()
 
 
 def _watch() -> None:
@@ -356,39 +369,43 @@ def _read_card() -> dict[str, Any] | None:
     from src.monitoring.llm_throughput import _read_gpu_once
 
     got = _read_gpu_once()
-    if got is not None:
+    if got is not None and got["cards"] == 1:  # with several, the first is not always the one the model is on
         from src.llm.inflight import inflight
 
         if inflight()["n"]:
-            _CARD["load"].put(got["utilization_pct"])
-        _CARD["memory"].put(got["memory_used_mb"] * 1024 * 1024)
+            _CARD["load"].add(got["utilization_pct"], 1)
+        _CARD["memory"].add(got["memory_used_mb"] * 1024 * 1024, 1)
     return got
 
 
 def _stays(loaded: dict[str, Any]) -> tuple[float | None, str]:
     """The seconds until Ollama puts the model away, and the words for when there is no such time. Ollama says "never" with a
-    date centuries ahead."""
+    date centuries ahead, and moves the time only when an answer is finished: during a long one it is over."""
+    from src.llm.inflight import inflight
+
     try:
         left = datetime.datetime.fromisoformat(loaded["expires_at"]).timestamp() - time.time()
     except (KeyError, TypeError, ValueError, OverflowError):
         return None, WHY_NOT_LOADED
+    if left <= 0 and inflight()["n"]:
+        return None, WHY_AT_WORK
     return (max(0.0, left), "") if left < 366 * 86400 else (None, WHY_STAYS)
 
 
-def _loaded() -> dict[str, Any]:
-    """The loaded model as Ollama last said it, or nothing when that is over half a minute old."""
+def _loaded(what: str = "model") -> dict[str, Any]:
+    """The loaded model as Ollama last said it (or the ``card``), or nothing when that is over half a minute old."""
     with _WATCH_LOCK:
-        at, got = _SEEN.get("model", (0.0, {}))
+        at, got = _SEEN.get(what, (0.0, {}))
     return got if got and ls._clock() - at <= ls.FRESH_S else {}
 
 
 # --------------------------------------------------------------------------- #
 # What the task manager reads
 # --------------------------------------------------------------------------- #
-def _shown_model(name: str | None) -> str | None:
+def _shown_model(name: Any) -> str | None:
     from src.api.llm import _label_model
 
-    return _label_model(name) if name else None
+    return _label_model(name if isinstance(name, str) else "(not a name)") if name else None
 
 
 def _context_length(backend: str | None) -> int | None:
@@ -409,7 +426,9 @@ def groups() -> list[dict[str, Any]]:
     with _LOCK:
         last = dict(_LAST)
     backend = last.get("backend")
-    quiet = WHY_NOT_REPORTED if last.get("times") is False else WHY_NO_ANSWER
+    lately = last.get("at") is not None and ls._clock() - last["at"] <= ls.WINDOW_S
+    quiet = WHY_NOT_REPORTED if last.get("times") is False else WHY_TOO_SHORT if lately else WHY_NO_ANSWER
+    no_cpu = ls._GAUGES["cpu_all"].why() if ls._GAUGES["cpu_all"].last() is None else WHY_TOO_SHORT if lately else WHY_NO_ANSWER
 
     def per(key: str, label: str, unit: str, why: str = quiet) -> dict[str, Any]:
         return ls._row(f"ai_{key}", label, unit, _PER[key].read(), why)
@@ -422,7 +441,9 @@ def groups() -> list[dict[str, Any]]:
         failed["last_reason"] = last["reason"]
     loaded = _loaded()
     unread, no_card = (WHY_NOT_REPORTED,) * 2 if backend == "vllm" else (WHY_NOT_LOADED, WHY_NO_CARD)
-    size, card = loaded.get("size_bytes"), loaded.get("vram_bytes")
+    if _loaded("card").get("cards", 1) > 1:
+        no_card = WHY_SEVERAL_CARDS
+    size, card = _count(loaded.get("size_bytes")), _count(loaded.get("vram_bytes"))
     stays, why_stays = _stays(loaded)
     model = _shown_model(last.get("model"))
     return [
@@ -454,10 +475,10 @@ def groups() -> list[dict[str, Any]]:
         {"key": "ai_machine", "label": "AI on this computer", "rows": [
             value("size", "Memory used by the model", "bytes", size, unread),
             value("share", "Part of the model on the graphics card", "percent",
-                  100.0 * card / size if size and card is not None else None, unread),
+                  100.0 * card / size if size and card is not None and card <= size else None, unread),
             ls._row("ai_gpu", "Graphics card load while the AI works", "percent", _CARD["load"].read(), no_card),
             ls._row("ai_vram", "Graphics card memory in use", "bytes", _CARD["memory"].read(), no_card),
-            ls._row("ai_cpu", "Processor, whole computer, while the AI works", "percent", _CPU.read(), WHY_NO_ANSWER),
+            ls._row("ai_cpu", "Processor, whole computer, while the AI works", "percent", _CPU.read(), no_cpu),
         ]},
     ]
 

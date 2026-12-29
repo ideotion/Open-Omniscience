@@ -30,6 +30,7 @@ def clock(monkeypatch, tmp_path):
     c = Clock()
     monkeypatch.setattr(ls, "_clock", c)
     monkeypatch.setattr(live_history, "data_dir", lambda: tmp_path)
+    monkeypatch.setattr(live_history, "_today", lambda: "2026-01-03")
     ls._reset()
     live_ai.reset()
     live_history._reset_for_tests()
@@ -227,6 +228,8 @@ def test_a_keyword_run_says_what_is_left_without_what_they_skip(clock, no_watch,
 class Daemon:
     """Stands in for the client of the watch: counts the reads, and answers or fails."""
 
+    n_cards = 1
+
     def __init__(self, monkeypatch, loaded=None):
         self.reads, self.cards, self.loaded, self.threads = 0, 0, loaded, []
         monkeypatch.setattr("src.llm.ollama.OllamaClient", lambda **k: self)
@@ -249,7 +252,7 @@ class Daemon:
 
     def card(self):
         self.cards += 1
-        return {"utilization_pct": 80.0, "memory_used_mb": 1000.0, "memory_total_mb": 8000.0}
+        return {"utilization_pct": 80.0, "memory_used_mb": 1000.0, "memory_total_mb": 8000.0, "cards": self.n_cards}
 
     def close(self):
         pass
@@ -349,6 +352,110 @@ def test_a_model_that_is_never_put_away_has_no_time(said, why):
     assert live_ai._stays({"expires_at": said}) == (None, why)
 
 
+def test_the_time_a_model_stays_is_not_zero_while_it_works(monkeypatch):
+    past = {"expires_at": "2020-01-01T00:00:00Z"}
+    assert live_ai._stays(past) == (0.0, "")
+    monkeypatch.setattr("src.llm.inflight.inflight", lambda: {"n": 1})
+    assert live_ai._stays(past) == (None, live_ai.WHY_AT_WORK)
+
+
+def test_with_several_cards_none_is_taken_for_the_model_s(clock, monkeypatch):
+    daemon = Daemon(monkeypatch, [])
+    daemon.n_cards = 2
+    _answered()
+    daemon.look()
+    rows = _rows("ai_machine")
+    assert {(rows[k]["now"], rows[k]["max"], rows[k]["why"]) for k in ("ai_gpu", "ai_vram")} == {(None, None, live_ai.WHY_SEVERAL_CARDS)}
+
+
+def test_an_odd_answer_of_the_engine_never_breaks_the_figures(clock, monkeypatch):
+    daemon = Daemon(monkeypatch, [{"model": MODEL, "size_bytes": 10**400, "vram_bytes": -5, "context_length": 1, "expires_at": None}])
+    _answered()
+    daemon.look()
+    machine = _rows("ai_machine")
+    assert machine["ai_size"]["now"] is None and machine["ai_share"]["now"] is None
+    live_ai._LAST["model"] = {"a": 1}
+    assert _rows("ai_model")["ai_model"]["now"] == "(name not shown)"
+
+
+# --------------------------------------------------------------------------- #
+# The three figures of a row agree
+# --------------------------------------------------------------------------- #
+def test_the_highest_is_never_below_what_the_row_showed_nor_the_average(clock):
+    """Ten seconds of a slow answer, then a fast one: when the slow one is a minute old, the fast one's speed is the figure."""
+    per = live_ai.Per()
+    per.add(100, 10)
+    clock.t += 50
+    per.add(1000, 1)
+    assert per.read()["now"] == pytest.approx(100.0)
+    clock.t += 20
+    got = per.read()
+    assert (got["now"], got["max"]) == (1000.0, 1000.0) and got["avg"] == pytest.approx(100.0)
+    batches = ls.Batches()
+    batches.add(100, 100.0)
+    clock.t += 50
+    batches.add(1000, 10.0)
+    clock.t += 20
+    got = batches.read(True)
+    assert got["now"] == got["max"] == 6000.0
+
+
+@pytest.mark.parametrize("seed", range(20))
+def test_no_order_of_answers_puts_the_average_or_the_last_minute_above_the_highest(clock, seed):
+    import random
+
+    rnd = random.Random(seed)
+    per, shown = live_ai.Per(), 0.0
+    for _ in range(80):
+        per.add(rnd.uniform(1, 100), rnd.uniform(0.1, 30))
+        clock.t += rnd.choice((0, 3, 25, 59, 61, 200))
+        got = per.read()
+        shown = max(shown, got["now"] or 0.0)
+        assert max(shown, got["avg"]) <= got["max"] * (1 + 1e-9)
+
+
+def test_answers_too_short_to_time_say_so(clock, no_watch):
+    clock.t += 5
+    _ollama(lambda r: httpx.Response(200, json=_said(prompt_eval_duration=S // 100, eval_duration=S // 20))).generate("x", model=MODEL)
+    speed = _rows("ai_speed")
+    assert {(speed[k]["now"], speed[k]["avg"], speed[k]["max"], speed[k]["why"]) for k in ("ai_read", "ai_write")} == {
+        (None, None, None, live_ai.WHY_TOO_SHORT)}
+    clock.t += 61
+    assert _rows("ai_speed")["ai_read"]["why"] == live_ai.WHY_NO_ANSWER
+
+
+def test_a_burst_of_work_has_the_processor_s_highest_too(clock, no_watch, monkeypatch):
+    monkeypatch.setattr("src.llm.inflight.inflight", lambda: {"n": 1})
+    for level, times in ((95.0, 8), (20.0, 14)):
+        clock.t += 300
+        for _ in range(times):
+            clock.t += 5
+            ls._GAUGES["cpu_all"].put(level)
+            live_ai.tick()
+    row = _rows("ai_machine")["ai_cpu"]
+    assert (row["now"], row["max"]) == (20.0, 95.0) and 20.0 < row["avg"] < 95.0
+
+
+def test_the_card_s_tool_is_never_taken_from_the_current_folder(tmp_path, monkeypatch):
+    import os
+    import sys
+
+    from src.monitoring import llm_throughput
+
+    name = "nvidia-smi.bat" if sys.platform == "win32" else "nvidia-smi"
+    planted, real = tmp_path / "planted", tmp_path / "real"
+    for folder in (planted, real):
+        folder.mkdir()
+        (folder / name).write_text("exit 1\n", encoding="utf-8")
+        (folder / name).chmod(0o755)
+    monkeypatch.chdir(planted)
+    monkeypatch.setenv("PATH", os.pathsep.join(["", "."]))
+    assert llm_throughput._nvidia_smi() is None
+    monkeypatch.setenv("PATH", os.pathsep.join(["", ".", str(real)]))
+    found = llm_throughput._nvidia_smi()
+    assert found is not None and os.path.dirname(found) == str(real)
+
+
 def test_the_real_client_reads_the_list_and_strict_raises():
     listed = {"models": [{"name": MODEL, "size": 9, "size_vram": 3, "context_length": 4096, "expires_at": "2026-12-27T10:00:00.123456789Z"}]}
     client = OllamaClient(client=httpx.Client(base_url="http://127.0.0.1:1", transport=httpx.MockTransport(
@@ -379,7 +486,7 @@ def test_a_day_keeps_its_total_and_its_highest_minute_across_restarts(clock, tmp
     [day] = live_history.days()["days"]
     assert _cell(day, "articles_stored") == [55, 40]
     assert _cell(day, "keywords_new") is None
-    assert [p.name for p in tmp_path.iterdir()] == ["live_stats_days.json"]
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["live_stats_days.json", "live_stats_days.json.lock"]
 
 
 def test_midnight_starts_a_new_day_and_ninety_are_kept(clock, monkeypatch):
@@ -389,11 +496,35 @@ def test_midnight_starts_a_new_day_and_ninety_are_kept(clock, monkeypatch):
         ls.bump("articles_stored", n + 1)
         clock.t += 90
     ls.bump("articles_stored", 7)
-    monkeypatch.setattr(live_history, "_today", lambda: "2026-05-01")
+    monkeypatch.setattr(live_history, "_today", lambda: "2026-04-11")
     live_history.tick()  # what was counted before midnight stays in the day that ended
     days = live_history.days()["days"]
-    assert len(days) == live_history.KEEP_DAYS
     assert (days[0]["day"], _cell(days[0], "articles_stored")) == ("2026-04-10", [107, 100])
+    # The last ninety days of the calendar, today's (still empty) among them; days the app did not run in count too.
+    assert (len(days), days[-1]["day"]) == (live_history.KEEP_DAYS - 1, "2026-01-12")
+    monkeypatch.setattr(live_history, "_today", lambda: "2026-07-08")
+    live_history.tick()
+    ls.bump("articles_stored")
+    live_history.flush()
+    assert [d["day"] for d in live_history.days()["days"]] == ["2026-07-08", "2026-04-10"]
+
+
+def test_two_of_the_app_on_one_folder_lose_no_count(clock, monkeypatch):
+    """The second one read the file before the first wrote its last counts; each adds only what it counted itself."""
+    ls.bump("articles_stored", 100)
+    live_history.flush()
+    other = dict(live_history._DAYS or {})
+    ls.bump("articles_stored", 900)
+    live_history.flush()
+    ls._reset()
+    live_history._reset_for_tests()
+    monkeypatch.setattr(live_history, "_DAYS", {d: {k: list(v) for k, v in c.items()} for d, c in other.items()})
+    clock.t += 61
+    ls.bump("articles_stored", 5)
+    live_history.flush()
+    live_history.flush()  # and none twice
+    [day] = live_history.days()["days"]
+    assert _cell(day, "articles_stored") == [1005, 1000]
 
 
 def test_the_file_holds_days_counters_and_whole_numbers_only(clock, tmp_path):
@@ -468,12 +599,16 @@ def test_nothing_is_written_when_nothing_was_counted_or_the_folder_was_erased(cl
     from src.paths import DataFolderErased
 
     def erased(path):
-        raise DataFolderErased("erased")
+        raise DataFolderErased()
 
     monkeypatch.setattr("src.paths.refuse_if_erased", erased)
     ls.bump("sources_new")
     live_history.flush()
     assert not list(tmp_path.iterdir())
+    monkeypatch.setattr(live_history, "refuse_if_erased", erased)
+    with pytest.raises(OSError):
+        live_history.days()
+    assert live_history._DAYS is None and not live_history._NEW  # what the folder held is gone from memory too
 
 
 def test_every_column_is_a_counter_and_no_backup_or_export_names_the_file():

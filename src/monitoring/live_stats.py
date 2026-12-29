@@ -208,12 +208,11 @@ class Batches:
             if seconds is None:
                 return
             seconds = max(float(seconds), 1e-3)
+            self._expire()
             self._done.append((_clock(), rows, seconds))
             self._new = (self._new[0] + rows, self._new[1] + seconds)
-            now = self._now_locked()
-            if now is not None:
+            if self._now_locked() is not None:
                 self._rows, self._secs, self._new = self._rows + self._new[0], self._secs + self._new[1], (0, 0.0)
-                self._max = now if self._max is None else max(self._max, now)
 
     def take(self) -> tuple[int, int]:
         """As :meth:`Rate.take`, with no highest minute: a batch can take longer than one, so none was counted."""
@@ -221,18 +220,26 @@ class Batches:
             n, self._took = self._total - self._took, self._total
             return n, 0
 
-    def _now_locked(self) -> float | None:
+    def _expire(self) -> None:
+        """Let go of the batches that ended over 60 seconds ago, but the last. What is left after each was the figure for a
+        while, looked at or not, so it counts for the highest: ``now`` is never above it."""
         cut = _clock() - WINDOW_S
-        rows, secs = 0, 0.0
-        for ended, n, s in reversed(self._done):
-            if secs and ended < cut:
-                break
-            rows += n
-            secs += s
-        return rows * 60.0 / secs if secs >= 1.0 else None
+        while len(self._done) > 1 and self._done[0][0] < cut:
+            self._done.popleft()
+            self._now_locked()
+
+    def _now_locked(self) -> float | None:
+        secs = sum(s for _at, _n, s in self._done)
+        if secs < 1.0:
+            return None
+        now = sum(n for _at, n, _s in self._done) * 60.0 / secs
+        self._max = now if self._max is None else max(self._max, now)
+        return now
 
     def read(self, running: bool) -> dict[str, Any]:
         with self._lock:
+            if running:
+                self._expire()
             return {
                 "now": self._now_locked() if running else None,
                 "avg": self._rows * 60.0 / self._secs if self._max is not None else None,

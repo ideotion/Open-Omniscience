@@ -648,7 +648,7 @@
           "The average leaves out the time in which nothing was counted. For the processor and the memory it is the average of all readings.",
           'For a backup import, "Last 60 seconds" is the speed of the batches that ended last; one batch can take longer than a minute.',
           "Sources that a backup import brings are not counted. The processor, memory and disk figures of the app leave out the helper processes that analyse articles again.",
-          "A token is a word or a piece of a word. Answers in the wrong format are counted only where the app asks for a fixed form: page checks, keyword sorting and source topics. The graphics card and the loaded model are read only while this section is open."].map(function (s) { return esc(t(s)); }).join("<br>") + "</div>";
+          "A token is a word or a piece of a word. Answers in the wrong format are counted only where the app asks for a fixed form: page checks, keyword sorting and source topics. For these figures, the graphics card and the loaded model are read only while this section is open."].map(function (s) { return esc(t(s)); }).join("<br>") + "</div>";
       el.setAttribute("data-shape", shape);
     }
     // Only the figures are drawn again on a reading, so a table keeps its scroll position and the keyboard's focus.

@@ -1,4 +1,4 @@
-"""The live statistics by day: each counter's total and its highest minute, kept for ninety days.
+"""The live statistics by day: each counter's total and its highest minute, for the last ninety days.
 
 Open Omniscience - Global Intelligence Platform for Investigative Journalism
 Copyright (C) 2026 Ideotion. GPL-3.0-or-later.
@@ -9,7 +9,10 @@ WHAT IT KEEPS. ``live_stats_days.json`` in the data folder: per calendar day of 
 :mod:`src.monitoring.live_stats` and :mod:`src.monitoring.live_ai`, two whole numbers: how much that day, and the highest 60
 seconds of it (0: not measured, as for the rows of an import). No name, no title, no address, no model.
 
-  * BOUNDED: :data:`KEEP_DAYS` days of about thirty pairs of numbers, a few tens of kilobytes.
+  * BOUNDED: the last :data:`KEEP_DAYS` days of the calendar, whether or not the app ran in them; each about thirty pairs of numbers, a hundred
+    kilobytes at most.
+  * TWO OF THE APP ON ONE FOLDER both count: each adds what it counted to what the file then holds, under the file's lock.
+    The table shows the other's counts from this one's next write.
   * It is about THIS COMPUTER, like the vitals history beside it: it is in no backup, an import never brings one or changes
     this one, and the diagnostics export does not hold it. The wipe and the uninstall remove it with the data folder
     (``src/safety/data_scope.py`` knows its name), and nothing writes it again into an erased folder.
@@ -28,7 +31,7 @@ import time
 from typing import Any
 
 from src.monitoring import live_stats as ls
-from src.paths import data_dir
+from src.paths import data_dir, refuse_if_erased
 
 _LOG = logging.getLogger("monitoring.live_history")
 
@@ -57,12 +60,12 @@ COLUMNS = (
     ("ai_tokens_written", "Tokens written by the AI", "count"),
 )
 
-_LOCK = threading.Lock()  # the days in memory and the file
-_DAYS: dict[str, dict[str, list[int]]] | None = None  # None: not read yet
+_LOCK = threading.Lock()  # the days in memory
+_DAYS: dict[str, dict[str, list[int]]] | None = None  # as the file had them at the last look, with _NEW in them; None: not read yet
+_NEW: dict[str, dict[str, list[int]]] = {}  # counted here and not in the file yet
 _TODAY: str | None = None
 _NEW_DAY = float("-inf")  # when midnight was noticed
 _LAST_FLUSH = float("-inf")
-_DIRTY = False
 
 
 def _path():
@@ -86,7 +89,13 @@ def _read() -> dict[str, dict[str, list[int]]]:
     for day, cells in days.items() if isinstance(days, dict) else ():
         if _is_day(day) and isinstance(cells, dict):
             out[day] = {k: v for k, v in cells.items() if k in known and isinstance(v, list) and len(v) == 2 and all(map(_whole, v))}
-    return {day: out[day] for day in sorted(out)[-KEEP_DAYS:]}
+    return _kept(out)
+
+
+def _kept(days: dict[str, dict[str, list[int]]]) -> dict[str, dict[str, list[int]]]:
+    """The last :data:`KEEP_DAYS` days. The number is held to as well, for days a wrong clock dated ahead."""
+    first = (datetime.date.fromisoformat(_today()) - datetime.timedelta(days=KEEP_DAYS - 1)).isoformat()
+    return {day: days[day] for day in sorted(days)[-KEEP_DAYS:] if day >= first}
 
 
 def _is_day(text: str) -> bool:
@@ -102,17 +111,21 @@ def _whole(n: Any) -> bool:
 
 def _collect(day: str) -> None:
     """Move what was counted since the last call into ``day``. Holds ``_LOCK``."""
-    global _DAYS, _DIRTY
+    global _DAYS
     if _DAYS is None:
         _DAYS = _read()
     for key, (n, peak) in ls.take().items():
         if n:
             here = _DAYS.setdefault(day, {}).setdefault(key, [0, 0])
-            here[0] += n
-            here[1] = min(here[0], max(here[1], peak))  # after midnight the 60 seconds still hold what came before it
-            _DIRTY = True
-    for old in sorted(_DAYS)[:-KEEP_DAYS]:
-        del _DAYS[old]
+            _add(here, n, peak)
+            new = _NEW.setdefault(day, {}).setdefault(key, [0, 0])
+            new[0], new[1] = new[0] + n, max(new[1], min(here[0], peak))
+    _DAYS = _kept(_DAYS)
+
+
+def _add(cell: list[int], n: int, peak: int) -> None:
+    cell[0] += n
+    cell[1] = min(cell[0], max(cell[1], peak))  # after midnight the 60 seconds still hold what came before it
 
 
 def tick() -> None:
@@ -133,31 +146,48 @@ def tick() -> None:
 
 def flush() -> None:
     """Write the days now, if anything was counted since the last time. Best-effort: a full drive costs the history, not the app."""
-    global _LAST_FLUSH, _DIRTY
-    from src.safety.file_lock import atomic_replace
+    global _DAYS, _LAST_FLUSH
+    from src.safety.file_lock import atomic_replace, file_lock
 
     with _LOCK:
         _LAST_FLUSH = time.monotonic()
         try:
             _collect(_TODAY or _today())
-            if not _DIRTY:
+            if not _NEW:
                 return
-            atomic_replace(_path(), json.dumps({"schema": _SCHEMA, "days": _DAYS}, separators=(",", ":")), fsync=False,
-                           sweep_every_s=300.0)
-            _DIRTY = False
+            path = _path()
+            with file_lock(path):
+                held = _read()
+                for day, cells in _NEW.items():
+                    for key, (n, peak) in cells.items():
+                        _add(held.setdefault(day, {}).setdefault(key, [0, 0]), n, peak)
+                held = _kept(held)
+                atomic_replace(path, json.dumps({"schema": _SCHEMA, "days": held}, separators=(",", ":")), fsync=False,
+                               sweep_every_s=300.0)
+            _DAYS = held
+            _NEW.clear()
         except Exception as exc:  # noqa: BLE001 - see above
             _LOG.debug("live statistics: the daily file was not written (%s)", type(exc).__name__, exc_info=False)
 
 
 def days() -> dict[str, Any]:
-    """The table: the newest day first, each cell the day's total and its highest minute, ``None`` where nothing was counted."""
+    """The table: the newest day first, each cell the day's total and its highest minute, ``None`` where nothing was counted.
+    Raises ``OSError`` once the folder was erased: what it held is gone from here too."""
+    global _DAYS
     with _LOCK:
+        try:
+            refuse_if_erased(_path())
+        except OSError:
+            _DAYS = None
+            _NEW.clear()
+            raise
         _collect(_TODAY or _today())
         rows = [{"day": d, "cells": [(_DAYS or {})[d].get(key) for key, _label, _unit in COLUMNS]} for d in sorted(_DAYS or {}, reverse=True)]
     return {"keep_days": KEEP_DAYS, "columns": [{"key": k, "label": label, "unit": u} for k, label, u in COLUMNS], "days": rows}
 
 
 def _reset_for_tests() -> None:
-    global _DAYS, _TODAY, _NEW_DAY, _LAST_FLUSH, _DIRTY
+    global _DAYS, _TODAY, _NEW_DAY, _LAST_FLUSH
     with _LOCK:
-        _DAYS, _TODAY, _NEW_DAY, _LAST_FLUSH, _DIRTY = None, None, float("-inf"), float("-inf"), False
+        _DAYS, _TODAY, _NEW_DAY, _LAST_FLUSH = None, None, float("-inf"), float("-inf")
+        _NEW.clear()
