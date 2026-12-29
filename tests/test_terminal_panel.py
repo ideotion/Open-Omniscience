@@ -16,6 +16,7 @@ import os
 import random
 import re
 import select
+import shlex
 import signal
 import subprocess
 import sys
@@ -2266,6 +2267,9 @@ def test_ctrl_c_in_a_window_that_only_watches_waits_for_the_panel_to_put_the_ter
         os.close(master)
 
 
+_SHOW_MODES = "import sys, termios; m = termios.tcgetattr(0); m[3] &= ~0x20000000 if sys.platform == 'darwin' else ~0; print(m)"  # as in _modes
+
+
 @posix_only
 def test_the_launcher_puts_the_terminal_back_after_a_panel_that_was_killed(tmp_path):
     import pty
@@ -2274,14 +2278,18 @@ def test_the_launcher_puts_the_terminal_back_after_a_panel_that_was_killed(tmp_p
     Path(env["OO_TEST_CURLCOUNT"]).write_text("1\n", encoding="utf-8")
     env["OO_PORT"] = _WATCHED_PORT
     master, slave = pty.openpty()
-    before = _modes(slave)
-    proc = subprocess.Popen(["bash", str(root / "scripts" / "launch.sh")], cwd=str(root), env=env, stdin=slave, stdout=slave,
+    # The launcher runs inside a shell, as in a real window: macOS takes the terminal away when the first process of its session ends, and nobody
+    # could read its settings then. The shell reads them before and after.
+    was, now = tmp_path / "was", tmp_path / "now"
+    show = f"{shlex.quote(sys.executable)} -c {shlex.quote(_SHOW_MODES)}"
+    window = f"{show} > {shlex.quote(str(was))}; bash scripts/launch.sh; code=$?; {show} > {shlex.quote(str(now))}; exit $code"
+    proc = subprocess.Popen(["bash", "-c", window], cwd=str(root), env=env, stdin=slave, stdout=slave,
                             stderr=subprocess.DEVNULL, start_new_session=True)
     try:
         code, out = _wait_reading(proc, master, 20)
         assert code == 0
         assert Path(env["OO_TEST_PANEL_ARGS"]).exists(), "the panel was started"
-        assert _modes(slave) == before, "the keys read as before"
+        assert was.read_text(encoding="utf-8") == now.read_text(encoding="utf-8") != "", "the keys read as before"
         assert b"\x1b[?1049l" in out and b"\x1b[?25h" in out, "the ordinary screen and the cursor"
     finally:
         with contextlib.suppress(OSError):
