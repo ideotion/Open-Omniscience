@@ -116,6 +116,25 @@ def test_a_list_of_the_models_reads_a_second_name(tmp_path, held):
     assert [m.ref for m in om.list_models(store)] == ["registry.ollama.ai/library/m:latest"]
 
 
+@pytest.mark.parametrize("by", ["entry", "folder"])
+def test_a_list_of_the_models_reads_a_link_to_it(tmp_path, held, by):
+    store = tmp_path / "models"
+    if by == "entry":
+        entry = store / "manifests" / "registry.ollama.ai" / "library" / "db" / "latest"
+        entry.parent.mkdir(parents=True)
+        entry.symlink_to(held)
+    else:
+        (tmp_path / "home" / "a" / "b" / "c").mkdir(parents=True)
+        os.rename(held, tmp_path / "home" / "a" / "b" / "c" / "held.db")  # one name, and the lock goes with it
+        store.mkdir()
+        (store / "manifests-v2").symlink_to(tmp_path / "home")
+    for _ in range(3):
+        om.list_models(store)
+    if by == "folder":
+        os.rename(tmp_path / "home" / "a" / "b" / "c" / "held.db", held)
+    assert len(connect._hdr_fds[(held.stat().st_dev, held.stat().st_ino)]) == 1
+
+
 def test_many_backups_of_a_second_name_keep_one_descriptor(tmp_path, held, monkeypatch):
     monkeypatch.setattr(connect, "_IDLE_READERS_MAX", 3)
     monkeypatch.setattr(connect, "_ROOM_WAIT_S", 0)

@@ -429,11 +429,12 @@ def _way_in(base: int, parts: tuple[str, ...]) -> int:
 def _open_from(folder: int | None, at: Path) -> BinaryIO:
     """The regular file ``at``, by its name in ``folder`` where folders have handles, open for reading and never through a link. It is
     looked at before it is opened, where the system can (``O_PATH``) by a handle that leads to that very file: closing a file that was
-    opened drops this process's locks on it, and it may be a second name of the library (R789, ``connect.held_from``)."""
+    opened drops this process's locks on it, and it may be a second name of the library (R789, ``connect.held_from``).
+    LIMIT: on Linux without ``/proc`` no file can be opened this way, and each is named as not taken."""
     from src.database.connect import held_again, held_from, room_for_a_reader
 
+    no_link = getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
     flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
-    no_link = getattr(os, "O_NOFOLLOW", 0)
     name = at if folder is None else at.name
     seen = os.open(name, os.O_PATH | no_link, dir_fd=folder) if folder is not None and hasattr(os, "O_PATH") else None
     try:

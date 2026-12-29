@@ -34,7 +34,7 @@ import re
 import stat
 import sys
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 _MANIFESTS = "manifests"
 _MANIFESTS_V2 = "manifests-v2"
@@ -365,14 +365,19 @@ def names_a_model(path_rel: str) -> bool:
     return path_rel.count("/") == _NAME_PARTS
 
 
+def _is_named_as_ollamas(real: str) -> bool:
+    """Whether a file's real path is a blob's, or an entry's in a manifests folder."""
+    parts = PurePosixPath(real).parts
+    return bool(re.fullmatch(r"sha256-[0-9a-f]{64}", parts[-1])) or len(parts) > _NAME_PARTS and parts[-_NAME_PARTS - 1] in TREES
+
+
 def _read_manifest(path: Path) -> tuple[bytes, dict] | None:
     """The manifest at ``path``, or None when it is not one: a manifest is small, and a file that is not is never read whole."""
-    from src.database.connect import open_held
+    from src.database.connect import open_looked_at
 
     try:
         # To close a file opened plainly drops this process's locks on it, and this one may be the library, by a second name or a link (R789).
-        plain = os.stat(path).st_nlink == 1 and (not os.path.islink(path) or os.path.basename(os.path.realpath(path)).startswith("sha256-"))
-        with open(path, "rb") if plain else open_held(path) as f:
+        with open_looked_at(path, _is_named_as_ollamas) as f:
             raw = f.read(_MANIFEST_MAX_BYTES + 1)
         data = json.loads(raw.decode("utf-8")) if len(raw) <= _MANIFEST_MAX_BYTES else None
     except Exception:  # noqa: BLE001 - unreadable, partial or not JSON
