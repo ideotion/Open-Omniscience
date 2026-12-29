@@ -2044,15 +2044,20 @@ Les **chiffres** officiels ne sont pas du tout ici — ce sont des données, ils
   (modèles / cartes / dumps) sont copiés **tels quels**. Il n'y a **aucune limite de taille** et l'archive n'est
   jamais tenue entière en RAM. La phrase secrète n'a **aucune récupération possible** — une phrase secrète perdue signifie que la
   sauvegarde du corpus ne peut pas être ouverte.
-  - **Ce qu'une sauvegarde ne contient pas.** Six éléments ne sont dans aucune sauvegarde et restent dans le
+  - **Ce qu'une sauvegarde ne contient pas.** Huit éléments ne sont dans aucune sauvegarde et restent dans le
     dossier de données de l'application : les éditions du bulletin (`bulletin/editions`), les rapports d'import
     (`import_reports`), les anneaux de mots-clés chargés ou modifiés sur cet ordinateur
     (`rings/keyword_rings_local.yml`), les mots-clés exclus (`keyword_filter.json`), le brouillon d'infolettre
-    (`briefing_draft.json`) et les cartes écartées avec les motifs indiqués (`briefing_dismissed.json`,
-    `briefing_dismiss_reasons.json`). Une désinstallation qui efface vos données les supprime. Pour les
-    conserver, fermez l'application et copiez-les vous-même ; les copies ne sont pas chiffrées. Dans une
-    nouvelle installation qui n'en a encore aucun, placez-les aux mêmes endroits de son dossier de données,
-    application fermée. Une copie de tout le dossier de données, faite application fermée, les contient tous.
+    (`briefing_draft.json`), les cartes écartées avec les motifs indiqués (`briefing_dismissed.json`,
+    `briefing_dismiss_reasons.json`), le registre d'ancrage local du journal de custodie (`anchors.db`) et les
+    entrées de custodie pas encore écrites dans le journal (`custody_pending.jsonl`,
+    `custody_pending.unreadable`). Une désinstallation qui efface vos données les supprime. Pour les conserver,
+    fermez l'application et copiez-les vous-même ; sauf le registre d'ancrage d'une bibliothèque chiffrée, les
+    copies ne sont pas chiffrées. Dans une nouvelle installation qui n'en a encore aucun, placez-les aux mêmes
+    endroits de son dossier de données, application fermée, sauf les entrées de custodie en attente : elles
+    appartiennent à la bibliothèque pour laquelle elles ont été créées. Un registre d'ancrage chiffré ne s'ouvre
+    que là où la phrase secrète est la même. Une copie de tout le dossier de données, faite application fermée,
+    les contient tous.
   - **Chaque export crée son propre dossier daté.** La destination que vous choisissez est le dossier PARENT :
     à l'intérieur, chaque export crée `YYYYMMDDHHMM_OpenOmniscience_Backup` — la date et l'heure
     locales du début de l'export, pour que les dossiers se trient dans l'ordre où vous les avez créés. Un second

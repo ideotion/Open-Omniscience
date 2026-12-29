@@ -155,9 +155,10 @@ spine. See **[docs/QUICKSTART.md](docs/QUICKSTART.md)** to run it.
   **streams** what you chose into it — the encrypted corpus as independently-authenticated
   **volumes + Reed-Solomon parity** (a corrupt or lost volume can be rebuilt), and the
   large public re-downloadable blobs (models / maps / Wikipedia dumps) copied as-is (no
-  2 GiB cap, never the whole archive in RAM). A backup does not hold six things that stay in
+  2 GiB cap, never the whole archive in RAM). A backup does not hold eight things that stay in
   the data folder (bulletin editions, import reports, keyword rings loaded or changed on this
-  computer, excluded keywords, the newsletter draft, dismissed cards): the page lists them with
+  computer, excluded keywords, the newsletter draft, dismissed cards, the local anchor book, waiting custody
+  entries): the page lists them with
   their files. **Restore is additive-only**: it
   **complements** your corpus and **never replaces** it (preview-then-merge: nothing
   deleted, bit-for-bit dedup, conflicts keep your local value and report both). The old

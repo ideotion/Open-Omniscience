@@ -1929,15 +1929,19 @@ Os **números** oficiais não ficam aqui de jeito nenhum — eles são dados, po
   (modelos / mapas / dumps) são copiados **como estão**. **Não há limite de tamanho** e o arquivo
   nunca é mantido inteiro na RAM. A frase-senha **não tem recuperação** — uma frase-senha perdida significa que o
   backup do corpus não pode ser aberto.
-  - **O que um backup não contém.** Seis coisas não estão em nenhum backup e ficam na pasta de dados do
+  - **O que um backup não contém.** Oito coisas não estão em nenhum backup e ficam na pasta de dados do
     aplicativo: as edições do boletim (`bulletin/editions`), os relatórios de importação (`import_reports`), os
     anéis de palavras-chave carregados ou alterados neste computador (`rings/keyword_rings_local.yml`), as
-    palavras-chave excluídas (`keyword_filter.json`), o rascunho de boletim (`briefing_draft.json`) e os cartões
-    dispensados com os motivos informados (`briefing_dismissed.json`, `briefing_dismiss_reasons.json`). Uma
-    desinstalação que apaga seus dados também as apaga. Para mantê-las, feche o aplicativo e copie-as
-    manualmente; as cópias não são criptografadas. Em uma instalação nova que ainda não tenha nenhuma,
-    coloque-as nos mesmos lugares da pasta de dados dela, com o aplicativo fechado. Uma cópia de toda a pasta de
-    dados, feita com o aplicativo fechado, contém todas.
+    palavras-chave excluídas (`keyword_filter.json`), o rascunho de boletim (`briefing_draft.json`), os cartões
+    dispensados com os motivos informados (`briefing_dismissed.json`, `briefing_dismiss_reasons.json`), o livro
+    de âncoras local do registro de custódia (`anchors.db`) e as entradas de custódia que ainda aguardam ser
+    gravadas no registro (`custody_pending.jsonl`, `custody_pending.unreadable`). Uma desinstalação que apaga
+    seus dados também as apaga. Para mantê-las, feche o aplicativo e copie-as manualmente; exceto o livro de
+    âncoras de uma biblioteca criptografada, as cópias não são criptografadas. Em uma instalação nova que ainda
+    não tenha nenhuma, coloque-as nos mesmos lugares da pasta de dados dela, com o aplicativo fechado, exceto as
+    entradas de custódia em espera: elas pertencem à biblioteca para a qual foram criadas. Um livro de âncoras
+    criptografado só abre onde a frase-senha é a mesma. Uma cópia de toda a pasta de dados, feita com o
+    aplicativo fechado, contém todas.
   - **Cada exportação cria sua própria pasta datada.** O destino que você escolhe é a pasta PAI:
     dentro dela, cada exportação cria `YYYYMMDDHHMM_OpenOmniscience_Backup` — a data e a hora
     locais em que a exportação começou, para que as pastas fiquem ordenadas na ordem em que você as criou. Uma segunda

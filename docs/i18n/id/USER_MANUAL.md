@@ -1931,14 +1931,18 @@ dijelaskan di atas ([3.2](#32-kumpulkan-di-pengaturan--lanjutan--pengumpulan),
   (model / peta / dump) disalin **apa adanya**. **Tidak ada batas ukuran** dan arsipnya
   tidak pernah dimuat utuh di RAM. Frasa sandi **tidak dapat dipulihkan** — frasa sandi yang hilang berarti
   cadangan korpus tidak dapat dibuka.
-  - **Yang tidak dimuat cadangan.** Enam hal tidak ada dalam cadangan mana pun dan tetap berada di folder data
-    aplikasi: edisi buletin (`bulletin/editions`), laporan impor (`import_reports`), ring kata kunci yang dimuat
-    atau diubah di komputer ini (`rings/keyword_rings_local.yml`), kata kunci yang dikecualikan
-    (`keyword_filter.json`), draf nawala (`briefing_draft.json`), serta kartu yang disingkirkan dan alasan yang
-    diberikan (`briefing_dismissed.json`, `briefing_dismiss_reasons.json`). Pencopotan yang menghapus data Anda
-    juga menghapusnya. Untuk menyimpannya, tutup aplikasi dan salin sendiri; salinannya tidak terenkripsi. Pada
-    instalasi baru yang belum memiliki satu pun, letakkan di tempat yang sama di folder datanya selagi aplikasi
-    tertutup. Salinan seluruh folder data, yang dibuat selagi aplikasi tertutup, memuat semuanya.
+  - **Yang tidak dimuat cadangan.** Delapan hal tidak ada dalam cadangan mana pun dan tetap berada di folder
+    data aplikasi: edisi buletin (`bulletin/editions`), laporan impor (`import_reports`), ring kata kunci yang
+    dimuat atau diubah di komputer ini (`rings/keyword_rings_local.yml`), kata kunci yang dikecualikan
+    (`keyword_filter.json`), draf nawala (`briefing_draft.json`), kartu yang disingkirkan dan alasan yang
+    diberikan (`briefing_dismissed.json`, `briefing_dismiss_reasons.json`), buku jangkar lokal log kustodi
+    (`anchors.db`), serta entri kustodi yang masih menunggu untuk ditulis ke log (`custody_pending.jsonl`,
+    `custody_pending.unreadable`). Pencopotan yang menghapus data Anda juga menghapusnya. Untuk menyimpannya,
+    tutup aplikasi dan salin sendiri; selain buku jangkar dari pustaka yang terenkripsi, salinannya tidak
+    terenkripsi. Pada instalasi baru yang belum memiliki satu pun, letakkan di tempat yang sama di folder
+    datanya selagi aplikasi tertutup, kecuali entri kustodi yang menunggu: entri itu milik pustaka tempat ia
+    dibuat. Buku jangkar yang terenkripsi hanya dapat dibuka jika frasa sandinya sama. Salinan seluruh folder
+    data, yang dibuat selagi aplikasi tertutup, memuat semuanya.
   - **Setiap ekspor membuat folder bertanggalnya sendiri.** Tujuan yang Anda pilih adalah folder INDUK:
     di dalamnya, setiap ekspor membuat `YYYYMMDDHHMM_OpenOmniscience_Backup` — tanggal dan waktu
     lokal saat ekspor dimulai, sehingga folder-folder itu terurut sesuai urutan Anda membuatnya. Ekspor kedua
