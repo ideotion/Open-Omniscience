@@ -845,7 +845,7 @@ La détection des liens d'articles est **échafaudée mais pas branchée** :
   du HTML, normalise les URL, suit le texte d'ancre et la position, classe le *type* de lien
   (interne/externe/image/…) et produit des statistiques de liens. Environ 500 lignes, au format testable unitairement.
 - ✅ **Schéma de base de données** — `ArticleLink` (url, normalized_url, link_text, position,
-  link_type, **classification** = source/reference/ad/social/navigation,
+  link_type, **classification** = comment le lien a été trouvé (`src/analytics/link_reading.py`),
   `external_source_id`, `source_article_id`, is_working, http_status…),
   `ExternalSource` et `LinkClassificationRule`. Les relations sont en place
   (`Article.links`, `ExternalSource.links`).

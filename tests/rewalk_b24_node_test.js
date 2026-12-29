@@ -66,7 +66,7 @@ const T = (lang, s) => { const v = table(lang)[s]; return v == null ? s : v; };
 // ---------------------------------------------------------------- the sandbox
 const NAMES = [
   // app-core
-  "ooLabelHtml", "ooLabelText", "ooListJoin", "_tfn",
+  "ooLabelHtml", "ooLabelText", "ooListJoin", "_tfn", "ooLinkReadingText", "ooLinkReadingHtml",
   "ooUndatedCounts", "ooUndatedText", "ooUndatedMethod",  // row 459: the trend's undated line
   // app-analysis
   "commodityOverlaySvg", "_anPriceHtml", "_anLensSuffix", "commoditiesForTerm",

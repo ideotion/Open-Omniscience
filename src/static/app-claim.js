@@ -114,6 +114,7 @@
         [t("Sources"), ind.n_sources],
       ]);
       body += `<p class="card-caveat">${esc(t("No shared origin found is absence of evidence, never proof of independence: two articles can share an origin that neither states. The wire attribution is read from the text and can be wrong."))}</p>`;
+      if (typeof ooLinkReadingHtml === "function") body += ooLinkReadingHtml(ind.link_reading);
       const joined = (ind.paths || []).filter((p) => !p.unjoined);
       joined.forEach((p) => {
         body += `<div class="claim-path"><div class="claim-path-head"><b>${esc(tf("Path {n}", {n: p.path}))}</b>`

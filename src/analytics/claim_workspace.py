@@ -49,6 +49,7 @@ from datetime import datetime
 from functools import lru_cache
 from typing import Any
 
+from src.analytics.link_reading import of_articles
 from src.analytics.quarantine_scope import not_counted
 from src.utils.publish_day import order_note, possible_firsts, shown_moment
 
@@ -653,7 +654,9 @@ def build_workspace(session, claim: str, *, query: str | None = None,
             ],
         },
         # The way near-identical text was found, so a signed copy of this trail says which one it used.
-        "independence": {**independence, "near_identical_method": NEAR_DUP_METHOD},
+        # ``link_reading``: how many of these articles were read the old way, so that a shared page may be missing (R1265).
+        "independence": {**independence, "near_identical_method": NEAR_DUP_METHOD,
+                         "link_reading": of_articles(session, present)},
         "timeline": timeline_rows,
         "timeline_order_note": order_note([(a.published_at, (a.url, a.canonical_url)) for a, _s in by_id.values()]),
         "corroboration": corroboration_offers(session, [a["id"] for a in trail]),

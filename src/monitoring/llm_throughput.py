@@ -50,6 +50,7 @@ HONESTY RAILS (the ``llm_bench`` family's, kept):
 
 from __future__ import annotations
 
+import os
 import shutil
 import statistics
 import subprocess
@@ -78,13 +79,20 @@ _GPU_SAMPLE_INTERVAL_S = 0.5
 # --------------------------------------------------------------------------- #
 #  GPU utilisation, sampled while the work is actually happening
 # --------------------------------------------------------------------------- #
+def _nvidia_smi() -> str | None:
+    """The card's own tool, from a folder PATH names in full. ``shutil.which`` with the bare name looks in the current folder too
+    (first, on Windows), so a file of that name in the folder the app was started from would run."""
+    return next((exe for folder in os.get_exec_path() if os.path.isabs(folder)
+                 and (exe := shutil.which(os.path.join(folder, "nvidia-smi")))), None)
+
+
 def _read_gpu_once() -> dict | None:
     """One ``nvidia-smi`` reading, or None when the card cannot be looked at.
 
     None is deliberately not a zero. "We could not read the GPU" and "the GPU was
     idle" are opposite findings, and the whole point of this bench is a report of a
     GPU that looked idle."""
-    exe = shutil.which("nvidia-smi")
+    exe = _nvidia_smi()
     if not exe:
         return None
     try:
@@ -104,6 +112,7 @@ def _read_gpu_once() -> dict | None:
             "utilization_pct": float(parts[0]),
             "memory_used_mb": float(parts[1]),
             "memory_total_mb": float(parts[2]),
+            "cards": len(line),  # the figures are the first one's
         }
     except (IndexError, ValueError):
         return None

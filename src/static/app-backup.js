@@ -140,7 +140,7 @@
         // J-1: a folder missing a member the export was asked for is not a completed
         // backup, whatever the job that last wrote into it reported.
         const miss = (facts && facts.missing) || {};
-        if ((miss.corpus || (miss.categories || []).length) && !(live && s.state === "failed")) {
+        if ((miss.corpus || (miss.categories || []).length || ((facts && facts.left_out) || {}).count) && !(live && s.state === "failed")) {
           ooLiveHtml(prog, () => `<b>${esc(t("Backup incomplete →"))}</b> <span dir="ltr" style="overflow-wrap:anywhere">${esc(dest)}</span>`);
         }
       } catch (e) { /* best-effort: the completion line stands on its own */ }
@@ -305,11 +305,17 @@
           if (!members.some((m) => (m.categories || []).includes(c))) lost.push(c);
         }
       }
+      const gone = facts.left_out || {};
+      if (gone.count) {
+        lost.push(tf("{prefix}: {text}", { prefix: t("LLM models"), text: gone.names.join(" · ") }));
+        if (gone.count > gone.names.length) lost.push(tf("+ {n} more (not shown)", { n: gone.count - gone.names.length }));
+      }
       const reqPhase = (facts.requested || {}).phase;
       const resumable = reqPhase === "volumes" || reqPhase === "folder";
       const incomplete = !lost.length ? ""
         : `<div class="ux-incomplete" style="margin-top:8px;color:var(--err)">` +
           `<b>${esc(tf("Incomplete — requested for this export but not in this folder: {members}", { members: lost.join(" · ") }))}</b>` +
+          (gone.count ? `<div style="margin-top:4px">${esc(t("Model files that lie outside the models folder behind a link, or cannot be found or opened, are not copied. To back them up, move the models folder as a whole, link it as a whole, or set it with OLLAMA_MODELS or HF_HUB_CACHE."))}</div>` : "") +
           // R701: «Resume export» when the folder's record names an unfinished phase (the
           // export job's resume cursor); the older copy button for a record that predates it.
           (resumable
@@ -442,7 +448,7 @@
             ? parts.map(([k, x]) => ooLabelText(k, `${files(x.count || 0)} · ${humanBytes(x.bytes || 0)}`)).join(" · ")
             : "";
           const title = why || [d.note ? t(d.note) : "", split].filter(Boolean).join(" · ");
-          const can = offerable && (d.count || 0) > 0;
+          const can = (offerable && (d.count || 0) > 0) || (offerable && (d.links_left_out || 0) > 0);  // row 1742: a backup names the models it leaves out
           const state = can ? "checked" : "disabled";
           const needs = d.needs_corpus ? ` data-needs-corpus="1" data-can="${can ? "1" : ""}"` : "";
           // R746: a store the backup does not carry yet is said in plain, VISIBLE words under
@@ -452,7 +458,8 @@
           const lo = d.left_out || {models: 0};
           const leftNote = [lo.models === null ? t("Whether this backup leaves out some of your Ollama models could not be checked.")
               : lo.models ? tf("Ollama models this backup leaves out: {n}. They are in another model folder, their entry could not be read, or some of their files are missing.", {n: fmtNum(lo.models, 0)}) : "",
-            lo.protected ? t("Ollama may also keep models in a folder this app is not allowed to read. This backup leaves out any that are there.") : ""]
+            lo.protected ? t("Ollama may also keep models in a folder this app is not allowed to read. This backup leaves out any that are there.") : "",
+            (d.links_left_out || 0) > 0 ? t("Model files that lie outside the models folder behind a link, or cannot be found or opened, are not copied. To back them up, move the models folder as a whole, link it as a whole, or set it with OLLAMA_MODELS or HF_HUB_CACHE.") : ""]
             .filter(Boolean).map((s) => `<div class="card-caveat" data-left-out="1" style="margin:0 0 4px 28px">${esc(s)}</div>`).join("");
           return `<label class="switch" style="margin:0"${title ? ` title="${esc(title)}"` : ""}><input type="checkbox" id="ux-c-${id}" data-cats="${esc((Array.isArray(d.categories) ? d.categories : []).join(","))}"${needs} ${state}> ${esc(label)} <span class="muted">${esc(tf("({text})", { text: `${files(d.count || 0)} · ${humanBytes(d.bytes || 0)}` }))}</span></label>${waitingNote}${leftNote}`;
         };
@@ -1026,7 +1033,7 @@
         _uxRenderExportPanel({ ...(written.facts || {}), summary_path: written.summary_path }, t);
         // The folder, not this page, has the last word on whether it is complete (J-1).
         const miss = (written.facts && written.facts.missing) || {};
-        if (miss.corpus || (miss.categories || []).length) {
+        if (miss.corpus || (miss.categories || []).length || ((written.facts && written.facts.left_out) || {}).count) {
           ooLiveHtml(prog, () => `<b>${esc(t("Backup incomplete →"))}</b> <span dir="ltr" style="overflow-wrap:anywhere">${esc(dest)}</span>`);
         }
       } catch (e) {
@@ -2647,8 +2654,8 @@
       const runBar = document.getElementById("ux-imp-bar");
       if (runBar) {
         if (st.state === "running" && st.stages_total) {
-          runBar.max = st.stages_total;
-          runBar.value = Math.min(st.stages_done || 0, st.stages_total);
+          runBar.max = st.steps_total || st.stages_total;
+          runBar.value = Math.min((st.steps_total ? st.steps_done : st.stages_done) || 0, runBar.max);
           runBar.style.display = "";
         } else {
           runBar.style.display = "none";
@@ -3221,17 +3228,17 @@
     // figure below is one the server already publishes; nothing here is computed from
     // time or bytes the run did not measure.
     //
-    // THE PERCENTAGE COUNTS IMPORT STEPS: each item of the run is one step, and the
-    // search-index merge after the last item is one more (`stages_done` /
-    // `stages_total`, the same figure the task manager's import job already shows).
+    // THE PERCENTAGE COUNTS IMPORT STEPS: a backup counts the steps inside it, any other
+    // item one, and the search-index merge after the last item one more (`steps_done` /
+    // `steps_total`, the same figure the task manager's import job shows; row 1663).
     // It is not a share of bytes or of time, so it can sit still through a long
     // backup and then move; the hover says so. An older server without the two
     // fields gets no percentage at all, never one taken from the item count.
     //
     // The current phase's OWN bar is drawn only when that phase publishes a counter
     // (merge steps, articles re-indexed). Otherwise it is indeterminate and says why.
-    // No time remaining is shown anywhere: the server emits none for a run, because
-    // its items are different kinds of work.
+    // The time left is said for the step under way only, where its speed is measured
+    // (_uxImTimeLeftLines); none is computed for the run or for a whole backup.
     const _UX_IM_FAILED_STATES = { error: 1, cancelled: 1, discarded: 1, interrupted: 1 };
     // Row 837: an item whose outcome is unknown (rows 832, 836: the app stopped before the result was recorded, so its
     // save may or may not have landed; the two causes _uxImLandingUnknownLine reads) is counted apart, never as failed.
@@ -3267,7 +3274,9 @@
         else if (_uxImOutcomeUnknown(it)) tally.unknown++;
         else if (_UX_IM_FAILED_STATES[it.state]) tally.failed++;
       }
-      const sd = Number(st && st.stages_done), stt = Number(st && st.stages_total);
+      // Row 1663: the steps INSIDE a backup, where the server counts them; an older server counts whole items only.
+      const fine = !!(st && st.steps_total);
+      const sd = Number(st && (fine ? st.steps_done : st.stages_done)), stt = Number(st && (fine ? st.steps_total : st.stages_total));
       const counted = isFinite(sd) && isFinite(stt) && stt > 0;
       const pct = counted ? Math.max(0, Math.min(100, Math.floor(100 * Math.min(sd, stt) / stt))) : null;
       const curIdx = (st && Number.isInteger(st.cursor)) ? st.cursor : -1;
@@ -3287,7 +3296,41 @@
         live: p,
         phaseFrac,
         elapsed: (st && st.elapsed_s != null) ? st.elapsed_s : null,
+        timeLeft: (st && st.state === "running" && st.time_left) || null,
       };
+    }
+
+    // Row 1663. Pure: what is known about the time left, one plain sentence per line (set as textContent). A time comes only
+    // from the speed the step under way was measured at (live_stats.py, the task manager's own reading) and says it is an
+    // estimate. The whole backup gets none, and the line says why; an earlier import is quoted as what it was, a past fact.
+    function _uxImTimeLeftLines(m, t, tf) {
+      const tl = m.timeLeft;
+      if (!tl) return [];
+      const out = [], s = tl.step;
+      if (s) {
+        const step = t(s.label);
+        if (s.done == null) out.push(tf("{step}: how far it is and the time left are not measured.", { step }));
+        else {
+          const pct = fmtNum(Math.floor(100 * s.done / Math.max(1, s.total)), 0);
+          if (s.late) out.push(tf("{step}: {pct}% done. The current batch is taking longer than estimated, so the time left is not known.", { step, pct }));
+          else if (s.eta_seconds == null) out.push(tf("{step}: {pct}% done. The time left is not measured yet.", { step, pct }));
+          else {
+            const e = Number(s.eta_seconds);
+            const min = Math.round(e / 60);
+            const time = min < 1 ? _uxImDur(Math.max(1, e)) : min < 60 ? _uxDurIso(tf("{n} min", { n: fmtNum(min, 0) })) : _uxImDur(min * 60);
+            out.push(tf("{step}: {pct}% done, about {time} left in this step (an estimate, at the speed of its last batches).", { step, pct, time }));
+          }
+        }
+        out.push(t("Time left for the whole backup: not known. The speed of the later steps can only be measured once they run."));
+      } else {
+        out.push(t("Time left: not known. This step cannot be timed ahead, and the speed of the later steps can only be measured once they run."));
+      }
+      const p = tl.past;
+      if (p) {
+        out.push(tf("For comparison: in the import of {date}, the steps after this one took {time}. That backup's library was {size}; this one's is {now}.", {
+          date: fmtDateTime(p.started_at), time: _uxImDur(p.seconds), size: _fmtBytes(p.bytes), now: _fmtBytes(p.this_bytes) }));
+      }
+      return out;
     }
 
     // The run's title, by its own state. A finished run that left a backup behind
@@ -3304,7 +3347,7 @@
 
     // The hover of the percentage, word for word the same in the dialog and the top bar.
     function _uxImPctHover(t) {
-      return t("The percentage counts import steps: each backup or item is one step, and merging the search index after the last one is one more. It is not a share of the data or of the time, so it can stay still during a large backup. The re-index of imported articles continues after the import and is shown in the task manager.");
+      return t("The percentage counts import steps: a backup counts every step of its own import, any other item, an old single-file backup included, counts as one step, and merging the search index after the last one is one more. It is not a share of the data or of the time, so a long step of a large backup can keep it still for hours. The re-index of imported articles continues after the import and is shown in the task manager.");
     }
 
     function _uxImPctText(pct, tf) {
@@ -3362,7 +3405,7 @@
         + `<span class="imp-ring-pct">${pctTxt}</span></div>`
         + `<div class="imp-hero-body"><div class="imp-hero-top"><b class="imp-hero-title">${esc(_uxImRunTitle(m, t))}</b>${elapsed}</div>`
         + `<div class="imp-hero-steps muted" title="${hover}">${steps}</div>`
-        + now + phase
+        + now + phase + `<div class="imp-hero-left"></div>`
         + `<div class="imp-chips">${chips.join("")}</div></div>`;
     }
 
@@ -3398,6 +3441,14 @@
       const time = host.querySelector(".imp-hero-time");
       const txt = _uxImElapsedText(model, t);
       if (time && time.textContent !== txt) time.textContent = txt;
+      // The time left, apart for the same reason: it changes while the card's facts do not.
+      const left = host.querySelector(".imp-hero-left");
+      if (left) {
+        const lines = _uxImTimeLeftLines(model, t, tf);
+        while (left.children.length > lines.length) left.lastElementChild.remove();
+        while (left.children.length < lines.length) left.appendChild(document.createElement("div"));
+        lines.forEach((line, i) => { if (left.children[i].textContent !== line) left.children[i].textContent = line; });
+      }
     }
 
     // While the hero shows, the native bar it replaces is hidden by CSS (its own logic
@@ -3438,7 +3489,8 @@
       const n = (v) => fmtNum(Number(v), 0);
       if (st.started_at) rows.push([t("Started"), (typeof fmtDateTime === "function") ? fmtDateTime(st.started_at * 1000) : ""]);
       if (st.elapsed_s != null) rows.push([t("Elapsed"), _uxImDur(st.elapsed_s)]);
-      if (st.stages_total) rows.push([t("Import steps finished"), tf("{done} of {total}", { done: n(Math.min(st.stages_done || 0, st.stages_total)), total: n(st.stages_total) })]);
+      const steps = st.steps_total ? [st.steps_done, st.steps_total] : [st.stages_done, st.stages_total];
+      if (steps[1]) rows.push([t("Import steps finished"), tf("{done} of {total}", { done: n(Math.min(steps[0] || 0, steps[1])), total: n(steps[1]) })]);
       if (st.items_total != null) rows.push([t("Items in this import"), n(st.items_total)]);
       if (st.items_committed != null) rows.push([t("Written to your corpus"), n(st.items_committed)]);
       if (st.items_staged) rows.push([t("Merged — not yet saved"), n(st.items_staged)]);
@@ -5195,6 +5247,9 @@
       const refusalLine = _refusals.length
         ? `<div class="card-caveat" style="margin-top:6px">${_refusals.map(esc).join("<br>")}</div>` : "";
 
+      const notHeld = perItem.some((r) => r.kind === "corpus" && _uxOutcome(r.state).ok)
+        ? _notInBackupHtml("An import does not bring these eight things, because a backup does not hold them. They are in the data folder of the app that made the backup:", t) : "";   // row 1751
+
       host.innerHTML =
         `<div class="card" style="margin-top:8px;padding:12px;border-left:3px solid ${head.col}">`
         + `<div style="font-weight:700;font-size:15px">${esc(head.icon)} ${esc(head.text)}</div>`
@@ -5203,6 +5258,7 @@
         + _uxPerItemView(perItem, t, tf)
         + deltaView
         + `<div class="muted" style="font-size:12px;margin-top:6px">${esc(t("Additive restore: nothing in your corpus was replaced or deleted. Duplicates were skipped."))}</div>`
+        + notHeld
         + `<div style="margin-top:8px"><div class="muted" style="font-size:12px;margin-bottom:2px">${esc(t("Details by source"))}</div>${detailBlocks}</div>`
         + `</div>`;
     }
@@ -6365,6 +6421,27 @@
       }
       return out;
     }
+    // Row 1751 (R1271): what no backup holds, and its files in the data folder. The same list stands in index.html (the page and the
+    // export dialog) and unlock.js; tests/test_not_in_backup_row1751.py holds the lists together.
+    const _NOT_IN_BACKUP = [
+      ["Bulletin editions", "bulletin/editions"],
+      ["Import reports", "import_reports"],
+      ["Keyword rings loaded or changed on this computer", "rings/keyword_rings_local.yml"],
+      ["Excluded keywords", "keyword_filter.json"],
+      ["Newsletter draft", "briefing_draft.json"],
+      ["Dismissed cards and the reasons given", "briefing_dismissed.json, briefing_dismiss_reasons.json"],
+      ["Local anchor book of the custody log", "anchors.db"],
+      ["Custody entries still waiting to be written to the log", "custody_pending.jsonl, custody_pending.unreadable"],
+    ];
+    const _WIPE_NOT_IN_BACKUP = "A backup does not hold these eight things, and this wipe erases them. To keep them, close the app first and copy them from the data folder. The copies are not encrypted (only the anchor book may be):";
+    function _notInBackupHtml(lead, t) {
+      return `<div class="card-caveat" style="margin-top:6px">${esc(t(lead))}<ul style="margin:4px 0;padding-inline-start:18px">`
+        + _NOT_IN_BACKUP.map(([what, file]) => `<li>${esc(t(what))} — <code dir="ltr" translate="no">${esc(file)}</code></li>`).join("") + "</ul></div>";
+    }
+    function _notInBackupText(lead, t) {   // for a confirm box, which holds plain text only
+      return t(lead) + "\n" + _NOT_IN_BACKUP.map(([what, file]) => `- ${t(what)}: ${file}`).join("\n");
+    }
+
     function _uninstallPreviewHtml(p) {
       // Rows 499/501 (R861 e): every sentence is keyed and says what WILL be done; a folder rides as a value, isolated so a
       // right-to-left line cannot reorder it (R835), and the caveat never says "encrypted" or "destroyed" in advance.
@@ -6424,6 +6501,7 @@
         html += ` <span class="muted">${esc(p.overwrite_limit_parts.map((x) => tfp(x.i18n, x.vars || {})).join(" "))}</span>`;
       }
       html += ` <span class="muted">${withPath("An uninstall log is written to {path}.", p.audit_log)}</span>`;
+      if (p.wipe_data_dir && !window._ooWiped) html += _notInBackupHtml(_WIPE_NOT_IN_BACKUP, t);
       return html;
     }
 
@@ -6455,6 +6533,7 @@
       // Row 366(c): every line in the operator's language; the typed words stay the literal ASCII WIPE / UNINSTALL.
       if (sel.wipe_data && !window._ooWiped) {
         const backFirst = confirm((wipes ? [wipes, ..._uninstallLibraryParts(plan, tfr)].join("\n\n") : t("This mode WIPES your data and keys — IRREVERSIBLE.")) + "\n\n" +
+          _notInBackupText(_WIPE_NOT_IN_BACKUP, t) + "\n\n" +
           t("Create an encrypted backup first?") + "\n\n" + t("OK = back up now (then click Uninstall again)") + "\n" +
           t("Cancel = continue WITHOUT a backup"));
         if (backFirst) { openUnifiedExport(); return; }

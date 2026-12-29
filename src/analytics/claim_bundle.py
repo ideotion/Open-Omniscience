@@ -205,7 +205,8 @@ def trail_privacy(session, ws: dict, article_ids: list[int], *, full_text: bool,
             "how much your corpus holds on the subject.",
             present=True,
             basis="one file per article, named by this install's own id; trail.json "
-                  "carries the number of matches",
+                  "carries the number of matches, and how many of these articles were stored before the app read "
+                  "every link of a page",
             n=len(article_ids),
         ),
     ]
@@ -292,6 +293,7 @@ def trail_privacy(session, ws: dict, article_ids: list[int], *, full_text: bool,
 
 def _readme(ws: dict, *, generated_at: str, full_text: bool, n_articles: int,
             weather_members: int, library_read: dict | None = None) -> str:
+    from src.analytics.link_reading import note
     from src.reporting.signed_read import as_of_words
 
     q = ws.get("query") or {}
@@ -320,6 +322,8 @@ def _readme(ws: dict, *, generated_at: str, full_text: bool, n_articles: int,
         f"- Articles matched: {related.get('total')}; read for this trail: {n_articles}.",
         f"- Full text of each article: {'included' if full_text else 'left out (metadata and SHA-256 only)'}.",
         f"- Weather slices carried: {weather_members} (only slices this machine already held).",
+        *([f"- Links these articles share may be missing. {said}"]
+          if (said := note((ws.get("independence") or {}).get("link_reading"))) else []),
         "",
         "## What is in the file",
         "",
@@ -440,6 +444,12 @@ def build_trail_bundle(session, ws: dict, *, full_text: bool = True, signer=None
             weather.append((op, held))
     if offers:
         ws = {**ws, "corroboration": {**ws["corroboration"], "offers": offers}}
+
+    # Whether an article without a link is worth a word depends, on screen, on the rest of the library. A file says it of its
+    # own articles alone, so that it tells nothing about the others.
+    ind = ws.get("independence") or {}
+    if reading := ind.get("link_reading"):
+        ws = {**ws, "independence": {**ind, "link_reading": {**reading, "say": reading["read_before"] + reading["no_link"] > 0}}}
 
     rows = (
         session.query(Article, Source)

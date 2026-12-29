@@ -832,7 +832,7 @@ Console の*発見しやすさ*に寄りかかる総合だと予想していま�
   リンクを抽出し、URL を正規化し、アンカーテキスト + 位置を追跡し、リンクの*種類*
   （内部／外部／画像／…）を分類し、リンクの統計を生成する。約 500 行、単体テスト向きの形。
 - ✅ **DB スキーマ** — `ArticleLink`（url、normalized_url、link_text、position、
-  link_type、**classification** = source/reference/ad/social/navigation、
+  link_type、**classification** = リンクがどの方法で見つかったか（`src/analytics/link_reading.py`）、
   `external_source_id`、`source_article_id`、is_working、http_status…）、
   `ExternalSource`、`LinkClassificationRule`。リレーションシップは整っている
   （`Article.links`、`ExternalSource.links`）。

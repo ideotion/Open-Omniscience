@@ -9,8 +9,9 @@ speed and the rest, each as the last 60 seconds, the average while active since 
 THE RULES (R1256).
   * Every figure is COUNTED where the work is done, never estimated. A figure that cannot be measured is ``None`` with a
     ``why``; it is never a zero.
-  * The counters live in memory only: nothing here is written to disk or leaves the process. They hold numbers. No article,
-    title, address, search word or source name is ever passed in.
+  * The counters live in memory only: nothing here is written to disk or leaves the process (the totals by day are
+    src/monitoring/live_history.py's). They hold numbers. No article, title, address, search word or source name is ever
+    passed in.
   * Counting costs next to nothing: one call per article, per batch or per downloaded chunk, never per keyword.
   * A count that belongs to a database write is taken when the write is COMMITTED (:func:`stage`), so work that was rolled
     back is not counted.
@@ -48,13 +49,14 @@ _clock: Callable[[], float] = time.monotonic
 class Rate:
     """Things counted as they happen. One slot per second; adding costs a lock and a few integer operations."""
 
-    __slots__ = ("_lock", "_slots", "_sec", "_born", "_win", "_peak", "_total", "_cur", "_act_n", "_act_sum")
+    __slots__ = ("_lock", "_slots", "_sec", "_born", "_win", "_peak", "_total", "_cur", "_act_n", "_act_sum", "_took", "_since")
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._slots = array("q", bytes(8 * _SLOTS))
         self._sec = self._born = int(_clock())
         self._win = self._peak = self._total = 0
+        self._took = self._since = 0  # for take(): the total it last gave, and the highest minute since
         self._cur = self._act_n = self._act_sum = 0  # this minute's count; the minutes that counted something; their sum
 
     def _advance(self, sec: int) -> None:
@@ -83,6 +85,15 @@ class Rate:
             self._cur += n
             if self._win > self._peak:
                 self._peak = self._win
+            if self._win > self._since:
+                self._since = self._win
+
+    def take(self) -> tuple[int, int]:
+        """What was counted since the last call, and the highest 60 seconds seen in it (the daily history's)."""
+        with self._lock:
+            n, peak = self._total - self._took, self._since
+            self._took, self._since = self._total, 0
+            return n, peak
 
     def read(self) -> dict[str, Any]:
         with self._lock:
@@ -124,19 +135,23 @@ class Gauge:
             self._seen.append((_clock(), float(value)))
             top = float(value) if self._single else self._mean_locked()
             each = top if self._idle_zero else float(value)  # with idle time left out, the same measure as the highest
-            if each or not self._idle_zero:
+            if each or (each is not None and not self._idle_zero):
                 self._n += 1
                 self._sum += each
-            self._max = top if self._max is None else max(self._max, top)
+            if top is not None:
+                self._max = top if self._max is None else max(self._max, top)
 
-    def _mean_locked(self) -> float:
-        cut, n, total = _clock() - WINDOW_S, 0, 0.0
+    def _mean_locked(self) -> float | None:
+        """The mean of the last 60 seconds, once the readings cover them: the first ones after a start are not a minute."""
+        now = _clock()
+        cut, n, total, first = now - WINDOW_S, 0, 0.0, now
         for at, v in reversed(self._seen):
             if at < cut:
                 break
             n += 1
             total += v
-        return total / max(1, n)
+            first = at
+        return total / n if now - first >= WINDOW_S - 10 else None
 
     def last(self) -> float | None:
         """The newest reading, or ``None`` when it is too old to be called now."""
@@ -174,18 +189,20 @@ class Batches:
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
-        self._done: deque[tuple[float, int, float]] = deque(maxlen=400)  # (ended at, rows, seconds), of the copy in progress
-        self._total = 0
+        # (ended at, rows, seconds) of the copy in progress, and how many of the newest wait for a speed: a batch counts for the
+        # average once it was part of one, and never when it left the 60 seconds before that.
+        self._done: deque[tuple[float, int, float]] = deque(maxlen=400)
+        self._waiting = 0
+        self._total = self._took = 0
         self._rows = 0  # of the batches that made a speed
         self._secs = 0.0
-        self._new = (0, 0.0)  # rows and seconds of a copy that has no speed yet; dropped when it never gets one
         self._max: float | None = None
 
     def begin(self) -> None:
         """A new copy of this table begins: the last one's speed is not its speed."""
         with self._lock:
             self._done.clear()
-            self._new = (0, 0.0)
+            self._waiting = 0
 
     def add(self, rows: int, seconds: float | None) -> None:
         with self._lock:
@@ -193,25 +210,42 @@ class Batches:
             if seconds is None:
                 return
             seconds = max(float(seconds), 1e-3)
+            self._expire()
             self._done.append((_clock(), rows, seconds))
-            self._new = (self._new[0] + rows, self._new[1] + seconds)
-            now = self._now_locked()
-            if now is not None:
-                self._rows, self._secs, self._new = self._rows + self._new[0], self._secs + self._new[1], (0, 0.0)
-                self._max = now if self._max is None else max(self._max, now)
+            self._waiting += 1
+            self._expire()  # the one kept until now, because it was the last
+            if self._now_locked() is not None:
+                for _at, n, s in list(self._done)[-self._waiting:]:
+                    self._rows += n
+                    self._secs += s
+                self._waiting = 0
+
+    def take(self) -> tuple[int, int]:
+        """As :meth:`Rate.take`, with no highest minute: a batch can take longer than one, so none was counted."""
+        with self._lock:
+            n, self._took = self._total - self._took, self._total
+            return n, 0
+
+    def _expire(self) -> None:
+        """Let go of the batches that ended over 60 seconds ago, but the last. What is left after each was the figure for a
+        while, looked at or not, so it counts for the highest: ``now`` is never above it."""
+        cut = _clock() - WINDOW_S
+        while len(self._done) > 1 and self._done[0][0] < cut:
+            self._done.popleft()
+            self._now_locked()
 
     def _now_locked(self) -> float | None:
-        cut = _clock() - WINDOW_S
-        rows, secs = 0, 0.0
-        for ended, n, s in reversed(self._done):
-            if secs and ended < cut:
-                break
-            rows += n
-            secs += s
-        return rows * 60.0 / secs if secs >= 1.0 else None
+        secs = sum(s for _at, _n, s in self._done)
+        if secs < 1.0:
+            return None
+        now = sum(n for _at, n, _s in self._done) * 60.0 / secs
+        self._max = now if self._max is None else max(self._max, now)
+        return now
 
     def read(self, running: bool) -> dict[str, Any]:
         with self._lock:
+            if running:
+                self._expire()
             return {
                 "now": self._now_locked() if running else None,
                 "avg": self._rows * 60.0 / self._secs if self._max is not None else None,
@@ -242,6 +276,11 @@ def _reset() -> None:
     for name in ("articles", "keywords"):
         _BATCHES[name] = Batches()
     _CPU_LAST = _IO_LAST = _STEP = _PULL = None
+
+
+def take() -> dict[str, tuple[int, int]]:
+    """Every counter's :meth:`Rate.take`, for the daily history (src/monitoring/live_history.py), its only caller."""
+    return {**{k: r.take() for k, r in _RATES.items()}, **{f"import_{k}": b.take() for k, b in _BATCHES.items()}}
 
 
 def bump(name: str, n: int = 1) -> None:
@@ -356,19 +395,25 @@ def import_step(table: str | None, done: int = 0, total: int = 0, batch: int = 0
             _STEP["marks"].append((_clock(), done))
 
 
-def _read_step() -> dict[str, Any] | None:
+def step_now() -> dict[str, Any] | None:
+    """The table a backup import is copying now, how far it is and the time left in it, or None when none is being copied.
+
+    The one place this is measured: the task manager and the import screen (``src.backup.import_progress``) both show it."""
     with _STEP_LOCK:
         if _STEP is None:
             return None
         table, total, marks, gaps = _STEP["table"], _STEP["total"], list(_STEP["marks"]), _STEP["gaps"]
     (t0, d0), (t1, d1) = marks[0], marks[-1]
-    eta = None
+    eta, late = None, False
     if gaps:
         d1 = None
     elif d1 > d0 and t1 > t0:
-        # At the speed of the last batches (up to ten), less the time already spent on the batch in hand.
-        eta = max(0.0, (total - d1) * (t1 - t0) / (d1 - d0) - (_clock() - t1))
-    return {"label": STEP_LABELS.get(table, STEP_OTHER), "done": d1, "total": total, "eta_seconds": eta}
+        # At the speed of the last batches (up to ten), less the time already spent on the batch in hand. Once
+        # the batch in hand has used up all of it, the time left is not known: never "0 s" for an hour.
+        eta = (total - d1) * (t1 - t0) / (d1 - d0) - (_clock() - t1)
+        if eta <= 0:
+            eta, late = None, True
+    return {"label": STEP_LABELS.get(table, STEP_OTHER), "done": d1, "total": total, "eta_seconds": eta, "late": late}
 
 
 # --------------------------------------------------------------------------- #
@@ -456,13 +501,23 @@ def _read_io() -> None:
 
 
 def tick() -> None:
-    """Read the machine and the two "right now" counts. Called every five seconds by the session's own thread."""
-    global _PROC
+    """Read the machine and the two "right now" counts, then let the AI's figures and the daily history take their turn.
+    Called every five seconds by the session's own thread."""
     from src.database.writer import write_gate_waiters
+    from src.monitoring import live_ai, live_history
     from src.monitoring.activity import activity_monitor
 
     _GAUGES["sources_reading"].put(activity_monitor.inflight_hosts())
     _GAUGES["writes_waiting"].put(write_gate_waiters())
+    for step in (_read_machine, live_ai.tick, live_history.tick):
+        try:
+            step()
+        except Exception:  # noqa: BLE001,S112 - each on its own: one failing leaves the others
+            continue
+
+
+def _read_machine() -> None:
+    global _PROC
     try:
         import psutil
     except Exception:  # noqa: BLE001 - psutil is an optional extra: the machine rows then read "not measured"
@@ -553,9 +608,12 @@ def _engine() -> list[dict[str, Any]]:
 
 
 def snapshot() -> dict[str, Any]:
-    """Every live figure, grouped as the task manager shows them. Reads memory only, but for the one count of articles still
-    owed, which comes from the reading the task manager already shares."""
-    step = _read_step()
+    """Every live figure but the daily history, grouped as the task manager shows them. Reads memory only, but for the one count
+    of articles still owed, which comes from the reading the task manager already shares, and for the loaded AI model and the
+    graphics card, which src/monitoring/live_ai.py reads on a thread of its own because someone is looking."""
+    from src.monitoring import live_ai
+
+    step = step_now()
     model = _speed("bytes_model", "AI models from Ollama")
     model["eta_seconds"] = _model_eta()
     at = step["label"] if step else None
@@ -595,6 +653,7 @@ def snapshot() -> dict[str, Any]:
                     _machine("disk_write", "Written to disk by the app", "bytes_per_second"),
                 ],
             },
+            *live_ai.ai_groups(),
         ],
     }
 

@@ -145,6 +145,7 @@ def test_the_links_tab_reads_each_article_s_links_in_its_own_file(linked, sessio
     assert by_url[_REPORT]["citations"] == 2 and by_url[_REPORT]["citing_sources"] == 2
     # cited once in the shared file and once in segment 1; the sample text is the max over both files
     assert by_url[_OTHER]["citations"] == 2 and by_url[_OTHER]["link_text"] == "z text"
+    assert (res["link_reading"]["articles"], res["link_reading"]["read_before"]) == (5, 5), "each article in its own file"
     assert res["n_articles"] == 5 and res["total_exact"] is True and "segments_not_read" not in res
 
 
@@ -286,6 +287,7 @@ def test_medical_reads_a_segment_article_s_links_in_its_segment(linked, session,
 
     res = _route(medical_corpus_papers, session, article_ids=_all(linked))
     assert res["articles_citing"] == 1 and res["n_articles"] == 5 and res["total_exact"] is True
+    assert (res["link_reading"]["articles"], res["link_reading"]["read_before"]) == (5, 5), "each article in its own file"
     _without(2, monkeypatch)
     res = _route(medical_corpus_papers, session, article_ids=_all(linked))
     assert res["articles_citing"] == 0 and res["n_articles"] == 3 and res["segments_not_read"] == 1

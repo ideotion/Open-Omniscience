@@ -251,6 +251,7 @@ def medical_corpus_papers(
     never listed and never called missing from PubMed (R750)."""
     from sqlalchemy import or_, select
 
+    from src.analytics.link_reading import of_articles
     from src.api.insights import _resolve_corpus, corpus_files_flags, total_flags
     from src.database.models import ArticleLink
     from src.medical import store as M
@@ -304,6 +305,7 @@ def medical_corpus_papers(
     return {
         **found,
         "n_articles": len(ids),
+        "link_reading": of_articles(db, ids, files=files),  # R1265: an article read the old way may cite a paper unseen
         "articles_citing": len(cited),
         "total_matched": total,
         **total_flags(_capped),  # R864, row 511: "At least N" past the candidate cap

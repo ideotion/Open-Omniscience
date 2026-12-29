@@ -1074,6 +1074,12 @@ def stop_liveness() -> None:
         _vitals_flush()  # a clean end writes the history it holds (a kill loses at most five minutes)
     except Exception as exc:  # noqa: BLE001
         log_failure(_LOG, "session ledger: vitals flush failed", exc, level=logging.DEBUG)
+    try:
+        from src.monitoring.live_history import flush as _live_flush
+
+        _live_flush()  # the live statistics' daily numbers, likewise (R1256)
+    except Exception as exc:  # noqa: BLE001
+        log_failure(_LOG, "session ledger: live statistics flush failed", exc, level=logging.DEBUG)
 
 
 def _reset_for_tests() -> None:

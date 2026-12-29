@@ -20,6 +20,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
+from src.analytics.link_reading import tally
 from src.database.derived_views import KeywordMentionRead
 from src.database.models import (
     Article,
@@ -87,11 +88,12 @@ def link_preview(url: str, db: Session = Depends(get_db)) -> dict:
     )
 
     # How much of the user's own corpus cites this URL (the citation substrate).
-    cite_q = db.query(ArticleLink.article_id).filter(
+    cite_q = db.query(ArticleLink.article_id, ArticleLink.classification).filter(
         or_(ArticleLink.normalized_url == norm, ArticleLink.url == url),
         not_a_stand_in_article_id(ArticleLink.article_id),  # the links kept for a lost article cite nothing: a stand-in is no article
     )
-    citing_ids = sorted({aid for (aid,) in cite_q.all()})
+    word_of = [(int(aid), word) for aid, word in cite_q.all()]
+    citing_ids = sorted({aid for aid, _word in word_of})
     # Row 99: an article whose own outlet carries this link on most of its pages (a footer, an app badge) is not citing
     # it. Those are counted apart with the reader's one measure (link_furniture.furniture_pairs), never dropped.
     furniture_ids: list[int] = []
@@ -109,6 +111,7 @@ def link_preview(url: str, db: Session = Depends(get_db)) -> dict:
         if furniture_ids:
             gone = set(furniture_ids)
             citing_ids = [a for a in citing_ids if a not in gone]
+    counted = set(citing_ids)
     citing = []
     if citing_ids:
         rows = (
@@ -153,6 +156,7 @@ def link_preview(url: str, db: Session = Depends(get_db)) -> dict:
             else None
         ),
         "cited_by_articles": len(citing_ids),
+        "link_reading": tally(p for p in word_of if p[0] in counted),
         "furniture_articles": len(furniture_ids),
         "furniture_sources": furniture_sources,
         "citing_examples": citing,

@@ -140,6 +140,28 @@ def _small_corpus_note_frames(session) -> list[dict]:
     ]
 
 
+def _links_read_before(reading: dict | None, *, citing: bool = False) -> list[dict]:
+    """What a card built on links says when some of its articles were read the old way (row 1696, R1265); else nothing."""
+    from src.analytics.link_reading import MISSED
+
+    if not reading or not reading["say"]:
+        return []
+    old, n = reading["read_before"], reading["articles"]
+    return [
+        frame(
+            "More of your articles may link here than are counted. Stored before the app read every link of a page: "
+            "{old} of the {n} counted.",
+            old=old, n=n,
+        )
+        if citing
+        else frame(
+            "Stored before the app read every link of a page: {old} of these {n} articles. With no link recorded: {none}.",
+            old=old, n=n, none=reading["no_link"],
+        ),
+        frame(MISSED),
+    ]
+
+
 def _fx(**fields: list[dict]) -> dict:
     """Card kwargs for keyed text (click-through re-walk L-1/L-2/N-8, 2026-09-27).
 
@@ -2533,6 +2555,7 @@ def space_time_convergence(session) -> list[Card]:
                         )
                         if shared
                         else frame("No shared outbound links among them in your corpus."),
+                        *_links_read_before(c.get("link_reading")),
                     ],
                 ),
                 bucket="investigate",
@@ -2707,7 +2730,8 @@ def source_laundering(session) -> list[Card]:
                             "may be a legitimate primary source, or a single-origin claim dressed "
                             "as consensus. Read the origin yourself.",
                             n=c["n_articles"], sources=c["distinct_sources"], names=names,
-                        )
+                        ),
+                        *_links_read_before(c.get("link_reading"), citing=True),
                     ],
                 ),
                 bucket="overtold",

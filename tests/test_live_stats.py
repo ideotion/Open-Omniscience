@@ -161,7 +161,10 @@ def test_an_import_is_read_by_its_batches(clock):
     assert _rows("import")["import_keywords"]["now"] == 100
     step = _groups()["import"]["step"]
     assert (step["label"], step["done"], step["total"]) == ("Filing keywords", 250, 1000)
-    assert step["eta_seconds"] == pytest.approx(750 * 120 / 250 - 100)
+    assert step["eta_seconds"] == pytest.approx(750 * 120 / 250 - 100) and step["late"] is False
+    clock.t += 3600  # this batch has used up all the time the last ones promised: not known, and never "0 s left"
+    step = _groups()["import"]["step"]
+    assert step["eta_seconds"] is None and step["late"] is True
     ls.import_step("keywords", 1000, 1000)  # the last batch: the step is over
     assert _groups()["import"]["step"] is None
     row = _rows("import")["import_keywords"]
@@ -362,7 +365,7 @@ def test_the_merge_reports_its_batches_and_clears_its_step(clock, monkeypatch):
 
     assert copy() == 5
     assert seen == [("articles", 5, None)]  # made in one go: counted, but its commit comes later, so it has no speed
-    assert ls._read_step() is None  # and never left standing at 0 %
+    assert ls.step_now() is None  # and never left standing at 0 %
     monkeypatch.setattr(merge, "_window_ids_for", lambda *a: 2)
     seen.clear()
     assert copy() == 5
@@ -371,7 +374,7 @@ def test_the_merge_reports_its_batches_and_clears_its_step(clock, monkeypatch):
     ls.import_step("articles", 0, 10)
     with pytest.raises(ZeroDivisionError), merge._step_watch(con, 1, 1, "articles", None, None, None):
         raise ZeroDivisionError
-    assert ls._read_step() is None
+    assert ls.step_now() is None
 
 
 def test_a_model_download_counts_what_arrives(clock):
@@ -438,7 +441,7 @@ def test_the_answer_holds_numbers_and_fixed_words_only(clock):
     ls.model_progress("sha256:abc", 1, 2)
     text = json.dumps(ls.snapshot())
     assert "sha256" not in text
-    source = Path(ls.__file__).read_text(encoding="utf-8")
+    source = "".join(p.read_text(encoding="utf-8") for p in (Path(ls.__file__), Path(ls.__file__).with_name("live_ai.py")))
 
     def words(node):
         if isinstance(node, dict):
@@ -461,7 +464,8 @@ def test_the_route(clock):
     from src.api.main import app
 
     got = TestClient(app).get("/api/system/live-stats").json()
-    assert [g["key"] for g in got["groups"]] == ["collection", "engine", "downloads", "import", "machine"]
+    assert [g["key"] for g in got["groups"]] == ["collection", "engine", "downloads", "import", "machine",
+                                                "ai_speed", "ai_work", "ai_model", "ai_machine"]
 
 
 def test_the_highest_machine_figure_is_a_minutes_mean_and_a_count_keeps_its_highest_reading(clock):
@@ -509,3 +513,14 @@ def test_an_import_row_gives_a_reason_only_for_its_own_step(clock):
     assert why() == [ls.NOT_MEASURED, ls.WHY_FIRST_BATCH]
     ls.import_step("article_links", 0, 100)
     assert why() == [ls.NOT_MEASURED] * 2
+
+
+def test_the_first_seconds_after_the_start_are_no_highest_minute(clock):
+    g = ls._GAUGES["disk_read"]
+    g.put(120.0)
+    assert (g.read()["max"], g.read()["avg"]) == (None, None)
+    for _ in range(24):
+        clock.t += 5
+        g.put(1.0)
+    got = g.read()
+    assert 1 < got["max"] < 12 and got["avg"] <= got["max"]

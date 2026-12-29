@@ -426,6 +426,7 @@ taskmanager.js paintHealth 1
 taskmanager.js renderHistory 1
 taskmanager.js renderLedger 2
 taskmanager.js renderLive 4
+taskmanager.js renderLiveDays 1
 taskmanager.js renderPerformance 1
 taskmanager.js renderProcesses 1
 taskmanager.js renderQueue 1

@@ -58,6 +58,7 @@ from pathlib import Path
 from typing import Any
 
 from src.jobs import progress_state as _progress_state
+from src.monitoring import live_stats
 from src.monitoring.secret_scrub import log_failure
 
 _LOG = logging.getLogger("bulletin.narration_job")
@@ -490,6 +491,7 @@ def run_bulletin_narration_job(
                     + (f" · {fix}" if fix else "")
                 ),
             )
+            live_stats.bump("ai_retried")
             _sleep_interruptible(backoff, ctx)
             continue  # the SAME unit; the cursor was never advanced
 

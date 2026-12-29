@@ -35,6 +35,8 @@ const SRC = [
   fnSource("_tfn"),
   fnSource("_anLinksCutHtml"),
   fnSource("_anFurnitureHtml"),
+  fnSource("ooLinkReadingText"),
+  fnSource("ooLinkReadingHtml"),
   fnSource("_anLinksHtml"),
   fnSource("_anCitingIds"),
   fnSource("_anCitingCut"),

@@ -14,13 +14,16 @@ model is not installed, raise -- never return a fabricated "analysis".
 
 from __future__ import annotations
 
+import json
 import os
 import re
+import time
 from dataclasses import dataclass
 
 import httpx
 
 from src.monitoring import live_stats
+from src.monitoring.live_ai import measured
 from src.monitoring.secret_scrub import record_text, scrubbed
 
 # Real, currently-existing Ollama tags suitable for CPU-only single-user use.
@@ -392,6 +395,11 @@ def raise_for_status(resp: httpx.Response) -> None:
         raise
 
 
+#: The most the list of loaded models may weigh, and the longest its body may go on arriving once it has begun: some hundred bytes a
+#: model, read every few seconds while the live statistics are open, from whatever program listens at that address.
+_LIST_MAX_BYTES, _LIST_MAX_S = 1024 * 1024, 5.0
+
+
 def error_text(exc: BaseException) -> str:
     """:func:`record_text` of an httpx failure, the request's address masked (row 236): what the clients' "not reachable"
     sentences carry."""
@@ -758,6 +766,7 @@ class OllamaClient:
 
     # -- generation -------------------------------------------------------- #
 
+    @measured("ollama")
     def generate(
         self,
         prompt: str,
@@ -815,7 +824,7 @@ class OllamaClient:
 
     # -- VRAM residency ----------------------------------------------------- #
 
-    def loaded_models(self) -> list[dict]:
+    def loaded_models(self, *, strict: bool = False) -> list[dict]:
         """Models Ollama currently holds IN MEMORY, with the VRAM each is using.
 
         Distinct from :meth:`list_installed`, which lists what is on DISK. On a
@@ -823,16 +832,18 @@ class OllamaClient:
         model exists" and "a model is occupying the card right now" -- and only the
         second one makes a vLLM start fail. Honest empty list when Ollama is not
         reachable: absence of a reading is not a reading of zero, and the caller is
-        told which it got by :meth:`is_available`.
+        told which it got by :meth:`is_available`. ``strict`` raises the failure instead,
+        for a caller that must tell "nothing loaded" from "no answer".
         """
         self._check_kill_switch()
         try:
-            resp = self._client.get("/api/ps")
-            raise_for_status(resp)
+            body = self._small_answer("/api/ps")
         except httpx.HTTPError:
+            if strict:
+                raise
             return []
         out: list[dict] = []
-        for m in (resp.json() or {}).get("models", []) or []:
+        for m in (json.loads(body) or {}).get("models", []) or []:
             name = m.get("name") or m.get("model")
             if not name:
                 continue
@@ -841,8 +852,28 @@ class OllamaClient:
                 "model": name,
                 "vram_bytes": vram if isinstance(vram, int) else None,
                 "size_bytes": m.get("size") if isinstance(m.get("size"), int) else None,
+                "context_length": m.get("context_length") if isinstance(m.get("context_length"), int) else None,
+                "expires_at": m.get("expires_at") if isinstance(m.get("expires_at"), str) else None,
             })
         return out
+
+    def _small_answer(self, path: str) -> bytes:
+        """The body at ``path``, read while it arrives: one over :data:`_LIST_MAX_BYTES`, slower than :data:`_LIST_MAX_S` or packed
+        (its size when unpacked is not known) is an ``httpx`` error like any other failure. The time is looked at with each piece of
+        the body; the wait for the answer to begin, and for the next piece, is the client's own timeout."""
+        body = bytearray()
+        with self._client.stream("GET", path, headers={"Accept-Encoding": "identity"}) as resp:
+            end = time.monotonic() + _LIST_MAX_S  # from here: a busy Ollama may take longer than that to begin
+            raise_for_status(resp)
+            if resp.headers.get("content-encoding", "identity").strip().lower() != "identity":
+                raise httpx.DecodingError(f"The answer at {path} is packed, which was not asked for")
+            for piece in resp.iter_bytes():
+                body += piece
+                if len(body) > _LIST_MAX_BYTES:
+                    raise httpx.ReadError(f"The answer at {path} is larger than {_LIST_MAX_BYTES} bytes")
+                if time.monotonic() > end:
+                    raise httpx.ReadTimeout(f"The answer at {path} took longer than {_LIST_MAX_S:g} s")
+        return bytes(body)
 
     def unload(self, model: str) -> bool:
         """Ask Ollama to release ``model`` from memory NOW, without stopping the daemon.

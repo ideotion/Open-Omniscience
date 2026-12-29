@@ -845,7 +845,7 @@ Die Erkennung von Artikel-Links ist **als Gerüst vorhanden, aber nicht verdraht
   aus HTML, normalisiert URLs, erfasst Ankertext + Position, klassifiziert den Link-*Typ*
   (intern/extern/Bild/…) und erzeugt Link-Statistiken. ~500 Zeilen, als Einheit testbar.
 - ✅ **DB-Schema** — `ArticleLink` (url, normalized_url, link_text, position,
-  link_type, **classification** = source/reference/ad/social/navigation,
+  link_type, **classification** = wie der Link gefunden wurde (`src/analytics/link_reading.py`),
   `external_source_id`, `source_article_id`, is_working, http_status…),
   `ExternalSource` und `LinkClassificationRule`. Die Beziehungen sind vorhanden
   (`Article.links`, `ExternalSource.links`).

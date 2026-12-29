@@ -50,6 +50,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from src.analytics import queries as q
+from src.analytics.link_reading import as_before
 from src.analytics.managed import UNSEGMENTED
 from src.analytics.quarantine_scope import not_counted
 from src.catalog.provenance import HAZARD, LAW, NEWSLETTER, STATISTICS, WIKIPEDIA, provenance_of
@@ -923,6 +924,9 @@ def link_dense_article_ids(
 
     QUARANTINED ARTICLES ARE EXCLUDED, exactly as ``collect_article_stats`` excludes them: an
     article the article gate already condemned must not count toward its SOURCE's verdict.
+    ONLY THE LINKS THE OLD WAY OF READING FINDS ARE COUNTED (``link_reading.as_before``, R1265), here and in the three
+    counts beside it: the threshold was set on such counts, and a source must not be judged differently because its
+    articles were stored after 0.7.2.
     An article with no word count, or a word count of zero, yields no ratio and is skipped —
     never counted as dense on a division it cannot do.
 
@@ -947,7 +951,7 @@ def link_dense_article_ids(
         for chunk in _chunks(sorted(article_ids)):
             for aid, cnt in (
                 session.query(ArticleLink.article_id, func.count())
-                .filter(ArticleLink.link_type == "external")
+                .filter(ArticleLink.link_type == "external", as_before())
                 .filter(ArticleLink.article_id.in_(chunk))
                 .group_by(ArticleLink.article_id)
             ):
@@ -955,7 +959,7 @@ def link_dense_article_ids(
     else:
         link_q = (
             session.query(ArticleLink.article_id, func.count())
-            .filter(ArticleLink.link_type == "external")
+            .filter(ArticleLink.link_type == "external", as_before())
             .group_by(ArticleLink.article_id)
         )
         for aid, cnt in link_q:
@@ -1061,7 +1065,7 @@ def select_cheap_signals(
         counts: dict[int, int] = {}
         for aid, cnt in (
             session.query(ArticleLink.article_id, func.count())
-            .filter(ArticleLink.link_type == "external")
+            .filter(ArticleLink.link_type == "external", as_before())
             .filter(ArticleLink.article_id.in_([int(r[0]) for r in page]))
             .group_by(ArticleLink.article_id)
         ):
@@ -1228,7 +1232,7 @@ def iter_sample_records(
         link_counts: dict[int, int] = {}
         for aid, cnt in (
             session.query(ArticleLink.article_id, func.count())
-            .filter(ArticleLink.article_id.in_(chunk), ArticleLink.link_type == "external")
+            .filter(ArticleLink.article_id.in_(chunk), ArticleLink.link_type == "external", as_before())
             .group_by(ArticleLink.article_id)
         ):
             link_counts[int(aid)] = int(cnt)

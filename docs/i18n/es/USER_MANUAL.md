@@ -473,6 +473,16 @@ cualquier pestaña.
     constantes vitales se trasladaron aquí desde la barra superior.)*
 - La ventana lee **en directo de los sistemas que realizan el trabajo**, así que nunca puede
   contradecir lo que realmente está ocurriendo: no hay estado paralelo.
+- **Estadísticas en directo** es una línea encima de las pestañas que se abre con un clic. Para
+  la recopilación, el análisis, las descargas, la IA local, la importación de una copia de
+  seguridad y este ordenador, muestra los **últimos 60 segundos**, la **media**, el **máximo
+  alcanzado** y, para lo que se cuenta, el total desde que se inició la aplicación. La media
+  deja fuera el tiempo en el que no se contó nada. Para el procesador y la memoria es la media
+  de todas las lecturas. Una cifra que la aplicación no puede medir indica **no medido** y el
+  motivo. Los **Totales por día**, plegados debajo, conservan los últimos 90 días: solo números,
+  sin títulos, palabras, direcciones ni nombres de fuentes. Ese archivo **no está cifrado**, no
+  figura en ninguna copia de seguridad ni exportación, y se borra con los datos de la
+  aplicación. Nada de esto sale de su ordenador.
 
 ### 3.0b Flujo
 
@@ -1953,7 +1963,7 @@ Las **cifras** oficiales no están aquí en absoluto: son datos, así que viven 
     contenido falta en el texto guardado, y el resultado no lo dice.
   - **Las copias guardadas por versiones anteriores no se vuelven a comprobar.** Antes de la 0.7, un PDF con algunas páginas ilegibles
     podía importarse sin esas páginas y sin ningún aviso. Esas copias se quedan como están.
-- **Datos y copia de seguridad: la Exportación / Importación unificada:** un solo lugar para hacer copia de seguridad de todo, con
+- **Datos y copia de seguridad: la Exportación / Importación unificada:** un solo lugar para hacer copia de seguridad de su biblioteca, con
   **cualquier tamaño de base de datos**. **Exportar / Copia…** abre un diálogo: elija una **carpeta de destino
   o una unidad**, marque qué incluir (corpus, boletines importados, modelos LLM locales,
   mapas sin conexión, volcados de Wikipedia) e indique una **frase de contraseña**: el corpus cifrado se transmite
@@ -1962,6 +1972,20 @@ Las **cifras** oficiales no están aquí en absoluto: son datos, así que viven 
   (modelos / mapas / volcados) se copian **tal cual**. **No hay límite de tamaño** y el archivo nunca
   se mantiene entero en la RAM. La frase de contraseña **no tiene recuperación**: perderla significa que la
   copia de seguridad del corpus no se puede abrir.
+  - **Lo que una copia de seguridad no contiene.** Ocho cosas no están en ninguna copia de seguridad y se quedan
+    en la carpeta de datos de la aplicación: las ediciones del boletín (`bulletin/editions`), los informes de
+    importación (`import_reports`), los anillos de palabras clave cargados o modificados en este ordenador
+    (`rings/keyword_rings_local.yml`), las palabras clave excluidas (`keyword_filter.json`), el borrador de
+    boletín (`briefing_draft.json`), las tarjetas descartadas con los motivos indicados
+    (`briefing_dismissed.json`, `briefing_dismiss_reasons.json`), el libro de anclajes local del registro de
+    custodia (`anchors.db`) y las entradas de custodia que aún no se han escrito en el registro
+    (`custody_pending.jsonl`, `custody_pending.unreadable`). Una desinstalación que borra sus datos las elimina.
+    Para conservarlas, cierre la aplicación y cópielas a mano; las copias que haga no estarán cifradas (solo el
+    libro de anclajes puede estarlo). En una instalación nueva que aún no tenga ninguna, póngalas en los mismos
+    lugares de su carpeta de datos con la aplicación cerrada, salvo las entradas de custodia en espera:
+    pertenecen a la biblioteca para la que se crearon. Un libro de anclajes cifrado solo se abre donde la frase
+    de contraseña es la misma. Una copia de toda la carpeta de datos, hecha con la aplicación cerrada, las
+    contiene todas.
   - **Cada exportación crea su propia carpeta fechada.** El destino que elige es la carpeta PADRE:
     dentro de ella, cada exportación crea `YYYYMMDDHHMM_OpenOmniscience_Backup`, con la fecha y la hora locales
     en que empezó la exportación, para que las carpetas se ordenen en el orden en que las hizo. Una segunda
@@ -2014,8 +2038,7 @@ Las **cifras** oficiales no están aquí en absoluto: son datos, así que viven 
     realidad son filas de muchas tablas): cuántos artículos entraron, cuántos se
     descartaron por no ser artículos (vea **Filtrado de no artículos**, más abajo) y el
     "trabajo inducido" que deja pendiente (p. ej., cuántas fuentes recién importadas siguen
-    esperando cualificación, vea [§3.3](#33-fuentes-en-ajustes--avanzado--fuentes)). El propio
-    informe viaja en su **próxima** copia de seguridad cifrada, así que acompaña al corpus. Se puede
+    esperando cualificación, vea [§3.3](#33-fuentes-en-ajustes--avanzado--fuentes)). El propio informe se queda en la carpeta de datos de este ordenador (`import_reports`); una copia de seguridad no lo contiene. Se puede
     descargar mediante `GET /api/backup/import-reports` (lista) y
     `GET /api/backup/import-reports/{filename}` (como JSON, o `?format=md` para una
     versión legible en Markdown); o léalos en **Ajustes → Datos y copia de seguridad → Historial de importaciones**, los más
@@ -2027,7 +2050,7 @@ Las **cifras** oficiales no están aquí en absoluto: son datos, así que viven 
     administrador de tareas muestra cuántas se excluyeron (**Excluido**: N). Después siguen figurando por su nombre:
     **Ajustes → Datos y copia de seguridad → Historial de importaciones** las muestra como una entrada propia, con el motivo, lo que
     se excluyó con cada una y un enlace **abrir el informe** a un informe breve; la línea **Última importación** de la ventana
-    **Importar** las cuenta. Ese informe viaja en sus copias de seguridad como cualquier otro informe de importación. Los archivos de
+    **Importar** las cuenta. Ese informe, como cualquier otro informe de importación, se queda en la carpeta de datos; una copia de seguridad no lo contiene. Los archivos de
     Diagnóstico y de Datos de campo cuentan las copias excluidas, pero nunca las nombran. Para incorporar una, vuelva a importarla con la
     frase de contraseña correcta; si su lista de volúmenes no se pudo comprobar, es posible que la propia copia haya cambiado, y la frase
     de contraseña puede no bastar. Si no queda ninguna copia que importar, no se inicia nada y el mensaje dice por qué.

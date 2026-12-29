@@ -54,6 +54,7 @@ from src.llm.ollama import (
     shown_address,
 )
 from src.llm.prompts_i18n import PROMPTS as _PROMPTS
+from src.monitoring import live_ai, live_stats
 from src.monitoring.secret_scrub import http_detail, log_failure
 
 _LOG = logging.getLogger(__name__)
@@ -365,6 +366,8 @@ def _run_over_long_text(
     from src.ai_layer.context import chunk_text
 
     chunks = chunk_text(content or "", budget)
+    if len(chunks) > 1:
+        live_stats.bump("ai_in_parts")
     if len(chunks) <= 1:
         prompt = f"{head}\n\n{chunks[0] if chunks else ''}"
         result = client.generate(prompt, model=model, system=system, keep_alive=keep_alive)
@@ -2308,6 +2311,7 @@ def summarize_article(
     )
     db.add(analysis)
     db.commit()
+    live_ai.article_done("summary")
     return {
         "analysis_id": analysis.id,
         "article_id": article.id,
@@ -2372,6 +2376,7 @@ def translate_article(
     )
     db.add(analysis)
     db.commit()
+    live_ai.article_done("translation")
     return {
         "analysis_id": analysis.id,
         "article_id": article.id,
@@ -3195,6 +3200,7 @@ def prepare_bulk_run(
           with SessionLocal() as s:
             i = 0
             n = len(work)
+            live_ai.follow(_tok, kind, to_process)
             while i < n:
                 # Gather up to `concurrency` items that actually need a generation
                 # call, skipping (inline, no model call) anything already done.
@@ -3238,6 +3244,7 @@ def prepare_bulk_run(
                             yield emit({"event": "item", "i": pos, "total": total, "article_id": aid, "title": title,
                                         "status": "skipped", "source_deleting": True,
                                         "left_out_deleting": left_out_deleting + left_now})
+                        live_ai.settled(_tok, len(batch) - len(kept_batch), worked=False)
                         batch = kept_batch
                 if not batch:
                     continue
@@ -3270,6 +3277,7 @@ def prepare_bulk_run(
                                 "skipped": skipped, "failed": failed,
                                 "left_out_deleting": left_out_deleting + left_now})
                     return
+                live_ai.settled(_tok, len(batch))
                 # Process/store STRICTLY IN ORDER, regardless of which generation
                 # actually finished first — a stored ArticleAnalysis always lines
                 # up with the right article, and the first LLMUnavailable found
@@ -3301,6 +3309,7 @@ def prepare_bulk_run(
                     ))
                     s.commit()
                     stored += 1
+                    live_ai.article_done(kind)
                     yield emit({"event": "item", "i": pos, "total": total,
                                 "article_id": aid, "title": title, "status": "stored",
                                 "chars": len(text), "parts": method.get("parts", 1)})

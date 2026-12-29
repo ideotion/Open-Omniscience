@@ -54,7 +54,7 @@ _KINDS = frozenset({"script", "event-loop", "dev-tool", "atexit", "signal-handle
 _LISTED: dict[str, tuple[frozenset[str], str]] = {
     "src/analytics/claim_bundle.py::verify_trail_bundle": (frozenset({"script"}), "scripts/verify_claim_trail.py, an operator tool that verifies one bundle and exits"),
     "src/backup/newsletter_export.py::_read_back": (frozenset({"script"}), "reached from the scale bench and the migration evidence scripts (dev tools)"),
-    "src/backup/stream_backup.py::_emit_member": (frozenset({"script"}), "reached from the scale bench and the migration evidence scripts (dev tools)"),
+    "src/backup/stream_backup.py::_emit_open": (frozenset({"script"}), "reached from the scale bench and the migration evidence scripts (dev tools)"),
     "src/backup/stream_backup.py::remember_snapshot_destination": (frozenset({"script"}), "reached from the scale bench and the migration evidence scripts (dev tools)"),
     "src/catalog/qualification_integrity.py::_confirm_applied_runs": (frozenset({"event-loop"}), "run_deferred_startup, called synchronously from the lifespan on the event loop (R165)"),
     "src/catalog/qualification_merge.py::rows_from_bundle_bytes": (frozenset({"script"}), "scripts/merge_source_qualification.py, an operator tool that merges one bundle and exits"),

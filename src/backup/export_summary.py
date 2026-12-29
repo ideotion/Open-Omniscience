@@ -323,8 +323,26 @@ def export_facts(
         "missing": missing_members(
             request, corpus_present=corpus_facts is not None, copy_done=folder is not None
         ),
+        "left_out": left_out_names((folder or {}).get("left_out"), (manifest or {}).get("files_left_out")),
     }
     return facts
+
+
+#: Why, and what to do: the page says the same sentence (app-backup.js), in the reader's language.
+LEFT_OUT_WHY = (
+    "Model files that lie outside the models folder behind a link, or cannot be found or opened, are not copied. To back them up, "
+    "move the models folder as a whole, link it as a whole, or set it with OLLAMA_MODELS or HF_HUB_CACHE."
+)
+#: How many names of files that were not taken one summary writes.
+_LEFT_OUT_SHOWN = 20
+
+
+def left_out_names(*lists: Any) -> dict[str, Any]:
+    """The files the backup says it did not take: how many, and the first names. The lists come from the drive, so an entry of another
+    shape is passed over and a name is cut and keeps only characters that print."""
+    names = [e["name"] for one in lists if isinstance(one, list) for e in one if isinstance(e, dict) and isinstance(e.get("name"), str) and e["name"].strip()]
+    shown = ["".join(c if c.isprintable() else "\ufffd" for c in n[:200]) for n in names[:_LEFT_OUT_SHOWN]]
+    return {"count": len(names), "names": shown}
 
 
 def missing_members(
@@ -429,6 +447,20 @@ def verify_sentence(verify: dict[str, Any]) -> str:
     return f"NOT verified — {reason}."
 
 
+#: Row 1751 (R1271): what no backup holds and its files in the data folder; the page says the same list (``index.html``,
+#: ``app-backup.js`` and ``unlock.js``, held together by tests/test_not_in_backup_row1751.py).
+NOT_IN_BACKUP = (
+    ("Bulletin editions", "bulletin/editions"),
+    ("Import reports", "import_reports"),
+    ("Keyword rings loaded or changed on this computer", "rings/keyword_rings_local.yml"),
+    ("Excluded keywords", "keyword_filter.json"),
+    ("Newsletter draft", "briefing_draft.json"),
+    ("Dismissed cards and the reasons given", "briefing_dismissed.json, briefing_dismiss_reasons.json"),
+    ("Local anchor book of the custody log", "anchors.db"),
+    ("Custody entries still waiting to be written to the log", "custody_pending.jsonl, custody_pending.unreadable"),
+)
+
+
 def render_summary_markdown(facts: dict[str, Any]) -> str:
     """``BACKUP_SUMMARY.md`` — the same facts the panel shows, in the ruled order."""
     v = facts.get("volumes") or {}
@@ -478,6 +510,12 @@ def render_summary_markdown(facts: dict[str, Any]) -> str:
             f"- **INCOMPLETE — large-data files:** this export was asked to copy {cats}, and "
             "this folder holds no completed copy of them (no `oo-folder-backup.json`). "
             f"What was asked for is recorded in `{REQUEST_NAME}`."
+        )
+    if (gone := facts.get("left_out") or {}).get("count"):
+        named = ", ".join("`" + n.replace("`", "'") + "`" for n in gone["names"])
+        more = gone["count"] - len(gone["names"])
+        out.append(
+            f"- **INCOMPLETE — left out of the models:** {named}{f' and {more} more' if more else ''}. {LEFT_OUT_WHY}"
         )
     out += [
         f"- **Elapsed (corpus):** {_seconds(el.get('corpus_s'))}",
@@ -540,6 +578,11 @@ def render_summary_markdown(facts: dict[str, Any]) -> str:
         for line in lines:
             out.append(f"- {line['text']}")
             out.append(f"  - *applies because:* `{line['because']}`")
+    if facts.get("corpus_included"):  # row 1751 (R1271)
+        out += ["", "## What this backup does not hold", "",
+                "These stay in the app's data folder on the computer that made this backup. To keep them, close the app and copy them "
+                "from there. The copies are not encrypted (only the anchor book may be).", ""]
+        out += [f"- {what}: `{files}`" for what, files in NOT_IN_BACKUP]
     left = facts.get("leftover_build_folders") or []
     if left:
         out += ["", "## Temporary folders of earlier exports, not deleted", "",

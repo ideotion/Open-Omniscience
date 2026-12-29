@@ -107,6 +107,13 @@ test("J-1: a folder missing the ticked LLM models reads INCOMPLETE, above the ve
   assert.strictEqual(h.clicked.length, 1, "the finish button does not start the copy");
 });
 
+test("row 1742: the files a backup left out make it INCOMPLETE and are named", () => {
+  const render = panel({ t: plainT, tf: plainTf });
+  const html = render({ ...base, missing: { known: true, corpus: false, categories: [] }, left_out: { count: 3, names: ["org/a: x.gguf", "org/b<i>"] } }).innerHTML;
+  assert.ok(/not in this folder: LLM models: org\/a: x\.gguf · org\/b&lt;i&gt; · \+ 1 more \(not shown\)/.test(html), html);
+  assert.ok(!/Incomplete/.test(render({ ...base, left_out: { count: 0, names: [] } }).innerHTML), "nothing left out was drawn as incomplete");
+});
+
 test("J-1: a complete folder, an unknown request and a missing corpus are three different panels", () => {
   const render = panel({ t: plainT, tf: plainTf });
   const clean = render({ ...base, missing: { known: true, corpus: false, categories: [] } }).innerHTML;

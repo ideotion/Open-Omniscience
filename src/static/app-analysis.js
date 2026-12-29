@@ -1124,7 +1124,7 @@
       // --- Shared origins: articles citing the SAME outbound page (one origin,
       // not independent confirmation — the anti-false-triangulation lens). ---
       html += `<div class="hint" style="margin-top:16px"><b>${links.length}</b> ${esc(t("Shared origins"))}`
-        + ` <span class="muted">· ${esc(t("articles in this corpus citing the same outbound page"))}</span></div>`;
+        + ` <span class="muted">· ${esc(t("articles in this corpus citing the same outbound page"))}</span></div>` + ooLinkReadingHtml(ld && ld.link_reading);
       if (!links.length) {
         html += `<div class="muted" style="margin:6px 0 2px">${esc(t("No outbound page is cited by 2+ articles in this corpus yet."))}</div>`;
       } else {
@@ -3002,6 +3002,7 @@
         + `<td style="text-align:right;font-variant-numeric:tabular-nums">${it.citing_sources}</td>`
         + `<td>${indep(it)}</td></tr>`).join("");
       return `<div class="hint muted">${esc(d.caveat ? t(d.caveat) : "")}</div>`
+        + ooLinkReadingHtml(d.link_reading)
         + (rows
           ? `<table class="data" style="margin-top:8px"><thead><tr><th>${esc(t("Link"))}</th>`
             + `<th style="text-align:right" title="${esc(t("How many distinct matched articles cite this link — an exact count, never a score."))}">${esc(t("Cited by"))}</th>`
@@ -3024,7 +3025,7 @@
         + `title="${esc(t("GraphML opens in Gephi, yEd or NetworkX."))}">GraphML</button> `
         + `<button type="button" class="btnlike tiny" data-graph-url="/api/links/export.json" data-graph-name="citation-graph.json">JSON</button>`
         + `<p class="hint" data-graph-why hidden></p>`
-        + `<p class="card-caveat" style="margin:4px 0 0">${esc(t("This file covers your whole corpus, not only this analysis: each stored article and the sites it links to. It keeps the 2,000 most-cited sites and at most 2,000 of their articles. Links counted, never a credibility score."))}</p>`
+        + `<p class="card-caveat" style="margin:4px 0 0">${esc(t("This file covers your whole corpus, not only this analysis: each stored article and the sites it links to. It keeps the 2,000 most-cited sites and at most 2,000 of their articles. Links counted, never a credibility score."))} ${esc(t("For articles stored before the app read every link of a page, often more than half of the links are missing, more on some sites than on others. Do not compare sites by these counts."))}</p>`
         + `</div>`;
     }
     // R1046 (row 1090): the citation-graph downloads (buttons above), one delegated listener for every render.
@@ -3070,7 +3071,7 @@
         `<li>${extLink(it.sample_url || it.normalized_url, esc(it.domain || it.link_text || it.normalized_url), "", "")}`
         + ` <span class="muted">· ${esc(_tfn("carried by {n} articles", { n: String(it.carried_by) }))}</span></li>`).join("");
       return `<details class="an-furniture" style="margin-top:8px"><summary class="muted" style="cursor:pointer" `
-        + `title="${esc(t("A link counts as an outlet's page furniture (a footer, app or subscription link) when at least half of the articles stored from that source carry it, and the source has at least 20 stored articles. Measured on your corpus."))}">`
+        + `title="${esc(t("A link counts as an outlet's page furniture (a footer, app or subscription link) when at least half of the articles stored from that source carry it, or half of its newest ones, and the source has at least 20 stored articles. Measured on your corpus."))}">`
         + `${esc(_tfn("{n} link(s) that one outlet carries on most of its pages (its page furniture) are not counted as citations", { n: String(all) }))}</summary>`
         + `<ul style="margin:6px 0 0">${li}</ul>${_anLinksCutHtml(items.length, total)}</details>`;
     }

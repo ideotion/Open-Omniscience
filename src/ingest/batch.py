@@ -227,27 +227,13 @@ class ArticleBatch:
     @staticmethod
     def _extract_links(html: str | None, base_url: str) -> list[dict]:
         """Outbound-link extraction at STAGE time (pure CPU, no DB) so the raw
-        HTML is released immediately. Mirrors pipeline._maybe_index_links's
-        filter (external only, deduped, capped)."""
+        HTML is released immediately. The same call as pipeline._maybe_index_links."""
         if os.getenv("OO_NO_INDEX") == "1" or not html:
             return []
         try:
             from src.services.link_analyzer import LinkExtractor
 
-            links = LinkExtractor().extract_links(html, base_url=base_url, article_id=0)
-            seen: set[str] = set()
-            out: list[dict] = []
-            for ln in links:
-                if ln.get("link_type") != "external":
-                    continue
-                nu = ln.get("normalized_url") or ln.get("url")
-                if not nu or nu in seen:
-                    continue
-                seen.add(nu)
-                out.append(ln)
-                if len(out) >= 300:  # guard against pathological link-farm pages
-                    break
-            return out
+            return LinkExtractor().outbound_links(html, base_url)
         except Exception as exc:  # noqa: BLE001 - link analysis is auxiliary
             log_failure(_LOG, "link extraction at stage time failed", exc, level=logging.WARNING)
             return []
@@ -608,7 +594,8 @@ class ArticleBatch:
 
 def _link_rows(article_id: int, links: list[dict]) -> list:
     """ArticleLink rows from pre-extracted link dicts (already filtered to
-    external + deduped + capped at stage time)."""
+    external + deduped + capped at stage time). ``classification`` says which way the link was
+    found (:mod:`src.analytics.link_reading`)."""
     from src.database.models import ArticleLink
 
     out = []
@@ -625,6 +612,7 @@ def _link_rows(article_id: int, links: list[dict]) -> list:
                 link_text=ltext[:500] if ltext else None,
                 position=ln.get("position"),
                 link_type="external",
+                classification=ln["classification"],
             )
         )
     return out

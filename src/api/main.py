@@ -1578,6 +1578,14 @@ def _source_label(name: str | None, domain: str | None) -> str:
     return source_label(name, domain)
 
 
+def _carried_text(shares: dict, url: str) -> str:
+    """How many of the source's articles carry a furniture link, over the articles the share was taken over."""
+    if url in shares["lately"]:
+        carried, looked_at = shares["lately"][url]
+        return f"on {carried} of {looked_at} of this source's newest articles"
+    return f"on {shares['carried_by'].get(url, 0)} of this source's {shares['source_articles']} articles"
+
+
 @app.middleware("http")
 async def _host_header_guard(request: Request, call_next):
     if _host_without_port(request.headers.get("host", "")) not in _allowed_hosts():
@@ -4444,8 +4452,9 @@ def view_article(request: Request, article_id: int, db: Session = Depends(get_db
     """
     import html as _html
 
-    from sqlalchemy import func
+    from sqlalchemy import case, func
 
+    from src.analytics.link_reading import MISSED, READ_NOW
     from src.database.models import ArticleLink
     from src.database.stand_in import not_a_stand_in_article, not_a_stand_in_article_id
     from src.utils.security import safe_href
@@ -4782,6 +4791,7 @@ def view_article(request: Request, article_id: int, db: Session = Depends(get_db
     )
     cite_items = []
     furniture_items = []
+    read_before = False  # is any article counted here one whose links were read the old way?
     # Row 68: a link most of THIS outlet's articles carry is its page furniture (an app badge, a subscription link), not a
     # citation; it is listed apart, with the counts that put it there (src/analytics/link_furniture.py).
     try:
@@ -4790,7 +4800,7 @@ def view_article(request: Request, article_id: int, db: Session = Depends(get_db
         shares = outlet_link_shares(db, a.source_id, [ln.normalized_url for ln in links[:40]])
     except Exception as exc:  # noqa: BLE001 - the reader never fails for the furniture count; every link is then listed
         log_failure(logger, "outlet furniture count failed in reader", exc, level=logging.WARNING)
-        shares = {"source_articles": None, "carried_by": {}, "furniture": set(), "method": ""}
+        shares = {"source_articles": None, "carried_by": {}, "furniture": set(), "lately": {}, "method": ""}
     # Row 214: a cited link to a paper this install keeps shows that paper's class and notices (local, medical.db);
     # a link whose paper is not kept here gets no mark at all (R750).
     try:
@@ -4808,22 +4818,26 @@ def view_article(request: Request, article_id: int, db: Session = Depends(get_db
             f_host = _html.escape((safe_ln.split("//", 1)[-1].split("/", 1)[0]).replace("www.", ""))
             furniture_items.append(
                 f"<li><a class='ext' href='{_html.escape(safe_ln)}' rel='noopener noreferrer'>{f_host}</a>"
-                f"<span class='muted'> · on {shares['carried_by'].get(ln.normalized_url, 0)} of this source's "
-                f"{shares['source_articles']} articles</span></li>"
+                f"<span class='muted'> · {_carried_text(shares, ln.normalized_url)}</span></li>"
             )
             continue
-        indeg = (
-            db.query(func.count(func.distinct(ArticleLink.article_id)))
+        indeg, read_now = (
+            db.query(
+                func.count(func.distinct(ArticleLink.article_id)),
+                func.count(func.distinct(case((ArticleLink.classification.in_(READ_NOW), ArticleLink.article_id)))),
+            )
             .filter(ArticleLink.normalized_url == ln.normalized_url)
-            .scalar()
-            or 1
+            .one()
         )
+        # Row 1696 (R1265): how many of them were read the old way; the hover says it, in the reader's language.
+        old = max(0, indeg - read_now)
+        read_before = read_before or old > 0
         host = _html.escape((safe_ln.split("//", 1)[-1].split("/", 1)[0]).replace("www.", ""))
         label = (
             _html.escape(ln.link_text.strip()) if (ln.link_text and ln.link_text.strip()) else host
         )
         shared = (
-            f"<span class='shared'>also cited by {indeg - 1} of your article(s)</span>"
+            f"<span class='shared' data-old='{old}' data-n='{indeg}'>also cited by {indeg - 1} of your article(s)</span>"
             if indeg > 1
             else "<span class='muted'>only here</span>"
         )
@@ -4844,6 +4858,7 @@ def view_article(request: Request, article_id: int, db: Session = Depends(get_db
     )
     cites_html = (
         "<section class='cites'><h2>Sources this article cites</h2>"
+        + (f"<p class='mnote'>{_html.escape(MISSED)}</p>" if read_before else "")
         + ("<ul>" + "".join(cite_items) + "</ul>" if cite_items else "")
         + furniture_html
         + "</section>"

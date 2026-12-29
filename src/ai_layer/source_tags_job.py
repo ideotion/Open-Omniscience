@@ -30,6 +30,7 @@ from pathlib import Path
 
 from src.ai_layer import source_tags as ST
 from src.jobs import progress_state as _progress_state
+from src.monitoring import live_stats
 from src.monitoring.secret_scrub import record_text
 
 _LOG = logging.getLogger("ai_layer.source_tags_job")
@@ -330,6 +331,8 @@ def run_source_tags_job(
         totals["assigned_count"] += pb.assigned_count
         totals["none_count"] += pb.none_count
         totals["parse_failures"] += pb.parse_failures
+        if pb.parse_failures:
+            live_stats.bump("ai_bad_format")
         totals["missing"] += len(pb.missing)
         ST.accumulate_canary(canary_tally, out["canary"])
         wall_total += out["wall_s"]
@@ -678,6 +681,7 @@ def run_progressive_source_tags_job(
                         f"{_SOURCE_TAGS_MAX_CONSECUTIVE_FAILURES})"
                     )
                 )
+                live_stats.bump("ai_retried")
                 _source_tags_sleep_interruptible(backoff, ctx)
                 continue  # retry the SAME page (cursor was never advanced)
             consecutive_failures = 0  # this page's model call made it through cleanly
@@ -725,6 +729,8 @@ def run_progressive_source_tags_job(
             totals["assigned_count"] += pb.assigned_count
             totals["none_count"] += pb.none_count
             totals["parse_failures"] += pb.parse_failures
+            if pb.parse_failures:
+                live_stats.bump("ai_bad_format")
             totals["missing"] += len(pb.missing)
             ST.accumulate_canary(canary_tally, out["canary"])
             wall_total += out["wall_s"]

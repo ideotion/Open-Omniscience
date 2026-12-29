@@ -390,3 +390,23 @@ def test_verify_reads_a_zip_or_octet_stream_body(client, data_dir, no_network, c
     r = c.post("/api/claims/trail-bundle/verify", content=b"x=1", headers={"content-type": content_type})
     assert r.status_code == 200, r.text
     assert r.json()["verified"] is False  # reached the parser: not a ZIP
+
+
+def test_the_file_says_how_the_links_were_read_and_nothing_of_the_rest_of_the_library(corpus, data_dir, no_network, signer):
+    """Row 1696: what a page left out of older articles, in words; the library's other articles change nothing in the file."""
+    TS, _ids = corpus
+    ws = _ws(TS)
+    reads = {}
+    for say in (True, False):
+        reading = {"articles": 3, "read_before": 0, "no_link": 1, "say": say}
+        with TS() as s:
+            data, _ = cb.build_trail_bundle(s, {**ws, "independence": {**ws["independence"], "link_reading": reading}}, signer=signer)
+        z = _zip(data)
+        reads[say] = json.loads(z.read("trail.json"))["independence"]["link_reading"]
+        assert "With no link recorded: 1." in z.read("README.md").decode()
+        assert "stored before the app read every link of a page" in z.read("WHAT-A-READER-CAN-SEE.md").decode()
+    assert reads[True] == reads[False]
+    full = {"articles": 3, "read_before": 0, "no_link": 0, "say": False}
+    with TS() as s:
+        data, _ = cb.build_trail_bundle(s, {**ws, "independence": {**ws["independence"], "link_reading": full}}, signer=signer)
+    assert "every link of a page" not in _zip(data).read("README.md").decode()
