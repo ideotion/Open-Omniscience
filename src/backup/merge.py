@@ -913,9 +913,10 @@ def _replace_live_corpus(working: Path, target: Path, *, wait_s: float | None = 
 
     This is the operation the first cut of the lock fix left bare, and it is the
     one that matters. Windows ``MoveFileEx`` refuses to replace a file another
-    process still holds open, raising the SAME ERROR_SHARING_VIOLATION the unlinks
-    above meet -- so guarding only the unlinks moved the failure from
-    ``...db-wal`` to ``...db`` and changed nothing else.
+    process still holds open -- so guarding only the unlinks moved the failure from
+    ``...db-wal`` to ``...db`` and changed nothing else. The unlinks above meet
+    ERROR_SHARING_VIOLATION; the replace is refused with ERROR_ACCESS_DENIED, which
+    ``shut_out.replace_unless_held`` turns into the first when the file is open.
 
     Retrying is free here. ``os.replace`` is atomic: it either happened or it did
     not, so a refusal leaves both files exactly as they were. And by this point the
@@ -927,12 +928,14 @@ def _replace_live_corpus(working: Path, target: Path, *, wait_s: float | None = 
     from src.database.connect import invalidate_header_cache
     from src.database.session import dispose_engine
 
+    from src.database.shut_out import replace_unless_held
+
     budget = _SWAP_HANDLE_WAIT_S if wait_s is None else wait_s
+    look = before_try or (lambda: None)
 
     def replace() -> None:
-        if before_try is not None:
-            before_try()
-        os.replace(working, target)
+        look()
+        replace_unless_held(lambda: os.replace(working, target), target, look)
 
     try:
         _retry_while_locked(

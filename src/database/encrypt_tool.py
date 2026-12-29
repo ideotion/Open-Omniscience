@@ -793,7 +793,7 @@ def _export_and_swap(
             retired = _retired_name(p, ts)
             from src.backup import own_net
             from src.database.at_rest_state import probes_held
-            from src.database.shut_out import OPEN_ELSEWHERE, LibraryOpenElsewhere, others_shut_out
+            from src.database.shut_out import OPEN_ELSEWHERE, LibraryOpenElsewhere, others_shut_out, replace_unless_held
 
             try:
                 # Row 149: no status probe holds a connection on the store while it is swapped (on Windows it would refuse the replace);
@@ -837,11 +837,15 @@ def _export_and_swap(
                     retired = _link_retired(p, retired)
                     if copy and retired is None:  # row 1497: without it, the replace would remove the only unencrypted copy for good
                         raise CopyCannotBeUndone("no second name for the copy")
-                    try:
+
+                    def look_again() -> None:
                         others.again()
                         if library and _holds_bytes(wal, unreadable=True):  # Windows, where the lock step does nothing: opened and written since
                             raise LibraryOpenElsewhere
-                        os.replace(enc_tmp, p)  # atomic on the same filesystem
+
+                    try:
+                        look_again()
+                        replace_unless_held(lambda: os.replace(enc_tmp, p), p, look_again)  # atomic on the same filesystem
                         if snapshot is not None and at_risk:
                             own_net.note_complete_copy(snapshot.name, False)
                         note_replaced()  # row 148: a lane connection on the old file is refused at its next statement

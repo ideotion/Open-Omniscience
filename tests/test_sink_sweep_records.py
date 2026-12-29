@@ -170,7 +170,11 @@ NOT_RECORDS: dict[str, dict[str, int]] = {
     "src/database/encrypt_tool.py": {"the caught exception 'exc' is used outside a scrubbing call": 9, "the caught exception 'failed' is used outside a scrubbing call": 1},  # row 1505 adds three: a later store's refusal is said to the person only when it is one of three fixed sentences (_SAID_TO_THE_PERSON)
     # row 1678: ``failed.oo_snapshot_unsaid``, a flag of this class; ``_file_is_locked(held)`` and ``exc.errno`` read the system's code only
     "src/database/rebuild.py": {"the caught exception 'held' is used outside a scrubbing call": 2},
-    "src/database/shut_out.py": {"the caught exception 'exc' is used outside a scrubbing call": 2},
+    # row 1678 too: ``getattr(refused, "winerror", None)`` reads the system's code, and ``refused.winerror = _HELD`` sets it
+    "src/database/shut_out.py": {
+        "the caught exception 'exc' is used outside a scrubbing call": 2,
+        "the caught exception 'refused' is used outside a scrubbing call": 2,
+    },
     "src/analytics/rollup_serve.py": {"the caught exception 'exc' is used outside a scrubbing call": 1},  # ``_library_replaced(exc)`` walks the exception's ``__cause__``/``__context__`` chain for the generation guard's class; it reads no text, stores nothing and logs nothing
     # RobotsUnavailable's own ``cause`` word, not an exception; and ``_carries_airplane_refusal(exc)`` (R620), which walks the exception's
     # ``__cause__``/``__context__``/``args``/``MaxRetryError.reason`` links for the guard's class: it reads no text, stores nothing and logs

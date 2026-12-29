@@ -891,6 +891,7 @@ def _switch_lane_name(kind: str, target: Path, finished: Path, kept: Path, again
     from src.database import repair
     from src.database.connect import invalidate_header_cache
     from src.database.file_identity import note_replaced
+    from src.database.shut_out import replace_unless_held
     from src.versioned import store as lane_store
 
     if any(Path(str(target) + side).exists() for side in ("-wal", "-shm")):  # opened between the look above and the lock
@@ -907,12 +908,16 @@ def _switch_lane_name(kind: str, target: Path, finished: Path, kept: Path, again
     _ars.record_copy(kept, target, f"lane:{kind}")  # R823: the kept file is the very lane file, named only on the record's evidence
     if not lane_store.quiet(kind):  # read once more right before the name moves: nothing of this process may be open on the old file
         raise Declined("store-in-use", _IN_USE_WORDS)
-    again()
-    if Path(str(target) + "-wal").exists():  # Windows, where the lock step does nothing: another program opened it since
-        raise Declined("store-in-use", _OPEN_ELSEWHERE_WORDS)
+
+    def look_again() -> None:
+        again()
+        if Path(str(target) + "-wal").exists():  # Windows, where the lock step does nothing: another program opened it since
+            raise Declined("store-in-use", _OPEN_ELSEWHERE_WORDS)
+
+    look_again()
     locked = False
     try:
-        os.replace(finished, target)  # atomic on the same file system
+        replace_unless_held(lambda: os.replace(finished, target), target, look_again)  # atomic on the same file system
     except OSError as held:
         if not _file_is_locked(held):
             raise

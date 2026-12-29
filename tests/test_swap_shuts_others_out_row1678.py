@@ -904,6 +904,76 @@ def test_the_words_are_in_the_dialog_and_in_every_language():
 
 
 # --------------------------------------------------------------------------- #
+#  Windows: "access denied" is also what a replace of an OPEN file is told
+# --------------------------------------------------------------------------- #
+def _denied() -> OSError:
+    exc = PermissionError(13, "Access is denied")
+    exc.winerror = 5  # type: ignore[attr-defined]
+    return exc
+
+
+def test_a_denied_replace_of_an_open_file_leaves_with_the_code_of_a_held_one(tmp_path, monkeypatch):
+    monkeypatch.setattr(shut_out, "_open_somewhere", lambda _p: True)
+    tries = []
+
+    def replace():
+        tries.append(1)
+        raise _denied()
+
+    with pytest.raises(PermissionError) as raised:
+        shut_out.replace_unless_held(replace, tmp_path / "live.db", lambda: None)
+    assert merge._file_is_locked(raised.value) and len(tries) == 1
+
+
+def test_a_denied_replace_with_nobody_there_is_tried_again_and_looks_before_each_try(tmp_path, monkeypatch):
+    monkeypatch.setattr(shut_out, "_open_somewhere", lambda _p: False)
+    monkeypatch.setattr(shut_out, "_TRY_S", 0.001)
+    order, refusals = [], [_denied(), _denied()]
+
+    def replace():
+        order.append("try")
+        if refusals:
+            raise refusals.pop()
+
+    shut_out.replace_unless_held(replace, tmp_path / "live.db", lambda: order.append("look"))
+    assert order == ["try", "look", "try", "look", "try"]
+
+
+def test_a_replace_that_stays_denied_or_fails_otherwise_is_raised_as_it_came(tmp_path, monkeypatch):
+    """A folder or file that may not be written is a permission, not a program to close: its code stays, after the short time only."""
+    monkeypatch.setattr(shut_out, "_open_somewhere", lambda _p: False)
+    monkeypatch.setattr(shut_out, "PASSING_S", 0.05)
+    looks = []
+    for exc, again in ((_denied(), True), (OSError(5, "input/output error"), False)):
+        looks.clear()
+
+        def replace(exc=exc):
+            raise exc
+
+        with pytest.raises(OSError) as raised:
+            shut_out.replace_unless_held(replace, tmp_path / "live.db", lambda: looks.append(1))
+        assert raised.value is exc and not merge._file_is_locked(exc) and bool(looks) is again
+
+
+def test_the_three_replaces_of_a_live_store_ask_who_holds_it():
+    import inspect
+
+    for module, function in ((merge, "_replace_live_corpus"), (rebuild, "_switch_lane_name"), (encrypt_tool, "_export_and_swap")):
+        assert "replace_unless_held(lambda: os.replace(" in inspect.getsource(getattr(module, function)), function
+
+
+@pytest.mark.skipif(os.name == "posix", reason="Windows refuses to replace an open file; POSIX does not")
+def test_windows_an_open_library_is_said_to_be_open_and_is_replaced_once_it_is_closed(tmp_path):
+    live, new = _store(tmp_path / "live.db", 3), _store(tmp_path / "new.db", 5)
+    with open(live, "rb"):
+        with pytest.raises(PermissionError) as raised:
+            shut_out.replace_unless_held(lambda: os.replace(new, live), live, lambda: None)
+        assert merge._file_is_locked(raised.value)
+    shut_out.replace_unless_held(lambda: os.replace(new, live), live, lambda: None)
+    _whole(live, 5)
+
+
+# --------------------------------------------------------------------------- #
 #  the stress test: a second program opens, writes and closes all the time
 # --------------------------------------------------------------------------- #
 _BUSY = r"""

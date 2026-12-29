@@ -26,7 +26,8 @@ refuses them). They are dropped when ANY descriptor this process has on the file
 that ends: so they are taken again before each step and every :data:`_AGAIN_S` afterwards. And for the same reason a descriptor opened
 here on a file our own connections may be using is never closed while the file is the library: it is parked, one per file.
 
-WINDOWS needs no lock for way 2: a file another program has open cannot be replaced there. Way 1 is left to the swap, which looks for a
+WINDOWS needs no lock for way 2: a file another program has open cannot be replaced there (:func:`replace_unless_held` recognises that
+refusal, which comes as "access denied"). Way 1 is left to the swap, which looks for a
 log again right before every try. Who has the file open is asked of the system (the Restart Manager), for the dialogs only.
 
 LIMITS. A program that opened the old file before the replace and first reads later than :data:`KEEP_S` after it, or after this process
@@ -447,6 +448,41 @@ def others_shut_out(path: Path | str, *, wait_s: float | None = None) -> Iterato
             if not keep:
                 _give_back(fd)
         _done(fd, key, keep=keep)
+
+
+#: Windows: "access denied", and "another program has it open". The replace of an open file is refused with the first (measured 2026-12-29).
+_DENIED, _HELD = 5, 32
+#: How long a denied replace is tried again when nobody can be seen on the file: a program that only looked is gone by then (as row 1063).
+PASSING_S = 2.0
+
+
+def _open_somewhere(path: Path) -> bool:
+    """Windows: whether anybody, this process too, has the file open now. It is asked for by opening it without sharing, for a moment."""
+    from src.monitoring.windows_locks import _exclusive_open_probe
+
+    return _exclusive_open_probe(path).get("winerror") in (_HELD, 33)
+
+
+def replace_unless_held(replace: Callable[[], object], target: Path, look_again: Callable[[], None]) -> None:
+    """Run ``replace``, which moves a file onto ``target``. Windows refuses that with the same code for a file that is open and for one that
+    may not be written, and the callers wait out, or say in their own words, only the first. So a denied one is asked about: when the file is
+    open, the error leaves here with the code that says so. When nobody is seen on it, it is tried again for :data:`PASSING_S`
+    (``look_again`` before each try: the swap's own looks) and then raised as it came. Any other error is raised at once."""
+    until = time.monotonic() + PASSING_S
+    while True:
+        try:
+            replace()
+            break  # a wait loop ends on a break (R161 to R165)
+        except OSError as refused:
+            if getattr(refused, "winerror", None) != _DENIED:
+                raise
+            if _open_somewhere(target):
+                refused.winerror = _HELD  # type: ignore[attr-defined,unused-ignore]
+                raise
+            if time.monotonic() >= until:
+                raise
+        time.sleep(_TRY_S)
+        look_again()
 
 
 def used_by_another_process(path: Path | str) -> bool:
