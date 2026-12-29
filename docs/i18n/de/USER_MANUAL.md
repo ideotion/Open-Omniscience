@@ -1955,14 +1955,18 @@ Amtliche **Zahlen** stehen hier überhaupt nicht — sie sind Daten und liegen d
   (Modelle / Karten / Dumps) werden **unverändert** kopiert. Es gibt **keine Größenobergrenze**, und das Archiv wird
   nie als Ganzes im RAM gehalten. Die Passphrase hat **keine Wiederherstellung** — eine verlorene Passphrase bedeutet, dass die
   Korpussicherung nicht geöffnet werden kann.
-  - **Was eine Sicherung nicht enthält.** Sechs Dinge sind in keiner Sicherung und bleiben im Datenordner der
+  - **Was eine Sicherung nicht enthält.** Acht Dinge sind in keiner Sicherung und bleiben im Datenordner der
     App: Bulletin-Ausgaben (`bulletin/editions`), Importberichte (`import_reports`), auf diesem Computer
     geladene oder geänderte Schlagwort-Ringe (`rings/keyword_rings_local.yml`), ausgeschlossene Schlagwörter
-    (`keyword_filter.json`), der Newsletter-Entwurf (`briefing_draft.json`) und ausgeblendete Karten mit den
-    angegebenen Gründen (`briefing_dismissed.json`, `briefing_dismiss_reasons.json`). Eine Deinstallation, die
-    Ihre Daten löscht, löscht auch sie. Um sie zu behalten, schließen Sie die App und kopieren Sie sie selbst;
-    die Kopien sind nicht verschlüsselt. In einer neuen Installation, die noch nichts davon hat, legen Sie sie
-    bei geschlossener App an denselben Stellen in deren Datenordner ab. Eine Kopie des ganzen Datenordners, bei
+    (`keyword_filter.json`), der Newsletter-Entwurf (`briefing_draft.json`), ausgeblendete Karten mit den
+    angegebenen Gründen (`briefing_dismissed.json`, `briefing_dismiss_reasons.json`), das lokale Ankerbuch des
+    Custody-Logs (`anchors.db`) und Custody-Einträge, die noch nicht ins Log geschrieben sind
+    (`custody_pending.jsonl`, `custody_pending.unreadable`). Eine Deinstallation, die Ihre Daten löscht, löscht
+    auch sie. Um sie zu behalten, schließen Sie die App und kopieren Sie sie selbst; die Kopien sind nicht
+    verschlüsselt (nur das Ankerbuch kann es sein). In einer neuen Installation, die noch nichts davon hat,
+    legen Sie sie bei geschlossener App an denselben Stellen in deren Datenordner ab, außer den wartenden
+    Custody-Einträgen: Sie gehören zu der Bibliothek, für die sie angelegt wurden. Ein verschlüsseltes Ankerbuch
+    lässt sich nur dort öffnen, wo die Passphrase dieselbe ist. Eine Kopie des ganzen Datenordners, bei
     geschlossener App erstellt, enthält sie alle.
   - **Jeder Export legt einen eigenen datierten Ordner an.** Das gewählte Ziel ist der ÜBERGEORDNETE Ordner:
     Darin erstellt jeder Export `YYYYMMDDHHMM_OpenOmniscience_Backup` — das lokale Datum

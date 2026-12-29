@@ -1,6 +1,6 @@
-"""Row 1751 (R1271): the app says, before anything is lost, the six things no backup holds and where their files are.
+"""Rows 1751 and 1756 (R1271, R1272): the app says, before anything is lost, the eight things no backup holds and where their files are.
 
-The same six stand in five places (the page, the export dialog, the Settings and lock screen questions of an uninstall that wipes,
+The same list stands in five places (the page, the export dialog, the Settings and lock screen questions of an uninstall that wipes,
 ``BACKUP_SUMMARY.md``); these tests hold them together, and against what the backup really stages.
 
 Open Omniscience - Global Intelligence Platform for Investigative Journalism
@@ -41,7 +41,7 @@ def _html_block(ident: str) -> str:
 
 def test_the_five_lists_are_one_list():
     want = list(NOT_IN_BACKUP)
-    assert len(want) == 6
+    assert len(want) == 8
     assert _pairs(_js_list("app-backup.js")) == want
     assert _pairs(_js_list("unlock.js")) == want
     for ident in ("backup-not-held", "ux-backup-not-held"):
@@ -50,8 +50,8 @@ def test_the_five_lists_are_one_list():
         assert "hidden" not in block and "card-caveat" in block, ident
 
 
-def test_no_backup_stages_any_of_the_six(tmp_path, monkeypatch):
-    """The list is true: with all six in the data folder, the volume backup stages none of them, and does stage a file it holds."""
+def test_no_backup_stages_any_of_them(tmp_path, monkeypatch):
+    """The list is true: with all eight in the data folder, the volume backup stages none of them, and does stage a file it holds."""
     from src.backup import stream_backup
     from src.backup.artifact import _STATE_FILES
 
@@ -76,9 +76,14 @@ def test_the_names_are_the_ones_the_app_writes(tmp_path, monkeypatch):
     from src.backup import import_reports
     from src.briefing import dismiss_reasons, draft, service
     from src.bulletin import store
+    from src.custody import anchor, pending
 
     real = [store.editions_dir(), import_reports._reports_dir(), equivalence.local_rings_path(), filters._path(),
-            draft._draft_path(), service._dismissed_path(), dismiss_reasons._path()]
+            draft._draft_path(), service._dismissed_path(), dismiss_reasons._path(),
+            tmp_path / "anchors.db", pending.pending_path(), pending.pending_path().with_name(pending.UNREADABLE_FILE)]
+    book = anchor.LocalAnchorProvider()
+    book.close()
+    assert Path(book.db_path) == tmp_path / "anchors.db"
     assert [Path(p).relative_to(tmp_path).as_posix() for p in real] == FILES
 
 
@@ -104,8 +109,8 @@ def _wipe_line(name: str) -> str:
     return re.search(r"const _WIPE_NOT_IN_BACKUP = .*;", read_static(name)).group(0)
 
 
-def test_the_question_names_the_six_before_the_wipe_is_agreed_to():
-    """Both uninstalls that wipe: the FIRST question asked carries all six with their files, and nothing was sent before it."""
+def test_the_question_names_them_before_the_wipe_is_agreed_to():
+    """Both uninstalls that wipe: the FIRST question asked carries all eight with their files, and nothing was sent before it."""
     app, lock = read_static("app-backup.js"), read_static("unlock.js")
     fns = function_source(app, "_notInBackupText") + "\nasync " + function_source(app, "uninstallApp")   # the helper drops "async"
     settings = f"""
@@ -135,7 +140,7 @@ def test_the_question_names_the_six_before_the_wipe_is_agreed_to():
         asked = log[0][1]
         for what, files in NOT_IN_BACKUP:
             assert f"- {what}: {files}" in asked, (name, what)
-        assert asked.index("A backup does not hold these six things") < asked.index("Create an encrypted backup first?"), name
+        assert asked.index("A backup does not hold these eight things") < asked.index("Create an encrypted backup first?"), name
     assert _wipe_line("app-backup.js") == _wipe_line("unlock.js")
 
 
@@ -146,9 +151,9 @@ def test_the_preview_shows_them_only_where_the_data_goes():
 
 def test_every_sentence_is_translated():
     keys = [w for w, _f in NOT_IN_BACKUP] + [
-        "A backup does not hold these six things. They stay in the app’s data folder:",
-        "To keep them, close the app and copy them from there yourself. The copies are not encrypted.",
-        "An import does not bring these six things, because a backup does not hold them. They are in the data folder of the app that made the backup:",
+        "A backup does not hold these eight things. They stay in the app’s data folder:",
+        "To keep them, close the app and copy them from there yourself. The copies are not encrypted (only the anchor book may be).",
+        "An import does not bring these eight things, because a backup does not hold them. They are in the data folder of the app that made the backup:",
         re.search(r'"(.*)"', _wipe_line("app-backup.js")).group(1)]
     for p in sorted((ROOT / "src" / "static" / "locales").glob("*.json")):
         d = json.loads(p.read_text(encoding="utf-8"))

@@ -5242,7 +5242,7 @@
         ? `<div class="card-caveat" style="margin-top:6px">${_refusals.map(esc).join("<br>")}</div>` : "";
 
       const notHeld = perItem.some((r) => r.kind === "corpus" && _uxOutcome(r.state).ok)
-        ? _notInBackupHtml("An import does not bring these six things, because a backup does not hold them. They are in the data folder of the app that made the backup:", t) : "";   // row 1751
+        ? _notInBackupHtml("An import does not bring these eight things, because a backup does not hold them. They are in the data folder of the app that made the backup:", t) : "";   // row 1751
 
       host.innerHTML =
         `<div class="card" style="margin-top:8px;padding:12px;border-left:3px solid ${head.col}">`
@@ -6415,7 +6415,7 @@
       }
       return out;
     }
-    // Row 1751 (R1271): what no backup holds, and its files in the data folder. The same six stand in index.html (the page and the
+    // Row 1751 (R1271): what no backup holds, and its files in the data folder. The same list stands in index.html (the page and the
     // export dialog) and unlock.js; tests/test_not_in_backup_row1751.py holds the lists together.
     const _NOT_IN_BACKUP = [
       ["Bulletin editions", "bulletin/editions"],
@@ -6424,8 +6424,10 @@
       ["Excluded keywords", "keyword_filter.json"],
       ["Newsletter draft", "briefing_draft.json"],
       ["Dismissed cards and the reasons given", "briefing_dismissed.json, briefing_dismiss_reasons.json"],
+      ["Local anchor book of the custody log", "anchors.db"],
+      ["Custody entries still waiting to be written to the log", "custody_pending.jsonl, custody_pending.unreadable"],
     ];
-    const _WIPE_NOT_IN_BACKUP = "A backup does not hold these six things, and this wipe erases them. To keep them, close the app first and copy them from the data folder. The copies are not encrypted:";
+    const _WIPE_NOT_IN_BACKUP = "A backup does not hold these eight things, and this wipe erases them. To keep them, close the app first and copy them from the data folder. The copies are not encrypted (only the anchor book may be):";
     function _notInBackupHtml(lead, t) {
       return `<div class="card-caveat" style="margin-top:6px">${esc(t(lead))}<ul style="margin:4px 0;padding-inline-start:18px">`
         + _NOT_IN_BACKUP.map(([what, file]) => `<li>${esc(t(what))} — <code dir="ltr" translate="no">${esc(file)}</code></li>`).join("") + "</ul></div>";

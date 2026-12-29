@@ -447,7 +447,7 @@ def verify_sentence(verify: dict[str, Any]) -> str:
     return f"NOT verified — {reason}."
 
 
-#: Row 1751 (R1271): what no backup holds and its files in the data folder; the page says the same six (``index.html``,
+#: Row 1751 (R1271): what no backup holds and its files in the data folder; the page says the same list (``index.html``,
 #: ``app-backup.js`` and ``unlock.js``, held together by tests/test_not_in_backup_row1751.py).
 NOT_IN_BACKUP = (
     ("Bulletin editions", "bulletin/editions"),
@@ -456,6 +456,8 @@ NOT_IN_BACKUP = (
     ("Excluded keywords", "keyword_filter.json"),
     ("Newsletter draft", "briefing_draft.json"),
     ("Dismissed cards and the reasons given", "briefing_dismissed.json, briefing_dismiss_reasons.json"),
+    ("Local anchor book of the custody log", "anchors.db"),
+    ("Custody entries still waiting to be written to the log", "custody_pending.jsonl, custody_pending.unreadable"),
 )
 
 
@@ -579,7 +581,7 @@ def render_summary_markdown(facts: dict[str, Any]) -> str:
     if facts.get("corpus_included"):  # row 1751 (R1271)
         out += ["", "## What this backup does not hold", "",
                 "These stay in the app's data folder on the computer that made this backup. To keep them, close the app and copy them "
-                "from there. The copies are not encrypted.", ""]
+                "from there. The copies are not encrypted (only the anchor book may be).", ""]
         out += [f"- {what}: `{files}`" for what, files in NOT_IN_BACKUP]
     left = facts.get("leftover_build_folders") or []
     if left:

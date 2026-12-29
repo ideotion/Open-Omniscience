@@ -1751,4 +1751,5 @@ Rows already in this docket: the newest owner/status Plan's working log and GitH
 | 1646 | The free-space overwrite is the Secure uninstall's last step, coordinator-class. Test: `tests/test_uninstall_overwrite_last_row1646.py` | F2 | built for 0.7.2 |
 | 1647 | The error log carries no typed or chosen words, coordinator-class. Test: `tests/test_errorlog_typed_text_row1647.py` | F2 | built for 0.7.2 |
 | 1652 | The uninstall and links in the data folder, coordinator-class. Test: `tests/test_uninstall_linked_stores_row1652.py` | F2 | built for 0.7.2 |
-| 1751 | The backup page, the end of an import and the uninstall name what a backup does not hold (R1271), coordinator-class. PR #2829. Test: `tests/test_not_in_backup_row1751.py` | L2 | built for 0.7.2, PR pending |
+| 1751 | The backup page, the end of an import and the uninstall name what a backup does not hold (R1271), coordinator-class. Test: `tests/test_not_in_backup_row1751.py` | L2 | built for 0.7.2, PR #2829 |
+| 1756 | The list also names the local anchor book and the waiting custody entries (R1272); carrying them is 0.8. Test: `tests/test_not_in_backup_row1751.py` | L2 | built for 0.7.2, PR #2829 |

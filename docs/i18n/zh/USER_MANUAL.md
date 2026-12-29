@@ -1827,12 +1827,15 @@ OpenStreetMap · 日程 · 数据与备份 · 高级**。
   （模型 / 地图 / 转储）则**原样**复制。**没有大小上限**，归档也
   从不整体保存在内存中。口令**无法找回**——丢失口令意味着
   语料库备份无法打开。
-  - **备份不包含的内容。** 有六项内容不在任何备份中，会留在应用的数据文件夹里：公报各期（`bulletin/editions`）、
+  - **备份不包含的内容。** 有八项内容不在任何备份中，会留在应用的数据文件夹里：公报各期（`bulletin/editions`）、
     导入报告（`import_reports`）、在这台计算机上加载或更改过的关键词语义环（`rings/keyword_rings_local.yml`）、
-    已排除的关键词（`keyword_filter.json`）、通讯草稿（`briefing_draft.json`），
-    以及已隐藏的卡片及所填原因（`briefing_dismissed.json`、`briefing_dismiss_reasons.json`）。
-    清除数据的卸载也会将它们删除。如需保留，请关闭应用并自行复制；这些副本未加密。对于尚无这些内容的新安装，
-    请在应用关闭时把它们放到其数据文件夹中的相同位置。在应用关闭时复制整个数据文件夹，则会包含全部六项。
+    已排除的关键词（`keyword_filter.json`）、通讯草稿（`briefing_draft.json`）、
+    已隐藏的卡片及所填原因（`briefing_dismissed.json`、`briefing_dismiss_reasons.json`）、
+    保管日志的本地锚定簿（`anchors.db`），以及尚待写入保管日志的条目（`custody_pending.jsonl`、
+    `custody_pending.unreadable`）。清除数据的卸载也会将它们删除。如需保留，请关闭应用并自行复制；
+    这些副本未加密（只有锚定簿可能已加密）。对于尚无这些内容的新安装，
+    请在应用关闭时把它们放到其数据文件夹中的相同位置，但尚待写入的保管条目除外：它们属于创建它们的那个资料库。
+    已加密的锚定簿只有在口令相同时才能打开。在应用关闭时复制整个数据文件夹，则会包含全部八项。
   - **每次导出都会创建自己的带日期文件夹。** 你选择的目标是**上级**文件夹：
     在其中，每次导出都会创建 `YYYYMMDDHHMM_OpenOmniscience_Backup`——即导出开始时的本地日期
     和时间，因此文件夹会按你创建的顺序排列。同一分钟内的第二次

@@ -1972,16 +1972,20 @@ Las **cifras** oficiales no están aquí en absoluto: son datos, así que viven 
   (modelos / mapas / volcados) se copian **tal cual**. **No hay límite de tamaño** y el archivo nunca
   se mantiene entero en la RAM. La frase de contraseña **no tiene recuperación**: perderla significa que la
   copia de seguridad del corpus no se puede abrir.
-  - **Lo que una copia de seguridad no contiene.** Seis cosas no están en ninguna copia de seguridad y se quedan
+  - **Lo que una copia de seguridad no contiene.** Ocho cosas no están en ninguna copia de seguridad y se quedan
     en la carpeta de datos de la aplicación: las ediciones del boletín (`bulletin/editions`), los informes de
     importación (`import_reports`), los anillos de palabras clave cargados o modificados en este ordenador
     (`rings/keyword_rings_local.yml`), las palabras clave excluidas (`keyword_filter.json`), el borrador de
-    boletín (`briefing_draft.json`) y las tarjetas descartadas con los motivos indicados
-    (`briefing_dismissed.json`, `briefing_dismiss_reasons.json`). Una desinstalación que borra sus datos las
-    elimina. Para conservarlas, cierre la aplicación y cópielas a mano; las copias que haga no estarán cifradas. En una
-    instalación nueva que aún no tenga ninguna, póngalas en los mismos lugares de su carpeta de datos con la
-    aplicación cerrada. Una copia de toda la carpeta de datos, hecha con la aplicación cerrada, las contiene
-    todas.
+    boletín (`briefing_draft.json`), las tarjetas descartadas con los motivos indicados
+    (`briefing_dismissed.json`, `briefing_dismiss_reasons.json`), el libro de anclajes local del registro de
+    custodia (`anchors.db`) y las entradas de custodia que aún no se han escrito en el registro
+    (`custody_pending.jsonl`, `custody_pending.unreadable`). Una desinstalación que borra sus datos las elimina.
+    Para conservarlas, cierre la aplicación y cópielas a mano; las copias que haga no estarán cifradas (solo el
+    libro de anclajes puede estarlo). En una instalación nueva que aún no tenga ninguna, póngalas en los mismos
+    lugares de su carpeta de datos con la aplicación cerrada, salvo las entradas de custodia en espera:
+    pertenecen a la biblioteca para la que se crearon. Un libro de anclajes cifrado solo se abre donde la frase
+    de contraseña es la misma. Una copia de toda la carpeta de datos, hecha con la aplicación cerrada, las
+    contiene todas.
   - **Cada exportación crea su propia carpeta fechada.** El destino que elige es la carpeta PADRE:
     dentro de ella, cada exportación crea `YYYYMMDDHHMM_OpenOmniscience_Backup`, con la fecha y la hora locales
     en que empezó la exportación, para que las carpetas se ordenen en el orden en que las hizo. Una segunda

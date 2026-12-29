@@ -2431,9 +2431,9 @@
       <!-- R637: a backup keeps a feed's login as written, so a restore can still fetch it, and one made without encryption is a plain
            file like the export (R637 amended 2026-11-09 06:13Z); visible by default, long form on hover. -->
       <p class="card-caveat" id="backup-feed-logins" style="margin:4px 0 0" title="Everywhere the app shows a feed address, a user name and password written into it are shown as ***@. The CSV export and the backups keep the address as written, so a re-import or a restore can still fetch a feed that needs that login. The export, like a backup made without encryption, is a plain file, so keep it private.">A backup keeps each feed address as you wrote it, a user name and password in it included, so a restore can still fetch that feed. A backup made without encryption is a plain file, so keep it private.</p>
-      <!-- Row 1751 (R1271): what no backup holds, on the page and in the dialog, always visible. The same six in app-backup.js and unlock.js. -->
+      <!-- Row 1751 (R1271): what no backup holds, on the page and in the dialog, always visible. The same list in app-backup.js and unlock.js. -->
       <div class="card-caveat" id="backup-not-held" style="margin:6px 0 0">
-        <span>A backup does not hold these six things. They stay in the app’s data folder:</span>
+        <span>A backup does not hold these eight things. They stay in the app’s data folder:</span>
         <ul style="margin:4px 0;padding-inline-start:18px">
           <li><span>Bulletin editions</span> — <code dir="ltr" translate="no">bulletin/editions</code></li>
           <li><span>Import reports</span> — <code dir="ltr" translate="no">import_reports</code></li>
@@ -2441,8 +2441,10 @@
           <li><span>Excluded keywords</span> — <code dir="ltr" translate="no">keyword_filter.json</code></li>
           <li><span>Newsletter draft</span> — <code dir="ltr" translate="no">briefing_draft.json</code></li>
           <li><span>Dismissed cards and the reasons given</span> — <code dir="ltr" translate="no">briefing_dismissed.json, briefing_dismiss_reasons.json</code></li>
+          <li><span>Local anchor book of the custody log</span> — <code dir="ltr" translate="no">anchors.db</code></li>
+          <li><span>Custody entries still waiting to be written to the log</span> — <code dir="ltr" translate="no">custody_pending.jsonl, custody_pending.unreadable</code></li>
         </ul>
-        <span>To keep them, close the app and copy them from there yourself. The copies are not encrypted.</span>
+        <span>To keep them, close the app and copy them from there yourself. The copies are not encrypted (only the anchor book may be).</span>
       </div>
       <div class="row" style="margin-top:6px">
         <button data-on-click="openUnifiedExport()">Export / Back up…</button>
@@ -4185,9 +4187,9 @@
            first" and "Download a backup first" open this dialog without passing the panel (the independent read of R637). -->
       <p class="card-caveat" id="ux-export-plain" style="margin:6px 0 0" hidden>Your library is not encrypted on this computer, so the export may place a temporary unencrypted copy of it on the destination drive and delete it at the end. A drive can keep traces of deleted files.</p>
       <p class="card-caveat" id="ux-backup-feed-logins" style="margin:6px 0 0" title="Everywhere the app shows a feed address, a user name and password written into it are shown as ***@. The CSV export and the backups keep the address as written, so a re-import or a restore can still fetch a feed that needs that login. The export, like a backup made without encryption, is a plain file, so keep it private.">A backup keeps each feed address as you wrote it, a user name and password in it included, so a restore can still fetch that feed. A backup made without encryption is a plain file, so keep it private.</p>
-      <!-- Row 1751 (R1271): what no backup holds, on the page and in the dialog, always visible. The same six in app-backup.js and unlock.js. -->
+      <!-- Row 1751 (R1271): what no backup holds, on the page and in the dialog, always visible. The same list in app-backup.js and unlock.js. -->
       <div class="card-caveat" id="ux-backup-not-held" style="margin:6px 0 0">
-        <span>A backup does not hold these six things. They stay in the app’s data folder:</span>
+        <span>A backup does not hold these eight things. They stay in the app’s data folder:</span>
         <ul style="margin:4px 0;padding-inline-start:18px">
           <li><span>Bulletin editions</span> — <code dir="ltr" translate="no">bulletin/editions</code></li>
           <li><span>Import reports</span> — <code dir="ltr" translate="no">import_reports</code></li>
@@ -4195,8 +4197,10 @@
           <li><span>Excluded keywords</span> — <code dir="ltr" translate="no">keyword_filter.json</code></li>
           <li><span>Newsletter draft</span> — <code dir="ltr" translate="no">briefing_draft.json</code></li>
           <li><span>Dismissed cards and the reasons given</span> — <code dir="ltr" translate="no">briefing_dismissed.json, briefing_dismiss_reasons.json</code></li>
+          <li><span>Local anchor book of the custody log</span> — <code dir="ltr" translate="no">anchors.db</code></li>
+          <li><span>Custody entries still waiting to be written to the log</span> — <code dir="ltr" translate="no">custody_pending.jsonl, custody_pending.unreadable</code></li>
         </ul>
-        <span>To keep them, close the app and copy them from there yourself. The copies are not encrypted.</span>
+        <span>To keep them, close the app and copy them from there yourself. The copies are not encrypted (only the anchor book may be).</span>
       </div>
       <label class="switch" style="margin-top:8px" title="Every volume is read back off the destination and its checksum checked against the one recorded when it was written. It reads every byte a second time, which roughly doubles the time an export takes on a slow drive. Where this system can read past its own cache, it catches a drive that accepted the write and stored something else, and the panel says &quot;Verified&quot;; where it cannot, it says &quot;Written and re-read&quot; instead. No re-read reaches past the drive's own internal cache."><input type="checkbox" id="ux-verify" checked> Re-read every volume after writing and check it (verify)</label>
       <div class="hint" style="margin-top:6px">The corpus is written as encrypted volumes plus parity. Parity (corruption recovery) requires the analysis extra (numpy); otherwise the backup is volumes only.</div>
