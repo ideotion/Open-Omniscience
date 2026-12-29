@@ -212,6 +212,8 @@ def _give_back(fd: int) -> None:
         fcntl.lockf(fd, fcntl.LOCK_UN, _TWO, _START)
         st = os.fstat(fd)
         with connect._hdr_lock:
+            if connect._opening_now_locked():  # its descriptor may come after the count: the shared lock stays
+                return
             opened = connect._hdr_gen
         alone = connect._descriptors_on((st.st_dev, st.st_ino)) == 0
         with connect._hdr_lock:  # not if a connection was opened since the count: it may be on this file, and its lock would go
@@ -289,7 +291,11 @@ def wait_for_space(folder: Path | str, missing: int, should_stop: Callable[[], b
         drive = os.stat(folder).st_dev
     except OSError:
         return False
+    from src.database.connect import _sweep
+
     if not 0 < missing <= _space_held(drive):
+        with suppress(Exception):
+            _sweep()  # the look may just have let a deleted file go: its header readers with it
         return False
     until = time.monotonic() + KEEP_S + 5
     while True:  # the guard-clause form (src/utils/interrupts.py)
@@ -297,8 +303,6 @@ def wait_for_space(folder: Path | str, missing: int, should_stop: Callable[[], b
             break
         time.sleep(_AGAIN_S)
     # The header readers kept on the same file (R789) stay while ours is open on it; now nothing holds them.
-    from src.database.connect import _sweep
-
     with suppress(Exception):
         _sweep()
     return True
@@ -462,7 +466,8 @@ def still_used_by_another_process(path: Path | str) -> bool:
 
 
 #: Windows: [when, which file, the answer]. Every question to the Restart Manager writes two lines in the system's event log and keeps the
-#: file's path in the user's registry while it runs (Microsoft's own bookkeeping), so a wait of hours asks it at most this often.
+#: file's path in the user's registry while it runs (Microsoft's own bookkeeping), so a wait of hours asks it at most this often: what is said may be
+#: that old, and a swap waits that much longer at most. No swap relies on it.
 _WINDOWS_LOOK_S = 30.0
 _WINDOWS_LOOKED: list[tuple[float, str, bool]] = []
 

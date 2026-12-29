@@ -1494,7 +1494,7 @@ def _swap(
     from src.backup.merge import _file_is_locked, swap_in_corpus
     from src.database import after_shutdown
     from src.database.session import dispose_engine, init_db
-    from src.database.shut_out import LibraryOpenElsewhere
+    from src.database.shut_out import OPEN_ELSEWHERE, LibraryOpenElsewhere
 
     # Its copy and its swap are raw file and DBAPI work no SQLAlchemy event sees: a repair still running when the shutdown closed
     # the database to jobs stops HERE, before it disposes or switches anything, recorded as stopped like any stop of the app (R689).
@@ -1605,8 +1605,8 @@ def _swap(
         kv_invalidate()
         try:
             swap_in_corpus(finished, target, check=written_to_since)
-        except LibraryOpenElsewhere as elsewhere:
-            raise Declined("open-elsewhere", str(elsewhere)) from elsewhere
+        except LibraryOpenElsewhere:
+            raise Declined("open-elsewhere", OPEN_ELSEWHERE) from None
         except library_generation.LibraryBusy as busy:
             raise Declined("writer-busy", str(busy)) from busy
         except OSError as refused:

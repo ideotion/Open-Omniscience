@@ -583,6 +583,7 @@ def test_the_encryption_is_refused_while_another_program_uses_the_file(tmp_path,
     said = encrypt_tool.HELD_UNTOUCHED if library else "live.db is in use by another connection; it stays unencrypted and is tried again at the next unlock"
     assert str(refused.value) == said
     assert before and _bytes(live) == before[0] and encrypt_tool._link_retired is real
+    assert len(list(tmp_path.glob("pre-encrypt-*"))) == (1 if library else 0), "a plaintext copy is kept only where the words name it"
     there("close")
     _whole(live, 30)
 
@@ -960,6 +961,48 @@ def test_a_refused_step_leaves_no_lock_on_a_store_nothing_here_has_open(tmp_path
         assert "locked" in there("sql INSERT INTO notes VALUES (2)")
     finally:
         mine.close()
+
+
+@_POSIX
+def test_a_connection_that_opens_while_the_lock_is_given_back_keeps_its_own(tmp_path, monkeypatch, other):
+    from src.database import connect as connect_module
+
+    live = _store(tmp_path / "live.db", 3)
+    mine, real = [], connect_module._descriptors_on
+
+    def count(ident):  # the open began before the count, and its descriptor comes after it
+        n, began = real(ident), connect_module._hdr_gen
+        mine.append(connect(live))
+        mine[0].execute("SELECT count(*) FROM notes").fetchone()
+        connect_module._hdr_gen = began  # its open was counted when it began, before the count
+        return n
+
+    monkeypatch.setattr(connect_module, "_descriptors_on", count)
+    monkeypatch.setattr(connect_module, "_opening_now_locked", lambda: not mine)
+    with shut_out.others_shut_out(live):
+        pass
+    monkeypatch.undo()
+    probe = subprocess.run([sys.executable, "-c", (
+        "import fcntl,os,struct,sys; f=os.open(sys.argv[1],os.O_RDWR);"
+        "fcntl.lockf(f,fcntl.LOCK_EX|fcntl.LOCK_NB,510,0x40000002)"), str(live)], capture_output=True, text=True)
+    for con in mine:
+        con.close()
+    assert probe.returncode != 0, "another process could take the lock that connection counts on"
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="read from /proc")
+def test_a_deleted_file_that_was_only_looked_at_gives_its_space_back(tmp_path):
+    from src.database import connect as connect_module
+
+    live = _store(tmp_path / "live.db", 3, _KEY)
+    assert connect_module.is_encrypted_file(live) is True and shut_out.used_by_another_process(live) is False
+    live.unlink()
+    assert shut_out.wait_for_space(tmp_path, 1) is False
+    open_here = []
+    for n in os.listdir("/proc/self/fd"):
+        with contextlib.suppress(OSError):
+            open_here.append(os.readlink(f"/proc/self/fd/{n}"))
+    assert [n for n in open_here if n.startswith(str(tmp_path)) and n.endswith("(deleted)")] == []
 
 
 @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="read from /proc")

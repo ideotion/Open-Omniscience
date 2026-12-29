@@ -53,6 +53,8 @@ _LOG = logging.getLogger("database.encrypt_tool")
 class EncryptToolError(RuntimeError):
     """Raised when an in-place encryption cannot proceed safely."""
 
+    oo_snapshot_unsaid = False  # True: the words name no plaintext copy, so :func:`encrypt_database` keeps none
+
 
 class AtStartRefused(EncryptToolError):
     """Row 1021 (R1062 as amended 2026-12-19, coordinator): the library did not reach its quiet point at a start asked to encrypt
@@ -395,7 +397,7 @@ def encrypt_database(
         # A snapshot cut short is removed by ``snapshot_to_plaintext`` itself (R794), so the name here is a whole copy or nothing;
         # one it could not remove is named in its own error and never touched again from here.
         if (
-            not keep_snapshot_on_failure
+            (not keep_snapshot_on_failure or getattr(failed, "oo_snapshot_unsaid", False))
             and not swapped
             and not removed
             and not noted
@@ -949,7 +951,9 @@ def _open_elsewhere(p: Path, library: bool, direct: bool, words: str) -> Encrypt
     """The refusal for another program on the store; ``words`` for the library, any other store is said by name and tried again at the next
     unlock."""
     if not library:
-        return EncryptToolError(sentence.said(_IN_USE_BEFORE_ENCRYPTING, name=p.name))
+        refused = EncryptToolError(sentence.said(_IN_USE_BEFORE_ENCRYPTING, name=p.name))
+        refused.oo_snapshot_unsaid = True  # these words name no copy, so none is kept (:func:`encrypt_database`)
+        return refused
     return AtStartRefused(AT_START_OTHER_PROGRAM) if direct else EncryptToolError(words)
 
 
