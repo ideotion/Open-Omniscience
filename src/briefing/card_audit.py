@@ -1608,11 +1608,13 @@ def _independence(session, card, ids: list[int], *, max_articles: int) -> dict:
 
     def _origins() -> dict:
         from src.analytics.convergence import _shared_origin
+        from src.analytics.link_reading import of_articles
 
         count, examples = _shared_origin(session, ids)
         return {
             "shared_origin_urls": count,
             "examples": examples,
+            "link_reading": of_articles(session, ids),
             "note": (
                 "outbound URLs cited by MORE THAN ONE of this card's articles — an EXACT "
                 "count over the grouped query (never a cap); only the examples are bounded. "

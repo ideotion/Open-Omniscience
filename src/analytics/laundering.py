@@ -46,19 +46,34 @@ def _noise_origin(url: str | None) -> bool:
     return is_social(dom) or is_commerce_domain(dom) or is_infrastructure_domain(dom)
 
 
-def _without_furniture(session, members: list) -> list:
+def _without_furniture(session, members: list, url: str, known: dict[int, set[str]]) -> list:
     """``members`` (article id, source id, ...) less the articles of every source whose share of articles carrying this
     origin makes it that source's page furniture (:func:`src.analytics.link_furniture.is_furniture`). ``members`` are
     every kept article citing the one origin, so a source's count among them is its ``carried`` figure."""
     from collections import Counter
 
-    from src.analytics.link_furniture import is_furniture, source_article_totals
+    from src.analytics.link_furniture import (
+        FURNITURE_MIN_ARTICLES,
+        FURNITURE_SHARE,
+        LATELY_MIN,
+        is_furniture,
+        lately_furniture,
+        source_article_totals,
+    )
 
     carried = Counter(m[1] for m in members if m[1] is not None)
     if not carried:
         return members
     totals = source_article_totals(session, carried)
     furniture = {sid for sid, c in carried.items() if is_furniture(c, totals.get(sid, 0))}
+    # The share among a source's newest articles is only asked where enough of them can carry the link to reach it.
+    for sid, c in carried.items():
+        enough = c >= FURNITURE_SHARE * LATELY_MIN and totals.get(sid, 0) >= FURNITURE_MIN_ARTICLES
+        if sid not in furniture and enough:
+            if sid not in known:
+                known[sid] = set(lately_furniture(session, sid))
+            if url in known[sid]:
+                furniture.add(sid)
     return [m for m in members if m[1] not in furniture] if furniture else members
 
 
@@ -77,6 +92,7 @@ def find_source_laundering(
     and returns the clusters newest-spread first with their exact article set. Read-only;
     counts only; no score.
     """
+    from src.analytics.link_reading import tally
     from src.analytics.quarantine_scope import not_counted
     from src.database.models import Article, ArticleLink, Source
     from src.database.outlet import OutletMap, outlet_expr, outlets_unhealed
@@ -111,6 +127,7 @@ def find_source_laundering(
     outlets = OutletMap(session)
     clusters = []
     seen_domains: set[str] = set()
+    known: dict[int, set[str]] = {}  # the furniture of each source's newest articles, asked once
     for url, n_arts, n_srcs in rows:
         if _noise_origin(url):
             continue
@@ -123,7 +140,8 @@ def find_source_laundering(
         seen_domains.add(dom)
         # The exact citing articles + the distinct source names (provenance the card shows).
         members = (
-            session.query(Article.id, Article.source_id, Source.name, Source.domain, Article.published_at)
+            session.query(Article.id, Article.source_id, Source.name, Source.domain, Article.published_at,
+                          ArticleLink.classification)
             .join(ArticleLink, ArticleLink.article_id == Article.id)
             .outerjoin(Source, Source.id == Article.source_id)
             .filter(ArticleLink.normalized_url == url, kept)
@@ -135,7 +153,7 @@ def find_source_laundering(
         # enough of them), and the citing articles of such a source leave the cluster; the gates are then re-read on
         # what is left. STATED LIMIT: a footer link on fewer than half of a source's stored articles, or from a source
         # under the rule's article floor, still counts.
-        members = _without_furniture(session, members)
+        members = _without_furniture(session, members, url, known)
         if cutoff is not None:
             # the furniture share is read over ALL the source's stored articles (the rule's own denominator); the
             # cluster's counts, gates and article set are the window's, as the grouped query above is (review read)
@@ -155,6 +173,7 @@ def find_source_laundering(
             "distinct_sources": int(n_srcs),
             "source_names": source_names[:12],
             "article_ids": article_ids,
+            "link_reading": tally((m[0], m[-1]) for m in members),
         })
         if len(clusters) >= limit:
             break
@@ -165,12 +184,10 @@ def find_source_laundering(
         "min_sources": min_sources,
         "min_articles": min_articles,
         "method": (
-            "Outbound origins cited by >= {ms} distinct sources (and >= {ma} articles); "
+            f"Outbound origins cited by >= {min_sources} distinct sources (and >= {min_articles} articles); "
             "social/storefront/infrastructure origins excluded (CDNs, cookie/privacy-policy "
             "pages, share widgets, license footers); at most one card per registrable origin "
-            "domain. Independence = distinct OUTLETS (one site's several feeds count once), not article count.".format(
-                ms=min_sources, ma=min_articles
-            )
+            "domain. Independence = distinct OUTLETS (one site's several feeds count once), not article count."
         ),
         "caveat": LAUNDERING_CAVEAT,
     }

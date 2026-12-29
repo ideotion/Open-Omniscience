@@ -544,8 +544,11 @@ def find_convergences(
     # saturation; ties break on independence, then volume. Full recall: nothing
     # is gated out by this ordering, only by the structural bars above.
     clusters.sort(key=lambda c: (-c.baseline_share, -c.distinct_sources, -c.n_articles))
+    from src.analytics.link_reading import of_articles
+
     return {
-        "clusters": [c.to_dict() for c in clusters[:limit]],
+        # The shared-link count says how many of its articles were read the old way (R1265).
+        "clusters": [{**c.to_dict(), "link_reading": of_articles(session, c.article_ids)} for c in clusters[:limit]],
         "clusters_total": len(clusters),
         "scanned_places": len(place_articles),
         "window_days": window_days,

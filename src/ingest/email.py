@@ -1205,6 +1205,7 @@ def _email_link_rows(links: list[SanitizedLink]) -> list[dict]:
     that is excluded here, before a row is ever built, so it can never be mistaken
     for (or promoted as) the real destination.
     """
+    from src.analytics.link_reading import READ_BY_BOTH
     from src.services.link_analyzer import LinkExtractor
 
     normalize = LinkExtractor().normalize_url
@@ -1223,6 +1224,8 @@ def _email_link_rows(links: list[SanitizedLink]) -> list[dict]:
                 "normalized_url": nu,
                 "link_text": link.text,
                 "position": link.position,
+                # The sanitiser reads every link of the message, so there is no old way that finds fewer (row 1696).
+                "classification": READ_BY_BOTH,
             }
         )
         if len(out) >= _MAX_EMAIL_LINKS:

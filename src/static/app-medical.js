@@ -295,6 +295,7 @@
     parts.push(`<p class="hint" style="margin-top:0">${esc(_t("Shown beside the news, never mixed into it. Each badge is the class the PubMed record states; peer review is the journal's claim and is not checked here."))}</p>`);
     parts.push(`<div>${esc(_tf("{citing} of {n} analysed articles cite {cited} paper identifiers: {found} found here, {missing} not found yet.",
       {citing: res.articles_citing || 0, n: res.n_articles || 0, cited: res.cited || 0, found: res.found || 0, missing: res.not_found || 0}))}</div>`);
+    parts.push(ooLinkReadingHtml(res.link_reading));
     if (res.capped) parts.push(`<div class="hint">${esc(_tf("Only the first {n} articles were read.", {n: res.n_articles || 0}))}</div>`);
     parts.push(`<p class="card-caveat">${esc(_t("Only papers NLM revised recently are in the update files, so most papers your articles cite will not be found yet. A paper not found here is not missing from PubMed."))}</p>`);
     parts.push(`<div class="hint">${esc(res.last_file

@@ -845,7 +845,7 @@ IA अब भी module-केंद्रित।
   निकालता है, URLs सामान्यीकृत करता है, anchor text + स्थिति ट्रैक करता है, लिंक के *प्रकार*
   (internal/external/image/…) वर्गीकृत करता है, और लिंक-आँकड़े बनाता है। ~500 पंक्तियाँ, unit-आकार में।
 - ✅ **DB schema** — `ArticleLink` (url, normalized_url, link_text, position,
-  link_type, **classification** = source/reference/ad/social/navigation,
+  link_type, **classification** = लिंक कैसे मिला (`src/analytics/link_reading.py`),
   `external_source_id`, `source_article_id`, is_working, http_status…),
   `ExternalSource`, और `LinkClassificationRule`। संबंध अपनी जगह पर हैं
   (`Article.links`, `ExternalSource.links`)।

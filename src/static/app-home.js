@@ -727,7 +727,9 @@
           // language is unsegmented, where word_count is meaningless) + cited sources.
           const wc = (a.word_count != null && !a.unsegmented)
             ? `${esc(fmtNum(a.word_count))} ${esc(t("words"))}` : "";
-          const cs = `${esc(fmtNum(a.cited_sources || 0))} ${esc(t("cited sources"))}`;
+          const csNote = a.links_read_before
+            ? ` title="${esc(t("For articles stored before the app read every link of a page, often more than half of the links are missing, more on some sites than on others. Do not compare sites by these counts."))}"` : "";
+          const cs = `<span${csNote}>${esc(fmtNum(a.cited_sources || 0))} ${esc(t("cited sources"))}</span>`;
           const chan = src.source_type ? `<span class="pill">${esc(homeChannelLabel(src.source_type))}</span>` : "";
           const facts = [wc, cs].filter(Boolean).join(" · ");
           // Spread honesty (anti-false-triangulation): count DISTINCT OTHER outlets that
@@ -2396,7 +2398,8 @@
           }
           rows.push(`<div>${esc(t("Articles in your corpus citing this URL:"))} <b>${d.cited_by_articles}</b></div>`);
           // Row 99: articles whose own outlet carries this link on most of its pages are counted apart, not dropped.
-          if (d.furniture_articles) rows.push(`<div class="muted small" title="${esc(t("A link counts as an outlet's page furniture (a footer, app or subscription link) when at least half of the articles stored from that source carry it, and the source has at least 20 stored articles. Measured on your corpus."))}">${esc(t("Articles that carry it only as their outlet's page furniture (not counted):"))} <b>${d.furniture_articles}</b></div>`);
+          if (d.furniture_articles) rows.push(`<div class="muted small" title="${esc(t("A link counts as an outlet's page furniture (a footer, app or subscription link) when at least half of the articles stored from that source carry it, or half of its newest ones, and the source has at least 20 stored articles. Measured on your corpus."))}">${esc(t("Articles that carry it only as their outlet's page furniture (not counted):"))} <b>${d.furniture_articles}</b></div>`);
+          rows.push(ooLinkReadingHtml(d.link_reading, true));
           if ((d.citing_examples || []).length) {
             rows.push(`<div class="muted small">${d.citing_examples.map(x => `<a href="/api/articles/${x.article_id}/view" target="_blank" rel="noopener">${esc(x.title || ("#" + x.article_id))}</a>`).join(" · ")}</div>`);
           }

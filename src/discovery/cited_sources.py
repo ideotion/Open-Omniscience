@@ -60,9 +60,8 @@ def cited_domain_stats(session) -> dict[str, dict]:
     """
     from src.catalog.normalize import host_name
     from src.database.models import Article, ArticleLink
-    from src.database.stand_in import not_a_stand_in_article_id
-
     from src.database.outlet import OutletMap
+    from src.database.stand_in import not_a_stand_in_article_id
 
     # article_id -> source_id, via the covering source_id index (no row decrypt).
     art_source: dict[int, int] = dict(session.query(Article.id, Article.source_id))
@@ -107,6 +106,7 @@ def promote_cited_sources(
     ``dry_run=True`` reports the candidates without creating anything (the preview the UI
     uses). Returns ``{"created": [...], "candidates": [...], "skipped": {...}, ...}``.
     """
+    from src.analytics.link_reading import of_articles
     from src.catalog.normalize import is_social
     from src.catalog.provenance import CITED
     from src.database.models import Source
@@ -126,6 +126,7 @@ def promote_cited_sources(
     stats = cited_domain_stats(session)
     created: list[dict] = []
     candidates: list[dict] = []
+    citing: set[int] = set()  # the articles behind the candidates
     skipped = {
         "below_gate": 0, "commerce": 0, "social": 0, "infrastructure": 0,
         "already_a_source": 0,
@@ -175,6 +176,7 @@ def promote_cited_sources(
             "article_citers": len(s["articles"]),
         }
         candidates.append(entry)
+        citing |= s["articles"]
         if not dry_run:
             session.add(
                 Source(
@@ -197,5 +199,6 @@ def promote_cited_sources(
         "candidates": candidates,
         "skipped": skipped,
         "min_source_citers": threshold,
+        "link_reading": of_articles(session, citing),  # R1265: how many of them were read the old way
         "dry_run": dry_run,
     }
