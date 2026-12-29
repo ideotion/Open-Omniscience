@@ -505,8 +505,8 @@ def test_a_replace_that_ends_after_the_erase_looked_overwrites_its_own_file(tmp_
 def test_the_erase_never_waits_for_a_look_that_does_not_end(tmp_path, monkeypatch):
     """A drive that stops answering holds the look, and with it this module's lock: the erase goes on without it, also where it asks
     whether the library was read under its key, before the first key goes."""
-    from src.safety.crypto_erase import quick_crypto_erase
     from src.api import unlock
+    from src.safety.crypto_erase import quick_crypto_erase
 
     data = tmp_path / "data"
     data.mkdir()
