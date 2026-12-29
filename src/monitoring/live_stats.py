@@ -189,18 +189,20 @@ class Batches:
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
-        self._done: deque[tuple[float, int, float]] = deque(maxlen=400)  # (ended at, rows, seconds), of the copy in progress
+        # (ended at, rows, seconds) of the copy in progress, and how many of the newest wait for a speed: a batch counts for the
+        # average once it was part of one, and never when it left the 60 seconds before that.
+        self._done: deque[tuple[float, int, float]] = deque(maxlen=400)
+        self._waiting = 0
         self._total = self._took = 0
         self._rows = 0  # of the batches that made a speed
         self._secs = 0.0
-        self._new = (0, 0.0)  # rows and seconds of a copy that has no speed yet; dropped when it never gets one
         self._max: float | None = None
 
     def begin(self) -> None:
         """A new copy of this table begins: the last one's speed is not its speed."""
         with self._lock:
             self._done.clear()
-            self._new = (0, 0.0)
+            self._waiting = 0
 
     def add(self, rows: int, seconds: float | None) -> None:
         with self._lock:
@@ -210,9 +212,13 @@ class Batches:
             seconds = max(float(seconds), 1e-3)
             self._expire()
             self._done.append((_clock(), rows, seconds))
-            self._new = (self._new[0] + rows, self._new[1] + seconds)
+            self._waiting += 1
+            self._expire()  # the one kept until now, because it was the last
             if self._now_locked() is not None:
-                self._rows, self._secs, self._new = self._rows + self._new[0], self._secs + self._new[1], (0, 0.0)
+                for _at, n, s in list(self._done)[-self._waiting:]:
+                    self._rows += n
+                    self._secs += s
+                self._waiting = 0
 
     def take(self) -> tuple[int, int]:
         """As :meth:`Rate.take`, with no highest minute: a batch can take longer than one, so none was counted."""

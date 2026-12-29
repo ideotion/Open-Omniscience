@@ -648,7 +648,8 @@
           "The average leaves out the time in which nothing was counted. For the processor and the memory it is the average of all readings.",
           'For a backup import, "Last 60 seconds" is the speed of the batches that ended last; one batch can take longer than a minute.',
           "Sources that a backup import brings are not counted. The processor, memory and disk figures of the app leave out the helper processes that analyse articles again.",
-          "A token is a word or a piece of a word. Answers in the wrong format are counted only where the app asks for a fixed form: page checks, keyword sorting and source topics. For these figures, the graphics card and the loaded model are read only while this section is open."].map(function (s) { return esc(t(s)); }).join("<br>") + "</div>";
+          "A token is a word or a piece of a word. Answers in the wrong format are counted only for page checks, keyword sorting and source topics. For these figures, the graphics card and the loaded model are read only while this section is open.",
+          "If the AI engine still has part of a text in memory, its reading speed can look higher than it is."].map(function (s) { return esc(t(s)); }).join("<br>") + "</div>";
       el.setAttribute("data-shape", shape);
     }
     // Only the figures are drawn again on a reading, so a table keeps its scroll position and the keyboard's focus.
@@ -683,7 +684,7 @@
     el.innerHTML = (_daysFailed ? '<div class="vnote">' + esc(t("The live statistics could not be read just now; these are the last ones.")) + "</div>" : "") +
       '<div class="live-scroll" tabindex="0" role="region" aria-label="' + esc(t("Totals by day")) + '"><table>' + head + "<tbody>" + rows + "</tbody></table></div>" +
       '<div class="vnote">' + esc(t("The large figure is the total of the day, the small one its highest 60 seconds.")) + "<br>" +
-      esc(tf("The app keeps {n} days of these numbers in a small file on this computer. The file holds numbers only and is not in any backup or export. Erasing the app’s data erases it.", { n: fmtNum(_days.keep_days, 0) })) + "</div>";
+      esc(tf("The app keeps the last {n} days of these numbers in a small file on this computer. The file holds numbers only, is not encrypted and is not in any backup or export. Erasing the app’s data erases it.", { n: fmtNum(_days.keep_days, 0) })) + "</div>";
     if (at) el.querySelector(".live-scroll").scrollLeft = at;
   }
   async function refreshLiveDays() {

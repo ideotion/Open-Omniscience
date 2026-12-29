@@ -26,6 +26,7 @@ from __future__ import annotations
 import datetime
 import json
 import logging
+import stat
 import threading
 import time
 from typing import Any
@@ -66,6 +67,8 @@ _NEW: dict[str, dict[str, list[int]]] = {}  # counted here and not in the file y
 _TODAY: str | None = None
 _NEW_DAY = float("-inf")  # when midnight was noticed
 _LAST_FLUSH = float("-inf")
+_STALE = False  # the file still holds a day it should not
+_MOST_BYTES = 4 * 1024 * 1024  # forty times the fullest file: a larger one is none of the app's
 
 
 def _path():
@@ -79,8 +82,13 @@ def _today() -> str:
 def _read() -> dict[str, dict[str, list[int]]]:
     """The days of the file, without what is not a day, a counter or a pair of whole numbers. No file, or one that is no JSON of
     this build, is no history. A file that is there and cannot be read now raises ``OSError``: it is not written over."""
+    global _STALE
+    path = _path()
     try:
-        got = json.loads(_path().read_text(encoding="utf-8"))
+        st = path.stat()
+        if not stat.S_ISREG(st.st_mode) or st.st_size > _MOST_BYTES:  # a pipe would never answer
+            return {}
+        got = json.loads(path.read_text(encoding="utf-8"))
     except (FileNotFoundError, ValueError, RecursionError):
         return {}
     days = got.get("days") if isinstance(got, dict) and got.get("schema") == _SCHEMA else None
@@ -89,13 +97,16 @@ def _read() -> dict[str, dict[str, list[int]]]:
     for day, cells in days.items() if isinstance(days, dict) else ():
         if _is_day(day) and isinstance(cells, dict):
             out[day] = {k: v for k, v in cells.items() if k in known and isinstance(v, list) and len(v) == 2 and all(map(_whole, v))}
-    return _kept(out)
+    kept = _kept(out)
+    _STALE = len(kept) < len(out)
+    return kept
 
 
 def _kept(days: dict[str, dict[str, list[int]]]) -> dict[str, dict[str, list[int]]]:
-    """The last :data:`KEEP_DAYS` days. The number is held to as well, for days a wrong clock dated ahead."""
-    first = (datetime.date.fromisoformat(_today()) - datetime.timedelta(days=KEEP_DAYS - 1)).isoformat()
-    return {day: days[day] for day in sorted(days)[-KEEP_DAYS:] if day >= first}
+    """The last :data:`KEEP_DAYS` days, and none a wrong clock dated ahead (but tomorrow: a computer that travels west)."""
+    today = datetime.date.fromisoformat(_today())
+    first, last = ((today + datetime.timedelta(days=n)).isoformat() for n in (1 - KEEP_DAYS, 1))
+    return {day: days[day] for day in sorted(days) if first <= day <= last}
 
 
 def _is_day(text: str) -> bool:
@@ -111,7 +122,7 @@ def _whole(n: Any) -> bool:
 
 def _collect(day: str) -> None:
     """Move what was counted since the last call into ``day``. Holds ``_LOCK``."""
-    global _DAYS
+    global _DAYS, _STALE
     if _DAYS is None:
         _DAYS = _read()
     for key, (n, peak) in ls.take().items():
@@ -120,7 +131,8 @@ def _collect(day: str) -> None:
             _add(here, n, peak)
             new = _NEW.setdefault(day, {}).setdefault(key, [0, 0])
             new[0], new[1] = new[0] + n, max(new[1], min(here[0], peak))
-    _DAYS = _kept(_DAYS)
+    held, _DAYS = len(_DAYS), _kept(_DAYS)
+    _STALE = _STALE or len(_DAYS) < held
 
 
 def _add(cell: list[int], n: int, peak: int) -> None:
@@ -146,14 +158,14 @@ def tick() -> None:
 
 def flush() -> None:
     """Write the days now, if anything was counted since the last time. Best-effort: a full drive costs the history, not the app."""
-    global _DAYS, _LAST_FLUSH
+    global _DAYS, _LAST_FLUSH, _STALE
     from src.safety.file_lock import atomic_replace, file_lock
 
     with _LOCK:
         _LAST_FLUSH = time.monotonic()
         try:
             _collect(_TODAY or _today())
-            if not _NEW:
+            if not _NEW and not _STALE:
                 return
             path = _path()
             with file_lock(path):
@@ -164,7 +176,7 @@ def flush() -> None:
                 held = _kept(held)
                 atomic_replace(path, json.dumps({"schema": _SCHEMA, "days": held}, separators=(",", ":")), fsync=False,
                                sweep_every_s=300.0)
-            _DAYS = held
+            _DAYS, _STALE = held, False
             _NEW.clear()
         except Exception as exc:  # noqa: BLE001 - see above
             _LOG.debug("live statistics: the daily file was not written (%s)", type(exc).__name__, exc_info=False)
@@ -187,7 +199,7 @@ def days() -> dict[str, Any]:
 
 
 def _reset_for_tests() -> None:
-    global _DAYS, _TODAY, _NEW_DAY, _LAST_FLUSH
+    global _DAYS, _TODAY, _NEW_DAY, _LAST_FLUSH, _STALE
     with _LOCK:
-        _DAYS, _TODAY, _NEW_DAY, _LAST_FLUSH = None, None, float("-inf"), float("-inf")
+        _DAYS, _TODAY, _NEW_DAY, _LAST_FLUSH, _STALE = None, None, float("-inf"), float("-inf"), False
         _NEW.clear()

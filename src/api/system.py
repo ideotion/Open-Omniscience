@@ -272,14 +272,14 @@ def system_vitals() -> dict:
     return out
 
 
-@router.get("/live-stats")
+@router.get("/live-stats", dependencies=[Depends(refuse_cross_site_get)])  # asking starts the reading of the loaded model
 def live_statistics() -> dict:
     """The task manager's live figures (R1256): the last 60 seconds, the average while active and the highest since the app
     started, for collection, the engine, downloads, a backup import, this computer and the local AI. Numbers only, from memory."""
     return live_stats.snapshot()
 
 
-@router.get("/live-stats/days")
+@router.get("/live-stats/days", dependencies=[Depends(refuse_cross_site_get)])
 def live_statistics_by_day() -> dict:
     """The live statistics by day (R1256): each counter's total and its highest minute, newest day first. Numbers only, from the
     small file of src/monitoring/live_history.py; reading it reads neither the library nor the network."""

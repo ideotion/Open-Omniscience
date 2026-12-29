@@ -419,9 +419,39 @@ def test_answers_too_short_to_time_say_so(clock, no_watch):
     _ollama(lambda r: httpx.Response(200, json=_said(prompt_eval_duration=S // 100, eval_duration=S // 20))).generate("x", model=MODEL)
     speed = _rows("ai_speed")
     assert {(speed[k]["now"], speed[k]["avg"], speed[k]["max"], speed[k]["why"]) for k in ("ai_read", "ai_write")} == {
-        (None, None, None, live_ai.WHY_TOO_SHORT)}
+        (None, None, None, live_ai.WHY_TOO_FAST)}
     clock.t += 61
     assert _rows("ai_speed")["ai_read"]["why"] == live_ai.WHY_NO_ANSWER
+    _ollama(lambda r: httpx.Response(200, json=_said(prompt_eval_count=None))).generate("x", model=MODEL)
+    assert _rows("ai_speed")["ai_read"]["why"] == _rows("ai_model")["ai_context"]["why"] == live_ai.WHY_NOT_REPORTED
+
+
+def test_a_batch_that_left_before_it_made_a_speed_counts_for_no_average(clock):
+    batches = ls.Batches()
+    batches.add(10_000, 0.5)
+    clock.t += 61
+    batches.add(10_000, 61.0)
+    got = batches.read(True)
+    assert got["now"] == got["avg"] == got["max"] == pytest.approx(10_000 * 60 / 61) and got["total"] == 20_000
+
+
+def test_before_the_first_look_is_back_nothing_is_said_to_be_missing(clock, monkeypatch):
+    """The reasons are what the last look found, never a guess: not "no card" before one was looked for."""
+    machine = _rows("ai_machine")
+    assert (machine["ai_gpu"]["why"], machine["ai_size"]["why"]) == (ls.WHY_NO_READING, live_ai.WHY_NOT_LOADED)
+    monkeypatch.setattr(live_ai.threading, "Thread", lambda **k: SimpleNamespace(start=lambda: None))
+    _answered()
+    machine = _rows("ai_machine")
+    assert machine["ai_gpu"]["why"] == machine["ai_size"]["why"] == ls.WHY_NO_READING
+
+
+def test_a_computer_without_a_card_says_none_was_found(clock, monkeypatch):
+    daemon = Daemon(monkeypatch, [])
+    daemon.card = lambda: None
+    monkeypatch.setattr("src.monitoring.llm_throughput._read_gpu_once", daemon.card)
+    _answered()
+    daemon.look()
+    assert _rows("ai_machine")["ai_gpu"]["why"] == live_ai.WHY_NO_CARD
 
 
 def test_a_burst_of_work_has_the_processor_s_highest_too(clock, no_watch, monkeypatch):
@@ -578,6 +608,30 @@ def test_a_file_that_cannot_be_read_now_is_not_written_over(clock, tmp_path, mon
     assert (tmp_path / "live_stats_days.json").read_text(encoding="utf-8") == old
     live_history.flush()
     assert [_cell(d, "sources_new") for d in live_history.days()["days"]] == [[1, 1], [3, 2]]
+
+
+def test_a_day_past_its_time_or_ahead_of_today_leaves_the_file_without_a_new_count(clock, tmp_path):
+    path = tmp_path / "live_stats_days.json"
+    path.write_text(json.dumps({"schema": 1, "days": {d: {"sources_new": [3, 2]} for d in ("2020-01-01", "2026-01-02", "2999-01-01")}}), encoding="utf-8")
+    live_history.flush()
+    assert list(json.loads(path.read_text(encoding="utf-8"))["days"]) == ["2026-01-02"]
+    before = path.stat().st_mtime_ns
+    live_history.flush()
+    assert path.stat().st_mtime_ns == before
+
+
+def test_what_is_not_a_file_of_the_app_is_not_opened(clock, tmp_path):
+    import os
+
+    path = tmp_path / "live_stats_days.json"
+    if hasattr(os, "mkfifo"):
+        os.mkfifo(path)
+        assert live_history.days()["days"] == []
+        path.unlink()
+        live_history._reset_for_tests()
+    with path.open("wb") as f:
+        f.truncate(live_history._MOST_BYTES + 1)
+    assert live_history.days()["days"] == []
 
 
 @pytest.mark.parametrize("text", ["", "{", "[]", '{"schema":1,"days":{"x":{}}}', '{"schema":2,"days":{"2026-01-01":{"sources_new":[1,1]}}}'])

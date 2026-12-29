@@ -31,6 +31,9 @@ GUARDED = [
     ("src.api.legal", "/api/legal/action-token"),
     ("src.api.legal", "/api/legal/documents"),
     ("src.api.diagnostics.evals", "/api/diagnostics/ir-eval"),
+    # asking starts the reading of Ollama's loaded models and of the graphics card (R1256)
+    ("src.api.system", "/api/system/live-stats"),
+    ("src.api.system", "/api/system/live-stats/days"),
     # the three that read a folder named in the request
     ("src.api.files", "/api/fs/list"),
     ("src.api.backup_v2", "/api/backup/import-scan"),

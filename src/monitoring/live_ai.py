@@ -54,10 +54,10 @@ WHY_NO_ANSWER = "No AI answer in the last minute."
 WHY_NOT_REPORTED = "This AI engine does not report it."
 WHY_NOT_LOADED = "No model is loaded, or the AI engine has not answered lately."
 WHY_STAYS = "It stays loaded until the AI engine is stopped."
-WHY_NO_CARD = "No graphics card reading: none was found, or the AI is not working."
+WHY_NO_CARD = "No graphics card was found, or it could not be read."
 WHY_NOT_ASKED = "The app has not asked the AI engine for it lately."
-WHY_NO_MODEL = "The AI has not been used since the start."
-WHY_TOO_SHORT = "The last AI answers were too short to measure it."
+WHY_NO_MODEL = "The AI has not answered since the start."
+WHY_TOO_FAST = "It went too fast in the last answers to be measured."
 WHY_AT_WORK = "The model is at work; this time starts again when it has answered."
 WHY_SEVERAL_CARDS = "There are several graphics cards, and the app does not know which one the model uses."
 
@@ -191,7 +191,9 @@ def _answered(backend: str, result: Any, wall: float, asked: bool) -> None:
             _PER["write_s"].add(writing or 0.0, 1)
             _PER["wait_s"].add(max(0.0, wall - (load or 0.0) - (reading or 0.0) - (writing or 0.0)), 1)
         with _LOCK:
-            _LAST.update(model=result.model, backend=backend, at=ls._clock(), times=whole is not None)
+            _LAST.update(model=result.model, backend=backend, at=ls._clock(), times=whole is not None,
+                         said={"read": None not in (read, reading), "write": None not in (written, writing),
+                               "context": None not in (read, written)})
     except Exception:  # noqa: BLE001 - counting must not break the work it counts
         _LOG.debug("live AI statistics: an answer was not counted", exc_info=False)
 
@@ -385,18 +387,31 @@ def _stays(loaded: dict[str, Any]) -> tuple[float | None, str]:
 
     try:
         left = datetime.datetime.fromisoformat(loaded["expires_at"]).timestamp() - time.time()
-    except (KeyError, TypeError, ValueError, OverflowError):
+    except (KeyError, TypeError, ValueError, OverflowError, OSError):  # OSError: Windows, for a date long ago
         return None, WHY_NOT_LOADED
     if left <= 0 and inflight()["n"]:
         return None, WHY_AT_WORK
     return (max(0.0, left), "") if left < 366 * 86400 else (None, WHY_STAYS)
 
 
-def _loaded(what: str = "model") -> dict[str, Any]:
-    """The loaded model as Ollama last said it (or the ``card``), or nothing when that is over half a minute old."""
+def _loaded() -> dict[str, Any]:
+    """The loaded model as Ollama last said it, or nothing when that is over half a minute old."""
     with _WATCH_LOCK:
-        at, got = _SEEN.get(what, (0.0, {}))
+        at, got = _SEEN.get("model", (0.0, {}))
     return got if got and ls._clock() - at <= ls.FRESH_S else {}
+
+
+def _why_unread() -> tuple[str, str]:
+    """Why there is nothing of the loaded model, and of the card: from what the last look at each found, or that none was made
+    or is not back yet."""
+    with _WATCH_LOCK:
+        seen, looked, now = dict(_SEEN), dict(_NEXT), ls._clock()
+        fresh = {what for what, (at, _got) in seen.items() if now - at <= ls.FRESH_S}
+        looking = _WATCHING
+    model = ls.WHY_NO_READING if looking and "model" not in fresh else WHY_NOT_LOADED
+    if "card" in fresh and seen["card"][1].get("cards", 1) > 1:
+        return model, WHY_SEVERAL_CARDS
+    return model, WHY_NO_CARD if looked["card"] and "card" not in seen and not looking else ls.WHY_NO_READING
 
 
 # --------------------------------------------------------------------------- #
@@ -427,11 +442,12 @@ def groups() -> list[dict[str, Any]]:
         last = dict(_LAST)
     backend = last.get("backend")
     lately = last.get("at") is not None and ls._clock() - last["at"] <= ls.WINDOW_S
-    quiet = WHY_NOT_REPORTED if last.get("times") is False else WHY_TOO_SHORT if lately else WHY_NO_ANSWER
-    no_cpu = ls._GAUGES["cpu_all"].why() if ls._GAUGES["cpu_all"].last() is None else WHY_TOO_SHORT if lately else WHY_NO_ANSWER
+    no_cpu = ls._GAUGES["cpu_all"].why() if ls._GAUGES["cpu_all"].last() is None else ls.WHY_NO_READING if lately else WHY_NO_ANSWER
 
-    def per(key: str, label: str, unit: str, why: str = quiet) -> dict[str, Any]:
-        return ls._row(f"ai_{key}", label, unit, _PER[key].read(), why)
+    def per(key: str, label: str, unit: str) -> dict[str, Any]:
+        reported = last.get("said", {}).get(key, last.get("times") is not False or key == "answer_s")
+        return ls._row(f"ai_{key}", label, unit, _PER[key].read(),
+                       WHY_NOT_REPORTED if not reported else WHY_TOO_FAST if lately else WHY_NO_ANSWER)
 
     def value(key: str, label: str, unit: str, now: Any, why: str) -> dict[str, Any]:
         return ls._row(f"ai_{key}", label, unit, {"now": now}, why)
@@ -440,9 +456,7 @@ def groups() -> list[dict[str, Any]]:
     if last.get("reason"):
         failed["last_reason"] = last["reason"]
     loaded = _loaded()
-    unread, no_card = (WHY_NOT_REPORTED,) * 2 if backend == "vllm" else (WHY_NOT_LOADED, WHY_NO_CARD)
-    if _loaded("card").get("cards", 1) > 1:
-        no_card = WHY_SEVERAL_CARDS
+    unread, no_card = (WHY_NOT_REPORTED,) * 2 if backend == "vllm" else _why_unread()
     size, card = _count(loaded.get("size_bytes")), _count(loaded.get("vram_bytes"))
     stays, why_stays = _stays(loaded)
     model = _shown_model(last.get("model"))
@@ -450,7 +464,7 @@ def groups() -> list[dict[str, Any]]:
         {"key": "ai_speed", "label": "AI speed", "rows": [
             per("write", "Tokens written per second", "per_second"),
             per("read", "Tokens read per second", "per_second"),
-            per("answer_s", "Time per answer", "seconds", WHY_NO_ANSWER),
+            per("answer_s", "Time per answer", "seconds"),
             per("wait_s", "Time waiting, per answer", "seconds"),
             per("load_s", "Time loading the model, per answer", "seconds"),
             per("read_s", "Time reading, per answer", "seconds"),
@@ -467,8 +481,8 @@ def groups() -> list[dict[str, Any]]:
         {"key": "ai_model", "label": "AI model", "rows": [
             value("model", "Model used last", "text", model, WHY_NO_MODEL),
             value("limit", "Tokens the model can hold", "count", _context_length(backend),
-                  WHY_NO_MODEL if not backend else WHY_NOT_ASKED if backend == "vllm" else WHY_NOT_REPORTED if loaded else WHY_NOT_LOADED),
-            per("context", "Tokens used per answer", "count", WHY_NO_ANSWER),
+                  WHY_NO_MODEL if not backend else WHY_NOT_ASKED if backend == "vllm" else WHY_NOT_REPORTED if loaded else unread),
+            per("context", "Tokens used per answer", "count"),
             ls._rate("ai_in_parts", "Long articles read in parts per minute"),
             value("stays", "The model stays loaded for", "seconds", stays, unread if why_stays == WHY_NOT_LOADED else why_stays),
         ]},
