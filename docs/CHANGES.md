@@ -60,7 +60,8 @@ particular, the setting `OO_NO_SCHEDULER=1` still starts the app online (row 157
   someone makes one by hand, a backup that includes it (for Hugging Face models from 0.3.0) read it in a way that
   dropped the app's own locks on the library. A second program that used the same library at that moment could then
   act as if the app were not using it, and what the app had just saved could be lost. The app never makes such a hard
-  link, and one running app alone is not concerned. Backups no longer do this in 0.7.2.
+  link, and one running app alone is not concerned. Backups no longer do this in 0.7.2, except in the
+  rare cases that `docs/SECURITY.md` names.
 - **An import ended at the wrong moment** (row 1733): If the app is ended in the moment an import puts the new library
   in place, the backup's Wikipedia, law and map content and its large files may be missing, and a later import of the
   same backup says there is nothing to do. Keep that backup: version 0.8 recognises most such imports and brings in
@@ -167,9 +168,9 @@ particular, the setting `OO_NO_SCHEDULER=1` still starts the app online (row 157
 
 **Erase, uninstall and encryption**
 
-- The panic erase ("Panic wipe" in the app) no longer says that the erased library is permanently unrecoverable:
-  without the passphrase nothing in it can be read, but someone who has both the disk and the passphrase may still
-  read it from freed disk space. The app now overwrites the key data in the library's log before that space is given
+- The panic erase ("Panic wipe" in the app) of an encrypted library no longer says that the library is permanently
+  unrecoverable: without the passphrase nothing in it can be read, but someone who has both the disk and the
+  passphrase may still read it from freed disk space. The app now overwrites the key data in the library's log before that space is given
   back; in our test (Linux, ext4, a small made-up library, no import) no copy of it was left. An install that still
   has the older encryption component (sqlcipher3 0.6.2 or 0.6.3) does not do this step, and running the installer
   again usually keeps it. To replace it, use the command below this list. The old library file that each import

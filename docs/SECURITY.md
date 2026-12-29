@@ -416,8 +416,9 @@ Open Omniscience targets a **single local user** on a **Qubes OS Debian AppVM**:
   app's locks on its library when a model, dump or map was a hard link of it. Only a second program that used the same library at that
   moment could do harm: it could act as if the app were not using the library, and what the app had just saved could be lost. These checks
   and backups now read such files through handles that are kept, or closed only when nothing in the app has the file open. A model
-  file with a single name is closed like any other file: on a drive that does not count names, or with a folder mounted at two places,
-  this can still drop a lock. Keep one program on a library at a time (row 1678).
+  file with a single name is closed like any other file: on a drive that does not count names, with a folder mounted at two places,
+  with models kept in the app's own data folder itself, or when the second name is removed at that very moment, this can still drop a
+  lock. Keep one program on a library at a time (row 1678).
 - **A library kept in another folder with `DATABASE_URL` (rows 1619 and 1642).** The app keeps its source stores (`wiki.db`, `law.db`, `osm.db`,
   `medical.db`) in its data folder wherever the library lies, and the encryption, the status, the finish at the next unlock and the
   backup's check look for them there. Encrypting one needs free room for three copies of it; a failure keeps the store as it was and is
