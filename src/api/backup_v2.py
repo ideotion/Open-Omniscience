@@ -53,7 +53,6 @@ from src.backup.merge import (
     run_restore,
     start_jobs_stopped_for_restore,
 )
-from src.database.connect import store_file
 from src.jobs.background import BackgroundJob, Framed, register_job
 from src.monitoring import storage_events
 from src.monitoring.secret_scrub import UNREADABLE_TEXT, http_detail, log_failure, scrub_and_reraise
@@ -294,6 +293,9 @@ def _one_restore_at_a_time(fn):  # noqa: ANN001, ANN202
 
 def _whole_file(p: Path) -> bytes:
     """The content of ``p``. The path is the caller's, so it can lead to the library in use: read so that it keeps its locks (row 1721)."""
+    # Imported here: importing the app must not import the store's module (the boot takes the key first)
+    from src.database.connect import store_file
+
     with store_file(p) as whole:
         return whole.read()
 

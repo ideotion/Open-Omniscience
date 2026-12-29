@@ -1067,6 +1067,8 @@ def an_open_that_raised(tmp_path):
 def test_a_look_at_many_files_after_an_open_that_raised_waits_for_room(tmp_path, monkeypatch, an_open_that_raised):
     """Row 1721: nothing may be closed for a while then, and a few hundred files would use up the process's descriptors, so the check
     would find nothing and the next open of the library would fail."""
+    import sqlite3
+
     from src.backup import own_net, planted_check
     from src.safety import leftovers
 
@@ -1088,6 +1090,10 @@ def test_a_look_at_many_files_after_an_open_that_raised_waits_for_room(tmp_path,
     out = planted_check.scan(many, tmp_path / "no-reports")
     assert [e["name"] for e in out["created"]] == ["z.txt"]
     (many / "z.txt").write_bytes(b"SQLite format 3\x00" + b"x" * 84)
+    monkeypatch.setattr(connect_mod, "_AUDIT_STALE_S", 60.0)
+    with pytest.raises(sqlite3.Error):
+        sqlite3.connect(f"file:{tmp_path / 'missing.db'}?mode=ro", uri=True)
+    monkeypatch.setattr(connect_mod, "_AUDIT_STALE_S", 1.5)
     folder = own_net.Folder(many)
     try:
         assert leftovers._folder_facts(folder, many.stat())[2] == leftovers.PLAINTEXT
@@ -1106,7 +1112,9 @@ def test_a_look_that_never_gets_room_ends_and_the_next_ones_do_not_wait_again(tm
     for i in range(200):
         (tmp_path / f"b{i:03}.txt").write_bytes(b"x" * 100)
     began = time.monotonic()
-    assert planted_check.scan(tmp_path, tmp_path / "no-reports")["created"] == []
+    for _ in range(3):
+        with pytest.raises(OSError, match="too many files kept open"):
+            planted_check.scan(tmp_path, tmp_path / "no-reports")  # never "nothing found"
     assert time.monotonic() - began < 20
     assert connect_mod._idle_readers() <= connect_mod._IDLE_READERS_MAX
 
