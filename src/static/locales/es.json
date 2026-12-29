@@ -3713,6 +3713,7 @@
   "Model bench": "Banco del modelo",
   "Model download failed:": "Falló la descarga del modelo:",
   "Model errors": "Errores del modelo",
+  "Model files that lie outside the models folder behind a link, or cannot be found or opened, are not copied. To back them up, move the models folder as a whole, link it as a whole, or set it with OLLAMA_MODELS or HF_HUB_CACHE.": "Los archivos de modelos que están fuera de la carpeta de modelos, detrás de un enlace, o que no se encuentran o no se pueden abrir, no se copian. Para incluirlos en la copia de seguridad, mueva la carpeta de modelos entera, enlácela entera o indíquela con OLLAMA_MODELS o HF_HUB_CACHE.",
   "Model in use": "Modelo en uso",
   "Model info unavailable": "Información del modelo no disponible",
   "Model info unavailable:": "Información del modelo no disponible:",

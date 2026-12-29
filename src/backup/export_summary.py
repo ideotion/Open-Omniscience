@@ -323,8 +323,26 @@ def export_facts(
         "missing": missing_members(
             request, corpus_present=corpus_facts is not None, copy_done=folder is not None
         ),
+        "left_out": left_out_names((folder or {}).get("left_out"), (manifest or {}).get("files_left_out")),
     }
     return facts
+
+
+#: Why, and what to do: the page says the same sentence (app-backup.js), in the reader's language.
+LEFT_OUT_WHY = (
+    "Model files that lie outside the models folder behind a link, or cannot be found or opened, are not copied. To back them up, "
+    "move the models folder as a whole, link it as a whole, or set it with OLLAMA_MODELS or HF_HUB_CACHE."
+)
+#: How many names of files that were not taken one summary writes.
+_LEFT_OUT_SHOWN = 20
+
+
+def left_out_names(*lists: Any) -> dict[str, Any]:
+    """The files the backup says it did not take: how many, and the first names. The lists come from the drive, so an entry of another
+    shape is passed over and a name is cut and keeps only characters that print."""
+    names = [e["name"] for one in lists if isinstance(one, list) for e in one if isinstance(e, dict) and isinstance(e.get("name"), str) and e["name"].strip()]
+    shown = ["".join(c if c.isprintable() else "\ufffd" for c in n[:200]) for n in names[:_LEFT_OUT_SHOWN]]
+    return {"count": len(names), "names": shown}
 
 
 def missing_members(
@@ -478,6 +496,12 @@ def render_summary_markdown(facts: dict[str, Any]) -> str:
             f"- **INCOMPLETE — large-data files:** this export was asked to copy {cats}, and "
             "this folder holds no completed copy of them (no `oo-folder-backup.json`). "
             f"What was asked for is recorded in `{REQUEST_NAME}`."
+        )
+    if (gone := facts.get("left_out") or {}).get("count"):
+        named = ", ".join("`" + n.replace("`", "'") + "`" for n in gone["names"])
+        more = gone["count"] - len(gone["names"])
+        out.append(
+            f"- **INCOMPLETE — left out of the models:** {named}{f' and {more} more' if more else ''}. {LEFT_OUT_WHY}"
         )
     out += [
         f"- **Elapsed (corpus):** {_seconds(el.get('corpus_s'))}",

@@ -140,7 +140,7 @@
         // J-1: a folder missing a member the export was asked for is not a completed
         // backup, whatever the job that last wrote into it reported.
         const miss = (facts && facts.missing) || {};
-        if ((miss.corpus || (miss.categories || []).length) && !(live && s.state === "failed")) {
+        if ((miss.corpus || (miss.categories || []).length || ((facts && facts.left_out) || {}).count) && !(live && s.state === "failed")) {
           ooLiveHtml(prog, () => `<b>${esc(t("Backup incomplete →"))}</b> <span dir="ltr" style="overflow-wrap:anywhere">${esc(dest)}</span>`);
         }
       } catch (e) { /* best-effort: the completion line stands on its own */ }
@@ -305,11 +305,17 @@
           if (!members.some((m) => (m.categories || []).includes(c))) lost.push(c);
         }
       }
+      const gone = facts.left_out || {};
+      if (gone.count) {
+        lost.push(tf("{prefix}: {text}", { prefix: t("LLM models"), text: gone.names.join(" · ") }));
+        if (gone.count > gone.names.length) lost.push(tf("+ {n} more (not shown)", { n: gone.count - gone.names.length }));
+      }
       const reqPhase = (facts.requested || {}).phase;
       const resumable = reqPhase === "volumes" || reqPhase === "folder";
       const incomplete = !lost.length ? ""
         : `<div class="ux-incomplete" style="margin-top:8px;color:var(--err)">` +
           `<b>${esc(tf("Incomplete — requested for this export but not in this folder: {members}", { members: lost.join(" · ") }))}</b>` +
+          (gone.count ? `<div style="margin-top:4px">${esc(t("Model files that lie outside the models folder behind a link, or cannot be found or opened, are not copied. To back them up, move the models folder as a whole, link it as a whole, or set it with OLLAMA_MODELS or HF_HUB_CACHE."))}</div>` : "") +
           // R701: «Resume export» when the folder's record names an unfinished phase (the
           // export job's resume cursor); the older copy button for a record that predates it.
           (resumable
@@ -442,7 +448,7 @@
             ? parts.map(([k, x]) => ooLabelText(k, `${files(x.count || 0)} · ${humanBytes(x.bytes || 0)}`)).join(" · ")
             : "";
           const title = why || [d.note ? t(d.note) : "", split].filter(Boolean).join(" · ");
-          const can = offerable && (d.count || 0) > 0;
+          const can = (offerable && (d.count || 0) > 0) || (offerable && (d.links_left_out || 0) > 0);  // row 1742: a backup names the models it leaves out
           const state = can ? "checked" : "disabled";
           const needs = d.needs_corpus ? ` data-needs-corpus="1" data-can="${can ? "1" : ""}"` : "";
           // R746: a store the backup does not carry yet is said in plain, VISIBLE words under
@@ -452,7 +458,8 @@
           const lo = d.left_out || {models: 0};
           const leftNote = [lo.models === null ? t("Whether this backup leaves out some of your Ollama models could not be checked.")
               : lo.models ? tf("Ollama models this backup leaves out: {n}. They are in another model folder, their entry could not be read, or some of their files are missing.", {n: fmtNum(lo.models, 0)}) : "",
-            lo.protected ? t("Ollama may also keep models in a folder this app is not allowed to read. This backup leaves out any that are there.") : ""]
+            lo.protected ? t("Ollama may also keep models in a folder this app is not allowed to read. This backup leaves out any that are there.") : "",
+            (d.links_left_out || 0) > 0 ? t("Model files that lie outside the models folder behind a link, or cannot be found or opened, are not copied. To back them up, move the models folder as a whole, link it as a whole, or set it with OLLAMA_MODELS or HF_HUB_CACHE.") : ""]
             .filter(Boolean).map((s) => `<div class="card-caveat" data-left-out="1" style="margin:0 0 4px 28px">${esc(s)}</div>`).join("");
           return `<label class="switch" style="margin:0"${title ? ` title="${esc(title)}"` : ""}><input type="checkbox" id="ux-c-${id}" data-cats="${esc((Array.isArray(d.categories) ? d.categories : []).join(","))}"${needs} ${state}> ${esc(label)} <span class="muted">${esc(tf("({text})", { text: `${files(d.count || 0)} · ${humanBytes(d.bytes || 0)}` }))}</span></label>${waitingNote}${leftNote}`;
         };
@@ -1026,7 +1033,7 @@
         _uxRenderExportPanel({ ...(written.facts || {}), summary_path: written.summary_path }, t);
         // The folder, not this page, has the last word on whether it is complete (J-1).
         const miss = (written.facts && written.facts.missing) || {};
-        if (miss.corpus || (miss.categories || []).length) {
+        if (miss.corpus || (miss.categories || []).length || ((written.facts && written.facts.left_out) || {}).count) {
           ooLiveHtml(prog, () => `<b>${esc(t("Backup incomplete →"))}</b> <span dir="ltr" style="overflow-wrap:anywhere">${esc(dest)}</span>`);
         }
       } catch (e) {

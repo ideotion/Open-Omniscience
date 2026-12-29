@@ -44,12 +44,16 @@ def _blob_totals() -> dict[str, dict]:
     """Per-category file-blob counts + bytes (only DONE downloads are counted)."""
     from src.backup.folder_backup import collect_items
 
-    items = collect_items(include_wiki=True, include_osm=True, include_models=True, include_hf=True)
+    left_out: list[dict] = []
+    items = collect_items(include_wiki=True, include_osm=True, include_models=True, include_hf=True, left_out=left_out)
     by_cat: dict[str, dict] = {}
     for it in items:
         c = by_cat.setdefault(it.category, {"count": 0, "bytes": 0})
         c["count"] += 1
         c["bytes"] += it.size
+    for entry in left_out:  # models that are here and are not taken: the row can be ticked, and the backup names them
+        c = by_cat.setdefault(entry["category"], {"count": 0, "bytes": 0})
+        c["left_out"] = c.get("left_out", 0) + 1
     return by_cat
 
 
@@ -176,6 +180,7 @@ def _members(blobs: dict[str, dict]) -> list[dict]:
             }
         )
     out[0]["left_out"] = _models_left_out()
+    out[0]["links_left_out"] = sum(int(p.get("left_out", 0)) for p in out[0]["breakdown"].values())
     out.append(_lane_member())
     return out
 

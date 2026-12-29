@@ -3713,6 +3713,7 @@
   "Model bench": "منصة قياس النموذج",
   "Model download failed:": "فشل تنزيل النموذج:",
   "Model errors": "أخطاء النموذج",
+  "Model files that lie outside the models folder behind a link, or cannot be found or opened, are not copied. To back them up, move the models folder as a whole, link it as a whole, or set it with OLLAMA_MODELS or HF_HUB_CACHE.": "لا تُنسخ ملفات النماذج الموجودة خارج مجلد النماذج خلف رابط، ولا الملفات التي يتعذر العثور عليها أو فتحها. لتضمينها في النسخة الاحتياطية، انقل مجلد النماذج كاملًا، أو اجعله كله رابطًا، أو حدّده باستخدام OLLAMA_MODELS أو HF_HUB_CACHE.",
   "Model in use": "النموذج المستخدم",
   "Model info unavailable": "معلومات النموذج غير متوفرة",
   "Model info unavailable:": "معلومات النموذج غير متوفرة:",

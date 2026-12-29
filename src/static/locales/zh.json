@@ -3713,6 +3713,7 @@
   "Model bench": "模型评测",
   "Model download failed:": "模型下载失败：",
   "Model errors": "模型错误",
+  "Model files that lie outside the models folder behind a link, or cannot be found or opened, are not copied. To back them up, move the models folder as a whole, link it as a whole, or set it with OLLAMA_MODELS or HF_HUB_CACHE.": "通过链接指向模型文件夹之外的模型文件，以及找不到或无法打开的模型文件，都不会被复制。要备份它们，请移动整个模型文件夹、为整个文件夹建立链接，或用 OLLAMA_MODELS 或 HF_HUB_CACHE 指定该文件夹。",
   "Model in use": "使用中的模型",
   "Model info unavailable": "模型信息不可用",
   "Model info unavailable:": "模型信息不可用：",
