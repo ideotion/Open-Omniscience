@@ -64,6 +64,10 @@ def system_shutdown(body: ShutdownBody) -> dict:
     """
     if not body.confirm:
         raise HTTPException(status_code=400, detail="confirmation required to shut down")
+    from src.api.safety import why_not_stopped_now
+
+    if (busy := why_not_stopped_now()) is not None:
+        raise HTTPException(status_code=409, detail=busy)
     from src.safety.shutdown import request_shutdown
 
     return request_shutdown(confirm=True)

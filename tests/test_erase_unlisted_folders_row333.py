@@ -79,7 +79,7 @@ def test_a_folder_the_walk_cannot_list_makes_the_erase_may_be_incomplete(tmp_pat
     with caplog.at_level(logging.WARNING, logger=crypto_erase._LOG.name):
         report = crypto_erase.quick_crypto_erase(confirm=True, data_dir=data)
     assert report["unlisted_folders"] == 1, report
-    assert "may be incomplete" in report["limit"] and "unrecoverable regardless" not in report["limit"], report
+    assert "may be incomplete" in report["limit"] and "nothing in the erased library can be read" not in report["limit"], report
     assert report["overwrite_failures"].count(str(locked)) == 1  # the report (never a log) still names it
     logged = caplog.text
     assert "could not check 1 folder(s)" in logged, logged
@@ -128,7 +128,7 @@ def test_a_held_store_and_an_unlisted_folder_are_both_said(monkeypatch):
     report = {"unlisted_folders": 2, "limit": crypto_erase._LIMIT_NOTE_UNLISTED}
     assert crypto_erase.finish_holder_check(report, 1) == crypto_erase.HOLDER_HELD
     assert report["limit"].startswith(crypto_erase._NOT_CLEAN_PLAIN_SENTENCE)
-    assert crypto_erase._UNLISTED_SENTENCE in report["limit"] and "permanently unrecoverable" not in report["limit"]
+    assert crypto_erase._UNLISTED_SENTENCE in report["limit"] and "nothing in the erased library can be read" not in report["limit"]
 
 
 def test_the_masking_withholds_a_path_when_it_fails(monkeypatch):

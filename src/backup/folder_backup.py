@@ -3497,7 +3497,7 @@ def _write_export_summary(destp: Path) -> None:
     except Exception as exc:  # noqa: BLE001 - a summary is never worth failing a finished copy
         import logging
 
-        log_failure(logging.getLogger(__name__), f"export summary: not rewritten after the copy into {destp}", exc, level=logging.WARNING)
+        log_failure(logging.getLogger(__name__), "export summary: not rewritten after the copy into the chosen folder", exc, level=logging.WARNING, quotes_input=True)
 
 
 def _released_after(work: Callable[..., None], claimed: Any) -> Callable[..., None]:

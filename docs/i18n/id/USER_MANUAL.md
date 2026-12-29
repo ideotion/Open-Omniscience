@@ -2116,8 +2116,7 @@ dijelaskan di atas ([3.2](#32-kumpulkan-di-pengaturan--lanjutan--pengumpulan),
     sementara aplikasi (termasuk folder offload analitik) dihapus, bukan
     ditimpa, sehingga isinya mungkin tetap dapat dipulihkan dari disk sampai ruangnya
     dipakai ulang, demikian pula isi snapshot setelah Anda menghapusnya. Enkripsi disk penuh yang aktif saat
-    berkas-berkas itu ditulis melindunginya; menimpa ruang kosong (penimpaan milik
-    aplikasi sendiri tidak berjalan setelah hapus darurat atas pustaka terenkripsi pada versi ini) mungkin membantu, tetapi tidak andal pada SSD atau sistem berkas
+    berkas-berkas itu ditulis melindunginya; menimpa ruang kosong (aplikasi menawarkannya setelah hapus darurat) mungkin membantu, tetapi tidak andal pada SSD atau sistem berkas
     copy-on-write. Enkripsikan
     dari panel ini, bukan dengan `scripts/encrypt_db.py`, selagi aplikasi berjalan. **Doctor** (`GET /api/system/doctor`,
     dan panel yang sama) membuktikan keadaan *sebenarnya* dari setiap penyimpanan dengan membaca
@@ -2186,9 +2185,11 @@ dijelaskan di atas ([3.2](#32-kumpulkan-di-pengaturan--lanjutan--pengumpulan),
   Copot pemasangan dan hapus**, sengaja dijauhkan dari semua yang ada di atas:
 
   - **Hapus darurat** — menghapus korpus dan kunci di mesin ini secara permanen, file log aplikasi (dalam checkout git, setiap file di tingkat teratas folder `audit/` miliknya sendiri; di tempat lain, seperti folder yang ditetapkan dengan `OO_AUDIT_DIR` atau instalasi terpaket, hanya file yang bernama log aplikasi; subfolder dibiarkan dan disebutkan namanya), beserta apa yang disimpan halaman ini di penyimpanan peramban (antara lain tab pencarian Anda)
-    (dikonfirmasi dua kali). **Riwayat dan cache milik peramban Anda sendiri berada di luar jangkauan aplikasi:** riwayatnya menyimpan alamat halaman yang Anda buka, termasuk pencarian, dan versi hingga 0.6.0 juga membiarkan cache-nya menyimpan artikel yang Anda baca. Hapus keduanya di peramban itu sendiri (*Hapus data penjelajahan*: riwayat penjelajahan dan file dalam cache). **Batasan:** menimpa di tempat *tidak* menjamin data
-    tidak dapat dipulihkan pada SSD/flash — untuk itu, gunakan enkripsi disk penuh (LUKS/Qubes/Tails)
-    dan musnahkan kuncinya. Tersedia juga CLI `panic` dan mode jalan `--ephemeral`
+    (dikonfirmasi dua kali). **Riwayat dan cache milik peramban Anda sendiri berada di luar jangkauan aplikasi:** riwayatnya menyimpan alamat halaman yang Anda buka, termasuk pencarian, dan versi hingga 0.6.0 juga membiarkan cache-nya menyimpan artikel yang Anda baca. Hapus keduanya di peramban itu sendiri (*Hapus data penjelajahan*: riwayat penjelajahan dan file dalam cache). **Yang tersisa:** tanpa frasa sandi, pustaka terenkripsi
+    yang sudah dihapus tidak dapat dibaca. Seseorang yang memiliki disk sekaligus frasa sandinya mungkin masih dapat membacanya
+    dari ruang disk yang dibebaskan, jadi aplikasi kemudian menawarkan untuk menimpa ruang kosong disk: pilih **Tiga lintasan**, karena satu lintasan tidak cukup
+    dalam pengujian kami. Ini bisa memakan waktu lama pada disk besar, dan hasilnya menyebutkan apakah penimpaan itu berjalan. Tutup semua tab dan jendela aplikasi setelah selesai: semuanya mungkin masih menyimpan di memori apa yang ditampilkannya. Baris perintah `panic` tidak menawarkan penimpaan ini. **Batasan:** penimpaan *tidak* menjangkau semuanya pada SSD, flash, atau
+    disk copy-on-write; perlindungan di sana adalah enkripsi disk penuh (LUKS/Qubes/Tails) yang aktif sejak awal. Tersedia juga CLI `panic` dan mode jalan `--ephemeral`
     (data hanya di RAM, dihapus saat keluar).
     **Penghapusan hanya lengkap bila tidak ada program lain yang membuka basis data.** Program yang masih membukanya (salinan kedua aplikasi, alat basis data) dapat menulis kembali materi kunci basis data ke disk selama penghapusan berjalan. Di Linux dan macOS penghapusan mencarinya, terus menimpa hingga dua detik selama program itu ada, dan jika masih ada di akhir, hasilnya menyatakan penghapusan mungkin tidak lengkap. Program yang membuka basis data tetapi tidak memegang penguncian (lock) apa pun padanya pada saat itu tidak dapat terlihat, jadi pemeriksaan dapat melewatkannya. Di Windows, dan di mana pun pemeriksaan itu gagal, penghapusan tidak dapat mengetahuinya, dan hasilnya menyatakan hal itu.
   - **Hapus instalasi aplikasi** — menghapus **virtualenv** dan **peluncur desktop** aplikasi,
@@ -2276,7 +2277,7 @@ dijelaskan di atas ([3.2](#32-kumpulkan-di-pengaturan--lanjutan--pengumpulan),
   setiap mulai); program yang tidak mengirim keduanya ditolak. Bila dijalankan saat terkunci, penghapusan tidak dapat
   memakai kunci, sehingga ia menyebut basis data terenkripsi hanya berdasarkan bukti yang dapat dibacanya tanpa
   kunci, dan jika tidak, ia menyatakan bahwa basis data tidak dapat dipastikan terenkripsi dan menimpanya sebagai berkas yang mungkin
-  tidak terenkripsi; layar buka kunci menampilkan ringkasan penghapusan itu sendiri, bukan panel hasil lengkap.
+  tidak terenkripsi; layar buka kunci menampilkan ringkasan penghapusan itu sendiri, bukan panel hasil lengkap, dan menawarkan penimpaan ruang kosong disk yang sama setelah hapus darurat.
 
   Tata kelola dan batas merah penggunaan ganda yang membatasi semua ini ada di
   [`GOVERNANCE.md`](GOVERNANCE.md) (juga di **Bantuan & dokumen**).

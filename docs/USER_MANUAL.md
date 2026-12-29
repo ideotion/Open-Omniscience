@@ -2114,8 +2114,8 @@ Official **figures** are not here at all — they are data, so they live under
     temporary files (including the analytics offload folders) are deleted, not
     overwritten, so their contents may stay recoverable from the disk until it
     is reused, and so may the snapshot's after you delete it. Full-disk encryption that was on when
-    they were written protects them; overwriting free space (the app's
-    own overwrite does not run after a panic wipe of an encrypted library in this version) may help, but not reliably on SSDs or copy-on-write file
+    they were written protects them; overwriting free space (the app
+    offers it after a panic wipe) may help, but not reliably on SSDs or copy-on-write file
     systems. Encrypt
     from this panel rather than `scripts/encrypt_db.py` while the app runs. The **doctor** (`GET /api/system/doctor`,
     and the same panel) attests the *real* state of every store by reading the
@@ -2191,9 +2191,11 @@ Official **figures** are not here at all — they are data, so they live under
     **Your browser's own history and cache are outside the app's reach:** its history keeps
     the addresses of the pages you opened, searches included, and versions up to 0.6.0 also
     let its cache keep the articles you read. Clear them in the browser itself (*Clear
-    browsing data*: browsing history and cached files). **Limit:** overwrite-in-place does *not* guarantee
-    unrecoverability on SSD/flash — for that, use full-disk encryption (LUKS/Qubes/Tails)
-    and destroy the key. There is also a `panic` CLI and an `--ephemeral` run mode
+    browsing data*: browsing history and cached files). **What it leaves:** without the passphrase, an erased
+    encrypted library cannot be read. Someone who has both the disk and the passphrase may still read it
+    from freed disk space, so the app then offers to overwrite the free space of the disk: choose **Triple pass**, since one pass was not enough
+    in our tests. It can take a long time on a large disk, and the result says whether it ran. Close every tab and window of the app when you are done: they may still hold in memory what they showed. The `panic` command line does not offer this overwrite. **Limit:** an overwrite does *not* reach everything on an SSD, flash or
+    copy-on-write disk; full-disk encryption (LUKS/Qubes/Tails) that was on from the start is the protection there. There is also a `panic` CLI and an `--ephemeral` run mode
     (RAM-only data, wiped on exit).
     **The erase is complete only when no other program has the database open.** A program that still has it open (a second copy of the app, a database tool) can write the database's key material back to the disk while the erase runs. On Linux and macOS the erase looks for one, keeps overwriting for up to two seconds while it is there, and if it is still there at the end the result says the erase may be incomplete. A program that has the database open but holds no lock on it at that moment cannot be seen, so the check can miss it. On Windows, and wherever that check fails, the erase cannot tell, and the result says so.
   - **Uninstall the app** — removes the app's **virtualenv** and **desktop launchers**,
@@ -2270,7 +2272,8 @@ Official **figures** are not here at all — they are data, so they live under
   each start); a program that sends neither is refused. Run while locked, the erase cannot
   use the key, so it calls the database encrypted only from evidence it can read without
   the key, and otherwise says it could not be confirmed as encrypted and overwrites it as a file that may
-  be unencrypted; the unlock screen shows the erase's own summary, not the full result panel.
+  be unencrypted; the unlock screen shows the erase's own summary, not the full result panel, and
+  offers the same overwrite of the free disk space after a panic wipe.
 
   Governance and the dual-use red lines that bound all of this are in
   [`GOVERNANCE.md`](GOVERNANCE.md) (also in **Help & docs**).

@@ -180,7 +180,7 @@ def test_a_reader_whose_snapshot_predates_the_log_makes_the_step_say_busy_at_onc
     monkeypatch.setattr(dbc, "connect", lambda *a, **kw: CheckpointTimeoutWatch(real_connect(*a, **kw), timeouts))
     came_back, out = call_on_thread(sc.checkpoint_before_dispose, store.db)
     assert came_back, "the step waited for a reader: it must not wait for one"
-    assert timeouts == [0], f"the checkpoint ran with the busy timeout at {timeouts} ms: it must be 0, or it waits for the reader"
+    assert timeouts and not any(timeouts), f"the checkpoint ran with the busy timeout at {timeouts} ms: it must be 0, or it waits for the reader"
     assert out["outcome"] == "busy" and out["truncate"][0] != 0, out
     assert out["truncate"][1] > out["truncate"][2], f"frames were written back though the reader's snapshot predates them: {out['truncate']}"
     assert out["copied_all"] is False, out

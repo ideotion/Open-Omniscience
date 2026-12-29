@@ -302,7 +302,7 @@ def _dump_hits(q: str) -> tuple[list[dict], bool, bool]:
         if res.get("reason") == "search-error":
             res = dump_search('"' + q.replace('"', " ") + '"', limit=_PER_GROUP + 1)
     except Exception as exc:  # noqa: BLE001 - a dump-index hiccup must never break the omnibar
-        log_failure(_LOG, f"omni dump search failed for {q!r}", exc, level=logging.WARNING)
+        log_failure(_LOG, "omni dump search failed", exc, level=logging.WARNING, quotes_input=True)
         return [], False, False
     if res.get("reason") in ("no-index", "search-error", "exclusion-shape", "exclusions-only", "query-too-complex"):
         # no-index: nothing indexed yet. search-error: even the phrase retry failed
@@ -342,7 +342,7 @@ def _lane_hits(q: str) -> dict:
     try:
         out = search_lane(q, limit=_PER_GROUP, snippets=False, queue=False)
     except Exception as exc:  # noqa: BLE001 - the lane must never blank the omnibar
-        log_failure(_LOG, f"omni lane search failed for {q!r}", exc, level=logging.WARNING)
+        log_failure(_LOG, "omni lane search failed", exc, level=logging.WARNING, quotes_input=True)
         return {"available": False, "reason": "lane-unreadable", "items": [], "total": None}
     keep = ("available", "reason", "items", "total", "caveat", "error")
     return {k: out[k] for k in keep if k in out}
@@ -686,7 +686,7 @@ def omni(
         try:
             hits = _fts_hits(db, q, expander)
         except Exception as exc:  # noqa: BLE001 - the FTS layer must never blank the omnibar
-            log_failure(_LOG, f"omni fts search failed for {q!r}", exc, level=logging.WARNING)
+            log_failure(_LOG, "omni fts search failed", exc, level=logging.WARNING, quotes_input=True)
             hits = ([], q, False)
         for fn in (_articles_group, _keywords_group, _sources_group, _wiki_group,
                    _places_group, _law_group, _events_group, _docs_group):

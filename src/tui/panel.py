@@ -1272,6 +1272,8 @@ def do_action(action: str, state: PanelState, snap: Snapshot, port: int, url: st
         if isinstance(r, dict) and "_error" not in r:
             state.stop_sent = True
             say(_t("Stopping the app... running jobs end now."), "warn")
+        elif isinstance(r, dict) and r.get("_error") == 409:  # row 1627: a wipe or its overwrite runs, and a stop would cut it short
+            say(_t("The app is erasing data or overwriting free disk space. Stop it when that has finished."), "warn")
         else:
             say(_t("The stop did not go through. Close this window or press Ctrl-C to stop the app."), "warn")
     elif action == "confirm":

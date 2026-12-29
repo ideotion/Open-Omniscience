@@ -764,6 +764,13 @@ def _sweep() -> None:
         _sweep_lock.release()
 
 
+def let_go_of_idle_readers() -> None:
+    """Row 1627: the sweep on its own, for a store that was deleted with no read of ours left to come: until a descriptor kept on it is
+    closed, none of its blocks is free. Closes only what :func:`_sweep` may close."""
+    if os.name != "nt":  # no descriptor is ever parked there
+        _sweep()
+
+
 def _close_free_locked(
     groups: dict[tuple[int, int], tuple[str, set[tuple[int, int]], bool]], foreign: set[tuple[int, int]]
 ) -> None:
@@ -3220,14 +3227,18 @@ def _quiesced_file_copy(src_p: Path, dest_p: Path) -> bool:
     for a safety property that does not enforce it. With the gate off there is no way to
     prove the source is quiescent, so the honest answer is to refuse and let the codec
     path (which is consistent by construction, being a read transaction) do the work."""
+    from src.database.file_identity import identity
+    from src.database.log_scrub import scrub_before_emptying
     from src.database.writer import gate_enabled, write_lock
 
     if not gate_enabled():
         return False
     with write_lock():
+        opened = identity(src_p)
         conn = connect(src_p, check_same_thread=False)
         try:
             began = time.monotonic()
+            scrub_before_emptying(conn, opened)  # row 1579
             row = conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
             _note_snapshot_checkpoint(row, time.monotonic() - began)
         finally:
@@ -3438,6 +3449,8 @@ def verified_store_copy(src_p: Path, dest_p: Path, *, read_back: bool = True) ->
 
     Returns ``{"bytes": n, "sha256": hex, "read_back": bool}``, or None when the store is plaintext or the proof
     cannot be made (the caller then takes its copies the way it did before)."""
+    from src.database.file_identity import identity
+    from src.database.log_scrub import scrub_before_emptying
     from src.database.writer import gate_enabled, write_lock
 
     src_p, dest_p = Path(src_p), Path(dest_p)
@@ -3448,9 +3461,11 @@ def verified_store_copy(src_p: Path, dest_p: Path, *, read_back: bool = True) ->
     dest_p.parent.mkdir(parents=True, exist_ok=True)
     dest_p.unlink(missing_ok=True)
     with write_lock():
+        opened = identity(src_p)
         conn = connect(src_p, check_same_thread=False)
         try:
             began = time.monotonic()
+            scrub_before_emptying(conn, opened)  # row 1579
             row = conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
             _note_snapshot_checkpoint(row, time.monotonic() - began)
         finally:

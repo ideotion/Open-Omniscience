@@ -1190,10 +1190,8 @@ def encrypt_all(key: str, *, on_library_encrypted: Callable[[], object] | None =
     main = main_db_path()
     if main is None:
         raise EncryptToolError("non-SQLite backend: the at-rest layer does not apply")
-    # The lanes BESIDE THE CORPUS THIS CALL IS ENCRYPTING (``main.parent``), never from ``data_dir()`` independently: the two
-    # resolvers do not always agree (``main_db_path()`` reads ``DATABASE_URL``, computed at import), and encrypting a corpus in one
-    # directory and lanes in another would leave the real lanes untouched while reporting success. ``at_rest_state.stores`` is the
-    # one list, shared with the status and the finish, so the three can never disagree about a file.
+    # Every store where the app opens it (row 1619: the lanes in the data folder, also when ``DATABASE_URL`` puts the corpus elsewhere).
+    # ``at_rest_state.stores`` is the one list, shared with the status and the finish, so the three can never disagree about a file.
     rows = at_rest_state.stores(main)
     reports: dict = {}
     from src.database import encrypt_segments, segment_open

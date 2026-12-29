@@ -34,10 +34,11 @@ _HERE = "http://127.0.0.1:8000"
 
 
 @pytest.mark.parametrize("state", ["locked", "fresh"])
-def test_only_the_two_wipe_routes_join_the_locked_allowlist_and_only_as_exact_paths(state):
+def test_only_the_wipe_routes_join_the_locked_allowlist_and_only_as_exact_paths(state):
     assert allowed_while_locked("/api/safety/panic", state)
     assert allowed_while_locked("/api/safety/uninstall", state)
-    for other in ("/api/safety/uninstall/plan", "/api/safety/secure-erase", "/api/safety/settings",
+    assert allowed_while_locked("/api/safety/secure-erase", state)  # row 1627: the overwrite that follows a wipe
+    for other in ("/api/safety/uninstall/plan", "/api/safety/secure-erase/", "/api/safety/secure-eraseX", "/api/safety/settings",
                   "/api/safety/panicX", "/api/safety/uninstall/", "/api/safety/backup/encrypted"):
         assert not allowed_while_locked(other, state), other
 
@@ -107,6 +108,12 @@ with TestClient(app, base_url="http://127.0.0.1:8000") as c:
     r = c.post(path, json=body, headers={**here, "X-OO-Action-Token": tok})
     out["status"] = r.status_code
     out["report"] = r.json()
+    if action == "panic":  # row 1627: the overwrite after it, through the real gate; nothing of this computer's disk is filled
+        import src.safety.crypto_erase as ce
+        ce._fill_free_space, ce._HELD_WAIT_S = (lambda path, cap: 7), 0.0
+        out["gate_after"] = c.get("/api/safety/settings").status_code
+        r = c.post("/api/safety/secure-erase", json={"confirm": True, "passes": 3}, headers={**here, "X-OO-Action-Token": tok})
+        out["overwrite"] = [r.status_code, r.json()]
 out["plan"] = captured.get("plan")
 print("RESULT " + json.dumps(out, default=str))
 """
@@ -182,6 +189,9 @@ def test_each_wipe_runs_from_a_locked_encrypted_store_and_leaves_nothing(tmp_pat
             assert "cannot promise" in rep["limit"], rep["limit"]
             assert (rep.get("plaintext_store") or {}).get("state") in ("overwritten", "first_page"), rep
         assert rep.get("drive_key_in_memory") is not True
+        # Row 1627: the app is still locked after the wipe (an ordinary route answers 503), and the overwrite answers all the same.
+        assert out["gate_after"] == 503, out
+        assert out["overwrite"][0] == 200 and out["overwrite"][1]["bytes_written"] == 21, out["overwrite"]
     else:
         assert rep.get("scheduled") is True and rep.get("data_kept") is False, rep
         assert out["plan"] and out["plan"].get("wipe_data_dir"), out
@@ -210,11 +220,12 @@ def test_the_lock_screen_offers_both_wipes_with_the_apps_own_confirmations():
     ):
         assert sentence in js and sentence in backup, sentence
     assert '!== "WIPE"' in js and "!== want" in js
-    # the "crypto-erased" pill and the "unrecoverable" sentence come only from the app's own clean verdict (_eraseClean)
+    # the "crypto-erased" pill and the key-data sentence come only from the app's own clean verdict (_eraseClean)
     lines_fn = function_source(js, "_lockPanicLines")
-    assert 'clean ? "crypto-erased"' in lines_fn and 'if (clean) lines.push(t("The corpus key is destroyed' in lines_fn
+    assert 'clean ? "crypto-erased"' in lines_fn and 'if (clean) lines.push(t("The key data of the encrypted library was overwritten' in lines_fn
     lock_part = function_source(js, "lockPanic")
-    assert "crypto-erased" not in lock_part and "unrecoverable" not in lock_part
+    assert "_lockOffer(box, r);" in lock_part  # row 1627: the overwrite is offered under the report
+    assert "crypto-erased" not in lock_part and "key data" not in lock_part
     unin = function_source(js, "lockUninstall")
     assert "The exact folders cannot be listed while the app is locked." in unin
 
@@ -258,6 +269,7 @@ def _lines_for(report: dict) -> list:
 
 
 _NEW_INSTALL = "The wipe ran. Open the app again: it starts as a new install."
+_KEY_DATA = "The key data of the encrypted library was overwritten"
 _NOT_ALL = "Not everything could be confirmed erased: some data or key material may remain on this computer."
 
 
@@ -297,7 +309,7 @@ def test_a_clean_report_reads_as_the_app_says_it():
 def test_a_report_short_of_clean_never_says_crypto_erased_or_new_install(change):
     lines = _lines_for({**_CLEAN, **change})
     assert lines[0] != "crypto-erased" and _NEW_INSTALL not in lines and _NOT_ALL in lines
-    assert not any("permanently unrecoverable" in line for line in lines)
+    assert not any(_KEY_DATA in line for line in lines) and any(_KEY_DATA in line for line in _lines_for(_CLEAN))
 
 
 def test_the_lock_screen_clears_the_same_page_storage_as_the_app():
@@ -316,10 +328,162 @@ def test_the_new_lock_screen_sentences_ship_in_every_locale():
         "A backup needs the passphrase: unlock first, then use Uninstall in Settings.",
         "This action is accepted only from the app's own page; reload the page and try again.",
         _NOT_ALL,
-        "The optional full overwrite of free disk space is not offered on this screen.",
+        "The free disk space has not been overwritten.",
+        "Triple pass (recommended)",
         "The exact folders cannot be listed while the app is locked.",
     )
     for f in sorted((_ROOT / "src/static/locales").glob("*.json")):
         data = json.loads(f.read_text(encoding="utf-8"))
         for k in keys:
             assert data.get(k), (f.name, k)
+
+
+# ------------------------------------------------------------------ row 1627: the free-space overwrite, offered after the wipe
+
+def _offer(report: dict, answer: dict) -> dict:
+    """The lock screen's offer drawn on a small stand-in for the page; the three-pass button pressed; what the page then shows and sent."""
+    js = (_ROOT / "src/static/unlock.js").read_text(encoding="utf-8")
+    prog = """
+const t = (s) => s, tfl = (s, v) => s.replace(/\\{(\\w+)\\}/g, (m, k) => (v && v[k] != null) ? String(v[k]) : m);
+function el(tag) {
+  const e = { tag, textContent: "", children: [], parent: null, on: {}, disabled: false,
+    appendChild(c) { c.parent = e; e.children.push(c); return c; }, addEventListener(n, f) { e.on[n] = f; },
+    remove() { if (e.parent) e.parent.children = e.parent.children.filter((c) => c !== e); },
+    querySelectorAll(x) { return e.children.filter((c) => c.tag === x); } };
+  return e;
+}
+const document = { createElement: el }, sent = [], confirm = () => true;
+const _actionHeaders = async () => ({ "X-OO-Action-Token": "tok" });
+const post = async (url, body, headers) => { sent.push([url, body, headers]); return JSON.parse(process.argv[2]); };
+""" + function_source(js, "_lockOffer") + "\nasync " + function_source(js, "ooOverwriteAnswer").removeprefix("async ") + "\nasync " + function_source(js, "_lockScrub").removeprefix("async ") + """
+(async () => {
+  const box = el("div"), text = (e) => e.children.length ? e.children.map(text).join("\\n") : e.textContent;
+  _lockOffer(box, JSON.parse(process.argv[1]));
+  const before = text(box), row = box.children.find((c) => c.tag === "div");
+  if (row) {
+    row.children[1].on.click({ isTrusted: false });
+    if (sent.length) throw new Error("a click no person made started the overwrite");
+    row.children[1].on.click({ isTrusted: true });
+    for (let i = 0; i < 20; i++) await null;
+  }
+  process.stdout.write(JSON.stringify({ before, after: text(box), sent }));
+})();
+"""
+    out = subprocess.run(["node", node_file(prog), json.dumps(report), json.dumps(answer)], capture_output=True, text=True, timeout=60, check=True)
+    return json.loads(out.stdout)
+
+
+_NOT_YET = "The free disk space has not been overwritten."
+_STEP = "The step against this is to overwrite the free disk space now. Three passes are recommended"
+_DONE = {"passes": 3, "bytes_written": 5, "limit": "the limit", "scrub_not_done": None, "files_still_open": 0, "scrub_folder_left": None}
+node_only = pytest.mark.skipif(not __import__("shutil").which("node"), reason="node is not installed")
+
+
+@node_only
+def test_the_lock_screen_offers_the_overwrite_and_says_whether_it_ran():
+    got = _offer(_CLEAN, _DONE)
+    assert _NOT_YET in got["before"] and _STEP in got["before"] and "Triple pass (recommended)" in got["before"]
+    assert [x[1] for x in got["sent"]] == [{"confirm": True, "result": True}, {"confirm": True, "passes": 3}], "the first asks, and starts nothing"
+    assert all((url, headers) == ("/api/safety/secure-erase", {"X-OO-Action-Token": "tok"}) for url, _body, headers in got["sent"])
+    assert _NOT_YET not in got["after"] and "Full overwrite complete. Restart the app. the limit" in got["after"]
+
+
+@node_only
+def test_an_overwrite_that_did_not_run_is_said_and_never_called_complete():
+    got = _offer(_CLEAN, {**_DONE, "scrub_not_done": "nothing_written"})
+    assert _NOT_YET in got["after"] and "nothing could be written" in got["after"] and "complete" not in got["after"]
+
+
+@node_only
+def test_files_the_app_still_held_open_are_said_beside_the_result():
+    got = _offer(_CLEAN, {**_DONE, "files_still_open": 2})
+    assert "The app still had some erased files open" in got["after"]
+
+
+@node_only
+@pytest.mark.parametrize("gone", ["drive_absent", "drive_lost"])
+def test_no_overwrite_is_offered_for_a_drive_that_is_not_there(gone):
+    assert _offer({**_CLEAN, gone: True}, _DONE) == {"before": "", "after": "", "sent": []}
+
+
+@node_only
+@pytest.mark.parametrize("state", [False, None])
+def test_a_store_not_known_to_be_encrypted_is_not_offered_the_passphrase_sentence(state):
+    got = _offer({**_CLEAN, "encrypted_corpus": state}, _DONE)
+    assert _STEP not in got["before"] and "a full disk-overwrite is recommended before you stop." in got["before"]
+
+
+_OLD_PLAINTEXT = "Plaintext left on the disk from before the corpus was encrypted in place is not covered by this"
+
+
+@node_only
+def test_the_offer_says_what_is_left_from_before_an_encryption_in_place():
+    assert _OLD_PLAINTEXT in _offer(_CLEAN, _DONE)["before"]
+    assert _OLD_PLAINTEXT not in _offer({**_CLEAN, "encrypted_corpus": False}, _DONE)["before"]
+
+
+@node_only
+@pytest.mark.parametrize("clean", [True, False])
+def test_the_app_page_says_what_the_passphrase_still_opens_whether_the_erase_was_clean_or_not(clean):
+    wipe = function_body((_ROOT / "src/static/app-backup.js").read_text(encoding="utf-8"), "panicWipe")
+    rec = re.search(r"const rec = \(\) => (.*?;)\n", wipe, re.S).group(1)
+    prog = f"const t = (s) => s, r = {{ encrypted_corpus: true }}, plaintext = false, clean = {json.dumps(clean)};\nprocess.stdout.write(String({rec.rstrip(';')}));"
+    said = subprocess.run(["node", node_file(prog)], capture_output=True, text=True, timeout=60, check=True).stdout
+    assert _STEP in said and _OLD_PLAINTEXT in said
+
+
+@node_only
+def test_a_pass_that_wrote_nothing_and_a_library_elsewhere_are_said():
+    got = _offer(_CLEAN, {**_DONE, "passes": 2, "library_elsewhere": True})
+    assert "Passes that wrote something: 2 of 3." in got["after"] and "The library file was on another drive" in got["after"]
+    assert "Passes that wrote" not in _offer(_CLEAN, _DONE)["after"]
+
+
+@node_only
+@pytest.mark.parametrize("page", ["unlock.js", "app-backup.js"])
+def test_an_answer_that_is_cut_off_is_asked_for_until_there_is_one(page):
+    """A browser gives up on an answer after some minutes; the overwrite goes on for hours."""
+    js = (_ROOT / "src/static" / page).read_text(encoding="utf-8")
+    prog = "const setTimeout = (f) => f();\nasync " + function_source(js, "ooOverwriteAnswer").removeprefix("async ") + """
+(async () => {
+  const asked = [], cut = new TypeError("network"), refused = Object.assign(new Error("409"), { status: 409 });
+  // "earlier": the request never reached the server, so the answer there is an earlier overwrite's and never this one's.
+  const ask = (answers) => async (body) => { asked.push(body); const a = answers.shift(); if (a instanceof Error) throw a; return a; };
+  const said = [];
+  const none = { running: false, run: 0, result: null }, earlier = { running: false, run: 1, result: { passes: 1 } }, on = { running: true, run: 1, result: null };
+  said.push(await ooOverwriteAnswer(ask([none, { passes: 3 }]), 3));
+  said.push(await ooOverwriteAnswer(ask([none, cut, on, cut, on, { running: false, run: 1, result: { passes: 2 } }]), 3));
+  for (const a of [[none, refused], [none, cut, { running: false, run: 1, result: null }], [earlier, cut, earlier], [none, cut, ...Array(13).fill(cut)]]) said.push(await ooOverwriteAnswer(ask(a), 3).catch((e) => e.message));
+  process.stdout.write(JSON.stringify([said, asked.length]));
+})();
+"""
+    out = subprocess.run(["node", node_file(prog)], capture_output=True, text=True, timeout=60, check=True).stdout
+    assert json.loads(out) == [[{"passes": 3}, {"passes": 2}, "409", "network", "network", "network"], 31]
+
+
+@node_only
+def test_a_refusal_on_the_lock_screen_is_said_in_the_readers_language():
+    js = (_ROOT / "src/static/unlock.js").read_text(encoding="utf-8")
+    prog = """const el = {}, $ = () => el, t = (s) => "[" + s + "]", tfl = (k, v) => k.replace("{error}", v.error);
+""" + function_source(js, "_lockWipeFailed") + """
+const say = (e) => { _lockWipeFailed("Uninstall failed: {error}", e); return el.textContent; };
+process.stdout.write(JSON.stringify([say(Object.assign(new Error("busy"), { status: 409 })), say(null)]));"""
+    out = subprocess.run(["node", node_file(prog)], capture_output=True, text=True, timeout=60, check=True).stdout
+    assert json.loads(out) == ["Uninstall failed: [busy]", "Uninstall failed: "]
+
+
+def test_the_wiped_app_page_asks_for_nothing_but_the_wipes_own_routes():
+    core = (_ROOT / "src/static/app-core.js").read_text(encoding="utf-8")
+    body = function_body(core, "api")
+    refuse = body.index("if (window._ooWiped && !/^\\/api\\/(safety\\/|legal\\/|system\\/shutdown$)/.test(path)) throw")
+    assert refuse < body.index("await fetch(")
+    wipe = function_body((_ROOT / "src/static/app-backup.js").read_text(encoding="utf-8"), "panicWipe")
+    assert wipe.index("_clearWipedPages()") > wipe.index('ooLiveHtml($("panic-result"), _panicPaint);')
+
+
+def test_the_wiped_app_page_is_not_taken_to_the_lock_screen():
+    """Row 1627: after the wipe every background request answers 503 "locked"; a redirect would take the result and its buttons away."""
+    core = (_ROOT / "src/static/app-core.js").read_text(encoding="utf-8")
+    assert 'if (!window._ooWiped) location.replace("/unlock");' in core
+    wipe = function_body((_ROOT / "src/static/app-backup.js").read_text(encoding="utf-8"), "panicWipe")
+    assert wipe.index("window._ooWiped = true;") < wipe.index('api("/api/safety/panic"') < wipe.index("window._ooWiped = wipedBefore;")

@@ -30,6 +30,12 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from src.monitoring.errorlog_typed import (
+    frames_only,
+    without_names,
+    without_paths,
+    without_typed_text,
+)
 from src.monitoring.request_label import (
     OTHER_METHOD,
     PATH_WITHHELD,
@@ -258,7 +264,7 @@ def _tidied_line(line: str, clean: Callable[[str], str]) -> str:
         kept = _STRUCTURAL_FIELDS
         if isinstance(entry, dict) and entry.get("path_kind") == "route":
             kept |= {"method", "path"}
-        new = _tidied(entry, clean, kept)
+        new = _tidied(_without_typed(entry) if isinstance(entry, dict) else entry, clean, kept)
         if new == entry:
             return line
         out = json.dumps(new, ensure_ascii=False)
@@ -272,7 +278,7 @@ def _tidied_line(line: str, clean: Callable[[str], str]) -> str:
 
 
 def tidy_records() -> int | None:
-    """Apply the current rules for what a record may hold to the lines already on disk, and return how many changed, or ``None`` when
+    """Apply the current rules for what a record may hold (the passwords of stored addresses; row 1647: what a person typed) to the lines already on disk, and return how many changed, or ``None`` when
     the journal could not be read or rewritten: it is left whole and the next start tries again. Called by the startup upkeep once the
     store is open; a run that changes nothing costs one read of a file :func:`_append` keeps bounded. Every line that does not change
     keeps its bytes. The count is logged, never a value."""
@@ -321,6 +327,10 @@ def _flags(message: str, traceback_tail: str) -> dict[str, bool]:
     return found
 
 
+#: How much of a record's text is read for the names it holds, before it is cut to what is kept (row 1647).
+_READ_CHARS = 20_000
+
+
 class _JsonlErrorHandler(logging.Handler):
     """Every WARNING-or-above record of every logger in the process enters THIS journal here, and the debug bundle carries
     the journal (``recent_errors``): the text of every module's exception, however it was logged, becomes an entry here. It is
@@ -346,7 +356,7 @@ class _JsonlErrorHandler(logging.Handler):
                 "at": datetime.now(UTC).isoformat(timespec="seconds"),
                 "level": record.levelname,
                 "logger": record.name,
-                "message": scrubbed(raw_message)[:500],
+                "message": scrubbed(raw_message)[:_READ_CHARS],
             }
             raw_tb = ""
             flag_tb = ""  # the words AS RAISED, read for two booleans and never stored: a driver's class-only record would lose them
@@ -366,8 +376,12 @@ class _JsonlErrorHandler(logging.Handler):
                 if isinstance(attached, str):
                     raw_tb = attached
             if raw_tb:
-                entry["traceback_tail"] = scrubbed(raw_tb)[-1500:]
+                entry["traceback_tail"] = scrubbed(raw_tb)[-_READ_CHARS:]
             entry.update(_flags(raw_message, flag_tb or raw_tb))
+            entry = without_names(entry)  # row 1647: before the cuts, which could take the words a name is known by
+            entry["message"] = entry["message"][:500]
+            if raw_tb:
+                entry["traceback_tail"] = entry["traceback_tail"][-1500:]
         except Exception:  # noqa: BLE001 - the log must never break the app
             return
         _append(entry)
@@ -475,7 +489,7 @@ def note_frontend_error(
             "level": _FRONTEND_LEVEL,
             "logger": "frontend",
             "kind": clean(kind, 40),
-            "message": clean(message, 500),
+            "message": without_paths(clean(message, _READ_CHARS))[:500],  # a refusal the page shows can name a chosen folder (row 1647)
         }
         if source:
             entry["source"] = clean(source, 300)
@@ -580,15 +594,30 @@ def _message_without_raw_request(message: str) -> str:
     return message
 
 
-def _scrubbed_entry(entry: dict) -> dict:
-    """``entry`` with the passphrases the process holds taken out of every text field that is not structure."""
+def _without_typed(entry: dict) -> dict:
+    """``entry`` as an older version wrote it, without what a person typed or a client sent (row 1647): read this way, and rewritten
+    this way on disk when the server starts."""
     if entry.get("logger") == "http":
         entry = _http_entry_without_raw_request(entry)
     elif entry.get("logger") == "frontend":
         # A report written before the query was dropped at the source: the URL of a failed fetch carried it.
         entry = {**entry, **{k: _without_query(entry[k]) for k in ("endpoint", "source") if isinstance(entry.get(k), str)}}
+        if isinstance(entry.get("message"), str):
+            entry["message"] = without_paths(entry["message"])
     elif isinstance(entry.get("message"), str):
-        entry = {**entry, "message": _message_without_raw_request(entry["message"])}
+        message = _message_without_raw_request(entry["message"])
+        if message != entry["message"]:
+            tail = entry.get("traceback_tail")
+            tail = tail if isinstance(tail, str) else ""
+            flags = {k: v for k, v in _flags(entry["message"], tail).items() if k not in entry}
+            entry = {**entry, "message": message, **flags, **({"traceback_tail": frames_only(tail)} if tail else {})}
+        entry = without_typed_text(entry, _flags)
+    return entry
+
+
+def _scrubbed_entry(entry: dict) -> dict:
+    """``entry`` without typed text, and with the passphrases the process holds taken out of every text field that is not structure."""
+    entry = _without_typed(entry)
     return {k: scrubbed(v) if isinstance(v, str) and k not in _STRUCTURAL_FIELDS else v for k, v in entry.items()}
 
 

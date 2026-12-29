@@ -19,6 +19,15 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 
+def _say_old_library(st: dict) -> bool:
+    """Row 1642: name an unencrypted library in the data folder that the app does not use."""
+    old = st.get("old_library")
+    if old:
+        print(f"An unencrypted library that the app does not use lies in the data folder: {old['path']}")
+        print("It is not encrypted or deleted here: look whether you still need it.")
+    return bool(old)
+
+
 def main() -> int:
     # Before any prompt (2026-10-06): the passphrase typed below is in this process's memory from the moment it is read, and a
     # crash while the corpus is exported would write that memory out as a core dump. The store's own key-handing functions guard
@@ -56,10 +65,14 @@ def main() -> int:
             if st.get("complete"):
                 print(f"{p.name} is encrypted, per this installation's record; nothing to do")
                 return 0
+            old = _say_old_library(st)
             left = sorted({*st.get("pending", []), *st.get("looks_encrypted", []), *st.get("busy", [])})
-            print(f"{p.name} is encrypted, per this installation's record, but these stores are not shown encrypted: "
-                  + (", ".join(left) or "(could not be told)"))
-            print("Open the app, unlock it, and finish with Settings -> Safety -> 'Encrypt this corpus'.")
+            if not (old and st.get("stores_encrypted")):
+                print(f"{p.name} is encrypted, per this installation's record, but these stores are not shown encrypted: "
+                      + (", ".join(left) or "(could not be told)"))
+                print("Open the app, unlock it, and finish with Settings -> Safety -> 'Encrypt this corpus'.")
+            else:
+                print(f"{p.name} and the app's other stores are encrypted, per this installation's record")
             return 1
         print(f"{p.name} looks encrypted, but this cannot be told from here: nothing was changed.")
         print("Open the app and unlock it once with your passphrase (that checks it), then run this again.")
@@ -98,6 +111,9 @@ def main() -> int:
         from src.custody.wrap_keys import KEYS_LEFT
 
         print(KEYS_LEFT)
+    from src.database.at_rest_state import old_library
+
+    _say_old_library({"old_library": old_library()})
     print("Done. Start the app and unlock with your passphrase")
     print("(or set OO_DB_PASSPHRASE for scripted runs).")
     return 0

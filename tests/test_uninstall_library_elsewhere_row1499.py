@@ -621,7 +621,7 @@ def test_the_box_is_off_and_goes_with_the_path_the_page_showed():
     offer = function_source(js, "_offerUninstallLibrary")
     assert "lib.can_erase" in offer and "tick.checked = false" in offer
     ask = function_source(js, "uninstallApp")
-    guard = "if (sel.wipe_data && (!plan || (sel.wipe_library && !(plan.library && plan.library.what === \"erase\" && plan.library.path === sel.wipe_library))))"
+    guard = "if (sel.wipe_data && ((!plan && !window._ooWiped) || (sel.wipe_library && !(plan && plan.library && plan.library.what === \"erase\" && plan.library.path === sel.wipe_library))))"
     assert ask.index(guard) < ask.index("confirm(") < ask.index("wipe_library: sel.wipe_library")
     from src.api.safety import UninstallBody
 

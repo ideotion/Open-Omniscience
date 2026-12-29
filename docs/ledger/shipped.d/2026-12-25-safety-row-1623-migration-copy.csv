@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-25,safety,Row 1623: the copy migrate-countries keeps is erased or named,shipped,PR #2827,src/safety/data_scope.py;src/safety/crypto_erase.py;src/safety/uninstall.py;src/backup/country_migration.py;tests/test_migration_copy_is_erased_row1623.py,"A panic erase and the Secure uninstall overwrite and remove the whole copy of the library that migrate-countries keeps beside it, or name the folder it is still in."

@@ -265,7 +265,7 @@ def _write_record(d: Path, record: dict[str, Any]) -> Path | None:
     p = d / REQUEST_NAME
     tmp = d / (REQUEST_NAME + ".oopart")
     if p.is_symlink():
-        _LOG.warning("export folder: the request record in %s is a link; it was not rewritten", d.name)
+        _LOG.warning("export folder: the request record in the chosen folder is a link; it was not rewritten")
         return None
     flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
     try:
@@ -276,7 +276,7 @@ def _write_record(d: Path, record: dict[str, Any]) -> Path | None:
             fh.write(json.dumps(record, indent=2))
         os.replace(tmp, p)
     except OSError as exc:
-        log_failure(_LOG, f"export folder: could not record the request in {d}", exc, level=logging.WARNING)
+        log_failure(_LOG, "export folder: could not record the request in the chosen folder", exc, level=logging.WARNING, quotes_input=True)
         return None
     return p
 

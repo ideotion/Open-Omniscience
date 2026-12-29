@@ -403,6 +403,14 @@ Open Omniscience targets a **single local user** on a **Qubes OS Debian AppVM**:
   and drafts, the Home briefing (article titles and links), word lists and calendars, some settings files, what Diagnostics
   saved, and logs, reports and working files, which can name sources and articles; downloads are not encrypted either. Only full-disk
   encryption protects these files. **Version 0.6.0 showed "Every store is encrypted" without saying this.**
+- **A library kept in another folder with `DATABASE_URL` (rows 1619 and 1642).** The app keeps its source stores (`wiki.db`, `law.db`, `osm.db`,
+  `medical.db`) in its data folder wherever the library lies, and the encryption, the status, the finish at the next unlock and the
+  backup's check look for them there. Encrypting one needs free room for three copies of it; a failure keeps the store as it was and is
+  tried again at the next unlock, and the unencrypted `pre-encrypt-*` copy is in the panel's list, where it can be erased. Unencrypted files
+  beside the library, or an `open_omniscience.db` in the data folder, that the app does not use are named by Settings of an encrypted library and
+  left as they are, since they may be an older copy of your data or another program's. Libraries that share one data folder share its source
+  stores, custody log and anchor book: the first one unlocked with a passphrase encrypts them with it, and a library with another passphrase,
+  or none, can then not open them.
 - **Unencrypted files an encryption leaves behind (row 1497).** "Encrypt this corpus" does not touch older copies made while the
   library was unencrypted. The panel now looks for them and lists each one (`src/safety/leftovers.py`): the `pre-encrypt-*` copy the
   encryption keeps on purpose, a restore's `pre-restore-*.db`, what a repair, a rebuild or an unfinished encryption left, an earlier
@@ -486,8 +494,7 @@ Open Omniscience targets a **single local user** on a **Qubes OS Debian AppVM**:
   a seized disk, exactly as an old database's freed pages are, and so may the escape-hatch snapshot's once it is deleted.
   Full-disk encryption that was on when those blocks were written protects them (turned on later, it reaches them only through
   an in-place re-encryption of the disk); overwriting free space may help and is not reliable on
-  SSDs or copy-on-write file systems (the app's own overwrite, offered after a panic wipe, is at present refused when the
-  erased library was encrypted: row 1579). The encrypt panel says so beside its escape-hatch note and the
+  SSDs or copy-on-write file systems. The encrypt panel says so beside its escape-hatch note and the
   panic wipe beside its free-space offer (×12). The panic wipe's full rewrite overwrites what is still a file, and the same
   limit applies to what is not. The operator CLI `scripts/encrypt_db.py` must run with the app stopped: run beside a live
   app it replaces the file under it, and the app's plaintext-era serves and folders stay until it restarts.
@@ -503,17 +510,39 @@ Open Omniscience targets a **single local user** on a **Qubes OS Debian AppVM**:
   gets its first page only, and the result says so. **Before 0.7.1** such a store got its first page only, and
   the result did not say so: 0.6.0 and 0.7.0; in 0.2.0 to 0.5.0 the main library too (the custody log since 0.2.0, the others since they exist,
   0.4.0 or later). Treat an unencrypted library erased by one of these versions as recoverable from that disk unless full-disk encryption was on.
-- **Limit of the panic erase of an encrypted library (row 1579; 0.2.0 to 0.7.1, the older versions from reading their code).** The erase overwrites the first page of each encrypted database, which
-  holds the salt its key is made with, and its log, and deletes the files; the other pages are not overwritten. In ordinary use the database's log is emptied at
-  checkpoints and deleted when the library is closed, without being overwritten, and its freed blocks can hold earlier copies of the first page. Someone who has the disk and the
+- **Limit of the panic erase of an encrypted library (rows 1579 and 1627).** The erase overwrites the first page of each encrypted database, which
+  holds the salt its key is made with, and its log, and deletes the files; the other pages are not overwritten. Without the passphrase no page can be read, as long as
+  it cannot be guessed. *0.2.0 to 0.7.1 (the older versions from reading their code):* in ordinary use the database's log was emptied at
+  checkpoints and deleted when the library was closed, without being overwritten, and its freed blocks can hold earlier copies of the first page. Someone who has the disk and the
   passphrase can use such a copy to read the pages that are still there. Measured on Linux, ext4, a 40 MB made-up library, straight after the
-  erase: 2,530 of its 2,531 pages could be read this way; on a file system mounted to discard freed blocks at once, none. Without the
-  passphrase no page can be read, as long as it cannot be guessed. The free-space overwrite offered after the erase is refused when the
-  erased library was encrypted, because the app then counts as locked. Run directly in tests, one pass left such copies: it always leaves 64 MB
-  free, the file system may reserve more, and the erase keeps the deleted files open for about 15 seconds. Three passes started 20 seconds
-  after the erase left none in three runs, which guarantees nothing. Not measured on Windows, macOS or an SSD. Full-disk encryption that was on
+  erase: 2,530 of its 2,531 pages could be read this way; on a file system mounted to discard freed blocks at once, none. The free-space overwrite offered after the erase was refused in
+  these versions when the erased library was encrypted, because the app then counts as locked.
+  *Since 0.7.2, the log:* before the app empties the library's log it overwrites, in place, every copy of the first page in the part of the log about to
+  be given back (`src/database/log_scrub.py`): at the checkpoints it runs itself, at the end of an import and at an ordinary close; and the short journal SQLite
+  writes when a new library is switched to a log is overwritten too (not on Windows). In the same test, which had no import and no safety copy, no copy was left, before and after the erase. **It does not reach the old library file an import
+  replaces:** every import builds the new library beside the old one and puts it in its place, and the old file's first page, with the same salt, is freed as it is; so is the first page of a
+  safety copy (`pre-restore-*.db`) or of a working copy the app removes by itself. After an import, someone who has the disk and the passphrase should be expected to find a copy, and the free-space
+  overwrite is the step against it. It does nothing for
+  copies a version before 0.7.2 left on the disk, does not run at all with an SQLite engine older than 3.51.3 (sqlcipher3 0.6.2 and 0.6.3, which an install that does not follow the lock file may still have) or on a drive that gives files no number of their own (some network drives), and does not reach: what the very first connection of a new library writes, if it writes before the app is ready; a log that a reader is still reading from at that moment (it is emptied, and overwritten,
+  later), the part of a log above 64 MiB that SQLite cuts off by itself when a save starts the log again, the log of a large save that was undone and followed by no other, this overwrite itself being killed, a process that is killed or loses power between SQLite's own emptying and the next start, the logs
+  of the other encrypted databases (the custody log, the separate stores) and of the working copies the encryption, repair and salvage tools make (the repair's own fold of a log included), and what an SSD, a
+  copy-on-write file system or a snapshot keeps elsewhere. *Since 0.7.2, the free-space overwrite:* it runs after the erase of an encrypted library too, from the settings page and from the lock
+  screen, behind the same rule as the wipe (this server's Origin and the per-start token) and only after a panic wipe in the same process. It first waits, at most 45
+  seconds, until the app has closed the files it deleted, because their blocks are not free before that, and says so when some were still open
+  (`files_still_open`; on macOS and Windows only the ones the erase itself keeps are counted). The `panic` command line offers no overwrite. The tab the wipe was started from is cleared of what it showed;
+  the browser may still hold it in memory until the tab is closed, and other tabs and windows of the app keep what they show. It writes on the data folder's drive only, and the result says so when the
+  library file was on another one (`library_elsewhere`). It can take hours on a large disk; a page whose request was cut off asks how it ended. One pass left readable copies in tests: it always leaves 64 MB free and the file system may reserve more. Three passes left none in three
+  runs, which guarantees nothing, and three are what the app recommends. The erased library's encrypted
+  blocks themselves can stay in the part an overwrite leaves unwritten: on a 400 MB test disk about three quarters of a 40 MB library's were still there after one pass and after three. Without a
+  copy of the first page they cannot be read, with the passphrase or without. Not measured on Windows, macOS or a real SSD. Full-disk encryption that was on
   when the data was written protects against someone who does not also have its key. The Secure uninstall has the same limit; its optional
-  overwrite was not tested.
+  overwrite was not tested. **That overwrite is the uninstall's last step (row 1646):** keys and the data folder, the store, the library
+  file, the `.venv` and the app folder go first, in that order. It fills only the drive the data folder was on; a store or a library
+  erased on another drive is named in the log as not covered. Its file is made in a private folder in the data folder, or, once that is
+  gone, in the nearest folder above it that is still there, on the same drive and the one seen before the erase; the file has no name
+  while it is written (on Windows the system deletes it when it closes), so the space comes back if the overwrite is cut short. The
+  uninstall's log is written as each step ends: a log with no "uninstall watcher done" is that of an erase that was interrupted, and
+  what no line names as erased may still be there.
 - **A crash of the running app leaves no core dump where the platform allows it** (2026-10-06; by platform below). Once the store is unlocked its passphrase and key are in
   the memory of the process that opened it, and a native crash (SIGSEGV, SIGABRT, SIGBUS) asks the kernel to write that
   memory out as a core dump, to a file or to a program that keeps it for weeks (systemd-coredump, apport, abrt). So every
@@ -1028,12 +1057,12 @@ imply a protection we cannot deliver.
   address, or, on a wildcard bind, any device that can reach it can read the page and send the same request; this stops other
   web pages.
 - **A locked app can be wiped without its passphrase (row 1034, R1032; 0.7).** `POST /api/safety/panic`,
-  `POST /api/safety/uninstall` and `POST /api/legal/decline` answer while the store is locked (exact paths in
+  `POST /api/safety/uninstall`, `POST /api/legal/decline` and, after a wipe in the same process, `POST /api/safety/secure-erase` (row 1627) answer while the store is locked (exact paths in
   `src/api/unlock.py:ALLOWED_EXACT_WHILE_LOCKED`; the uninstall's plan preview stays behind the lock, since it names folders),
   and the unlock screen offers the panic wipe and the uninstall with the same confirmations as inside the app. Why: a panic
   wipe is for the moment the operator cannot or must not unlock, and the at-rest threat model already grants that anyone at the
   machine can delete the files. The limit: anyone who can drive this machine's browser while the server runs can wipe the
-  install without the passphrase. All three are accepted only from the app's own page, locked or not
+  install without the passphrase. After a wipe in the same process `POST /api/system/shutdown` answers too (it is refused while a wipe or an overwrite runs, as the uninstall is). The four above are accepted only from the app's own page, locked or not
   (`src/api/action_token.py`): an `Origin` that names this server must be SENT (a client that sends none is refused, where
   other state-changing calls need only the token, above) and the `X-OO-Action-Token` header must hold a token made fresh at each start and
   handed out only by `GET /api/legal/action-token` (and the first-launch documents payload). A page on another origin cannot
@@ -1058,6 +1087,12 @@ imply a protection we cannot deliver.
   folder says so. The uninstall names and keeps the second folder when it is inside the app folder, or names it as erased when it is inside
   the data folder being wiped. A start from `scripts/launch.sh` opens the recorded folder and does not mention a library left in the default
   one. When `oo.env` cannot be read exactly and `OO_DATA_DIR` names another folder, the uninstall does not know the recorded one.
+- **An uninstall and a link in the data folder (row 1652, `src/safety/uninstall_links.py`).** What a link under one of the names the app uses
+  there (a database, a key, a folder) leads to inside the app folder or its `.venv` is never deleted with them, in any mode, and is named
+  before the confirm, in the answer and in the log. A Secure uninstall leaves it as it is and says that it stays. When such a link
+  cannot be followed in time, the app folder and its `.venv` stay whole, with that reason. **Limits:** the two install scripts do not look for such a file inside `.venv`; a link two or
+  more folders down in the data folder, or in a folder such a link leads to, is not looked for; a link that does not answer and names a
+  place outside the app folder is taken to lead there.
 - **Panic wipe** (`src/safety/panic.py`, under **Advanced → Uninstall & wipe** — kept in a
   section of its own, apart from the tools above, because it cannot be undone):
   best-effort overwrite-then-delete of the whole data dir, requiring an explicit confirmation. **The app's log folder too
@@ -1068,7 +1103,7 @@ imply a protection we cannot deliver.
   as the stores and with the same limits (a link is removed and never written through; a file that also has another name is
   removed but not written; a write that fails or would bring the drive under its free-space reserve is said, there and among
   the data dir's own failure counts; all of these are named as "removed but not overwritten in full"; old blocks on
-  SSD/flash/copy-on-write media are not reached, and the optional free-space overwrite fills only the data folder's drive, so
+  SSD/flash/copy-on-write media are not reached, and the free-space overwrite fills only the data folder's drive, so
   not this folder's when they differ). In a git checkout's own `audit/` (`pyproject.toml`, `src/safety` and `.git` beside it; the
   `audit` entry a real folder, never a link, junction or mount point, on a volume with inode numbers, and the very folder the
   erase holds, judged by identity whatever `OO_AUDIT_DIR` says) every regular file is the app's and goes; any other folder (one `OO_AUDIT_DIR` names elsewhere, including
@@ -1167,7 +1202,7 @@ imply a protection we cannot deliver.
   does the same before it lets its descriptors go (its finding is logged, without a path). The report says `other_holder`:
   `none` (none SEEN), `held` (one was seen at any point of the check, even if it let go before the end, since it may have
   written behind the last rewrite: the result says the erase may be incomplete, names
-  closing that program or restarting the computer, and its `limit` no longer claims the corpus unrecoverable) or `unknown`
+  closing that program or restarting the computer, and its `limit` no longer says that nothing can be read without the passphrase) or `unknown`
   (Windows, where an open file cannot be found from here, a platform whose lock record is not read, a check that failed, or a
   store file that could not be kept: said as such, never clean). Stated limits: a program that has the database open but holds
   no lock on it at that moment (in rollback-journal mode between transactions, under SQLite's `flock()` or no-lock VFS, or a
@@ -1204,8 +1239,8 @@ imply a protection we cannot deliver.
   folder are answered 503 ("restart the app") while health stays 200 and says `data-erased`, so the launcher neither loops nor
   starts a second server. R805: an erase outside the panic that keeps the folder closes this process's own pool on the store
   before it overwrites, and counts any connection it could not close (or could not count) as a holder ("may be incomplete",
-  never "destroyed"); the optional free-space scrub writes only on the drive that held the data (read at the latch; another
-  drive, or one that could not be read, is "free space not scrubbed" with the reason), into a private 0700 folder made without
+  never "crypto-erased"); the free-space overwrite writes only on the drive that held the data (read at the latch; another
+  drive, or one that could not be read, is "not overwritten" with the reason), into a private 0700 folder made without
   following links in the nearest folder above the erased one (inside it when it was kept), removed on failure and interruption
   too, keeps a 64 MiB disk reserve, and shows where it wrote; a scrub folder a crash left is removed at the next scrub only when
   it is a real folder of this user with the app's prefix. Not covered: a store or cache engine writing from C into a file it
@@ -1240,7 +1275,7 @@ imply a protection we cannot deliver.
   and that the stores and keys on the drive were not erased, and still exits 2. A drive plugged in while the question waits is
   left whole (the operator agreed only to the rest), and another program holding a store outside the drive is said ("may be
   incomplete"); the CLI process opened no pool of its own, so its own connections count 0. The free-space overwrite after it writes
-  nothing at the path of an absent drive (`scrub_not_done: "drive_absent"`) and never says the corpus is unrecoverable.
+  nothing at the path of an absent drive (`scrub_not_done: "drive_absent"`) and never says that the corpus cannot be read.
   R812: a folder whose marker file is there and cannot be read is "The data drive could not be identified", the same failure
   (an empty mount point stays "not present"); the drive's identity (resolved folder's device and inode, a directory descriptor
   held on POSIX, and its marker id) is re-checked before the first write on it and before each later drive step, and on any
@@ -1281,7 +1316,16 @@ imply a protection we cannot deliver.
   and in-progress copy, a retained pre-restore snapshot) is found by its name wherever that database is, the data dir or
   a folder `DATABASE_URL` points to: an encrypted one loses its head and is unlinked before the slow rewrite, a plaintext
   one is rewritten whole (a copy of a store not known to be encrypted always is, since a damaged copy's page 1 can stop reading
-  as SQLite with plaintext behind it). **A plaintext main database (R815, R817, row 392).** A main database
+  as SQLite with plaintext behind it). The whole copy of the library that `open-omniscience migrate-countries` keeps in
+  `backups/pre-country-form-<time>/` beside it goes too, by the panic erase and by the uninstall's wipe of the data folder (row 1623):
+  a file goes only when its folder's name and its own are the ones that command gives, with the same time in both, so nothing else in
+  a folder called `backups` is touched. A copy that is not removed is named with its folder: one behind a link (a link left in its own place too) or on another
+  drive mounted there, one with a second name elsewhere (the uninstall, and a panic erase of a folder the app owns whole, remove that name
+  and say it was not overwritten), and, by the uninstall, one beside a library kept outside the data folder;
+  the uninstall's log, which never holds a full path outside the data folder, gives its name and its own folder's. A `backups`, or
+  a folder of that name in it, that cannot be looked into (a link to a drive that is not connected, one that does not answer in time) is
+  said and the erase goes on. LIMIT: a
+  copy of a library that was renamed since is not known. One put elsewhere with `--backup-dir` is not looked for, and the command says so when it makes one. **A plaintext main database (R815, R817, row 392).** A main database
   known to be plaintext, in the data folder or where `DATABASE_URL` keeps it, has no key to destroy, so it leaves step 1's
   head-only passes. Its identity (device, inode, its folder's device, read with `lstat`) is read before anything of it is
   opened, and a file that is gone, cannot be identified, is a link or is another file is never touched; on the data drive the
@@ -1314,9 +1358,8 @@ imply a protection we cannot deliver.
   full, only partially overwritten or not overwritten, with the reason, whether it was deleted, and how many other names (hard
   links) for it remain; once it is overwritten in full or in part the result says those names now lead to the overwritten
   content, so a copy kept under another name is no longer usable; after a partial overwrite, that parts of the old
-  content may still be readable through them. The crypto-erase guarantee (`_LIMIT_NOTE`, the page's "permanently
-  unrecoverable") is said only when the main database is positively known to be encrypted (too strong against someone who also
-  has the passphrase: row 1579); a plaintext one fails closed to
+  content may still be readable through them. The sentence that nothing can be read without the passphrase (`_LIMIT_NOTE`) is said only when the main
+  database is positively known to be encrypted, and says beside it what someone who also has the passphrase may still read (row 1579); a plaintext one fails closed to
   "not encrypted, old pages may remain on the disk, full-disk encryption is the remedy", one whose state could not be read to
   "could not be confirmed as encrypted", on the CLI, the HTTP answer, the page and the free-space overwrite after it.
   **Encrypted only on positive evidence (R819/R820, row 396).** A header that is not SQLite's is never by itself evidence
@@ -1347,8 +1390,8 @@ imply a protection we cannot deliver.
   this process cannot tell, after a disposal on another thread, leaves the record as it is). Where the file at the store's
   path is not the store, the record goes only from the pinned folder, through its handle: a link or another drive at that
   place holds another store's record, never removed. An encrypted main
-  database whose first page could not be overwritten is said as such, and neither the result nor the free-space scrub
-  after it calls it unrecoverable. The record's `.lock` goes with the record. LIMIT (Windows): the in-process evidence has no
+  database whose first page could not be overwritten is said as such, and neither the result nor the free-space overwrite
+  after it says that it cannot be read. The record's `.lock` goes with the record. LIMIT (Windows): the in-process evidence has no
   descriptor check there (an open file is not deleted or replaced while held, and the disposal forgets it; an NTFS file ID
   could be reused after a delete the app did not make while no pool was disposed, which is not guarded), and the
   first-page fallback never reaches "encrypted" from the record, so an erase there without in-process evidence says "could

@@ -95,6 +95,7 @@ def test_the_wiki_paths_REFUSE_a_plaintext_lane_beside_an_encrypted_corpus(tmp_p
     monkeypatch.setenv("OO_DATA_DIR", str(tmp_path))
     monkeypatch.setenv("OO_DB_PLAINTEXT", "1")
     monkeypatch.setattr("src.database.connect._passphrase", passphrase, raising=False)
+    monkeypatch.setattr("src.api.unlock.main_db_path", lambda **_kw: tmp_path / "open_omniscience.db")
     con = connect(str(tmp_path / "open_omniscience.db"), key=passphrase, create_encrypted=True)
     con.execute("CREATE TABLE t(a)")
     con.close()

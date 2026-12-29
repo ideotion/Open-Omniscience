@@ -193,6 +193,14 @@ def test_stop_asks_and_only_a_yes_answers():
     assert f3.calls == []
 
 
+def test_a_stop_refused_because_an_erase_or_an_overwrite_runs_does_not_advise_to_kill_the_app():
+    st = P.PanelState()
+    P.do_action("stop", st, _snap(), 8000, "u", 100.0)
+    P.do_action("confirm", st, _snap(), 8000, "u", 102.0, fetch=lambda *_a, **_k: {"_error": 409})
+    said = " ".join(t for t, _ in P.build_screen(_snap(), 200, st, "u", 103.0, windows=False)[0])
+    assert "Stop it when that has finished." in said and "Ctrl-C to stop the app" not in said and not st.stop_sent
+
+
 def test_the_yes_is_a_key_that_asks_nothing():
     assert P.CONFIRM_KEY not in P.KEYS and len(P.CONFIRM_KEY) == 1
     src = inspect.getsource(P.run)

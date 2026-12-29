@@ -59,7 +59,7 @@ def test_the_panic_erase_never_answers_none_after_a_seen_holder_lets_go(tmp_path
                 other.kill()
     assert released == "RELEASED", released
     assert report["other_holder"] == HOLDER_HELD, report
-    assert "unrecoverable" not in report.get("limit", ""), report
+    assert "key data" not in report.get("limit", ""), report
 
 
 def test_both_copies_of_the_rule_say_the_same_thing():

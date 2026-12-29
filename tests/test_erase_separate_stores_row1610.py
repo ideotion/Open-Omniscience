@@ -29,7 +29,7 @@ from tests.test_erase_encryption_state_r819 import (  # noqa: F401 - the fixture
 from tests.test_erase_r865_rows515_517 import _ev, _watch
 
 MARK = b"ROW-1610-WITNESS-" * 64
-GUARANTEE = "permanently unrecoverable"
+GUARANTEE = "nothing in the erased library can be read"
 WHOLE = crypto_erase.plaintext_body_rewrite_supported()
 #: Windows (row 594): with no handle open on the library, whether it was encrypted "could not be determined", and it is not named as destroyed.
 LIBRARY, LIBRARY_HEAD = ("encrypted", ["open_omniscience.db"]) if WHOLE else ("unknown", [])
@@ -505,14 +505,14 @@ _SEPARATE = [
 
 @node_only
 def test_the_lock_screen_names_each_store_and_is_not_clean():
-    from tests.test_wipe_while_locked_row1034 import _CLEAN, _lines_for
+    from tests.test_wipe_while_locked_row1034 import _CLEAN, _KEY_DATA, _lines_for
 
     lines = _lines_for({**_CLEAN, "separate_stores": _SEPARATE})
     text = "\n".join(lines).replace("\u2066", "").replace("\u2069", "")
     assert "wiki.db: this database was not encrypted. It was overwritten in full. It was deleted." in text
     assert ("law.db: this database could not be confirmed as encrypted. Its first page was overwritten. The rest was not overwritten. "
             "The overwrite was stopped before it finished. It was deleted.") in text
-    assert lines[0] == "erase may be incomplete" and GUARANTEE not in text
+    assert lines[0] == "erase may be incomplete" and _KEY_DATA not in text
 
 
 def test_every_sentence_ships_in_every_locale_and_both_pages_say_that_it_runs():

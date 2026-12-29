@@ -268,6 +268,7 @@ def test_a_lane_is_REFUSED_rather_than_created_in_the_clear_beside_an_encrypted_
     monkeypatch.setenv("OO_DATA_DIR", str(tmp_path))
     monkeypatch.setenv("OO_DB_PLAINTEXT", "1")
     monkeypatch.setattr("src.database.connect._passphrase", PASSPHRASE, raising=False)
+    monkeypatch.setattr("src.api.unlock.main_db_path", lambda **_kw: tmp_path / "open_omniscience.db")
     con = connect(str(tmp_path / "open_omniscience.db"), key=PASSPHRASE, create_encrypted=True)
     con.execute("CREATE TABLE t(a)")
     con.close()

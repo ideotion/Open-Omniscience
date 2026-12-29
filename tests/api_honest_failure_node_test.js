@@ -84,6 +84,7 @@ function makeApiSandbox(fetchImpl) {
   const src = `
     let setTimeout = (fn) => { fn(); return 0; };   // no real delays in tests
     let fetch = (...args) => this._fetchImpl(...args);
+    const window = {};  // the page's own object: api() asks it whether a wipe ran (row 1627)
     let _bumpInflight = () => {};
     let _noteReachable = () => {};
     let _noteServerBusy = () => {};

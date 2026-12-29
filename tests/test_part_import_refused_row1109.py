@@ -148,6 +148,7 @@ def test_the_guard_reads_the_file_never_a_setting(tmp_path, monkeypatch):
     monkeypatch.setattr(encrypt_tool, "export_running", lambda: False)
 
     monkeypatch.setattr(connect_mod, "is_encrypted_file", lambda p: True)
+    monkeypatch.setenv("OO_DATA_DIR", str(tmp_path))  # the folder the app opens the parts from (row 1619)
     folder = plain.parent / at_rest_state.SEGMENT_DIR
     folder.mkdir()
     real_listdir = os.listdir

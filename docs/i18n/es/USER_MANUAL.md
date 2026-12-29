@@ -2145,8 +2145,7 @@ Las **cifras** oficiales no están aquí en absoluto: son datos, así que viven 
     archivos temporales de la aplicación (incluidas las carpetas temporales donde los análisis vuelcan datos al disco) se eliminan, no se
     sobrescriben, así que su contenido puede seguir siendo recuperable del disco hasta que este
     se reutilice, y lo mismo el de la instantánea después de que la borre. El cifrado de disco completo que estuviera activado cuando
-    se escribieron los protege; sobrescribir el espacio libre (la sobrescritura propia
-    de la aplicación no funciona en esta versión tras el borrado de emergencia de una biblioteca cifrada) puede ayudar, pero no de forma fiable en SSD ni en sistemas de archivos de copia
+    se escribieron los protege; sobrescribir el espacio libre (la aplicación lo ofrece después de un borrado de emergencia) puede ayudar, pero no de forma fiable en SSD ni en sistemas de archivos de copia
     en escritura. Cifre
     desde este panel y no con `scripts/encrypt_db.py` mientras la aplicación se ejecuta. El **doctor** (`GET /api/system/doctor`,
     y el mismo panel) certifica el estado *real* de cada almacén leyendo las
@@ -2216,9 +2215,11 @@ Las **cifras** oficiales no están aquí en absoluto: son datos, así que viven 
   Desinstalar y borrar**, deliberadamente lejos de todo lo anterior:
 
   - **Borrado de emergencia**: borra de forma irreversible el corpus y las claves de este equipo, los archivos de registro de la aplicación (en un checkout de git, cada archivo del nivel superior de su propia carpeta `audit/`; en otros casos, como una carpeta fijada con `OO_AUDIT_DIR` o una instalación empaquetada, solo los archivos con los nombres de registro de la aplicación; una subcarpeta se deja y se nombra), y lo que esta página guardaba en el almacenamiento del navegador (sus pestañas de búsqueda, entre otras cosas)
-    (con doble confirmación). **El historial y la caché propios de su navegador están fuera del alcance de la aplicación:** su historial guarda las direcciones de las páginas que abrió, búsquedas incluidas, y las versiones hasta la 0.6.0 también dejaban que su caché guardara los artículos que leyó. Bórrelos en el propio navegador (*Borrar datos de navegación*: historial de navegación y archivos en caché). **Límite:** sobrescribir in situ *no* garantiza
-    que los datos sean irrecuperables en SSD/flash; para eso, use cifrado de disco completo (LUKS/Qubes/Tails)
-    y destruya la clave. También hay una CLI `panic` y un modo de ejecución `--ephemeral`
+    (con doble confirmación). **El historial y la caché propios de su navegador están fuera del alcance de la aplicación:** su historial guarda las direcciones de las páginas que abrió, búsquedas incluidas, y las versiones hasta la 0.6.0 también dejaban que su caché guardara los artículos que leyó. Bórrelos en el propio navegador (*Borrar datos de navegación*: historial de navegación y archivos en caché). **Lo que queda:** sin la frase de contraseña, una biblioteca cifrada
+    ya borrada no se puede leer. Quien tenga tanto el disco como la frase de contraseña quizá pueda leerla todavía
+    en el espacio liberado del disco, así que la aplicación ofrece después sobrescribir el espacio libre del disco: elija **Triple pasada**, porque una sola pasada no bastó
+    en nuestras pruebas. Puede tardar mucho en un disco grande, y el resultado dice si se ejecutó. Cierre todas las pestañas y ventanas de la aplicación cuando termine: pueden conservar en memoria lo que mostraron. La línea de comandos `panic` no ofrece esta sobrescritura. **Límite:** una sobrescritura *no* llega a todo en un SSD, una memoria flash o
+    un disco de copia en escritura; allí la protección es un cifrado de disco completo (LUKS/Qubes/Tails) activado desde el principio. También hay una CLI `panic` y un modo de ejecución `--ephemeral`
     (datos solo en RAM, borrados al salir).
     **El borrado solo es completo cuando ningún otro programa tiene la base de datos abierta.** Un programa que aún la tenga abierta (una segunda copia de la aplicación, una herramienta de bases de datos) puede volver a escribir en el disco el material de clave de la base mientras el borrado se ejecuta. En Linux y macOS el borrado lo busca, sigue sobrescribiendo hasta dos segundos mientras está ahí y, si sigue ahí al final, el resultado dice que el borrado puede estar incompleto. Un programa que tiene la base de datos abierta pero no tiene ningún bloqueo sobre ella en ese momento no se puede ver, así que la comprobación puede pasarlo por alto. En Windows, y dondequiera que esa comprobación falle, el borrado no puede saberlo, y el resultado lo dice.
   - **Desinstalar la aplicación**: elimina el **entorno virtual** (virtualenv) y los **lanzadores de escritorio** de la aplicación,
@@ -2320,7 +2321,7 @@ Las **cifras** oficiales no están aquí en absoluto: son datos, así que viven 
   cada arranque); un programa que no envía ninguna de las dos cosas se rechaza. Ejecutado con la aplicación bloqueada, el borrado no puede
   usar la clave, así que solo considera cifrada la base de datos a partir de pruebas que puede leer sin
   la clave y, en caso contrario, dice que no se pudo confirmar que estuviera cifrada y la sobrescribe como un archivo que puede
-  estar sin cifrar; la pantalla de desbloqueo muestra el resumen propio del borrado, no el panel de resultados completo.
+  estar sin cifrar; la pantalla de desbloqueo muestra el resumen propio del borrado, no el panel de resultados completo, y ofrece la misma sobrescritura del espacio libre del disco después de un borrado de emergencia.
 
   La gobernanza y las líneas rojas de doble uso que delimitan todo esto están en
   [`GOVERNANCE.md`](GOVERNANCE.md) (también en **Ayuda y documentación**).

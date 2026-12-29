@@ -1,0 +1,2 @@
+date,area,item,status,refs,key_paths,summary
+2026-12-25,safety/uninstall,row 1646 the free-space overwrite is the secure uninstall's last step,shipped,PR #2827,src/safety/uninstall.py;tests/test_uninstall_overwrite_last_row1646.py,"Keys, every file, then the overwrite: a library or store kept elsewhere on the same drive is covered. The overwrite's file has no name while it is written, and the log is written as each step ends and says what an interruption leaves."

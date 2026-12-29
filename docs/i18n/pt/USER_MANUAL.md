@@ -2114,8 +2114,7 @@ Os **números** oficiais não ficam aqui de jeito nenhum — eles são dados, po
     temporários do app (incluindo as pastas de descarga das análises) são excluídos, não
     sobrescritos, então o seu conteúdo pode continuar recuperável do disco até que ele
     seja reutilizado, e o do instantâneo também, depois que você o excluir. Uma criptografia de disco inteiro que estava ativa quando
-    eles foram gravados os protege; sobrescrever o espaço livre (a sobrescrita do
-    próprio app não funciona, nesta versão, após o apagamento de emergência de uma biblioteca criptografada) pode ajudar, mas não de forma confiável em SSDs ou sistemas de arquivos com
+    eles foram gravados os protege; sobrescrever o espaço livre (o app oferece essa opção após um apagamento de emergência) pode ajudar, mas não de forma confiável em SSDs ou sistemas de arquivos com
     cópia na escrita. Criptografe
     a partir deste painel, e não com `scripts/encrypt_db.py`, enquanto o app estiver rodando. O **doctor** (`GET /api/system/doctor`,
     e o mesmo painel) atesta o estado *real* de cada armazenamento lendo os
@@ -2184,9 +2183,11 @@ Os **números** oficiais não ficam aqui de jeito nenhum — eles são dados, po
   Desinstalar e apagar**, deliberadamente longe de tudo o que está acima:
 
   - **Apagamento de emergência** — exclui de forma irreversível o corpus e as chaves desta máquina, os arquivos de log do aplicativo (em um checkout git, todos os arquivos no nível superior da sua própria pasta `audit/`; em outros lugares, como uma pasta definida com `OO_AUDIT_DIR` ou uma instalação empacotada, apenas os arquivos com os nomes de log do aplicativo; uma subpasta é deixada e nomeada), e o que esta página guardava no armazenamento do navegador (suas abas de pesquisa, entre outros)
-    (com dupla confirmação). **O histórico e o cache do próprio navegador estão fora do alcance do aplicativo:** o histórico guarda os endereços das páginas que você abriu, pesquisas incluídas, e as versões até a 0.6.0 também deixavam o cache guardar os artigos que você leu. Limpe-os no próprio navegador (*Limpar dados de navegação*: histórico de navegação e arquivos em cache). **Limite:** sobrescrever no próprio lugar *não* garante
-    que os dados sejam irrecuperáveis em SSD/flash — para isso, use criptografia de disco inteiro (LUKS/Qubes/Tails)
-    e destrua a chave. Há também uma CLI `panic` e um modo de execução `--ephemeral`
+    (com dupla confirmação). **O histórico e o cache do próprio navegador estão fora do alcance do aplicativo:** o histórico guarda os endereços das páginas que você abriu, pesquisas incluídas, e as versões até a 0.6.0 também deixavam o cache guardar os artigos que você leu. Limpe-os no próprio navegador (*Limpar dados de navegação*: histórico de navegação e arquivos em cache). **O que fica:** sem a frase-senha, uma biblioteca criptografada
+    apagada não pode ser lida. Quem tiver tanto o disco quanto a frase-senha talvez ainda possa lê-la
+    no espaço liberado do disco, por isso o app oferece em seguida sobrescrever o espaço livre do disco: escolha **Passagem tripla**, porque uma única passagem não bastou
+    nos nossos testes. Pode demorar muito em um disco grande, e o resultado diz se foi executada. Feche todas as abas e janelas do app quando terminar: elas ainda podem guardar na memória o que mostraram. A linha de comando `panic` não oferece essa sobrescrita. **Limite:** uma sobrescrita *não* alcança tudo em um SSD, memória flash ou
+    disco com cópia na escrita; ali a proteção é uma criptografia de disco inteiro (LUKS/Qubes/Tails) ativa desde o início. Há também uma CLI `panic` e um modo de execução `--ephemeral`
     (dados só na RAM, apagados ao sair).
     **O apagamento só é completo quando nenhum outro programa tem a base de dados aberta.** Um programa que ainda a tenha aberta (uma segunda cópia da aplicação, uma ferramenta de bases de dados) pode voltar a gravar no disco o material de chave da base enquanto o apagamento decorre. Em Linux e macOS o apagamento procura-o, continua a sobrescrever até dois segundos enquanto ele lá está e, se ainda lá estiver no fim, o resultado diz que o apagamento pode estar incompleto. Um programa que tem a base de dados aberta mas não detém nenhum bloqueio sobre ela nesse momento não pode ser visto, por isso a verificação pode não o detetar. Em Windows, e onde quer que essa verificação falhe, o apagamento não consegue saber, e o resultado di-lo.
   - **Desinstalar o aplicativo** — remove o **ambiente virtual (virtualenv)** e os **atalhos da área de trabalho** do app,
@@ -2272,7 +2273,7 @@ Os **números** oficiais não ficam aqui de jeito nenhum — eles são dados, po
   cada início); um programa que não envia nenhum dos dois é recusado. Executado com o app bloqueado, o apagamento não pode
   usar a chave, então só considera o banco de dados criptografado a partir de evidências que consegue ler sem
   a chave, e caso contrário diz que não foi possível confirmá-lo como criptografado e o sobrescreve como um arquivo que pode
-  não estar criptografado; a tela de desbloqueio mostra o resumo do próprio apagamento, não o painel de resultado completo.
+  não estar criptografado; a tela de desbloqueio mostra o resumo do próprio apagamento, não o painel de resultado completo, e oferece a mesma sobrescrita do espaço livre do disco após um apagamento de emergência.
 
   A governança e as linhas vermelhas de uso duplo que delimitam tudo isso estão em
   [`GOVERNANCE.md`](GOVERNANCE.md) (também em **Ajuda e documentação**).

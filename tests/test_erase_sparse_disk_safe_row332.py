@@ -107,7 +107,7 @@ def test_a_nearly_full_disk_stops_the_rewrite_reports_it_partial_and_still_delet
     assert not blob.exists()  # (d)
     assert report["partially_overwritten"] == 1, report
     assert 0 < report["partial_bytes_done"] < report["partial_bytes_known"] == 2 * MiB + _HOLE, report
-    assert "partially overwritten" in report["limit"] and "unrecoverable regardless" not in report["limit"], report
+    assert "partially overwritten" in report["limit"] and "nothing in the erased library can be read" not in report["limit"], report
     assert str(blob) in report["overwrite_failures"]
     assert report["not_overwritten"] == 0, report  # a partial file is said once, under its own caveat (Revision 3)
     assert grown <= 2 * MiB + crypto_erase._DISK_RESERVE + crypto_erase._CHUNK  # (e)
@@ -273,7 +273,7 @@ def test_a_key_file_it_could_not_overwrite_makes_the_panic_result_unclean(tmp_pa
     scope_os(monkeypatch, crypto_erase, open=_refuse_open({"custody_ed25519.pem"}))  # as a read-only key file answers
     report = crypto_erase.quick_crypto_erase(confirm=True, data_dir=data)
     assert report["keys_destroyed"] == [] and report["not_overwritten"] == 1, report
-    assert crypto_erase._FAILED_SENTENCE in report["limit"] and "unrecoverable regardless" not in report["limit"], report
+    assert crypto_erase._FAILED_SENTENCE in report["limit"] and "nothing in the erased library can be read" not in report["limit"], report
     assert report["unlisted_folders"] == 0 and report["partially_overwritten"] == 0, report
 
 

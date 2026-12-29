@@ -416,10 +416,10 @@ def parts_may_hold_plaintext(main: Path) -> bool:
     refuse unless they are): a parts folder that exists but cannot be listed, an at-rest record that exists but cannot be
     read (its pins could not be told), or any part :func:`plaintext_parts` names. Answers True when any of these reads
     raises."""
-    from src.database import at_rest_state
+    from src.database import at_rest_state, segment_open
 
     try:
-        folder = main.parent / at_rest_state.SEGMENT_DIR
+        folder = segment_open.corpus_folder()
         if folder.exists():
             os.listdir(folder)  # raises when the folder cannot be listed: plaintext_parts would read that as no parts
         if not at_rest_state.plaintext_pins_readable(main):
@@ -439,7 +439,7 @@ def plaintext_parts(main: Path) -> list[str]:
     from src.database import at_rest_state, segment_open
 
     found: set[int] = set()
-    folder = main.parent / at_rest_state.SEGMENT_DIR  # the parts of THIS library
+    folder = segment_open.corpus_folder()  # where the app opens them (row 1619)
     try:
         names = sorted(os.listdir(folder))
     except OSError:

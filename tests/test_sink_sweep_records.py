@@ -428,6 +428,12 @@ _DATABASE_CLASSIFIED: dict[str, dict[tuple[str, str], int]] = {
     },
     # Row 156: a staged backup member's open or ATTACH reads only whether the SQLite code was busy or locked, to refuse it as in use
     # with fixed words instead of "no key opens it"; nothing of the error is kept, served or logged
+    'src/backup/stream_backup.py': {
+        ('_scrub_log', 'scrub_before_emptying(conn.connection.driver_connection, conn.connection.info.get(STORE_FILE))'): 1,  # row 1579: two integers
+    },
+    'src/scheduler/hygiene.py': {
+        ('checkpoint_wal', 'scrub_before_emptying(cur, raw.info.get(STORE_FILE))'): 1,  # row 1579: two integers
+    },
     'src/backup/staged_key.py': {
         ('_open_with', 'if held_by_another(exc):'): 1,
     },
@@ -610,6 +616,9 @@ _DATABASE_CLASSIFIED: dict[str, dict[tuple[str, str], int]] = {
         ('_clear_wrote', 'session.info.pop(_CHANGES_BASELINE, None)'): 1,
         ('release_idle_connection', 'if connection.info.get(_NON_READ_STATEMENT):'): 1,
         ('release_idle_connection', 'began_at = session.info.get(_CHANGES_BASELINE) or {}'): 1,
+        # Row 1579: the pool's record of a connection holds which file it was opened on (two integers) and that it was used once.
+        ('_note_store_file', 'connection_record.info[STORE_FILE] = getattr(_OPENED, "file", None)'): 1,
+        ('_replace_the_connection_that_made_the_file', 'info = connection_record.info'): 1,
     },
     'src/database/verify.py': {
         ('classify_error', 'found = damage.corruption_of(exc)'): 1,
