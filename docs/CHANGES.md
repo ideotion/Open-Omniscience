@@ -2,34 +2,39 @@
 
 > The repository’s **default branch is `main`** (permanently, since 2026-07-15 — the branch name and the version number are independent). Historically each cycle branch `0.0N` produced release `0.0.N`, the consolidated `0.09` cycle produced **`0.1.0`, the first alpha**, and since then each `0.N` cycle has closed with **`v0.N.0`** — the `0.2` cycle produced **`0.2.0`, data safety at scale** (tagged `v0.2.0` after the live-corpus P0 validation), the `0.3` cycle produced **`0.3.0`, measured & verified** (tagged `v0.3.0`), the `0.4` cycle produced **`0.4.0`, living sources** (tagged `v0.4.0`), the `0.5` cycle produced **`0.5.0`, the investigator's desk** (tagged `v0.5.0`), the `0.6` cycle produced **`0.6.0`, elections and climate, plus breadth** (its `v0.6.0` tag commit is `a5dd03dd1`, on its release line), and the `0.7` cycle produces **`0.7.0`, medical papers, subnational law and the widening** (see the README’s version note and CONTRIBUTING’s cycle↔version table).
 
-## 0.7.2 — live figures, a steadier terminal view, every link of an article, and plain words about erasing and backups (version set 2026-12-27)
+## 0.7.2 — live figures, a steadier terminal view, the links of an article, and plain words about erasing and backups (version set 2026-12-27)
 
 0.7.2 is a fix release on top of 0.7.1. It asks for no re-analysis. It shows live figures and real import progress,
-keeps the view in the launcher's window steady and lets it act on a job, stores every link of a new article, makes
-backups of Ollama models whole again with recent versions of Ollama, and says what a panic erase can leave on the disk
-and what a backup does not hold.
+keeps the view in the launcher's window steady and lets it act on a job, keeps the links of a new article that earlier
+versions missed, makes backups of Ollama models whole again with recent versions of Ollama, and says what a panic
+erase can leave on the disk and what a backup does not hold.
 
-**How to get it.** From 0.7.1, the update inside the app installs this version (Settings; it needs the internet). From
-0.7.0 or older it does not, because a dependency range changed in 0.7.1 (row 1588): if you press Update there, the app
-stops, installs nothing and starts your version again. Do this instead, which also works from 0.7.1. Close the app. In
-the app's folder, run `git fetch origin tag v0.7.2`, then `git merge --ff-only v0.7.2`, then `./install.sh` (on
-Windows `.\install.ps1`, from that same folder). The first command can download about 200 MB. Do not use `git pull`,
-even where the app's own message names it: it can give you unfinished work for the next version.
+**How to get it.** From 0.7.1, the update inside the app installs this version (Settings, Advanced, Updates), if the
+app's folder is on `main` and holds no changes of your own. It needs the internet, and does not run in airplane mode
+or protected mode. From 0.6.0 and 0.7.0 it does not work, because a dependency range changed in 0.7.1 (row 1588): if
+you press Update there, the app stops, installs nothing and starts your version again. 0.5.0 and older have no update
+inside the app. In all these cases do this instead; it also works from 0.7.1. Close the app. In the app's folder, run
+`git fetch origin tag v0.7.2`, then `git merge --ff-only v0.7.2`, then `./install.sh` (on Windows `powershell
+-ExecutionPolicy Bypass -File install.ps1`, from that same folder). The first command can download about 200 MB, from
+the oldest versions about 300 MB. Do not use `git pull`, even where the app's own message names it: it can give you
+unfinished work for the next version. Both ways connect to github.com, which then sees your address, and the commands
+do not follow the app's airplane mode or protected mode; the installer also fetches packages from the internet.
 
 **What this release does not claim.** Rows A to C of [the 0.7 gate](product/RELEASE_0.7_GATE.md) are still open on the
 same operator steps as in 0.7.0. The translated text is written by AI and says so.
-**The two per-release checks:** they ran on this release's code (`6b6d476fd`, 2026-12-29), in a sandbox. The no-telemetry
-claim was re-checked: the socket-importer ratchet, the airplane socket guard and the guard against private addresses
-pass (101 tests); no entry joined the ratchet's allowlist since 0.7.1, and the app reaches no new host. The encrypted
-click-through walked two seeded encrypted states in through the real unlock screen, each measured encrypted at rest
-before and after; 173 of 176 coverage rows verified and 3 blocked, the same three as in 0.7.1, none of them a failure.
-The list of merged changes that GitHub adds under this release repeats those of 0.7.1 (R1257).
+**The two per-release checks:** they ran on this release's code (`6b6d476fd`, 2026-12-29), in a sandbox. The
+no-telemetry claim was re-checked: the socket-importer ratchet, the airplane socket guard and the guard against
+private addresses pass (101 tests); no entry joined the ratchet's allowlist since 0.7.1, and the app reaches no new
+host. The encrypted click-through walked two seeded encrypted states in through the real unlock screen, each measured
+encrypted at rest before and after; 173 of 176 coverage rows verified and 3 blocked, the same three as in 0.7.1, none
+of them a failure. The list of merged changes that GitHub adds under this release repeats those of 0.7.1 (R1257).
 
 The per-item lines: `python scripts/release_lines.py 0.7.2`.
 
 ### Known in this release
 
-What 0.7.1 lists as known still applies where this section does not say otherwise.
+What 0.7.1 lists as known still applies where this section does not say otherwise, also where it says "to 0.7.1". In
+particular, the setting `OO_NO_SCHEDULER=1` still starts the app online (row 1578).
 
 - **Two programs on one library** (row 1678): Before you import a backup, repair the library or encrypt it, close
   every other Open Omniscience and every database program that uses the same data folder. If one of them opens the
@@ -38,32 +43,38 @@ What 0.7.1 lists as known still applies where this section does not say otherwis
 - **Two programs on one library, in earlier versions** (row 1721): In 0.6.0 to 0.7.1 on Linux and macOS, opening the
   Import page or making the diagnostics archive while a second program used the same library could let that program
   delete the library's log, or save in the middle of one of the app's own saves. What the app had just saved could
-  then be lost. One running app alone is not concerned. Fixed in 0.7.2.
-- **A model file that is also the library** (row 1742): In 0.2.0 to 0.7.1 on Linux and macOS, if a file in
-  the folder of your AI models was a second name of the app's library (a link that someone made by hand), a backup of
-  the models read it in a way that dropped the app's own locks on the library. A second program that used the same
-  library at that moment could then write in the middle of one of the app's saves, and what the app had just saved
-  could be lost. The app never makes such a link, and one running app alone is not concerned. Fixed in 0.7.2.
+  then be lost. One running app alone is not concerned. Fixed in 0.7.2. In 0.2.0 to 0.5.0 ordinary use of the app
+  could do the same; most of that was fixed in 0.6.0.
+- **A model file that is also the library** (row 1742): In 0.2.0 to 0.7.1 (for Hugging Face models from 0.3.0) on
+  Linux and macOS, if a file in the folder of your AI models was a second name of the app's library (a link that
+  someone made by hand), a backup of the models read it in a way that dropped the app's own locks on the library. A
+  second program that used the same library at that moment could then write in the middle of one of the app's saves,
+  and what the app had just saved could be lost. The app never makes such a link, and one running app alone is not
+  concerned. Fixed in 0.7.2.
 - **An import ended at the wrong moment** (row 1733): If the app is ended in the moment an import puts the new library
   in place, the backup's Wikipedia, law and map content and its large files may be missing, and a later import of the
   same backup says there is nothing to do. Keep that backup: version 0.8 recognises most such imports and brings in
   the rest when it is imported again.
 - **Large files an import could not restore** (row 1687): The import history and the "Last import" line do not mention
-  them; the import window says it when the import ends. Fixed in 0.8.
-- **What a backup leaves out** (rows 1751 and 1756): A backup made with the app leaves out eight things: your excluded
-  keywords, newsletter draft, dismissed cards and the local anchor book of the custody log (0.2.0 to 0.7.2), bulletin
-  editions and import reports (0.3.0 to 0.7.2), keyword rings loaded or changed on this computer and custody entries
-  still waiting to be written to the log (0.4.0 to 0.7.2). They stay in the data folder. You lose them if you
-  uninstall with your data wiped, or move to another computer with only the backup. To keep them, close the app and
-  copy these from the data folder: `bulletin/editions`, `import_reports`, `rings/keyword_rings_local.yml`,
-  `keyword_filter.json`, `briefing_draft.json`, `briefing_dismissed.json`, `briefing_dismiss_reasons.json`,
-  `anchors.db`, `custody_pending.jsonl`, `custody_pending.unreadable`. Treat the copies as not encrypted: only the
-  anchor book can be, and in a library encrypted before 0.7.1 it may not be. From this version the app itself says so,
-  on the backup page and before an uninstall that wipes your data.
+  them; the import window says it when the import ends. To be fixed in 0.8.
+- **What a backup leaves out** (rows 1751 and 1756): A backup made with the app leaves out eight things you may want
+  to keep: your excluded keywords, newsletter draft, dismissed cards and the local anchor book of the custody log
+  (0.2.0 to 0.7.2), bulletin editions and import reports (0.3.0 to 0.7.2), keyword rings loaded or changed on this
+  computer and custody entries still waiting to be written to the log (0.4.0 to 0.7.2). They stay in the data folder.
+  You lose them if you uninstall with your data wiped, or move to another computer with only the backup. To keep them,
+  close the app and copy these from the data folder: `bulletin/editions`, `import_reports`,
+  `rings/keyword_rings_local.yml`, `keyword_filter.json`, `briefing_draft.json`, `briefing_dismissed.json`,
+  `briefing_dismiss_reasons.json`, `anchors.db`, `custody_pending.jsonl`, `custody_pending.unreadable`. Treat the
+  copies as not encrypted: only the anchor book can be, and in a library encrypted before 0.7.1 it may not be. From
+  this version the app itself says so, on the backup page and before an uninstall that wipes your data. Before you put
+  these files into another install, read "What a backup does not hold" in the user manual: they can replace files that
+  are already there, and the two `custody_pending` files belong only to the library they come from.
 - **AI models behind links** (row 1742): A backup leaves out models behind links that lead out of Ollama's model
   folder or the Hugging Face folder, links that lead to nothing, and model files that cannot be opened. It is then
-  shown as incomplete, with their names and what to do. To back such models up now, move the models folder as a whole,
-  link it as a whole, or set it with `OLLAMA_MODELS` or `HF_HUB_CACHE`. This changes in 0.8.
+  shown as incomplete, with their names and what to do. To back such models up now, keep the real files together in
+  one models folder instead of linking single models. If that folder is not in the usual place, name it in
+  `OLLAMA_MODELS` or `HF_HUB_CACHE`, or make the whole usual folder a link to it; close the app and Ollama first. To
+  be changed in 0.8.
 - **Backups of Ollama models made by 0.2.0 to 0.7.1** (PR #2824): If a recent Ollama downloaded or updated your models
   (seen with Ollama 0.40.26), such a backup can be without them, and nothing said so. Make the backup of your models
   again with this version. In a backup copied as plain files, each model it holds has an entry under
@@ -74,32 +85,34 @@ What 0.7.1 lists as known still applies where this section does not say otherwis
   often more than half of a page's links to other sites, more on some sites than on others. Those articles cannot be
   corrected without fetching their pages again, because the pages are not kept. Do not compare sites by these counts.
 - **Newsletters: the date** (row 1745): An imported newsletter is dated by its sender's clock, not in UTC like every
-  other article: its time can be up to 14 hours off, and its day the day before or after. Fixed in 0.8 for newsletters
-  imported from then on; those already in the library keep their date, because the time zone was not stored. Affected:
-  0.2.0 to 0.7.2.
+  other article: its time can be up to 14 hours off, and its day the day before or after. To be fixed in 0.8 for
+  newsletters imported from then on; those already in the library keep their date, because the time zone was not
+  stored. Affected: 0.2.0 to 0.7.2.
 - **Newsletters: one file can stop the import** (row 1745): One newsletter whose Date or Received line holds an
   accented letter in raw form stops the whole import with the message "'Header' object has no attribute 'split'" (or
-  one about a string or bytes-like object). Take that file out of the folder and import again. Fixed in 0.8. Affected:
-  0.2.0 to 0.7.2.
+  one about a string or bytes-like object). Take that file out of the folder and import again. The message does not
+  name the file: import the newsletters in smaller groups to find it. To be fixed in 0.8. Affected: 0.2.0 to 0.7.2.
 - **Prices below zero** (row 1730): A price below zero can be stored as a price above zero when its source does not
   write it as a plain "-5": with a typographic minus (−5), with the minus before the currency (-$5) or after the
   number (5-), or in brackets (5). A value written ".5" is stored as 5. This concerns price feeds and prices read from
   a web page by a rule, not price files you import yourself (there such a value is left out and said). You would see
   it on the Markets page, in the price curves of the analysis window and in "Correlate with news": a price that never
   goes below zero although its source shows negative ones. Compare such a series with its source before you quote it.
-  Affected: 0.2.0 to 0.7.2. Fixed in 0.8 for new prices; prices already stored stay as they are.
+  Affected: 0.2.0 to 0.7.2. To be fixed in 0.8 for new prices; prices already stored stay as they are.
 - **Counts on some Home cards** (rows 1688 to 1690): Some Home cards give a wrong or incomplete article count when
   there are many articles. Story propagation, on its card and in the Patterns list, states at most 400 articles for a
   topic. The reading-diet and the unusually-fast-source cards open at most 2,000 of the articles they count, without
   saying so. The card about a topic that a source covers little shows the source's own number of articles as its "n",
   but opens all the articles on that topic. "This day in past years" states at most 40 articles, and the card about
-  possible ownership changes at most 4. The articles themselves are not affected. To be corrected in 0.8.
-- **A Wikipedia change without a recorded size** (row 1764): If one of the newest flagged changes of the Wikipedia
-  pages you follow was stored without its size, the "Record reshaped" cards are missing from Home. The changes
-  themselves are kept. Affected: 0.2.0 to 0.7.2. Fixed in 0.8.
+  possible ownership changes at most 4. The articles themselves are not affected. To be fixed in 0.8.
+- **A Wikipedia change without a recorded size** (row 1764): If one of the five newest flagged changes of the
+  Wikipedia pages in your library was stored without its size, all "Record reshaped" cards are missing from Home until
+  five newer flagged changes with a size are stored. The changes themselves are kept. Affected: 0.2.0 to 0.7.2. To be
+  fixed in 0.8.
 - **The fast figures store on some virtual machines** (row 1672): On a Linux virtual machine that hides the processor
-  features AVX2, BMI1 or BMI2, this store is off after an update from inside the app until `./install.sh` is run
-  online; the log says so.
+  features AVX2, BMI1 or BMI2, this store is off when the installer could not download the version that fits (an
+  offline install), or when the features were hidden after the install. Run `./install.sh` online to get it back; the
+  log says so.
 
 ### Fixed and improved
 
@@ -111,36 +124,42 @@ What 0.7.1 lists as known still applies where this section does not say otherwis
   goes, what is left to do, failures and their last reason, the model, and the load of the graphics card. With vLLM
   several of these say "not measured". A table shows the totals by day for the last 90 days: numbers only, in a small
   file on your computer that is not encrypted, is in no backup and is erased with the app's data (PR #2829).
-- The view in the launcher's window no longer flickers (0.6.0 to 0.7.1), is there however the app was started, and
-  lists the jobs as the browser's task manager does. The app's lines about answered requests are kept in memory and
-  shown on a key press (PR #2819).
+- The view in the launcher's window no longer flickers (a fault of 0.6.0 to 0.7.1), is there also after an install or
+  an update with the `curl` command, and lists the jobs as the browser's task manager does. The app's lines about
+  answered requests are kept in memory and shown on a key press. After an update made from Settings on Linux and macOS
+  the window comes back with the new version, but only from the next update on: this one is still made by the older
+  version, and the app comes back without its window. Open it from its icon to get a view that only watches (closing
+  it leaves the app running), or close the app and start it again (PR #2819).
 - It can act on a job you choose: pause, resume, cancel, stop, move a waiting download, and switch the collection
   speed. Cancel, Stop and Stop app are confirmed by typing y. Holding down the s key can no longer stop the app, and
-  the window is put back as it was when the view ends (both 0.6.0 to 0.7.1) (PR #2825).
+  the window is put back as it was when the view ends (both faults: 0.6.0 to 0.7.1) (PR #2825).
 - On Windows the app's process ends when you close the app, also after a stopped re-analysis (row 1651).
 
 **Articles**
 
-- New articles keep every link of the page that counts as a link to another site. Where the app shows figures built on
-  links, it says how many of the articles were stored before this version (row 1696).
+- New articles keep the links of the page that count as links to another site, each address once and at most 300 for
+  an article; what counts is unchanged. On 181 saved pages, two of every three had been missed. Where the app shows
+  figures built on links, it says how many of the articles were stored before this version (row 1696).
 
 **Local AI (Ollama)**
 
 - Models that recent versions of Ollama record in the folder `manifests-v2` are counted, moved, backed up, restored
   and erased like the others, and the export says how many models it leaves out (PR #2824).
 - On Linux, restoring Ollama models beside a service whose folder the app may not write to no longer stops the
-  restore; the models go to the app's own model folder, and the result says so (0.2.0 to 0.7.1) (row 1668).
+  restore; the models go to the app's own model folder, and the result says so (a fault of 0.2.0 to 0.7.1; row 1668).
 - Installing Ollama from Settings names a missing program and the command that installs it, and keeps what it says on
   the screen. Settings says that Ollama's installer sets it up as a service and shows how to switch that off. The
   download percentage says which file it is of and no longer shows 0 % for steps that count no bytes (PR #2820).
 
 **Erase, uninstall and encryption**
 
-- The panic erase no longer says that the erased library is permanently unrecoverable: without the passphrase nothing
-  in it can be read, but someone who has both the disk and the passphrase may still read it from freed disk space. The
-  app now overwrites the key data in the library's log before that space is given back; in our test (Linux, ext4, a
-  small made-up library, no import) no copy of it was left. An install that still has sqlcipher3 0.6.2 or 0.6.3 does
-  not do this step, and the old library file that each import replaces is not covered (rows 1579, 1627).
+- The panic erase ("Panic wipe" in the app) no longer says that the erased library is permanently unrecoverable:
+  without the passphrase nothing in it can be read, but someone who has both the disk and the passphrase may still
+  read it from freed disk space. The app now overwrites the key data in the library's log before that space is given
+  back; in our test (Linux, ext4, a small made-up library, no import) no copy of it was left. An install that still
+  has the older encryption component (sqlcipher3 0.6.2 or 0.6.3) does not do this step; on Linux and macOS, running
+  `./install.sh` online replaces it. The old library file that each import replaces is not covered, and what earlier
+  versions left on the disk stays there until it is overwritten (rows 1579, 1627).
 - The overwrite of the free disk space works after the erase of an encrypted library, from the settings page and the
   lock screen (its buttons did nothing useful there in 0.2.0 to 0.7.1), and the result says whether it ran. Three
   passes are recommended; in our tests they often left nothing readable, but not always. It can take hours on a large
@@ -158,8 +177,8 @@ What 0.7.1 lists as known still applies where this section does not say otherwis
   free room for three copies of it and leaves a `pre-encrypt-*` copy, which Settings lists and can erase (row 1619).
   Settings also names an unencrypted library file in the data folder that the app does not use, and leaves it there:
   only you can know whether you still need it (row 1642).
-- The error log says what failed without page titles, search words or folder names. Lines that older versions wrote are
-  cleaned at the next start (row 1647).
+- The error log says what failed without page titles, search words or folder names. Lines that older versions wrote
+  are cleaned at the next start (row 1647).
 
 **Backups and imports**
 
@@ -172,8 +191,8 @@ What 0.7.1 lists as known still applies where this section does not say otherwis
   tenth of the size of a real 1.8-million-article import, on a drive limited to 1,200 operations a second. No real
   hard disk was measured. On a fast disk with a library that fits in memory the step is slower (44 seconds instead of
   33 in our test). The imported library is the same (row 1654).
-- Checks that look at the library's files no longer open them in a way that lets a second program on the same library
-  in; see "Known in this release" (row 1721).
+- The Import page and the diagnostics archive no longer drop the app's own locks on the library when they look at its
+  files; see "Known in this release" (row 1721).
 
 ## 0.7.1 — the fixes that were ready just after 0.7.0
 

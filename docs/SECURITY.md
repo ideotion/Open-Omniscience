@@ -411,7 +411,8 @@ Open Omniscience targets a **single local user** on a **Qubes OS Debian AppVM**:
   running can (R792). Enforced by `tests/test_live_ai_and_days.py`.
 - **The app's locks and its own reads of the library's files (rows 1721 and 1742).** On Linux and macOS a program loses every lock it holds
   on a file when it closes any handle of that file, so a check that opens and closes the library beside a running save drops the app's own
-  locks. In 0.6.0 to 0.7.1 the Import page and the diagnostics archive did this, and in 0.2.0 to 0.7.1 a backup of the AI models did when a
+  locks. In 0.6.0 to 0.7.1 the Import page, the diagnostics archive and, in rarer cases, the single-file restore and the list of leftover
+  copies did this (in 0.2.0 to 0.5.0 ordinary use of the app did; most of that was fixed in 0.6.0), and in 0.2.0 to 0.7.1 a backup of the AI models did when a
   file of the models folder was a second name of the library (a link made by hand). Only a second program that used the same library at that
   moment could do harm: write in the middle of a save, or delete the library's log, so that saved work was lost. From 0.7.2 these reads go
   through handles that are kept, or closed only when nothing in the app has the file open. Keep one program on a library at a time (row 1678).
