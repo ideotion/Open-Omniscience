@@ -51,8 +51,9 @@ def _blob_totals() -> dict[str, dict]:
         c = by_cat.setdefault(it.category, {"count": 0, "bytes": 0})
         c["count"] += 1
         c["bytes"] += it.size
-    if left_out:  # Hugging Face files that are here and are not taken: the row can be ticked, and the backup names them
-        by_cat.setdefault("hf_models", {"count": 0, "bytes": 0})["left_out"] = len(left_out)
+    for entry in left_out:  # models that are here and are not taken: the row can be ticked, and the backup names them
+        c = by_cat.setdefault(entry["category"], {"count": 0, "bytes": 0})
+        c["left_out"] = c.get("left_out", 0) + 1
     return by_cat
 
 
@@ -179,7 +180,7 @@ def _members(blobs: dict[str, dict]) -> list[dict]:
             }
         )
     out[0]["left_out"] = _models_left_out()
-    out[0]["hf_left_out"] = int(blobs.get("hf_models", {}).get("left_out", 0))
+    out[0]["links_left_out"] = sum(int(p.get("left_out", 0)) for p in out[0]["breakdown"].values())
     out.append(_lane_member())
     return out
 

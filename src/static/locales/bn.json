@@ -3678,6 +3678,7 @@
   "Model bench": "মডেল বেঞ্চ",
   "Model download failed:": "মডেল ডাউনলোড ব্যর্থ হয়েছে:",
   "Model errors": "মডেলের ত্রুটি",
+  "Model files that lie outside the models folder behind a link, or cannot be found or opened, are not copied. To back them up, move the models folder as a whole, link it as a whole, or set it with OLLAMA_MODELS or HF_HUB_CACHE.": "যেসব মডেল ফাইল কোনো লিংকের আড়ালে মডেল ফোল্ডারের বাইরে আছে, অথবা যেগুলি খুঁজে পাওয়া বা খোলা যায় না, সেগুলি কপি করা হয় না। সেগুলির ব্যাকআপ নিতে পুরো মডেল ফোল্ডারটি অন্য জায়গায় সরান, পুরো ফোল্ডারটির লিংক তৈরি করুন, অথবা OLLAMA_MODELS বা HF_HUB_CACHE দিয়ে ফোল্ডারটি ঠিক করে দিন।",
   "Model in use": "ব্যবহৃত মডেল",
   "Model info unavailable": "মডেল তথ্য অনুপলব্ধ",
   "Model info unavailable:": "মডেল তথ্য অনুপলব্ধ:",

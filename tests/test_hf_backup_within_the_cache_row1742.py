@@ -100,7 +100,7 @@ def test_what_leads_out_of_the_cache_is_named_and_not_taken(tmp_path, where):
     assert listed["left_out"] == left and listed["files"] == 3
     facts = es.export_facts(tmp_path / "bk")
     assert facts["left_out"] == {"count": 1, "names": [left[0]["name"]]}
-    assert f"**INCOMPLETE — files of Hugging Face models:** `{left[0]['name']}`." in es.render_summary_markdown(facts)
+    assert f"**INCOMPLETE — left out of the models:** `{left[0]['name']}`. {es.LEFT_OUT_WHY}" in es.render_summary_markdown(facts)
 
 
 @links
@@ -175,7 +175,7 @@ def test_an_only_model_that_is_a_link_can_be_ticked_and_the_backup_names_it(tmp_
     from src.backup import inventory
 
     [row] = [m for m in inventory._members(inventory._blob_totals()) if m["key"] == "models"]
-    assert (row["count"], row["hf_left_out"]) == (0, 1)
+    assert (row["count"], row["links_left_out"]) == (0, 1)
     manager = fb.FolderBackupManager()
     (tmp_path / "bk").mkdir()
     manager.start(str(tmp_path / "bk"), {"hf_models": True})

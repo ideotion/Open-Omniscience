@@ -328,6 +328,11 @@ def export_facts(
     return facts
 
 
+#: Why, and what to do: the page says the same sentence (app-backup.js), in the reader's language.
+LEFT_OUT_WHY = (
+    "Model files that lie outside the models folder behind a link, or cannot be found or opened, are not copied. To back them up, "
+    "move the models folder as a whole, link it as a whole, or set it with OLLAMA_MODELS or HF_HUB_CACHE."
+)
 #: How many names of files that were not taken one summary writes.
 _LEFT_OUT_SHOWN = 20
 
@@ -335,7 +340,7 @@ _LEFT_OUT_SHOWN = 20
 def left_out_names(*lists: Any) -> dict[str, Any]:
     """The files the backup says it did not take: how many, and the first names. The lists come from the drive, so an entry of another
     shape is passed over and a name is cut and keeps only characters that print."""
-    names = [e["name"] for one in lists if isinstance(one, list) for e in one if isinstance(e, dict) and isinstance(e.get("name"), str)]
+    names = [e["name"] for one in lists if isinstance(one, list) for e in one if isinstance(e, dict) and isinstance(e.get("name"), str) and e["name"].strip()]
     shown = ["".join(c if c.isprintable() else "\ufffd" for c in n[:200]) for n in names[:_LEFT_OUT_SHOWN]]
     return {"count": len(names), "names": shown}
 
@@ -496,8 +501,7 @@ def render_summary_markdown(facts: dict[str, Any]) -> str:
         named = ", ".join("`" + n.replace("`", "'") + "`" for n in gone["names"])
         more = gone["count"] - len(gone["names"])
         out.append(
-            f"- **INCOMPLETE — files of Hugging Face models:** {named}{f' and {more} more' if more else ''}. What these names lead to "
-            "is outside the Hugging Face folder, or could not be found or opened, so it was not copied."
+            f"- **INCOMPLETE — left out of the models:** {named}{f' and {more} more' if more else ''}. {LEFT_OUT_WHY}"
         )
     out += [
         f"- **Elapsed (corpus):** {_seconds(el.get('corpus_s'))}",

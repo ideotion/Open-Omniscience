@@ -104,8 +104,10 @@ class OneFolder:
     """A folder as it was when it was listed. Its handle stays open for as long as something of the listing is kept, so that its number
     stays the same (some drives make up a new one for a folder that nothing holds) and another folder in its place is not taken for it."""
 
-    def __init__(self, path: Path) -> None:
+    def __init__(self, path: Path, top: str = "hub") -> None:
         self.path = path
+        self.top = (top,) if top else ()  # the folder that stands for it in a backup's names
+        self.names: dict[str, list[tuple[str, str]]] = {}  # Ollama's files: the models each belongs to, and each model's own entry
         self.fd: int | None = os.open(_real(path), _WAY) if _FD_RELATIVE else None
         if self.fd is not None:
             weakref.finalize(self, os.close, self.fd)
@@ -257,7 +259,7 @@ def collect_items(
             data_dir() / "osm_regions", "osm_regions", _done_download_files(_osm_mgr)
         )
     if include_models:
-        items += collect_model_items()
+        items += collect_model_items(left_out=left_out)
     if include_hf:
         items += collect_hf_model_items(left_out=left_out)
     return items
@@ -279,27 +281,73 @@ def needed_bytes(dest_root: str | os.PathLike, items: list[BackupItem]) -> int:
     return total
 
 
-def collect_model_items(store: Path | None = None) -> list[BackupItem]:
+def collect_model_items(store: Path | None = None, *, left_out: list[dict] | None = None) -> list[BackupItem]:
     """Items for the Ollama model store: every model's manifest + its referenced blobs,
     DEDUPED by blob filename (= by sha256). Reuses the models-backup enumerator. A model's entry
     under ``manifests-v2`` is a link in Ollama's store and a plain file in the backup, which Ollama
-    reads the same. What is NOT taken is counted by ``ollama_models.left_out``."""
-    from src.backup.ollama_models import default_store, named_models
+    reads the same. What is NOT taken is counted by ``ollama_models.left_out``.
+
+    ONLY WHAT LIES IN THE STORE IS TAKEN: a model with a file whose link leads out of it, or to nothing, goes to ``left_out``."""
+    from src.backup.ollama_models import TREES, _ref_of, default_store, list_models
 
     store = store or default_store()
     if not store.is_dir():
         return []
     items: dict[str, BackupItem] = {}
-    for m in named_models(store):
+    said = left_out if left_out is not None else []
+
+    def why_not(p: Path) -> str | None:
+        """Why the file ``p`` is not taken; a file that is simply not there is ``ollama_models.left_out``'s."""
+        why = _leads_out(store, p)
+        try:
+            return why if why is None or why == "outside" or is_link(p) or is_link(p.parent) else None
+        except OSError:
+            return why
+
+    try:
+        folder = OneFolder(store, top="")
+    except OSError:
+        if not _process_can_open():
+            raise
+        return []
+    listed = list_models(store)
+    for m in (m for m in listed if not m.shadowed):
         rel = m.path_rel
+        if (there := _listed(folder, rel, store / rel)) != rel:  # listed through a link: its name may come from another folder
+            if (entry := _left_out("models", there, _leads_out(store, store / there) or "missing", there)) not in said[-1:]:
+                said.append(entry)
+            continue
         mf = store / Path(rel)
+        if why := next((w for p in (mf, *(store / "blobs" / fn for fn in m.blobs)) if (w := why_not(p))), None):
+            said.append(_left_out("models", m.ref, why, rel))
+            continue
+        for member in (rel, *(f"blobs/{fn}" for fn in m.blobs)):
+            folder.names.setdefault(member, []).append((m.ref, rel))
         if mf.is_file():
-            items[rel] = BackupItem("models", rel, mf, mf.stat().st_size)
+            items[rel] = BackupItem("models", rel, mf, mf.stat().st_size, within=folder)
         for fn in m.blobs:  # content-addressed: dedup by filename
             bp = store / "blobs" / fn
             if bp.is_file():
                 rel = f"blobs/{fn}"
-                items[rel] = BackupItem("models", rel, bp, bp.stat().st_size)
+                items[rel] = BackupItem("models", rel, bp, bp.stat().st_size, within=folder)
+    # What Ollama would list and list_models does not: an entry, or a folder of entries, behind a link that leads out or to nothing.
+    # A second entry of a model that is taken, a link to nothing, takes nothing from it.
+    def linked(p: Path) -> bool:
+        try:
+            return is_link(p)
+        except OSError:
+            return False  # in a folder this app may not enter, which ollama_models.left_out says
+
+    known = {m.path_rel for m in listed} | {e["rel"] for e in said}
+    whole = {m.ref for m in listed if m.path_rel in items and not m.missing}
+    for tree in TREES:
+        for p in (store / tree, *(() if linked(store / tree) else _files_below(store / tree, lambda closed: None))):
+            rel = p.relative_to(store).as_posix()
+            if rel not in known and linked(p) and (why := _leads_out(store, p)) and _there(folder, rel) == rel:
+                parts = PurePosixPath(rel).parts[1:]
+                ref = _ref_of(parts) if len(parts) == 4 else rel
+                if why != "missing" or ref not in whole:
+                    said.append(_left_out("models", ref, why, rel))
     return list(items.values())
 
 
@@ -424,14 +472,14 @@ def _leads_out(root: Path, path: Path) -> str | None:
 
 
 def _there(root: OneFolder, rel: str) -> str:
-    """``rel`` (``hub/...``) as far as it is really in the folder ``root``, looked at by handle: a name listed while a folder on the way
+    """``rel`` (its place in the backup) as far as it is really in the folder ``root``, looked at by handle: a name listed while a folder on the way
     was exchanged may come from another folder, and is not written anywhere."""
     root.still()
-    parts = PurePosixPath(rel).parts[1:]
+    parts = PurePosixPath(rel).parts[len(root.top):]
     for n in range(len(parts), 0, -1):
         if root.fd is None:
             if n == 1 or not _leads_out(root.path, root.path.joinpath(*parts[: n - 1])):
-                return "/".join(("hub", *parts[:n]))
+                return "/".join((*root.top, *parts[:n]))
             continue
         try:
             folder = _way_in(root.fd, parts[: n - 1])
@@ -439,12 +487,12 @@ def _there(root: OneFolder, rel: str) -> str:
             continue
         try:
             os.lstat(parts[n - 1], dir_fd=folder)
-            return "/".join(("hub", *parts[:n]))
+            return "/".join((*root.top, *parts[:n]))
         except OSError:
             continue
         finally:
             os.close(folder)
-    return "hub"
+    return "/".join(root.top) or "."
 
 
 def _listed(root: OneFolder, rel: str, path: Path) -> str:
@@ -457,22 +505,34 @@ def _listed(root: OneFolder, rel: str, path: Path) -> str:
         return there
     if at is None:
         return there
-    real = PurePosixPath("hub", at, path.name).as_posix()
+    real = PurePosixPath(*root.top, at, path.name).as_posix()
     return rel if _there(root, real) == real else there
 
 
-def not_taken_now(root: OneFolder, rel: str, path: Path) -> dict:
+def not_taken_now(root: OneFolder, rel: str, path: Path) -> list[dict]:
     """What a backup says of a listed file that is not in its folder any more when it is to be copied."""
-    return _hf_left_out(_listed(root, rel, path), _leads_out(root.path, path))
+    why = _leads_out(root.path, path)
+    if rel in root.names:
+        return [_left_out("models", ref, why, own) for ref, own in root.names[rel]]
+    return [_hf_left_out(_listed(root, rel, path), why)]
+
+
+def add_left_out(said: list[dict], entries: list[dict]) -> None:
+    """Add ``entries`` to ``said``, without what the last file said already."""
+    said += [e for e in entries if e not in said[-2 * len(entries):]]
 
 
 def _hf_left_out(rel: str, why: str | None) -> dict:
     """What a backup says of a file or folder of the Hugging Face cache it did not take. ``rel``: its place in the backup; ``why``:
     :func:`_leads_out`, or ``None`` for a file that is there and could not be opened."""
-    shown = "".join(c if c.isprintable() else "\ufffd" for c in rel)
-    repo, _, rest = shown.removeprefix("hub/").partition("/")
-    return {"category": "hf_models", "name": f"{repo.removeprefix('models--').replace('--', '/', 1)}{': ' if rest else ''}{rest.rpartition('/')[2]}",
-            "why": why or "read-failed", "rel": shown}
+    repo, _, rest = rel.removeprefix("hub/").partition("/")
+    name = f"{repo.removeprefix('models--').replace('--', '/', 1)}{': ' if rest else ''}{rest.rpartition('/')[2]}"
+    return _left_out("hf_models", name, why, rel)
+
+
+def _left_out(category: str, name: str, why: str | None, rel: str) -> dict:
+    name, rel = ("".join(c if c.isprintable() else "\ufffd" for c in text) for text in (name, rel))
+    return {"category": category, "name": name, "why": why or "read-failed", "rel": rel}
 
 
 def _files_below(root: Path, closed: Callable[[Path], None]) -> list[Path]:
@@ -1039,8 +1099,7 @@ def write_folder_backup(
             except SourceChanged:
                 if it.within is None:
                     raise
-                if (entry := not_taken_now(it.within, it.rel, it.src)) not in not_taken[-1:]:
-                    not_taken.append(entry)
+                add_left_out(not_taken, not_taken_now(it.within, it.rel, it.src))
                 gone.add((it.category, it.rel))
                 total_bytes -= it.size
                 tell()

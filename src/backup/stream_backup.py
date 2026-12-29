@@ -1931,15 +1931,14 @@ def _emit_member(st: _EmitState, mf: MemberFile) -> dict[str, Any]:
 def _emit_blob(st: _EmitState, mf: MemberFile, rel: str, left_out: list[dict[str, Any]]) -> dict[str, Any] | None:
     """:func:`_emit_member`, of a large public file; ``None`` when it is not in its folder any more, which ``left_out`` then says
     (nothing of it was written)."""
-    from src.backup.folder_backup import SourceChanged, not_taken_now
+    from src.backup.folder_backup import SourceChanged, add_left_out, not_taken_now
 
     if mf.within is None:
         return _emit_member(st, mf)
     try:
         return _emit_member(st, mf)
     except SourceChanged:
-        if (entry := not_taken_now(mf.within, rel, mf.path)) not in left_out[-1:]:
-            left_out.append(entry)
+        add_left_out(left_out, not_taken_now(mf.within, rel, mf.path))
         return None
 
 
