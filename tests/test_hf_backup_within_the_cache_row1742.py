@@ -69,7 +69,7 @@ def _out(tmp_path: Path, where: str) -> tuple[Path, dict]:
         rel = f"{SNAP}/sub"
     elif where == "blob":
         (repo / "blobs" / "ab").symlink_to(other / "a.json")
-        (snap / "a.json").symlink_to("../../blobs/ab")
+        (snap / "a.json").symlink_to(Path("../../blobs/ab"))  # a Path: a link with "/" in it leads nowhere on Windows
     else:
         at = {"model": root / "hub" / "models--org--b", "snapshots": root / "hub" / "models--org--b" / "snapshots"}[where]
         at.parent.mkdir(exist_ok=True)
@@ -307,10 +307,10 @@ def test_a_folder_link_to_another_folder_of_the_cache_is_followed(tmp_path, wher
         new.symlink_to(REPO)
     else:
         new.mkdir()
-        (new / "refs").symlink_to(f"../{REPO}/refs")
-        (new / "snapshots").symlink_to(f"../{REPO}/snapshots")
+        (new / "refs").symlink_to(Path("..", REPO, "refs"))
+        (new / "snapshots").symlink_to(Path("..", REPO, "snapshots"))
     if where == "revision":
-        (hub / SNAP.removeprefix("hub/") / "gone.json").symlink_to("../../blobs/gone")
+        (hub / SNAP.removeprefix("hub/") / "gone.json").symlink_to(Path("../../blobs/gone"))
     left: list[dict] = []
     items = fb.collect_hf_model_items(root, left_out=left)
     assert len(items) == 6 and fb.write_folder_backup(tmp_path / "bk", items)["copied"] == 6
