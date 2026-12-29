@@ -14,8 +14,10 @@ model is not installed, raise -- never return a fabricated "analysis".
 
 from __future__ import annotations
 
+import json
 import os
 import re
+import time
 from dataclasses import dataclass
 
 import httpx
@@ -391,6 +393,11 @@ def raise_for_status(resp: httpx.Response) -> None:
     except httpx.HTTPStatusError as exc:
         exc.args = (_raw_url_masked(str(exc), exc), *exc.args[1:])
         raise
+
+
+#: The most the list of loaded models may weigh, and the longest its body may go on arriving once it has begun: some hundred bytes a
+#: model, read every few seconds while the live statistics are open, from whatever program listens at that address.
+_LIST_MAX_BYTES, _LIST_MAX_S = 1024 * 1024, 5.0
 
 
 def error_text(exc: BaseException) -> str:
@@ -830,14 +837,13 @@ class OllamaClient:
         """
         self._check_kill_switch()
         try:
-            resp = self._client.get("/api/ps")
-            raise_for_status(resp)
+            body = self._small_answer("/api/ps")
         except httpx.HTTPError:
             if strict:
                 raise
             return []
         out: list[dict] = []
-        for m in (resp.json() or {}).get("models", []) or []:
+        for m in (json.loads(body) or {}).get("models", []) or []:
             name = m.get("name") or m.get("model")
             if not name:
                 continue
@@ -850,6 +856,24 @@ class OllamaClient:
                 "expires_at": m.get("expires_at") if isinstance(m.get("expires_at"), str) else None,
             })
         return out
+
+    def _small_answer(self, path: str) -> bytes:
+        """The body at ``path``, read while it arrives: one over :data:`_LIST_MAX_BYTES`, slower than :data:`_LIST_MAX_S` or packed
+        (its size when unpacked is not known) is an ``httpx`` error like any other failure. The time is looked at with each piece of
+        the body; the wait for the answer to begin, and for the next piece, is the client's own timeout."""
+        body = bytearray()
+        with self._client.stream("GET", path, headers={"Accept-Encoding": "identity"}) as resp:
+            end = time.monotonic() + _LIST_MAX_S  # from here: a busy Ollama may take longer than that to begin
+            raise_for_status(resp)
+            if resp.headers.get("content-encoding", "identity").strip().lower() != "identity":
+                raise httpx.DecodingError(f"The answer at {path} is packed, which was not asked for")
+            for piece in resp.iter_bytes():
+                body += piece
+                if len(body) > _LIST_MAX_BYTES:
+                    raise httpx.ReadError(f"The answer at {path} is larger than {_LIST_MAX_BYTES} bytes")
+                if time.monotonic() > end:
+                    raise httpx.ReadTimeout(f"The answer at {path} took longer than {_LIST_MAX_S:g} s")
+        return bytes(body)
 
     def unload(self, model: str) -> bool:
         """Ask Ollama to release ``model`` from memory NOW, without stopping the daemon.
