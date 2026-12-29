@@ -16,6 +16,7 @@ import pytest
 
 from src.database import log_scrub
 from src.database.file_identity import identity
+from tests.os_scope import scope_os
 
 pytest.importorskip("sqlcipher3")
 
@@ -107,13 +108,13 @@ def test_what_the_new_round_wrote_over_itself_reaches_the_disk_too(store, monkey
     path, conn = store
     _grow(conn, 2)
     assert 0 < _copies(path) < log_scrub._FILL_PAGES
-    seen, real = [], log_scrub.os.fsync
+    seen, real = [], os.fsync
 
     def synced(fd):
         seen.append((os.fstat(fd).st_ino, conn.in_transaction, _copies(path)))
         real(fd)
 
-    monkeypatch.setattr(log_scrub.os, "fsync", synced)
+    scope_os(monkeypatch, log_scrub, fsync=synced)
     flushed = []
     monkeypatch.setattr(log_scrub, "drive_flush", lambda fd: flushed.append(os.fstat(fd).st_ino))
     assert _overwrite(path, conn) == 0
