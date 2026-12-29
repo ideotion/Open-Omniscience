@@ -793,7 +793,12 @@ def _export_and_swap(
             retired = _retired_name(p, ts)
             from src.backup import own_net
             from src.database.at_rest_state import probes_held
-            from src.database.shut_out import OPEN_ELSEWHERE, LibraryOpenElsewhere, others_shut_out, replace_unless_held
+            from src.database.shut_out import (
+                OPEN_ELSEWHERE,
+                LibraryOpenElsewhere,
+                others_shut_out,
+                replace_unless_held,
+            )
 
             try:
                 # Row 149: no status probe holds a connection on the store while it is swapped (on Windows it would refuse the replace);

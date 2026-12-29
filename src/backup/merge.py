@@ -927,7 +927,6 @@ def _replace_live_corpus(working: Path, target: Path, *, wait_s: float | None = 
     from src.api.served_cache import invalidate as invalidate_served_counts
     from src.database.connect import invalidate_header_cache
     from src.database.session import dispose_engine
-
     from src.database.shut_out import replace_unless_held
 
     budget = _SWAP_HANDLE_WAIT_S if wait_s is None else wait_s
