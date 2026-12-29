@@ -73,6 +73,16 @@ particular, the setting `OO_NO_SCHEDULER=1` still starts the app online (row 157
   0.5.0 the second copy read "done" although nothing of it came in. Your library stayed as it was and the backups
   themselves are untouched, but importing the same list again ended the same way. In those versions, tick each backup
   once. If this happened to you, import the backups again, each ticked once. Affected: 0.4.0 to 0.7.1. Fixed in 0.7.2.
+- **Alerts and saved searches from a backup** (row 1831): An alert or saved search limited to chosen outlets, brought
+  in with a backup, can look at other outlets than the ones you chose, or at none, and then never alert you: the
+  outlets are remembered by a number that means something else in another library. Nothing says so. After you import a
+  backup made on another computer or in another library, go to Insights, Watches and press "Open" on each alert and
+  saved search: its filters show the outlets it now uses. If they are not yours, or nothing comes up, choose the right
+  outlets and press "Save this search". That makes a saved search, which never alerts: for an alert, press "Edit" on
+  the new one and enter the smallest number of articles and the days again. Then switch the old alert off with
+  "Disable" (deleting it also deletes its past matches). In the same way, the articles that open from an imported
+  alert's past matches can be other articles; the dates and counts shown there are right. Affected: 0.5.0 to 0.7.2
+  (past matches: from 0.3.0). To be fixed in 0.8 for imports made from then on.
 - **An import ended at the wrong moment** (row 1733): If the app is ended in the moment an import puts the new library
   in place, the backup's Wikipedia, law and map content and its large files may be missing, and a later import of the
   same backup says there is nothing to do. Keep that backup: version 0.8 recognises most such imports and brings in
