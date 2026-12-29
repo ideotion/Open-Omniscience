@@ -258,8 +258,9 @@ def lock_again() -> None:
         return
     with _LOCK:
         for fd, _until, key in _KEPT:
-            if _ours(fd, key):
-                _take(fd)
+            if not _ours(fd, key):
+                continue
+            _take(fd)
 
 
 def _done(fd: int, key: tuple[int, int], *, keep: bool) -> None:
@@ -324,8 +325,9 @@ def _space_held(drive: int) -> int:
             if key[0] != drive or not _ours(fd, key):
                 continue
             st = os.fstat(fd)
-            if st.st_nlink == 0:
-                held += max(st.st_blocks * 512, st.st_size)  # blocks still to be written count in the free space, not in st_blocks
+            if st.st_nlink:
+                continue
+            held += max(st.st_blocks * 512, st.st_size)  # blocks still to be written count in the free space, not in st_blocks
     return held
 
 
@@ -350,13 +352,15 @@ def let_go_deleted() -> None:
     with suppress(Exception), _briefly() as ours:
         if ours:
             for key, fd in tuple(_PARKED.items()):
-                if fd not in _USED and _nameless(fd, key):
-                    del _PARKED[key]
-                    os.close(fd)
+                if fd in _USED or not _nameless(fd, key):
+                    continue
+                del _PARKED[key]
+                os.close(fd)
             for entry in tuple(_KEPT):
-                if _nameless(entry[0], entry[2]):
-                    _KEPT.remove(entry)
-                    os.close(entry[0])
+                if not _nameless(entry[0], entry[2]):
+                    continue
+                _KEPT.remove(entry)
+                os.close(entry[0])
 
 
 @contextmanager
