@@ -44,7 +44,7 @@ import stat
 import sys
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path, PurePath, PureWindowsPath
 from typing import Any
 
@@ -617,6 +617,11 @@ def _acquire(p: Path) -> tuple[tuple[int, int], int]:
     if not stat.S_ISREG(got.st_mode):
         os.close(fd)  # the name now leads to a non-regular file, which no SQLite connection holds a lock on
         raise _not_regular(got.st_mode)
+    return _record(fd, got, name), fd
+
+
+def _record(fd: int, got: os.stat_result, name: str) -> tuple[int, int]:
+    """Write down a descriptor of ours, just opened on ``got``, in use until :func:`_release`."""
     key = (got.st_dev, got.st_ino)  # what was opened, even if the name moved since the stat
     with _hdr_lock:
         for other, fds in list(_hdr_fds.items()):
@@ -629,7 +634,7 @@ def _acquire(p: Path) -> tuple[tuple[int, int], int]:
             _hdr_fds[key] = [fd]
         _hdr_names[key] = name
         _hdr_uses[key] = _hdr_uses.get(key, 0) + 1
-        return key, fd  # the one just opened: an older number recorded for the key was not checked in this hold (row 335)
+        return key  # the caller reads through the one just opened: an older number recorded for the key was not checked here (row 335)
 
 
 def _release(key: tuple[int, int]) -> None:
@@ -931,6 +936,63 @@ def open_held(path: Path | str, mode: str = "rb", buffering: int = 0):
     if os.name == "nt":
         return open(path, "rb", buffering=buffering)  # noqa: SIM115 - the caller's ``with`` closes it
     key, fd = _acquire(Path(path))
+    return _HeldFile(fd, on_close=lambda: _release(key))
+
+
+def held_from(fd: int, path: Path | str):
+    """:func:`open_held` for a regular file that the caller found by the handle of its folder and has just opened as ``fd``, which leads
+    there from ``path``: a file somewhere else may be a second name of one SQLite has open here. ``fd`` is read-only, opened with
+    ``O_NONBLOCK`` and, where the system reports it, without ``O_NOFOLLOW`` (:func:`_still_ours_locked`). It belongs to the file returned.
+    One with a single name is no second name of anything, and is closed as any file is: the caller has found it in a folder that is none
+    of a store's. LIMIT: a drive that gives every file one name, a folder mounted at two places, or models kept in the folder of the
+    app's own data itself."""
+    if os.name == "nt":
+        return os.fdopen(fd, "rb")
+    got = os.fstat(fd)  # should this raise, it stays open, as in _acquire
+    if got.st_nlink == 1:
+        os.set_blocking(fd, True)  # an empty read must mean the end of the file
+        return os.fdopen(fd, "rb")
+    key = _record(fd, got, os.path.abspath(path))
+    return _HeldFile(fd, on_close=lambda: _release(key))
+
+
+def held_again(got: os.stat_result, *, any_names: bool = False) -> Any:
+    """:func:`held_from` for a file the caller has looked at and not opened: through a descriptor kept on it, when it has several names (or
+    ``any_names``) and one is kept. Each one more would stay open for as long as SQLite has the file."""
+    if os.name == "nt" or got.st_nlink == 1 and not any_names:
+        return None
+    key = (got.st_dev, got.st_ino)
+    with _hdr_lock:
+        fd = next((n for n in _hdr_fds.get(key, ()) if _still_ours_locked(n, key)), -1)
+        if fd < 0:
+            return None
+        _hdr_uses[key] = _hdr_uses.get(key, 0) + 1
+    return _HeldFile(fd, on_close=lambda: _release(key))
+
+
+def open_looked_at(path: Path | str, none_of_ours: Callable[[str], bool]) -> Any:
+    """:func:`open_held` for a file that may be anything, a link to a store of this app too: where the system can (``O_PATH``), looked at by
+    a handle before it is opened, so that a file exchanged meanwhile leaves no descriptor behind. ``none_of_ours``: whether the file's
+    real path tells that it is no store's; with one name it is then closed as any file is, and is not one of those that wait."""
+    if not hasattr(os, "O_PATH"):
+        room_for_a_reader()
+        return open_held(path)
+    binary = getattr(os, "O_BINARY", 0)
+    seen = os.open(path, os.O_PATH | binary)
+    try:
+        st = os.fstat(seen)
+        if not stat.S_ISREG(st.st_mode):
+            raise _not_regular(st.st_mode)
+        very = f"/proc/self/fd/{seen}"
+        if st.st_nlink == 1 and none_of_ours(os.readlink(very)):
+            return open(very, "rb")  # noqa: SIM115 - the caller's ``with`` closes it
+        if (own := held_again(st, any_names=True)) is not None:
+            return own
+        room_for_a_reader()
+        fd = os.open(very, os.O_RDONLY | os.O_NONBLOCK | os.O_NOCTTY | binary)
+    finally:
+        os.close(seen)
+    key = _record(fd, os.fstat(fd), os.path.abspath(path))
     return _HeldFile(fd, on_close=lambda: _release(key))
 
 

@@ -51,7 +51,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
-from typing import Any, NamedTuple
+from typing import Any, BinaryIO, NamedTuple
 
 from src.backup.bounded_hash import LongerThanListed, sha256_read
 from src.backup.hf_layout import (
@@ -426,9 +426,40 @@ def _way_in(base: int, parts: tuple[str, ...]) -> int:
     return fd
 
 
-def _open_within(root: OneFolder, path: Path) -> int:
+def _open_from(folder: int | None, at: Path) -> BinaryIO:
+    """The regular file ``at``, by its name in ``folder`` where folders have handles, open for reading and never through a link. It is
+    looked at before it is opened, where the system can (``O_PATH``) by a handle that leads to that very file: closing a file that was
+    opened drops this process's locks on it, and it may be a second name of the library (R789, ``connect.held_from``).
+    LIMIT: on Linux without ``/proc`` no file can be opened this way, and each is named as not taken."""
+    from src.database.connect import held_again, held_from, room_for_a_reader
+
+    no_link = getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+    flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+    name = at if folder is None else at.name
+    seen = os.open(name, os.O_PATH | no_link, dir_fd=folder) if folder is not None and hasattr(os, "O_PATH") else None
+    try:
+        st = os.stat(name, dir_fd=folder, follow_symlinks=False) if seen is None else os.fstat(seen)
+        if not stat.S_ISREG(st.st_mode):
+            raise SourceChanged("the file changed after it was looked at")
+        if (own := held_again(st)) is not None:
+            return own
+        if st.st_nlink != 1:
+            room_for_a_reader()
+        # Through /proc it is the very file, and without O_NOFOLLOW, which the descriptors that are kept do not have.
+        fd = os.open(name, flags | no_link, dir_fd=folder) if seen is None else os.open(f"/proc/self/fd/{seen}", flags)
+    finally:
+        if seen is not None:
+            os.close(seen)
+    if not stat.S_ISREG(os.fstat(fd).st_mode):
+        os.close(fd)
+        raise SourceChanged("the file changed after it was looked at")
+    return held_from(fd, at)
+
+
+def _open_within(root: OneFolder, path: Path) -> BinaryIO:
     """Open the file ``path`` leads to, only if it lies in the folder ``root``: found first, then opened from that folder's handle one
-    name at a time and through no link, so what is read lies in the folder that was listed. LIMIT: without handles for folders (Windows)
+    name at a time and through no link, so what is read lies in the folder that was listed. Closing what is returned never drops a lock
+    this process holds on the file, which may be a second name of the library (R789). LIMIT: without handles for folders (Windows)
     the file is opened by its path, then judged again."""
     root.still()
     try:
@@ -437,10 +468,11 @@ def _open_within(root: OneFolder, path: Path) -> int:
         rel = None
     if rel is None or not rel.name:
         raise SourceChanged("the file is not in its folder")
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
     folder = None if root.fd is None else _way_in(root.fd, rel.parent.parts)
     try:
-        fd = os.open(_real(root.path) / rel, flags) if folder is None else os.open(rel.name, flags, dir_fd=folder)
+        own = _open_from(folder, _real(root.path) / rel)
+    except SourceChanged:
+        raise
     except OSError:
         if not _process_can_open():
             raise
@@ -451,16 +483,12 @@ def _open_within(root: OneFolder, path: Path) -> int:
     try:
         if folder is None:
             root.still()
-            if _where_within(root.path, path) != rel or not _same_file(os.fstat(fd), os.stat(_real(root.path) / rel)):
+            if _where_within(root.path, path) != rel or not _same_file(os.fstat(own.fileno()), os.stat(_real(root.path) / rel)):
                 raise SourceChanged("the file changed after it was looked at")
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
-            raise SourceChanged("the file changed after it was looked at")
-        if hasattr(os, "set_blocking"):
-            os.set_blocking(fd, True)
     except BaseException:
-        os.close(fd)
+        own.close()
         raise
-    return fd
+    return own
 
 
 def _leads_out(root: Path, path: Path) -> str | None:
@@ -703,7 +731,7 @@ def _atomic_copy(
     digest: "hashlib._Hash | None" = None,
     nofollow_src: bool = False,
     expect: os.stat_result | None = None,
-    opener: Callable[[], int] | None = None,
+    opener: Callable[[], int | BinaryIO] | None = None,
     accept: Callable[[Path], str | None] | None = None,
     want_digest: str | None = None,
     no_replace: bool = False,
@@ -753,7 +781,7 @@ def _atomic_copy(
             guard = (getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)) if nofollow_src else 0
             # R783: where the system can, the caller hands an opener that walks to the file by folder
             # handle (``_open_member_fd``); it raises the refusals itself.
-            src_fd = opener() if opener is not None else os.open(src, os.O_RDONLY | binary | guard)
+            source = opener() if opener is not None else os.open(src, os.O_RDONLY | binary | guard)
         except (SourceChanged, SourceUnreadable):
             raise
         except OSError as exc:
@@ -764,7 +792,7 @@ def _atomic_copy(
             # R778: the SOURCE could not be opened. Raised as one of the fixed classes below, so the
             # restore counts it as not read and goes on; the system's own words are never kept.
             raise _unread_of(type(exc)) from None
-        with os.fdopen(src_fd, "rb") as r:
+        with os.fdopen(source, "rb") if isinstance(source, int) else source as r:
             if expect is not None:
                 # The file opened must be the one that was checked: a regular file with the same
                 # device and inode. This also catches a FOLDER on the way swapped for a link, which
@@ -1026,6 +1054,8 @@ def write_folder_backup(
 
     ``left_out``: what the collection did not take. It is written into the list of the backup, with each file whose name leads
     somewhere else by the time it is copied."""
+    from src.database.connect import open_held
+
     root = Path(dest_root)
     root.mkdir(parents=True, exist_ok=True)
     total_bytes = sum(it.size for it in items)
@@ -1095,7 +1125,8 @@ def write_folder_backup(
             h = hashlib.sha256()
             try:
                 whole = _atomic_copy(it.src, dst, should_stop=should_stop, digest=h,
-                                     opener=functools.partial(_open_within, it.within, it.src) if it.within is not None else None)
+                                     opener=functools.partial(_open_within, it.within, it.src) if it.within is not None
+                                     else functools.partial(open_held, it.src))
             except SourceChanged:
                 if it.within is None:
                     raise
