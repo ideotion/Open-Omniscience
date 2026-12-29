@@ -133,11 +133,11 @@ def test_a_held_import_is_compared_with_held_ones_only(logs):
     _journal(logs, "imp-20261201T000000Z-aaaaaa", size=5000)
     _journal(logs, "imp-20261202T000000Z-bbbbbb", size=1000)
     held = logs / "imp-20261202T000000Z-bbbbbb.jsonl"
-    held.write_text("".join(ln + "\n" for ln in held.read_text().splitlines() if '"swap"' not in ln))
+    held.write_text("".join(ln + "\n" for ln in held.read_text(encoding="utf-8").splitlines() if '"swap"' not in ln), encoding="utf-8")
     assert ip.nearest_past_import(1000)["bytes"] == 5000
     assert ip.nearest_past_import(1000, held=True)["bytes"] == 1000
     # refused at its check: its run ends "ok" too, but it never reached the library
-    held.write_text("".join(ln + "\n" for ln in held.read_text().splitlines() if '"report_json_write"' not in ln))
+    held.write_text("".join(ln + "\n" for ln in held.read_text(encoding="utf-8").splitlines() if '"report_json_write"' not in ln), encoding="utf-8")
     assert ip.nearest_past_import(1000, held=True) is None
     from src.backup.merge import restore_stage_plan
 
@@ -160,7 +160,7 @@ def test_a_damaged_journal_hides_only_itself(logs, bad):
     _journal(logs, "imp-20261202T000000Z-bbbbbb", size=1000, extra=[bad])
     past = ip.nearest_past_import(1000)
     assert past["bytes"] == 10 and past["started_at"].startswith("2026-12-16")
-    with open(logs / "imp-20261203T000000Z-cccccc.jsonl", "w") as fh:
+    with open(logs / "imp-20261203T000000Z-cccccc.jsonl", "w", encoding="utf-8") as fh:
         fh.write("[" * 60_000)  # too deep to parse, inside the tail that is read first
     assert ip.nearest_past_import(1000)["bytes"] == 10
 
