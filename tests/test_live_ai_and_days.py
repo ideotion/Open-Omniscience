@@ -498,6 +498,52 @@ def test_the_real_client_reads_the_list_and_strict_raises():
         down.loaded_models(strict=True)
 
 
+def test_the_list_of_loaded_models_is_read_within_a_size_and_a_time(monkeypatch):
+    """Whatever listens at the address is asked every few seconds while the section is open."""
+    from src.llm import ollama
+
+    sent: list[int] = []
+
+    def pieces(size: int):
+        for _ in range(200):
+            sent.append(size)
+            yield b" " * size
+
+    def ask(answer: httpx.Response, *, strict: bool = True):
+        sent.clear()
+        return OllamaClient(client=httpx.Client(base_url="http://127.0.0.1:1", transport=httpx.MockTransport(lambda r: answer))).loaded_models(strict=strict)
+
+    with pytest.raises(httpx.ReadError, match="larger than"):
+        ask(httpx.Response(200, content=pieces(65536)))
+    assert sum(sent) <= ollama._LIST_MAX_BYTES + 2 * 65536, "the rest is not read"
+    assert ask(httpx.Response(200, content=pieces(65536)), strict=False) == []
+    with pytest.raises(httpx.DecodingError, match="packed"):
+        ask(httpx.Response(200, headers={"Content-Encoding": "gzip"}, content=pieces(10)))
+    assert not sent
+    assert ask(httpx.Response(200, content=iter([b'{"models": [', b'{"name": "a"}]}'])))[0]["model"] == "a"
+    now = [0.0]
+    monkeypatch.setattr(ollama.time, "monotonic", lambda: now[0])
+
+    def client(body, before: float):
+        def answer(request: httpx.Request) -> httpx.Response:
+            assert request.headers["accept-encoding"] == "identity"
+            now[0] += before
+            return httpx.Response(200, content=body)
+
+        return OllamaClient(client=httpx.Client(base_url="http://127.0.0.1:1", transport=httpx.MockTransport(answer)))
+
+    def slowly():
+        while True:
+            now[0] += 2.0
+            yield b" "
+
+    with pytest.raises(httpx.ReadTimeout, match="longer than 5 s"):
+        client(slowly(), 0.0).loaded_models(strict=True)
+    assert now[0] == 6.0
+    assert client(b'{"models": [{"name": "a"}]}', 60.0).loaded_models(strict=True)[0]["model"] == "a", "a busy Ollama begins late"
+
+
+
 # --------------------------------------------------------------------------- #
 # The daily history
 # --------------------------------------------------------------------------- #
