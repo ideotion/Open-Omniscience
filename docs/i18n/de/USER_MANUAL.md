@@ -456,6 +456,16 @@ Hintergrund tut, von jedem Tab aus.
     hierher umgezogen.)*
 - Das Fenster liest **live aus den Systemen, denen die Arbeit gehört**, kann also nie
   von dem abweichen, was tatsächlich geschieht — kein Schattenzustand.
+- **Live-Statistik** ist eine Zeile über den Reitern, die sich mit einem Klick öffnet. Für
+  Erfassung, Analyse, Downloads, die lokale KI, den Import einer Sicherung und diesen Computer
+  zeigt sie die **letzten 60 Sekunden**, den **Durchschnitt**, den **höchsten Wert** und, wo
+  gezählt wird, die Summe seit dem Start der App. Der Durchschnitt lässt die Zeit aus, in der
+  nichts gezählt wurde. Bei Prozessor und Arbeitsspeicher ist er der Durchschnitt aller
+  Messwerte. Kann die App einen Wert nicht messen, steht dort **nicht gemessen** und der Grund.
+  Die **Tagessummen** darunter, ebenfalls eingeklappt, bewahren die letzten 90 Tage: nur Zahlen,
+  keine Titel, Wörter, Adressen oder Quellennamen. Diese Datei ist **nicht verschlüsselt**,
+  steht in keiner Sicherung und keinem Export und wird mit den Daten der App gelöscht. Nichts
+  davon verlässt Ihren Computer.
 
 ### 3.0b Feed
 

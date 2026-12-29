@@ -524,6 +524,16 @@ depuis n'importe quel onglet.
     supérieure.)*
 - La fenêtre lit **en direct les systèmes qui effectuent le travail**, elle ne peut donc
   jamais être en désaccord avec ce qui se passe réellement — pas d'état fantôme.
+- **Statistiques en direct** est une ligne au-dessus des onglets, qui s'ouvre d'un clic. Pour la
+  collecte, l'analyse, les téléchargements, l'IA locale, l'import d'une sauvegarde et cet
+  ordinateur, elle montre les **60 dernières secondes**, la **moyenne**, le chiffre **le plus
+  élevé** et, pour ce qui est compté, le total depuis le démarrage de l'application. La moyenne
+  laisse de côté le temps où rien n'a été compté. Pour le processeur et la mémoire, c'est la
+  moyenne de tous les relevés. Un chiffre que l'application ne peut pas mesurer indique **non
+  mesuré**, avec la raison. Les **Totaux par jour**, repliés en dessous, gardent les 90 derniers
+  jours : des nombres seulement, sans titres, mots, adresses ni noms de sources. Ce fichier
+  n'est **pas chiffré**, ne figure dans aucune sauvegarde ni aucun export, et il est effacé avec
+  les données de l'application. Rien de tout cela ne quitte votre ordinateur.
 
 ### 3.0b Fil
 

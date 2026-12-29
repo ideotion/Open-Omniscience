@@ -453,6 +453,16 @@ latar belakang, dari tab mana pun.
     dari bilah atas.)*
 - Jendela ini membaca **secara langsung dari sistem yang memiliki pekerjaan itu**, sehingga tidak pernah dapat
   berbeda dengan apa yang sebenarnya terjadi — tanpa keadaan bayangan.
+- **Statistik langsung** adalah satu baris di atas tab yang terbuka dengan sekali klik. Untuk
+  pengumpulan, analisis, unduhan, AI lokal, impor cadangan, dan komputer ini, bagian ini
+  menampilkan **60 detik terakhir**, **rata-rata**, angka **tertinggi**, dan, untuk hal yang
+  dihitung, total sejak aplikasi dimulai. Rata-rata tidak menyertakan waktu ketika tidak ada
+  yang dihitung. Untuk prosesor dan memori, itu adalah rata-rata semua pembacaan. Angka yang
+  tidak dapat diukur oleh aplikasi ditandai **tidak diukur** beserta alasannya. **Total per
+  hari**, terlipat di bawahnya, menyimpan 90 hari terakhir: hanya angka, tanpa judul, kata,
+  alamat, atau nama sumber. Berkas itu **tidak dienkripsi**, tidak masuk ke cadangan atau ekspor
+  mana pun, dan dihapus bersama data aplikasi. Tidak satu pun dari ini keluar dari komputer
+  Anda.
 
 ### 3.0b Feed
 
