@@ -31,7 +31,9 @@
 
 ## Status — v0.7.2: medical papers, subnational law and the widening
 
-> **`0.7.2` is the current version** (set 2026-12-27; still being built, see the pull requests on `main`). `0.7.1` (set 2026-12-25; its
+> **`0.7.2` is the current version** (set 2026-12-27; its tag is the
+> maintainer's): live figures and import progress, a steadier terminal view, every link of a new article, and fixes for
+> erasing, uninstalling and backups. `0.7.1` (set 2026-12-25; its
 > tag is the maintainer's, on a release line of its own) is `0.7.0` with the fixes
 > that were ready just after it, mostly for uninstalling, encryption, signed files, backups and logs. The `0.7`
 > cycle adds a **retraction check** for the medical papers your articles cite (Crossref, keyless, on one consented
