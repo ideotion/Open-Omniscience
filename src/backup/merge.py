@@ -14412,7 +14412,9 @@ def run_restore(
                     _supersede_unverified_activation()
                 activated = True
 
-            unseen_since: float | None = None  # the first of the swaps in a row refused for a program no look could see
+            # Seconds spent on swaps refused for a program no look could see, and on the pauses after them. A wait for this app's own work is
+            # left out: it neither uses this patience up nor starts it again (it can come back for ever). A program that was seen ends the count.
+            unseen_s = 0.0
             _scoped = verification.get("file_check") == "scoped"
             first_round = True
             while True:
@@ -14432,7 +14434,7 @@ def run_restore(
                     swap_ends = max(swap_ends, last_named[0] + _bounded_patience_s())
                 if _another_program_waited_out():  # it may also be what keeps the log from being folded below
                     first_round = False
-                    unseen_since = None  # a program was seen and is gone: the patience for one no look can see starts again
+                    unseen_s = 0.0  # it was seen and is gone: the patience for one no look can see starts again
                     continue
                 # Empty the live WAL BEFORE letting go of the engine. Two reasons, and
                 # the second is the data-safety one:
@@ -14460,7 +14462,7 @@ def run_restore(
                     _abort_point("swap")
                     if _another_program_waited_out():
                         first_round = False
-                        unseen_since = None
+                        unseen_s = 0.0
                         continue
                     raise RestoreRefused(_swap_refusal(why[0] if why else _CKPT_BLOCKED, _swap_clock() - swap_began))
                 if active_leases():
@@ -14475,6 +14477,7 @@ def run_restore(
                 # The carry and the replace under one hold of settings writes, so a settings save in between waits for the new file.
                 # Row 833: a long swap waits there too while another thread holds the gate a settings save is queued behind.
                 swap_wait.clear()
+                try_began = _swap_clock()
                 try:
                     _carry_and_swap(working, target, report, stop_point=swap_stop_point, on_busy=_say_waiting,
                                     comes_back=long_swap, check=_activate)
@@ -14486,15 +14489,14 @@ def run_restore(
                 # look can see (Windows does not always say who) gets the patience of what names no holder, then the refusal.
                 first_round = False
                 if _another_program_waited_out():
-                    unseen_since = None
+                    unseen_s = 0.0
                     continue
-                if unseen_since is None:
-                    unseen_since = _swap_clock()
-                # Never started again for a wait on this app's own writer, which can come back for ever.
-                if not long_swap or _swap_clock() >= min(named_ends, unseen_since + _bounded_patience_s()):
+                unseen_s += _swap_clock() - max(try_began, last_named[0] or try_began)  # it may have waited for our own writer first
+                if not long_swap or _swap_clock() >= named_ends or unseen_s >= _bounded_patience_s():
                     raise RestoreRefused(OPEN_ELSEWHERE_REFUSAL)
                 swap_wait.beat(swap_began_wall, swap_wait.OTHER_PROGRAM)
                 _swap_sleep(2.0)  # saves and new connections get their turn between two tries
+                unseen_s += 2.0
             journal.done()
             init_db()
             if not _scoped:

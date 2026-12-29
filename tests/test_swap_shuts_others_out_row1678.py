@@ -744,7 +744,7 @@ def sample():
 def on_stage(name):
     if name == "swap":
         threading.Thread(target=sample, daemon=True).start()
-        if not mode.startswith("late") and mode != "own-writer":
+        if not mode.startswith("late") and not mode.startswith("own-writer"):
             open_elsewhere()
             threading.Thread(target=later, daemon=True).start()
 
@@ -763,16 +763,17 @@ if mode == "late-unseen":  # refused for a holder no look sees, then a program i
             raise shut_out.LibraryOpenElsewhere
         return real(*a, **k)
     M.swap_in_corpus = swap
-elif mode == "own-writer":  # refused every time for a holder no look sees, and our own writer is waited for in every round
+elif mode.startswith("own-writer"):  # refused every time for a holder no look sees, and our own writer is waited for in every round
     M._bounded_patience_s = lambda: 3.0
     shut_out.used_by_another_process = lambda _p: False
     real_carry, rounds = M._carry_and_swap, []
     def carry(*a, on_busy=None, **k):
         rounds.append(1)
-        if len(rounds) > 6:  # 2 s apart: well past the patience
+        if len(rounds) > (2 if mode == "own-writer-long" else 6):  # 2 s apart: well past the patience
             return real_carry(*a, on_busy=on_busy, **k)
         real_gate, M._gate_held_by_another = M._gate_held_by_another, lambda: "a save"
         try:
+            time.sleep(4.0 if mode == "own-writer-long" and len(rounds) == 2 else 0)
             on_busy()
         finally:
             M._gate_held_by_another = real_gate
@@ -833,6 +834,12 @@ def test_waiting_for_our_own_writer_does_not_start_that_patience_again(tmp_path)
     """Else a save every few hours keeps an import waiting for ever for a program nobody can name."""
     out = _import(tmp_path, "own-writer")
     assert out["refused"] == "RestoreRefused: " + merge.OPEN_ELSEWHERE_REFUSAL and out["imported"] == 0, out
+
+
+def test_a_long_wait_for_our_own_writer_does_not_use_that_patience_up(tmp_path):
+    """The program nobody can name was in the way twice for a moment; the hours between were ours."""
+    out = _import(tmp_path, "own-writer-long")
+    assert out["refused"] is None and out["committed"] is True and out["imported"] == 1, out
 
 
 @_POSIX
