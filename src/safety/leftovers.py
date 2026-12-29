@@ -380,6 +380,8 @@ def _walk(folder: own_net.Folder, depth: int = 0) -> Iterator[tuple[own_net.Fold
 
 def _folder_facts(root: own_net.Folder, st: os.stat_result) -> tuple[int, float, str]:
     """``(bytes, newest change, state)`` of a held working folder: unencrypted as soon as one file in it has SQLite's plain header."""
+    from src.database.connect import room_for_a_reader
+
     size, newest, plain = 0, st.st_mtime, False
     for folder, name, sub in _walk(root):
         newest = max(newest, sub.st_mtime)
@@ -388,6 +390,7 @@ def _folder_facts(root: own_net.Folder, st: os.stat_result) -> tuple[int, float,
         size += sub.st_size
         if not plain and sub.st_size >= 16:
             try:
+                room_for_a_reader()
                 with folder.reader(name) as fd:
                     plain = stat.S_ISREG(os.fstat(fd).st_mode) and own_net.header_kind(fd) is True
             except OSError:

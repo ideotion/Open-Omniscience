@@ -144,10 +144,11 @@ def _has_header(path: Path, size: int) -> bool:
     larger than :data:`_TAIL_READ_MAX`, only its last that many bytes are read."""
     # Through ``store_reader``: this runs over every small file of the data folder, the library in use with its log and log index included, and on
     # Linux and macOS a plain open and close of those would drop the locks this program holds on them (R789).
-    from src.database.connect import read_at, store_reader
+    from src.database.connect import read_at, room_for_a_reader, store_reader
 
     tail = b""
     at = max(0, size - _TAIL_READ_MAX)
+    room_for_a_reader()
     with store_reader(path) as fd:
         while True:
             chunk = read_at(fd, _CHUNK, at)

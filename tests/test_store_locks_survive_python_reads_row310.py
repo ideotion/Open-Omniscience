@@ -1049,3 +1049,77 @@ def test_a_restore_pointed_at_the_library_in_use_keeps_its_locks(tmp_path, monke
         holder.execute("ROLLBACK")
     finally:
         holder.close()
+
+
+@pytest.fixture
+def an_open_that_raised(tmp_path):
+    """A standard open that raised keeps every sweep from closing for ``_AUDIT_STALE_S``."""
+    import sqlite3
+
+    with pytest.raises(sqlite3.Error):
+        sqlite3.connect(f"file:{tmp_path / 'missing.db'}?mode=ro", uri=True)
+    assert connect_mod._audit_pending
+    yield
+    connect_mod._audit_pending.clear()
+    connect_mod._sweep()
+
+
+def test_a_look_at_many_files_after_an_open_that_raised_waits_for_room(tmp_path, monkeypatch, an_open_that_raised):
+    """Row 1721: nothing may be closed for a while then, and a few hundred files would use up the process's descriptors, so the check
+    would find nothing and the next open of the library would fail."""
+    from src.backup import own_net, planted_check
+    from src.safety import leftovers
+
+    monkeypatch.setattr(connect_mod, "_AUDIT_STALE_S", 1.5)
+    monkeypatch.setattr(connect_mod, "_full_since", None)
+    many = tmp_path / "many"
+    many.mkdir()
+    for i in range(300):
+        (many / f"a{i:03}.txt").write_bytes(b"x" * 100)
+    (many / "z.txt").write_text('{"merged_from": "0123456789abcdef", "lines": 1}\n', "utf-8")
+    most, real = [], connect_mod._acquire
+
+    def counted(p):
+        got = real(p)
+        most.append(sum(len(v) for v in connect_mod._hdr_fds.values()))
+        return got
+
+    monkeypatch.setattr(connect_mod, "_acquire", counted)
+    out = planted_check.scan(many, tmp_path / "no-reports")
+    assert [e["name"] for e in out["created"]] == ["z.txt"]
+    (many / "z.txt").write_bytes(b"SQLite format 3\x00" + b"x" * 84)
+    folder = own_net.Folder(many)
+    try:
+        assert leftovers._folder_facts(folder, many.stat())[2] == leftovers.PLAINTEXT
+    finally:
+        folder.close()
+    assert len(most) > 301 and max(most) <= connect_mod._IDLE_READERS_MAX + 8  # the walk's order is the folder's: it may end early
+
+
+def test_a_look_that_never_gets_room_ends_and_the_next_ones_do_not_wait_again(tmp_path, monkeypatch, an_open_that_raised):
+    import time
+
+    from src.backup import planted_check
+
+    monkeypatch.setattr(connect_mod, "_ROOM_WAIT_S", 0.5)
+    monkeypatch.setattr(connect_mod, "_full_since", None)
+    for i in range(200):
+        (tmp_path / f"b{i:03}.txt").write_bytes(b"x" * 100)
+    began = time.monotonic()
+    assert planted_check.scan(tmp_path, tmp_path / "no-reports")["created"] == []
+    assert time.monotonic() - began < 20
+    assert connect_mod._idle_readers() <= connect_mod._IDLE_READERS_MAX
+
+
+def test_reading_a_whole_file_asks_for_no_more_than_the_file(tmp_path, monkeypatch):
+    f = tmp_path / "backup.bin"
+    f.write_bytes(b"ab" * 5000)
+    asked, real = [], connect_mod.read_at
+    monkeypatch.setattr(connect_mod, "read_at", lambda fd, n, at: (asked.append(n), real(fd, n, at))[1])
+    with connect_mod.store_file(f) as fh:
+        assert fh.read() == b"ab" * 5000 and fh.read() == b""
+    assert max(asked) <= 10_001
+    monkeypatch.setattr(connect_mod, "_READ_MAX", 3000)  # a file larger than one read
+    with connect_mod.store_file(f) as fh:
+        fh.seek(1)
+        assert fh.read() == (b"ab" * 5000)[1:]
