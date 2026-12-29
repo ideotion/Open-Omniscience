@@ -7978,7 +7978,7 @@
   "another error, not recognised": "другая ошибка, не распознана",
   "another program has your library open (for example a second Open Omniscience on the same data folder), so the import cannot be put in place — nothing was written to your library. Close that program, and import again.": "вашу библиотеку открыла другая программа (например, второй Open Omniscience с той же папкой данных), поэтому импорт нельзя применить — в вашу библиотеку ничего не записано. Закройте эту программу и повторите импорт.",
   "another program is using this store right now, so the passphrase could not be checked; close that program and try again": "другая программа сейчас использует это хранилище, поэтому парольную фразу не удалось проверить; закройте эту программу и повторите попытку",
-  "another program that has the library open; close it": "другая программа, в которой открыта библиотека; закройте её",
+  "another program that has the library open; close it": "закрытие другой программы, в которой открыта библиотека; закройте эту программу",
   "answered but not read by the app (unreadable, or past its own time, memory or size limit)": "ответ получен, но лента не прочитана приложением (нечитаема или превышен собственный предел времени, памяти или размера)",
   "anticipation": "ожидание",
   "any": "любой",
